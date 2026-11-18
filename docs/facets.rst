@@ -287,6 +287,32 @@ This is useful for modelling things like tags without needing to break them out 
 
 Example here: `latest.datasette.io/fixtures/facetable?_facet_array=tags <https://latest.datasette.io/fixtures/facetable?_facet_array=tags>`__
 
+.. _facet_by_m2m:
+
+Facet by many-to-many relationship
+----------------------------------
+
+A many-to-many relationship is modelled in SQLite using a junction table, which has a foreign key to each of the two tables it connects. ``?_facet_m2m=TABLE`` facets the current table by the rows in the other table, where ``TABLE`` is the junction table. Each facet value counts how many of the current rows are related to that row in the other table, and is labelled using the other table's :ref:`label column <table_configuration_label_column>`.
+
+Selecting a facet value applies the matching :ref:`?_m2m.TABLE=value <json_api_table_m2m>` filter. Selecting a second value shows only the rows that are related to both.
+
+If the junction table has more than one foreign key to other tables, name the one to facet by: ``?_facet_m2m=TABLE.COLUMN``.
+
+Datasette suggests these facets for any table that has a junction table pointing at it, provided the actor can view the junction table.
+
+In configuration, use ``m2m`` as the facet type:
+
+.. code-block:: yaml
+
+    databases:
+      fixtures:
+        tables:
+          roadside_attractions:
+            facets:
+            - m2m: roadside_attraction_characteristics
+
+Example here: `latest.datasette.io/fixtures/roadside_attractions?_facet_m2m=roadside_attraction_characteristics <https://latest.datasette.io/fixtures/roadside_attractions?_facet_m2m=roadside_attraction_characteristics>`__
+
 .. _facet_by_date:
 
 Facet by date

@@ -1581,30 +1581,35 @@ Special table arguments
     * `facetable?_where=_neighborhood like "%c%"&_where=_city_id=3 <https://latest.datasette.io/fixtures/facetable?_where=_neighborhood%20like%20%22%c%%22&_where=_city_id=3>`__
     * `facetable?_where=_city_id in (select id from facet_cities where name != "Detroit") <https://latest.datasette.io/fixtures/facetable?_where=_city_id%20in%20(select%20id%20from%20facet_cities%20where%20name%20!=%20%22Detroit%22)>`__
 
-``?_through={json}``
-    This can be used to filter rows via a join against another table.
+.. _json_api_table_m2m:
 
-    The JSON parameter must include three keys: ``table``, ``column`` and ``value``.
+``?_m2m.TABLE=value``
+    Filter rows by a many-to-many relationship through another table, known as a junction table. ``TABLE`` must have a foreign key to the current table and a foreign key to a third table, and ``value`` is a value of that second foreign key, usually the primary key of a row in the third table.
 
-    ``table`` must be a table that the current table is related to via a foreign key relationship.
+    For example, ``roadside_attraction_characteristics`` has an ``attraction_id`` foreign key to ``roadside_attractions`` and a ``characteristic_id`` foreign key to ``attraction_characteristic``. To show just the attractions that have the characteristic with ID 1 ("Museum"):
 
-    ``column`` must be a column in that other table.
+    ``?_m2m.roadside_attraction_characteristics=1``
 
-    ``value`` is the value that you want to match against.
+    Here's `an example <https://latest.datasette.io/fixtures/roadside_attractions?_m2m.roadside_attraction_characteristics=1>`__.
 
-    For example, to filter ``roadside_attractions`` to just show the attractions that have a characteristic of "museum", you would construct this JSON::
+    Add a lookup to the key to change how the value is matched:
 
-        {
-            "table": "roadside_attraction_characteristics",
-            "column": "characteristic_id",
-            "value": "1"
-        }
+    * ``?_m2m.TABLE=value`` or ``?_m2m.TABLE__exact=value``: rows related to ``value``.
+    * ``?_m2m.TABLE__not=value``: rows not related to ``value``, including rows with no related rows at all.
+    * ``?_m2m.TABLE__in=value1,value2``: rows related to any of the values. A JSON list such as ``["value1","value2"]`` can be used for values that contain commas.
+    * ``?_m2m.TABLE__notin=value1,value2``: rows related to none of the values.
 
-    As a URL, that looks like this:
+    Repeating a key requires all of the values: ``?_m2m.TABLE=1&_m2m.TABLE=2`` returns rows that are related to both 1 and 2.
 
-    ``?_through={%22table%22:%22roadside_attraction_characteristics%22,%22column%22:%22characteristic_id%22,%22value%22:%221%22}``
+    If the junction table has more than one foreign key to other tables, or both of its foreign keys point at the current table (for example a ``follows`` table with ``follower_id`` and ``followed_id`` columns), name the foreign key column to match against: ``?_m2m.TABLE.COLUMN=value``. The other foreign key to the current table is then used to find the matching rows.
 
-    Here's `an example <https://latest.datasette.io/fixtures/roadside_attractions?_through={%22table%22:%22roadside_attraction_characteristics%22,%22column%22:%22characteristic_id%22,%22value%22:%221%22}>`__.
+    Table and column names that contain a full stop must be :ref:`tilde encoded <internals_tilde_encoding>`, so ``.`` is written as ``~2E``.
+
+    The actor must have permission to view the junction table. A junction table the actor cannot view returns the same ``400`` error as one that does not exist.
+
+    Use :ref:`facet_by_m2m` to show counts for each related value, with links that apply these filters.
+
+    This replaces the ``?_through={json}`` parameter from earlier releases, which now returns a ``400`` error. ``?_through={"table": "TABLE", "column": "COLUMN", "value": "value"}`` can usually be written as ``?_m2m.TABLE.COLUMN=value``.
 
 ``?_next=TOKEN``
     Pagination by continuation token - pass the token that was returned in the

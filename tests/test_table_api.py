@@ -800,38 +800,6 @@ async def test_table_filter_extra_where_disabled_if_no_sql_allowed():
     assert response.json()["error"] == "_where= is not allowed"
 
 
-async def test_table_through(ds_client):
-    # Just the museums:
-    response = await ds_client.get(
-        "/fixtures/roadside_attractions.json?_shape=arrays"
-        '&_through={"table":"roadside_attraction_characteristics","column":"characteristic_id","value":"1"}'
-        "&_extra=human_description_en"
-    )
-    assert response.json()["rows"] == [
-        [
-            3,
-            "Burlingame Museum of PEZ Memorabilia",
-            "214 California Drive, Burlingame, CA 94010",
-            None,
-            37.5793,
-            -122.3442,
-        ],
-        [
-            4,
-            "Bigfoot Discovery Museum",
-            "5497 Highway 9, Felton, CA 95018",
-            "https://www.bigfootdiscoveryproject.com/",
-            37.0414,
-            -122.0725,
-        ],
-    ]
-
-    assert (
-        response.json()["human_description_en"]
-        == 'where roadside_attraction_characteristics.characteristic_id = "1"'
-    )
-
-
 async def test_max_returned_rows(ds_client):
     response = await ds_client.get(
         "/fixtures/-/query.json?sql=select+content+from+no_primary_key"
@@ -1868,33 +1836,3 @@ async def test_next_url_included_by_default(ds_client):
         data = response.json()
     assert data["next"] is None
     assert data["next_url"] is None
-
-
-async def test_table_through_requires_view_table_on_through_table():
-    # GHSA-53fc-rhfg-h7qp issue 3: ?_through= runs a sub-select against the
-    # caller-supplied through table, so the actor must be allowed to view it.
-    # Otherwise it is an equality oracle over any column of a denied table.
-    from datasette.app import Datasette
-
-    ds = Datasette(
-        memory=True,
-        config={"databases": {"data": {"tables": {"salaries": {"allow": False}}}}},
-    )
-    db = ds.add_memory_database("table_through_denied", name="data")
-    await db.execute_write("create table people (id integer primary key, name text)")
-    await db.execute_write(
-        "create table salaries (id integer primary key, "
-        "person_id integer references people(id), note text)"
-    )
-    await db.execute_write("insert into people values (1, 'alice'), (2, 'bob')")
-    await db.execute_write("insert into salaries values (1, 1, 'TOPSECRET-A')")
-    await ds.invoke_startup()
-
-    # Sanity: anonymous cannot read salaries directly
-    assert (await ds.client.get("/data/salaries.json")).status_code == 403
-
-    response = await ds.client.get(
-        "/data/people.json?_shape=array"
-        '&_through={"table":"salaries","column":"note","value":"TOPSECRET-A"}'
-    )
-    assert response.status_code == 403, response.text

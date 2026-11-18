@@ -21,6 +21,7 @@ from datasette.events import (
 )
 from datasette.extras import ExtraScope, extra_names_from_request
 from datasette.filters import Filters, column_type_has_no_affinity
+from datasette.m2m import M2M_PREFIX
 from datasette.plugins import pm
 from datasette.renderer import apply_column_type_transforms, row_as_dict
 from datasette.resources import DatabaseResource, TableResource
@@ -2478,9 +2479,12 @@ def _page_position(datasette, request, is_view, sort, sort_desc, pks, use_rowid)
 async def _table_filters(datasette, request, database_name, table_name):
     # Arguments that start with _ and don't contain a __ are
     # special - things like ?_search= - and should not be
-    # treated as filters.
+    # treated as filters. ?_m2m. filters are handled by the
+    # filters_from_request hook, even when they have a __lookup.
     filter_args = []
     for key in request.args:
+        if key.startswith(M2M_PREFIX):
+            continue
         if not (key.startswith("_") and "__" not in key):
             for v in request.args.getlist(key):
                 filter_args.append((key, v))

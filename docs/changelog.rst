@@ -4,6 +4,14 @@
 Changelog
 =========
 
+.. _unreleased:
+
+Unreleased
+----------
+
+- **Backwards incompatible:** the ``?_through={json}`` table filter has been removed, and now returns a ``400`` error. It is replaced by ``?_m2m.TABLE=value``, which filters a table by a many-to-many relationship through the junction table ``TABLE``, with ``__not``, ``__in`` and ``__notin`` lookups. Unlike ``?_through=``, it only matches against foreign key columns and can be used as an ordinary form field. See :ref:`json_api_table_m2m` and the :ref:`upgrade guide <upgrade_guide_v1_through>`. (:issue:`621`)
+- New ``?_facet_m2m=TABLE`` facet type, which facets a table by the rows related to it through the junction table ``TABLE``, using labels from the related table. Datasette suggests it for tables that have a junction table. See :ref:`facet_by_m2m`.
+
 .. _v1_0_a44:
 
 1.0a44 (2026-11-22)

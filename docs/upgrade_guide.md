@@ -64,6 +64,20 @@ Add `?_shape=objects` to the URL to get the previous format, with a `"rows"` lis
 
 Output renderer plugins are not affected: on row pages they are still passed a `rows` list containing the one row.
 
+(upgrade_guide_v1_through)=
+### `?_through=` is replaced by `?_m2m.`
+
+The `?_through={json}` table filter has been removed, and URLs that use it now return a `400` error. Use `?_m2m.TABLE=value` instead, where `TABLE` is the junction table:
+
+```
+# Before
+/fixtures/roadside_attractions?_through={"table":"roadside_attraction_characteristics","column":"characteristic_id","value":"1"}
+# After
+/fixtures/roadside_attractions?_m2m.roadside_attraction_characteristics=1
+```
+
+When the junction table has exactly one foreign key to a table other than the one being filtered, the column can be left out. Otherwise include it: `?_m2m.TABLE.COLUMN=value`. The column must now be a foreign key: `?_through=` also accepted any other column in the junction table. See {ref}`json_api_table_m2m`.
+
 (upgrade_guide_v1_renderer_response)=
 ### Output renderers must return a `Response`
 

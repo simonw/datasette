@@ -6,6 +6,7 @@ from datasette.column_types import SQLiteType
 from datasette.database import QueryInterrupted
 from datasette.extras import Extra, ExtraExample, ExtraRegistry, ExtraScope, Provider
 from datasette.facets import start_suggest_deadline
+from datasette.m2m import M2M_PREFIX
 from datasette.plugins import pm
 from datasette.resources import DatabaseResource, TableResource
 from datasette.utils import (
@@ -1004,7 +1005,7 @@ class FormHiddenArgsExtra(Extra):
     async def resolve(self, context):
         form_hidden_args = []
         for key in context.request.args:
-            if (
+            if key.startswith(M2M_PREFIX) or (
                 key.startswith("_")
                 and key not in ("_sort", "_sort_desc", "_search", "_next")
                 and "__" not in key

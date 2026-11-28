@@ -5474,6 +5474,28 @@ def test_m2m_edit_dialog_edits_paged_in_link(page, m2m_server):
 
 
 @pytest.mark.playwright
+def test_m2m_insert_dialog_sets_extra_columns(page, m2m_server):
+    page.goto(f"{m2m_server}m2m/movies")
+    page.locator('button[data-table-action="insert-row"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    dialog.locator('input[name="title"]').fill("Cube")
+    crew = dialog.locator('.row-edit-m2m-field[data-m2m="movie_crew"]')
+    crew.locator(".m2m-editor-input").click()
+    page.keyboard.type("Person 7")
+    crew.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Enter")
+    crew.locator(".m2m-chip-form").wait_for()
+    key = crew.locator(".m2m-chip-new").get_attribute("data-key")
+    page.keyboard.type("Grip")
+    page.keyboard.press("Enter")
+    dialog.locator(".row-edit-save").click()
+    dialog.wait_for(state="hidden")
+    assert m2m_through(m2m_server, 3, "movie_crew") == {
+        int(key): {"job": "Grip", "department": None, "credited": 1}
+    }
+
+
+@pytest.mark.playwright
 def test_m2m_edit_dialog_extra_columns_permissions(page, m2m_server):
     # Without can_update there is no way to edit values, and without
     # can_add no way to add links (and so no form for new ones)

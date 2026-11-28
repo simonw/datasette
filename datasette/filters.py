@@ -4,7 +4,7 @@ import re
 from typing import ClassVar
 
 from datasette import hookimpl
-from datasette.m2m import parse_m2m_key, resolve_m2m_relation
+from datasette.m2m import m2m_value_labels, parse_m2m_key, resolve_m2m_relation
 from datasette.resources import DatabaseResource, TableResource
 from datasette.utils.asgi import BadRequest
 from datasette.views.base import DatasetteError
@@ -184,7 +184,7 @@ def m2m_filters(request, database, table, datasette):
                         ),
                     )
                 )
-                labels = await _m2m_labels(
+                labels = await m2m_value_labels(
                     datasette, request, database, relation, values
                 )
                 described = ", ".join(f'"{labels.get(v, v)}"' for v in values)
@@ -215,14 +215,6 @@ def _split_m2m_values(value):
             raise BadRequest("Invalid _m2m: value must be a non-empty JSON list")
         return [str(v) for v in values]
     return [v.strip() for v in value.split(",")]
-
-
-async def _m2m_labels(datasette, request, database, relation, values):
-    # Labels from the other table, if the actor can see it
-    expanded = await datasette.expand_foreign_keys(
-        request.actor, database, relation.junction, relation.far_column, values
-    )
-    return {str(value): str(label) for (_, value), label in expanded.items()}
 
 
 class FilterArguments:

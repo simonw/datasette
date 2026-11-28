@@ -1101,7 +1101,8 @@ async def test_table_html_filter_form_column_options(
     form = Soup(response.text, "html.parser").find("form")
     column_options = [
         o.attrs.get("value") or o.string
-        for o in form.select("select[name=_filter_column] option")
+        # Many-to-many relationships are in an optgroup after the columns
+        for o in form.select("select[name=_filter_column] > option")
     ]
     assert column_options == expected_column_options
 

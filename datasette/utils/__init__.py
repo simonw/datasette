@@ -1148,6 +1148,28 @@ def table_column_details(conn, table):
 filter_column_re = re.compile(r"^_filter_column_\d+$")
 
 
+# Operators the filter form can submit for a many-to-many relationship,
+# whose column select value is "_m2m.NAME"
+_M2M_FILTER_REDIRECT_LOOKUPS = ("not", "in", "notin")
+
+
+def _filter_redirect_key(column, op):
+    if column.startswith("_m2m."):
+        # ?_m2m.NAME=value for "has", ?_m2m.NAME__not=value and so on
+        if op in ("", "exact"):
+            return column
+        if op in _M2M_FILTER_REDIRECT_LOOKUPS:
+            return f"{column}__{op}"
+        from datasette.utils.asgi import BadRequest
+
+        raise BadRequest(
+            f"Invalid _m2m: the {op} operator cannot be used with a related "
+            "table, use has (exact), does not have (not), has any of (in) or "
+            "has none of (notin)"
+        )
+    return f"{column}__{op}"
+
+
 def filters_should_redirect(special_args):
     redirect_params = []
     # Handle _filter_column=foo&_filter_op=exact&_filter_value=...
@@ -1157,7 +1179,9 @@ def filters_should_redirect(special_args):
     if "__" in filter_op:
         filter_op, filter_value = filter_op.split("__", 1)
     if filter_column:
-        redirect_params.append((f"{filter_column}__{filter_op}", filter_value))
+        redirect_params.append(
+            (_filter_redirect_key(filter_column, filter_op), filter_value)
+        )
     for key in ("_filter_column", "_filter_op", "_filter_value"):
         if key in special_args:
             redirect_params.append((key, None))
@@ -1171,7 +1195,7 @@ def filters_should_redirect(special_args):
         if "__" in op:
             op, value = op.split("__", 1)
         if column:
-            redirect_params.append((f"{column}__{op}", value))
+            redirect_params.append((_filter_redirect_key(column, op), value))
         redirect_params.extend(
             [
                 (f"_filter_column_{number}", None),

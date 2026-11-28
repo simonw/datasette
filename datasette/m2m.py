@@ -849,3 +849,139 @@ async def inline_m2m_through(datasette, request, db, table, rows, table_columns)
         "columns": [column_name],
         "rows": [{column_name: by_key.get(key)} for key in keys],
     }
+
+
+# ---------------------------------------------------------------------------
+# Many-to-many filters in the table page filter form
+# ---------------------------------------------------------------------------
+
+# Operators offered for a related table in the filter form, matching the
+# lookups accepted by ?_m2m.NAME__lookup=
+M2M_FILTER_LOOKUPS = (
+    ("exact", "has"),
+    ("not", "does not have"),
+    ("in", "has any of"),
+    ("notin", "has none of"),
+)
+
+
+async def m2m_value_labels(datasette, request, database, relation, values):
+    """
+    ``{str(value): label}`` for values of the junction's far column, from
+    the other table's label column, if the actor can see that table
+    """
+    expanded = await datasette.expand_foreign_keys(
+        request.actor if request is not None else None,
+        database,
+        relation.junction,
+        relation.far_column,
+        values,
+    )
+    return {str(value): str(label) for (_, value), label in expanded.items()}
+
+
+def _relation_identity(relation):
+    return (relation.junction, relation.near_column, relation.far_column)
+
+
+async def _m2m_filter_relation_entry(datasette, request, db, relation, label=None):
+    if label is None:
+        label = relation.other_table
+        if _same_table(relation.table, relation.other_table):
+            label = f"{relation.other_table} ({relation.far_column})"
+    autocomplete_url = None
+    if (
+        relation.other_column is not None
+        and await db.table_exists(relation.other_table)
+        and await db.primary_keys(relation.other_table) == [relation.other_column]
+        and await datasette.allowed(
+            action="view-table",
+            resource=TableResource(database=db.name, table=relation.other_table),
+            actor=request.actor if request is not None else None,
+        )
+    ):
+        autocomplete_url = (
+            f"{datasette.urls.table(db.name, relation.other_table)}/-/autocomplete"
+        )
+    return {
+        "name": relation.name,
+        "value": M2M_PREFIX + relation.name,
+        "label": f"{label} (via {relation.junction})",
+        "junction": relation.junction,
+        "table": relation.other_table,
+        "autocomplete_url": autocomplete_url,
+    }
+
+
+async def m2m_filter_ui(datasette, request, database, table):
+    """
+    Data for the many-to-many rows in the table page filter form:
+
+    - ``relations``: the relationships that can be chosen in the column
+      select, the automatically displayed ones first, then every other
+      relationship ``m2m_relations_for_table()`` finds for this actor
+    - ``rows``: one per ``?_m2m.NAME[__lookup]=value`` pair in the request,
+      with ``relation``, ``lookup``, ``value`` and, for ``exact`` and ``not``,
+      the other row's ``label`` (or None)
+    - ``lookups``: ``(lookup, display)`` pairs for the operator select
+
+    Raises ``BadRequest`` for an ``_m2m.`` filter the actor cannot use, just
+    as the filter itself does.
+    """
+    db = datasette.get_database(database)
+    empty = {"relations": [], "rows": [], "lookups": list(M2M_FILTER_LOOKUPS)}
+    if not await db.table_exists(table):
+        return empty
+    entries = {}
+    for displayed in await displayed_m2m_relations_for_table(
+        datasette, request, database, table
+    ):
+        identity = _relation_identity(displayed.relation)
+        if identity not in entries:
+            entries[identity] = await _m2m_filter_relation_entry(
+                datasette, request, db, displayed.relation, label=displayed.label
+            )
+    for relation in await m2m_relations_for_table(datasette, request, database, table):
+        identity = _relation_identity(relation)
+        if identity not in entries:
+            entries[identity] = await _m2m_filter_relation_entry(
+                datasette, request, db, relation
+            )
+
+    rows = []
+    for key in request.args:
+        parsed = parse_m2m_key(key)
+        if parsed is None:
+            continue
+        junction, far_column, lookup = parsed
+        relation = await resolve_m2m_relation(
+            datasette, request, database, table, junction, far_column
+        )
+        identity = _relation_identity(relation)
+        if identity not in entries:
+            # For example a self-referential junction table that is not
+            # displayed because of the m2m table configuration
+            entries[identity] = await _m2m_filter_relation_entry(
+                datasette, request, db, relation
+            )
+        values = request.args.getlist(key)
+        labels = {}
+        if lookup in ("exact", "not"):
+            labels = await m2m_value_labels(
+                datasette, request, database, relation, values
+            )
+        for value in values:
+            label = labels.get(value)
+            rows.append(
+                {
+                    "relation": entries[identity],
+                    "lookup": lookup,
+                    "value": value,
+                    "label": label if label not in (None, "", value) else None,
+                }
+            )
+    return {
+        "relations": list(entries.values()),
+        "rows": rows,
+        "lookups": list(M2M_FILTER_LOOKUPS),
+    }

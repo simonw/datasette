@@ -396,6 +396,9 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 ``m2m_columns`` - ``list``
     Many-to-many relationships shown as extra columns at the end of the HTML table. Each display row gets a matching ``m2m_cells`` list.
 
+``m2m_filters`` - ``dict``
+    Many-to-many relationships for the HTML filter form: ``relations`` lists the relationships that can be chosen in its column select, each with ``name``, ``value`` (``_m2m.NAME``), ``label``, ``junction``, ``table`` and ``autocomplete_url`` keys, ``rows`` has one ``relation``, ``lookup``, ``value`` and ``label`` for each ``?_m2m.`` filter in the URL, and ``lookups`` lists the ``(lookup, display)`` operators.
+
 ``metadata`` - ``dict``
     Metadata dictionary for the table, database or stored query. Table and row metadata include a ``columns`` dictionary mapping column names to descriptions; stored query metadata returns the stored query configuration.
 

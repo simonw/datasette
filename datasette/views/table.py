@@ -118,6 +118,7 @@ class TableContext(Context):
     human_description_en: str = from_extra()
     is_view: bool = from_extra()
     m2m_columns: list = from_extra()
+    m2m_filters: dict = from_extra()
     metadata: dict = from_extra()
     primary_keys: list = from_extra()
     private: bool = from_extra()
@@ -2164,6 +2165,7 @@ async def table_view_traced(datasette, request):
             sort_description_en=data["sort_description_en"],
             is_view=data["is_view"],
             m2m_columns=data["m2m_columns"],
+            m2m_filters=data["m2m_filters"],
             metadata=data["metadata"],
             next_url=data["next_url"],
             primary_keys=data["primary_keys"],

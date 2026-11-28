@@ -13,6 +13,7 @@ from datasette.m2m import (
     inline_m2m_rows,
     inline_m2m_through,
     m2m_data_for_rows,
+    m2m_filter_ui,
     m2m_size_from_request,
     row_paths_for_rows,
 )
@@ -1016,7 +1017,10 @@ class FormHiddenArgsExtra(Extra):
     async def resolve(self, context):
         form_hidden_args = []
         for key in context.request.args:
-            if key.startswith(M2M_PREFIX) or (
+            # ?_m2m. filters are rows in the filter form, see m2m_filters
+            if key.startswith(M2M_PREFIX):
+                continue
+            if (
                 key.startswith("_")
                 and key not in ("_sort", "_sort_desc", "_search", "_next")
                 and "__" not in key
@@ -1034,6 +1038,31 @@ class FiltersExtra(Extra):
 
     async def resolve(self, context):
         return context.filters
+
+
+class M2MFiltersExtra(Extra):
+    name = "m2m_filters"
+    description = (
+        "Many-to-many relationships for the HTML filter form: ``relations`` "
+        "lists the relationships that can be chosen in its column select, "
+        "each with ``name``, ``value`` (``_m2m.NAME``), ``label``, "
+        "``junction``, ``table`` and ``autocomplete_url`` keys, ``rows`` has "
+        "one ``relation``, ``lookup``, ``value`` and ``label`` for each "
+        "``?_m2m.`` filter in the URL, and ``lookups`` lists the "
+        "``(lookup, display)`` operators."
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+    public = False
+
+    async def resolve(self, context):
+        if getattr(context, "is_view", False):
+            return {"relations": [], "rows": [], "lookups": []}
+        return await m2m_filter_ui(
+            context.datasette,
+            context.request,
+            context.database_name,
+            context.table_name,
+        )
 
 
 class CustomTableTemplatesExtra(Extra):
@@ -1482,6 +1511,7 @@ TABLE_EXTRA_BUNDLES = {
         "form_hidden_args",
         "set_column_type_ui",
         "m2m_columns",
+        "m2m_filters",
     ]
 }
 
@@ -1530,6 +1560,7 @@ TABLE_EXTRA_CLASSES = [
     M2MRowsExtra,
     M2MThroughExtra,
     M2MColumnsExtra,
+    M2MFiltersExtra,
 ]
 
 

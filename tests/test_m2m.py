@@ -5,9 +5,11 @@ a table by a many-to-many relationship through a junction table.
 
 import json
 import time
+import urllib.parse
 
 import pytest
 import pytest_asyncio
+from bs4 import BeautifulSoup as Soup
 
 import datasette.m2m
 from datasette.app import Datasette
@@ -146,9 +148,326 @@ async def test_m2m_filter_on_html_page(ds_client):
     )
     assert response.status_code == 200
     assert "has no attraction_characteristic &#34;Paranormal&#34;" in response.text
-    # Preserved by the filter form, which only renders column filters itself
-    assert f'<input type="hidden" name="{M2M}__not" value="2">' in response.text
-    assert 'name="_filter_column_1"' in response.text
+    # The column filter is row 1 and the m2m filter is row 2
+    rows = _filter_form_rows(response.text)
+    assert rows == [
+        ("_filter_column_1", "name", "contains", "u", None),
+        ("_filter_column_2", f"{M2M}", "not", "2", "Paranormal"),
+        ("_filter_column", "", "exact", "", None),
+    ]
+
+
+def _filter_form(html):
+    return Soup(html, "html.parser").select_one("form.filters")
+
+
+def _filter_form_rows(html):
+    """
+    ``(column select name, column, op, value, data-m2m-label)`` for each
+    filter row in the table page filter form
+    """
+    rows = []
+    for row in _filter_form(html).select(".filter-row.filter-controls-row"):
+        column = row.select_one("select")
+        op = row.select_one(".filter-op select")
+        value = row.select_one("input.filter-value")
+
+        def selected(select):
+            option = select.select_one("option[selected]")
+            if option is None:
+                option = select.select_one("option")
+            return option.get("value", option.string)
+
+        rows.append(
+            (
+                column["name"],
+                selected(column) or "",
+                selected(op),
+                value.get("value", ""),
+                value.get("data-m2m-label"),
+            )
+        )
+    return rows
+
+
+def _form_submission(html):
+    """
+    The query string arguments a browser would submit for the filter form,
+    without JavaScript
+    """
+    args = []
+    for element in _filter_form(html).select("input[name], select[name]"):
+        if element.name == "select":
+            option = element.select_one("option[selected]") or element.select_one(
+                "option"
+            )
+            args.append((element["name"], option.get("value", option.string)))
+        elif element.get("type") == "checkbox":
+            if element.has_attr("checked"):
+                args.append((element["name"], "on"))
+        elif element.get("type") != "submit":
+            args.append((element["name"], element.get("value", "")))
+    return args
+
+
+@pytest.mark.parametrize(
+    "lookup,op,value,label,display",
+    (
+        ("", "exact", "2", "Paranormal", "has"),
+        ("__not", "not", "2", "Paranormal", "does not have"),
+        ("__exact", "exact", "1", "Museum", "has"),
+        ("__in", "in", "1,2", None, "has any of"),
+        ("__notin", "notin", "1,2", None, "has none of"),
+        ("__in", "in", "[1, 2]", None, "has any of"),
+    ),
+)
+async def test_m2m_filter_form_rows(ds_client, lookup, op, value, label, display):
+    response = await ds_client.get(
+        "/fixtures/roadside_attractions?"
+        + urllib.parse.urlencode({f"{M2M}{lookup}": value})
+    )
+    assert response.status_code == 200
+    rows = _filter_form_rows(response.text)
+    assert rows[0] == ("_filter_column_1", M2M, op, value, label)
+    # The blank row stays a column row
+    assert rows[1] == ("_filter_column", "", "exact", "", None)
+    form = _filter_form(response.text)
+    m2m_row = form.select_one(".filter-row-m2m")
+    assert m2m_row.select_one(".filter-op option[selected]").string == display
+    assert [o.string for o in m2m_row.select(".filter-op option")] == [
+        "has",
+        "does not have",
+        "has any of",
+        "has none of",
+    ]
+    # The relationship is selected in a "Related tables" group, labelled
+    # like the m2m display column
+    selected = m2m_row.select_one("select optgroup option[selected]")
+    assert selected.parent["label"] == "Related tables"
+    assert selected.string == (
+        "attraction_characteristic (via roadside_attraction_characteristics)"
+    )
+    assert selected["data-m2m-table"] == "attraction_characteristic"
+    assert selected["data-m2m-autocomplete"] == (
+        "/fixtures/attraction_characteristic/-/autocomplete"
+    )
+    # Every control is labelled
+    for control in form.select(
+        ".filter-controls-row select, .filter-controls-row input"
+    ):
+        assert control.get("aria-label"), control
+    # Never submitted twice: no hidden input for the m2m filter
+    assert not [
+        i for i in form.select("input[type=hidden]") if i["name"].startswith("_m2m.")
+    ]
+
+
+async def test_m2m_filter_form_multiple_filters_round_trip(ds_client):
+    qs = f"_facet=name&{M2M}=1&{M2M}=2&name__contains=u&{M2M}__not=3&_sort=name"
+    response = await ds_client.get(f"/fixtures/roadside_attractions?{qs}")
+    assert response.status_code == 200
+    rows = _filter_form_rows(response.text)
+    assert rows == [
+        ("_filter_column_1", "name", "contains", "u", None),
+        ("_filter_column_2", M2M, "exact", "1", "Museum"),
+        ("_filter_column_3", M2M, "exact", "2", "Paranormal"),
+        ("_filter_column_4", M2M, "not", "3", None),
+        ("_filter_column", "", "exact", "", None),
+    ]
+    # Submitting the form unchanged redirects back to the same filters
+    submitted = await ds_client.get(
+        "/fixtures/roadside_attractions?"
+        + urllib.parse.urlencode(_form_submission(response.text))
+    )
+    assert submitted.status_code == 302
+    location = submitted.headers["Location"]
+    assert sorted(urllib.parse.parse_qsl(location.split("?", 1)[1])) == sorted(
+        urllib.parse.parse_qsl(qs)
+    )
+
+
+@pytest.mark.parametrize(
+    "form_args,expected",
+    (
+        # The blank "add a filter" row
+        (
+            {"_filter_column": M2M, "_filter_op": "exact", "_filter_value": "2"},
+            [(M2M, "2")],
+        ),
+        (
+            {"_filter_column": M2M, "_filter_op": "not", "_filter_value": "2"},
+            [(f"{M2M}__not", "2")],
+        ),
+        (
+            {"_filter_column": M2M, "_filter_op": "in", "_filter_value": "1,2"},
+            [(f"{M2M}__in", "1,2")],
+        ),
+        (
+            {"_filter_column": M2M, "_filter_op": "notin", "_filter_value": "1"},
+            [(f"{M2M}__notin", "1")],
+        ),
+        # Numbered rows for existing filters
+        (
+            {
+                "_filter_column_1": "name",
+                "_filter_op_1": "contains",
+                "_filter_value_1": "u",
+                "_filter_column_2": M2M,
+                "_filter_op_2": "exact",
+                "_filter_value_2": "1",
+                "_filter_column_3": M2M,
+                "_filter_op_3": "not",
+                "_filter_value_3": "2",
+                "_filter_column": "",
+                "_filter_op": "exact",
+                "_filter_value": "",
+            },
+            [("name__contains", "u"), (M2M, "1"), (f"{M2M}__not", "2")],
+        ),
+        # "- remove filter -" drops the row, as it does for columns
+        (
+            {
+                "_filter_column_1": "",
+                "_filter_op_1": "exact",
+                "_filter_value_1": "1",
+                "_filter_column_2": M2M,
+                "_filter_op_2": "exact",
+                "_filter_value_2": "2",
+            },
+            [(M2M, "2")],
+        ),
+    ),
+)
+async def test_m2m_filter_form_redirects(ds_client, form_args, expected):
+    response = await ds_client.get(
+        "/fixtures/roadside_attractions?_facet=name&_size=5&"
+        + urllib.parse.urlencode(form_args)
+    )
+    assert response.status_code == 302
+    location = response.headers["Location"]
+    assert location.startswith("/fixtures/roadside_attractions?")
+    args = urllib.parse.parse_qsl(location.split("?", 1)[1])
+    # Other arguments are preserved
+    assert args[:2] == [("_facet", "name"), ("_size", "5")]
+    assert sorted(args[2:]) == sorted(expected)
+    assert (await ds_client.get(location)).status_code == 200
+
+
+@pytest.mark.parametrize("op", ("contains", "isnull__1", "gt"))
+async def test_m2m_filter_form_redirect_bad_operator(ds_client, op):
+    response = await ds_client.get(
+        "/fixtures/roadside_attractions?"
+        + urllib.parse.urlencode(
+            {"_filter_column": M2M, "_filter_op": op, "_filter_value": "1"}
+        )
+    )
+    assert response.status_code == 400
+    assert "cannot be used with a related table" in response.text
+
+
+async def test_m2m_filter_form_hidden_args_json(ds_client):
+    response = await ds_client.get(
+        f"/fixtures/roadside_attractions.json?{M2M}=1&_facet=name"
+        "&_extra=form_hidden_args"
+    )
+    assert response.json()["form_hidden_args"] == [
+        ["_facet", "name"],
+        ["_extra", "form_hidden_args"],
+    ]
+
+
+def _relation_options(html):
+    form = _filter_form(html)
+    select = form.select_one("select[name=_filter_column]")
+    group = select.select_one("optgroup")
+    if group is None:
+        return []
+    return [
+        (o["value"], o.string, o.get("data-m2m-autocomplete"))
+        for o in group.select("option")
+    ]
+
+
+async def test_m2m_filter_form_relationship_options(m2m_ds):
+    response = await m2m_ds.client.get("/data/people")
+    assert response.status_code == 200
+    # Displayed relationships first, then the others the filter accepts.
+    # secret_tags cannot be seen, so it is not offered.
+    assert _relation_options(response.text) == [
+        (
+            "_m2m.follows.followed_id",
+            "people (followed_id) (via follows)",
+            "/data/people/-/autocomplete",
+        ),
+        (
+            "_m2m.follows.follower_id",
+            "people (follower_id) (via follows)",
+            "/data/people/-/autocomplete",
+        ),
+        ("_m2m.people_tags", "tags (via people_tags)", "/data/tags/-/autocomplete"),
+        ("_m2m.credits.role_id", "roles (via credits)", "/data/roles/-/autocomplete"),
+        ("_m2m.credits.tag_id", "tags (via credits)", "/data/tags/-/autocomplete"),
+    ]
+    # Each of these works as a filter
+    for value, _, _ in _relation_options(response.text):
+        filtered = await m2m_ds.client.get(f"/data/people.json?{value}=1")
+        assert filtered.status_code == 200, value
+    # Labels come from the other table
+    response = await m2m_ds.client.get(
+        "/data/people?_m2m.people_tags=2&_m2m.credits.role_id=1"
+    )
+    assert [row[1:] for row in _filter_form_rows(response.text)] == [
+        ("_m2m.people_tags", "exact", "2", "blue"),
+        ("_m2m.credits.role_id", "exact", "1", "writer"),
+        ("", "exact", "", None),
+    ]
+
+
+async def test_m2m_filter_form_permissions():
+    ds = Datasette(
+        memory=True,
+        config={
+            "databases": {
+                "data": {
+                    "tables": {
+                        "movie_actors": {"allow": False},
+                        "studios": {"allow": False},
+                    }
+                }
+            }
+        },
+    )
+    db = ds.add_memory_database("test_m2m_filter_form_perms", name="data")
+    await db.execute_write_script(DISPLAY_SCHEMA)
+    await ds.invoke_startup()
+    response = await ds.client.get("/data/movies")
+    options = {value: url for value, _, url in _relation_options(response.text)}
+    # No view-table on the junction: not offered, and not accepted
+    assert "_m2m.movie_actors" not in options
+    assert (await ds.client.get("/data/movies?_m2m.movie_actors=1")).status_code == 400
+    # The junction can be seen but the other table cannot: the filter still
+    # works, so it is offered, but without a search of the hidden table
+    assert "_m2m.movie_studios" in options
+    assert options["_m2m.movie_studios"] is None
+    assert options["_m2m.movie_genres"] == "/data/genres/-/autocomplete"
+    response = await ds.client.get("/data/movies?_m2m.movie_studios=1")
+    assert response.status_code == 200
+    # No label is leaked for the hidden table
+    assert _filter_form_rows(response.text)[0][1:] == (
+        "_m2m.movie_studios",
+        "exact",
+        "1",
+        None,
+    )
+    assert "Fox" not in response.text
+
+
+async def test_m2m_filter_form_views_and_no_relationships(movies_ds):
+    for path in ("/data/movies_view", "/data/reviews"):
+        response = await movies_ds.client.get(path)
+        assert response.status_code == 200
+        assert _relation_options(response.text) == []
+        assert "filter-op-options" not in response.text
 
 
 @pytest_asyncio.fixture
@@ -947,7 +1266,11 @@ async def test_m2m_editing_scripts_only_for_editors(movies_ds):
     for path in ("/data/movies", "/data/movies/1"):
         response = await movies_ds.client.get(path)
         assert "edit-tools-loader.js" not in response.text
-        assert "autocomplete.js" not in response.text
+    # The table page filter form searches related tables with autocomplete
+    response = await movies_ds.client.get("/data/movies")
+    assert "autocomplete.js" in response.text
+    response = await movies_ds.client.get("/data/movies/1")
+    assert "autocomplete.js" not in response.text
     # root edits links in the row edit and insert dialogs, which use the
     # autocomplete component to search the other table
     cookies = {"ds_actor": movies_ds.client.actor_cookie({"id": "root"})}

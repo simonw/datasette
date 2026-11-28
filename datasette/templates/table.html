@@ -6,11 +6,11 @@
 {{- super() -}}
 <script>window._datasetteTableData = {{ table_page_data|tojson }};</script>
 <script src="{{ static('column-chooser.js') }}" defer></script>
-{% set m2m_editable = (m2m_columns or [])|selectattr("can_add")|list or (m2m_columns or [])|selectattr("can_remove")|list %}
-{% if table_page_data.foreignKeys or m2m_editable %}
+{#- The row edit and insert dialogs search the other table to add many-to-many links #}
+{% if table_page_data.foreignKeys or ((table_insert_ui or row_mutation_ui) and (m2m_columns or [])|selectattr("can_add")|list) %}
 <script src="{{ static('autocomplete.js') }}" defer></script>
 {% endif %}
-{% if table_insert_ui or table_alter_ui or row_mutation_ui or m2m_editable %}
+{% if table_insert_ui or table_alter_ui or row_mutation_ui %}
 <script src="{{ static('edit-tools-loader.js') }}" data-edit-tools-src="{{ static('edit-tools.js') }}" defer></script>
 {% endif %}
 <script src="{{ static('table.js') }}" defer></script>

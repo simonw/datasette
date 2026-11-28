@@ -941,27 +941,20 @@ async def test_m2m_through_extra(movies_ds):
     assert list(response.json()["rows"][0]) == ["id", "name"]
 
 
-async def test_m2m_edit_buttons_only_for_editors(movies_ds):
-    # Anonymous visitors can see links but not edit them, and do not load
-    # the editing scripts
-    response = await movies_ds.client.get("/data/movies")
-    assert 'data-m2m-action="edit"' not in response.text
-    assert "edit-tools-loader.js" not in response.text
-    assert "autocomplete.js" not in response.text
-    response = await movies_ds.client.get("/data/movies/1")
-    assert 'data-m2m-action="edit"' not in response.text
-    assert "edit-tools-loader.js" not in response.text
-    # root can, on table pages and row pages
+async def test_m2m_editing_scripts_only_for_editors(movies_ds):
+    # Anonymous visitors can see links but not edit them, so the editing
+    # scripts are not loaded
+    for path in ("/data/movies", "/data/movies/1"):
+        response = await movies_ds.client.get(path)
+        assert "edit-tools-loader.js" not in response.text
+        assert "autocomplete.js" not in response.text
+    # root edits links in the row edit and insert dialogs, which use the
+    # autocomplete component to search the other table
     cookies = {"ds_actor": movies_ds.client.actor_cookie({"id": "root"})}
     response = await movies_ds.client.get("/data/movies", cookies=cookies)
     html = response.text
     assert "edit-tools-loader.js" in html
     assert "autocomplete.js" in html
-    assert (
-        '<button type="button" class="m2m-edit-button" data-m2m-action="edit" '
-        'aria-label="Edit actors links for row 1 Alien"'
-    ) in html
-    # The relationship data for the editors includes the autocomplete URL
     columns = json.loads(
         html.split('class="datasette-m2m-columns">')[1].split("</script>")[0]
     )
@@ -970,43 +963,11 @@ async def test_m2m_edit_buttons_only_for_editors(movies_ds):
     assert by_name["movie_actors"]["other_column_is_pk"] is True
     response = await movies_ds.client.get("/data/movies/1", cookies=cookies)
     assert "edit-tools-loader.js" in response.text
-    assert 'aria-label="Edit actors links via movie_actors"' in response.text
-
-
-async def test_m2m_edit_buttons_without_row_permissions():
-    # Can edit the junction table but not the movies table: the m2m editor
-    # is still offered, the row edit and delete buttons are not
-    ds = Datasette(
-        memory=True,
-        config={
-            "databases": {
-                "data": {
-                    "tables": {
-                        "movie_genres": {
-                            "permissions": {
-                                "insert-row": {"id": "editor"},
-                                "delete-row": {"id": "editor"},
-                            }
-                        }
-                    }
-                }
-            }
-        },
+    assert "autocomplete.js" in response.text
+    # The row edit dialog gets the first page of each relationship
+    response = await movies_ds.client.get(
+        "/data/movies/1.json?_extra=m2m&_m2m_size=20", cookies=cookies
     )
-    db = ds.add_memory_database("test_m2m_edit_only_junction", name="data")
-    await db.execute_write_script(DISPLAY_SCHEMA)
-    await ds.invoke_startup()
-    cookies = {"ds_actor": ds.client.actor_cookie({"id": "editor"})}
-    response = await ds.client.get("/data/movies", cookies=cookies)
-    html = response.text
-    assert 'data-row-action="edit"' not in html
-    assert "edit-tools-loader.js" in html
-    assert 'td class="col-m2m col-m2m-movie_genres"' in html
-    genres_cell = html.split('data-m2m="movie_genres" data-row-path="1"')[1].split(
-        "</td>"
-    )[0]
-    assert 'data-m2m-action="edit"' in genres_cell
-    actors_cell = html.split('data-m2m="movie_actors" data-row-path="1"')[1].split(
-        "</td>"
-    )[0]
-    assert 'data-m2m-action="edit"' not in actors_cell
+    actors = response.json()["m2m"]["movie_actors"]
+    assert actors["autocomplete_url"] == "/data/actors/-/autocomplete"
+    assert actors["rows"]["1"]["total"] == 7

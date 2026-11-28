@@ -216,3 +216,50 @@ Permission flags: `can_add` and `can_remove` appear in the `m2m` extra, in the `
 - For untyped (no affinity) far columns, the duplicate check on add compares the canonical value, so an existing `'2'` text value would not stop `2` being inserted.
 - The `m2m_through` extra only exists at table scope. Row pages have no `_m2m.` filter.
 - No rst docs beyond the auto-generated extra descriptions and a short `M2MWriteView` section in `json_api.rst`, which the docs tests require.
+
+## Editing UI
+
+Links are edited in the row edit dialog and the insert dialog, as one extra field per relationship under a "Related rows" heading, after the ordinary columns. There is no separate quick-edit button on cells or row page sections (one was built and then dropped at the maintainer's request). On the row page, "Row actions → Edit row" opens the same dialog, and the page reloads after saving, so the "Related rows" section is refreshed.
+
+Code: the "Many-to-many link editor" section near the end of `datasette/static/edit-tools.js` (`createM2MLinkEditor`, `renderRowEditM2MFields`, `renderRowInsertM2MFields`, `saveRowEditM2MChanges`), CSS at the end of `app.css`, a small hook added to `autocomplete.js`. Edit tools stay lazy-loaded: nothing new loads for read-only visitors.
+
+### The field
+
+- An "Add TABLE..." autocomplete input on top, searching the other table's `/-/autocomplete` endpoint. Below it a summary line ("10,000 linked · showing 20 · 1 to add, 1 to remove") and, for more than 10 links, a "Filter linked" box. Then the links as chips, each with × to remove, then "Show 50 more" when there are more.
+- Changes are staged. An added link becomes a white dashed chip with a filled NEW badge and × ("Don't add"). A removed link stays in place, struck through, with a REMOVED badge and ↺ to undo. Focus stays on the same chip's button after remove/undo.
+- Save sends the normal row update (if any column changed), then one `POST .../-/m2m/NAME` with `{"add", "remove"}` per changed relationship. Untouched relationships send nothing. More than 1,000 values in a list are split into several requests.
+- Never loads the whole list. The dialog asks for the row JSON with `?_extra=columns,column_types,column_details,m2m&_m2m_size=20`, so it gets the first 20 links of each relationship and the total. "Show 50 more" pages through `/db/OTHER.json?_m2m.REVERSE=KEY&_sort_desc=OTHER_COL&_col=LABEL&_shape=objects&_size=50&_nom2m=1&_nocount=1...`, starting with `OTHER_COL__lt=<last shown>` (the server-rendered first page is ordered by the far key descending) and then following `next`. "Filter linked" uses the same URL with `LABEL__contains=` (or the key column if there is no label column), and filters in the browser instead once everything has been loaded.
+- Duplicates: autocomplete suggestions that are already linked or already staged are marked "linked"/"added" and greyed out; choosing one says "X is already linked." and flashes the chip if it is shown. For links that have not been loaded yet, the editor checks the suggestions with one `OTHER_COL__in=[...]` query against the linked rows. Anything that slips through is harmless: the write API ignores existing links, and the status message says "(N already linked)".
+- Keys are kept as typed JSON values throughout (from the m2m extra, the autocomplete `pks` and the table JSON), so text keys (`genres.slug`) and integer keys both work. Labels fall back to the key when the other table has no label column. Long labels are truncated per chip with a `title`.
+- `can_add` false hides the input; `can_remove` false hides the × buttons; a relationship with neither is not shown. Adding needs the far key to reference the other table's single primary key (that is what autocomplete returns); otherwise the field says so and only removal works.
+- Self-referential relationships (`related_movies.related_id` and `related_movies.movie_id`) each get their own field.
+- Errors from the write API are shown in the dialog's error box ("Could not save tags via movie_tags: ...") and under that relationship. Anything already saved (the row update, earlier relationships) is marked clean and the row behind the dialog is refreshed, so pressing Save again only sends what is left.
+- After saving on the table page the row is re-rendered from `/-/fragment?_row=`, m2m cells included, and the status line reads e.g. "Updated row 2. tags: added 1, removed 1."
+- Insert dialog: a field per relationship with `can_add` (from the `datasette-m2m-columns` JSON on the table page). The links are added once the insert returns the new row's primary key, before the new row is fetched for the page. If that fails the row still exists, the dialog closes and the status line shows the error.
+- Keyboard and screen readers: each field is a `role="group"` labelled by its name; the inputs and the chip list have labels ("Search people to link via movie_actors", "Linked people via movie_actors"); each chip button has an aria-label ("Remove Ada", "Undo removing Ada", "Don't add Ada"); a polite live region announces each staged change. Enter in the add or filter box never submits the form. Escape closes the suggestion list first, clears a filter second, and only then closes the dialog (with the usual "Discard unsaved changes?" confirmation, which now also counts staged link changes).
+
+### Backend additions
+
+- The `m2m` extra and the `datasette-m2m-columns` JSON have two new keys per relationship: `other_column_is_pk` and `autocomplete_url` (`/db/OTHER/-/autocomplete`, or `null` when the far key is not the other table's primary key).
+- `table.html` loads `autocomplete.js` when the insert or row edit dialog can add links; `row.html` likewise.
+
+### autocomplete.js changes (shared with foreign key fields)
+
+- Optional `element.prepareResults = async (rows) => rows` hook; rows can be marked `_disabled` and given a `_note`, shown greyed out with the note. Choosing a disabled row fires `datasette-autocomplete-unavailable` instead of selecting it.
+- Mobile Safari fix: the suggestion list used to be `position: fixed` at coordinates from `getBoundingClientRect()`. With the iOS on-screen keyboard open (visual viewport shorter than and offset from the layout viewport) that put the list away from the input, above the "Related rows" heading, and its height came from `window.innerHeight` so it was cut to ~3 rows. The list is now `position: absolute` inside the `<datasette-autocomplete>` element, so it always moves with the input. `positionListbox()` only chooses below or above (bottom edge touching the input) and a max height, from the room inside the visual viewport and every scrolling/clipping ancestor (the dialog body), and scrolls a partly hidden input into view first. It re-runs on window and `visualViewport` resize. Trade-off: the list no longer overflows outside the dialog onto the backdrop; it stays inside the dialog body and scrolls.
+
+### Tests
+
+- `tests/test_m2m.py`: `test_m2m_editing_scripts_only_for_editors`, plus the new keys in `test_m2m_extra_table_json`.
+- `tests/test_playwright.py` (`just playwright -k m2m`, passes in chromium and webkit): `test_m2m_row_page_edit_dialog_stages_and_saves` (row page edit, add via autocomplete, duplicate no-op, remove/undo focus, save, Related rows refreshed) and `test_m2m_row_edit_dialog_saves_row_and_links` (300 links paged 20 → 70, column + link change saved together, only the changed relationship POSTed, table row re-rendered).
+- Screenshots: `demos/m2m/screenshots/`.
+
+### Known gaps and questions
+
+- Editing links needs `update-row` on the table (to open the row edit dialog) or `insert-row` (insert dialog), as well as `insert-row`/`delete-row` on the junction. An actor who can only write the junction table has no UI for it now that the quick-edit button is gone.
+- Saves are not atomic across the row update and each relationship: they are separate requests. A failure part way leaves the earlier parts saved (and says so).
+- Junction payload columns (`movie_actors.role`) cannot be set from the editor, and junctions with required payload columns can only show the write API's error when adding.
+- "Filter linked" with a server query matches `LABEL__contains`, which is case-insensitive only for ASCII (SQLite `like`). Far key columns whose names start with `_` would need `__exact`-style escaping in the paging URLs; not handled.
+- Item links in chips use `encode_key_value`-style paths without type prefixes for loaded pages, so a far key in an untyped (no declared type) column may link to the wrong row page. The first page from the server has correct URLs.
+- Staged changes are kept only while the dialog is open.
+- The iOS keyboard fix was checked in WebKit with the iPhone 13 profile by shrinking the viewport, which does not reproduce the keyboard's visual viewport offset exactly; it needs a check on a real phone.

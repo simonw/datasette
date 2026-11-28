@@ -5052,3 +5052,166 @@ def test_above_table_panel_keeps_selection_when_plugin_registers_later(
     expect(tabs.nth(1)).to_have_attribute("aria-selected", "true")
     expect(tabs.nth(3)).to_have_attribute("aria-selected", "false")
     expect(page.get_by_role("tabpanel")).to_have_text("Second panel content")
+
+
+@pytest.fixture
+def m2m_server(tmp_path):
+    db_path = tmp_path / "m2m.db"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript("""
+        create table movies (id integer primary key, title text);
+        create table genres (slug text primary key, name text);
+        create table people (id integer primary key, name text);
+        create table movie_genres (
+            movie_id integer not null references movies(id),
+            genre_slug text not null references genres(slug),
+            primary key (movie_id, genre_slug)
+        );
+        create table movie_actors (
+            movie_id integer not null references movies(id),
+            person_id integer not null references people(id),
+            primary key (movie_id, person_id)
+        );
+        insert into movies values (1, 'Alien'), (2, 'Brazil');
+        insert into genres values ('horror', 'Horror'), ('comedy', 'Comedy'),
+            ('drama', 'Drama');
+        insert into movie_genres values (1, 'horror');
+        with recursive n(i) as (select 1 union all select i + 1 from n where i < 300)
+        insert into people select i, 'Person ' || i from n;
+        with recursive n(i) as (select 1 union all select i + 1 from n where i < 300)
+        insert into movie_actors select 2, i from n;
+        """)
+        conn.commit()
+    finally:
+        conn.close()
+    config_path = tmp_path / "datasette.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "databases": {
+                    "m2m": {
+                        "permissions": {
+                            "insert-row": True,
+                            "update-row": True,
+                            "delete-row": True,
+                        }
+                    }
+                }
+            }
+        )
+    )
+    port = find_free_port()
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "datasette",
+            str(db_path),
+            "--config",
+            str(config_path),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        wait_for_server(process, url)
+        yield url
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def m2m_linked(m2m_server, path):
+    return [
+        item["value"]
+        for item in httpx2.get(f"{m2m_server}m2m/movies/{path}.json?_extra=m2m").json()[
+            "m2m"
+        ]["movie_genres"]["rows"][path]["items"]
+    ]
+
+
+@pytest.mark.playwright
+def test_m2m_row_page_edit_dialog_stages_and_saves(page, m2m_server):
+    page.goto(f"{m2m_server}m2m/movies/1")
+    page.locator(".row-page-actions summary").first.click()
+    page.locator('button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    genres = dialog.locator('.row-edit-m2m-field[data-m2m="movie_genres"]')
+    genres.locator(".m2m-chip").first.wait_for()
+    genres.locator(".m2m-editor-input").click()
+    page.keyboard.type("com")
+    genres.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Enter")
+    new_chip = genres.locator(".m2m-chip-new")
+    new_chip.wait_for()
+    assert new_chip.inner_text().startswith("comedy")
+    # Adding one that is already linked is a visible no-op
+    page.keyboard.type("hor")
+    option = genres.locator(".datasette-autocomplete-option").first
+    option.wait_for()
+    assert "linked" in option.inner_text()
+    page.keyboard.press("Enter")
+    assert "already linked" in genres.locator(".m2m-editor-message").inner_text()
+    assert genres.locator(".m2m-chip-new").count() == 1
+    # Remove, undo (focus stays on the chip), remove again
+    genres.locator(".m2m-chip[data-key='\"horror\"'] .m2m-chip-remove").click()
+    assert page.evaluate("document.activeElement.dataset.chipAction") == "undo"
+    genres.locator(".m2m-chip[data-key='\"horror\"'] .m2m-chip-undo").click()
+    genres.locator(".m2m-chip[data-key='\"horror\"'] .m2m-chip-remove").click()
+    assert "1 to add, 1 to remove" in genres.locator(".m2m-editor-summary").inner_text()
+    with page.expect_navigation():
+        dialog.locator(".row-edit-save").click()
+    # The row page reloads, with the new links in Related rows
+    section = page.locator('.row-m2m-relationship[data-m2m="movie_genres"]')
+    assert section.locator(".m2m-item").all_inner_texts() == ["comedy"]
+    assert m2m_linked(m2m_server, "1") == ["comedy"]
+
+
+@pytest.mark.playwright
+def test_m2m_row_edit_dialog_saves_row_and_links(page, m2m_server):
+    page.goto(f"{m2m_server}m2m/movies")
+    page.locator('tr[data-row="2"] button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    actors.locator(".m2m-chip").first.wait_for()
+    # 300 linked, 20 shown, more on request
+    assert actors.locator(".m2m-chip").count() == 20
+    assert "300 linked" in actors.locator(".m2m-editor-summary").inner_text()
+    actors.locator(".m2m-editor-more").click()
+    page.wait_for_function(
+        "document.querySelectorAll('[data-m2m=movie_actors] .m2m-chip').length == 70"
+    )
+    dialog.locator('input[name="title"]').fill("Brazil (1985)")
+    genres = dialog.locator('.row-edit-m2m-field[data-m2m="movie_genres"]')
+    genres.locator(".m2m-editor-input").click()
+    page.keyboard.type("dram")
+    genres.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Enter")
+    genres.locator(".m2m-chip-new").wait_for()
+    posted = []
+    page.on(
+        "request",
+        lambda request: request.method == "POST"
+        and posted.append(urllib.parse.urlparse(request.url).path),
+    )
+    dialog.locator(".row-edit-save").click()
+    dialog.wait_for(state="hidden")
+    assert m2m_linked(m2m_server, "2") == ["drama"]
+    row = page.locator('tr[data-row="2"]')
+    assert "Brazil (1985)" in row.inner_text()
+    assert row.locator('td[data-m2m="movie_genres"] .m2m-item').all_inner_texts() == [
+        "drama"
+    ]
+    # Only the changed relationship was sent
+    assert posted == ["/m2m/movies/2/-/update", "/m2m/movies/2/-/m2m/movie_genres"]

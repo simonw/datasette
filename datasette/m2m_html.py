@@ -90,15 +90,7 @@ def attach_m2m_cells(m2m, display_rows, table_url):
             cells.append(
                 {
                     "name": header["name"],
-                    "label": header["label"],
                     "css_class": header["css_class"],
-                    # Show a button that opens the link editor for this cell
-                    "editable": bool(
-                        row.row_path
-                        and entry is not None
-                        and not header["timed_out"]
-                        and (header["can_add"] or header["can_remove"])
-                    ),
                     "value": html,
                     "total": entry["total"] if entry else None,
                     "total_capped": entry["total_capped"] if entry else False,
@@ -126,11 +118,6 @@ def row_m2m_sections(m2m, row_path, table_url):
         sections.append(
             {
                 **header,
-                "editable": bool(
-                    entry is not None
-                    and not header["timed_out"]
-                    and (header["can_add"] or header["can_remove"])
-                ),
                 "row_path": row_path,
                 "entry": entry,
                 "html": html,

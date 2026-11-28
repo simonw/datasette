@@ -1954,7 +1954,7 @@ Special table arguments
 
     The actor must have permission to view the junction table. A junction table the actor cannot view returns the same ``400`` error as one that does not exist.
 
-    Use :ref:`facet_by_m2m` to show counts for each related value, with links that apply these filters.
+    Use :ref:`facet_by_m2m` to show counts for each related value, with links that apply these filters. The filter form on the HTML table page shows these filters as rows alongside the column filters, and can add them, see :ref:`many_to_many_filter_form`.
 
     The names used by these filters are the same :ref:`relationship names <many_to_many_names>` that Datasette uses when it shows :ref:`many-to-many relationships <many_to_many>` on table and row pages, and the "N total" links on those pages use these filters.
 

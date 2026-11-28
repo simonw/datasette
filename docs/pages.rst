@@ -152,6 +152,8 @@ The query string arguments are described in more detail here: :ref:`table_argume
 
 If other tables are connected to this table through a junction table, the related rows are shown in extra columns at the end of the table. See :ref:`many_to_many`.
 
+The filter form can also filter by :ref:`many-to-many relationships <many_to_many_filter_form>`, by choosing a related table from the column list.
+
 You can also use the table page to interactively construct a SQL query - by applying different filters and a sort order for example - and then click the "View and edit SQL" button to see the SQL query that was used for the page and edit and re-submit it.
 
 Some examples:

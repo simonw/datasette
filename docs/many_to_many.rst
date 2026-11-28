@@ -18,7 +18,7 @@ SQLite models these using a junction table, which has a foreign key to each of t
         primary key (movie_id, person_id)
     );
 
-Datasette detects junction tables like this one and shows the related rows on the table and row pages, as an extra column for each relationship. The same data is available from the :ref:`JSON API <json_api_m2m>`, tables can be filtered by it using :ref:`?_m2m.TABLE=value <json_api_table_m2m>` and faceted by it using :ref:`?_facet_m2m=TABLE <facet_by_m2m>`, and links can be added and removed using the :ref:`write API <M2MWriteView>` or the row edit dialog.
+Datasette detects junction tables like this one and shows the related rows on the table and row pages, as an extra column for each relationship. The same data is available from the :ref:`JSON API <json_api_m2m>`, tables can be filtered by it using :ref:`?_m2m.TABLE=value <json_api_table_m2m>`, also available from the :ref:`table page filter form <many_to_many_filter_form>`, and faceted by it using :ref:`?_facet_m2m=TABLE <facet_by_m2m>`, and links can be added and removed using the :ref:`write API <M2MWriteView>` or the row edit dialog.
 
 .. _many_to_many_detection:
 
@@ -95,6 +95,26 @@ Related rows are counted up to 10,000. A row with more than that shows "10,000+ 
 Add ``?_m2m_size=N`` to the URL to show a different number of related rows in each cell, up to a maximum of 100. ``?_m2m_size=0`` shows just the "N total" links.
 
 Add ``?_nom2m=1`` to the URL to turn the relationship columns off.
+
+.. _many_to_many_filter_form:
+
+Filtering from the table page
+-----------------------------
+
+Relationships can be used as filters from the filter form at the top of the table page. Each :ref:`?_m2m.NAME=value <json_api_table_m2m>` filter in the URL is shown as a row in the form, like a column filter. The first list in the row shows the relationship, labelled with the related table and the junction table, for example "blog_tag (via blog_blogmark_tags)". The second shows how it is matched:
+
+- "has" (``?_m2m.NAME=value``) - rows related to that row.
+- "does not have" (``?_m2m.NAME__not=value``) - rows not related to it.
+- "has any of" (``?_m2m.NAME__in=value1,value2``) - rows related to at least one of the listed keys.
+- "has none of" (``?_m2m.NAME__notin=value1,value2``) - rows related to none of them.
+
+For "has" and "does not have", the value box shows the :ref:`label <many_to_many_labels>` of the related row, such as ``coding-agents``, rather than its key. Typing in the box searches the related table by label, and choosing a suggestion filters by that row's key. Text that was typed without choosing a suggestion is matched when the form is submitted, against labels (ignoring case) and keys: if nothing matches exactly, the form says so and is not submitted. "has any of" and "has none of" take a comma-separated list of keys.
+
+To add a filter, choose a relationship from the "Related tables" group at the end of the column list in the empty row at the bottom of the form, then choose a related row. Remove a filter with its delete button, or by choosing "- remove filter -", then apply the filters. A table filtered by the same relationship more than once, such as ``?_m2m.blog_blogmark_tags=1&_m2m.blog_blogmark_tags=2`` (rows related to both), shows one row for each value.
+
+The list includes every relationship that the actor can use as a filter: first the relationships shown as columns on the table page, then any others that ``?_m2m.`` accepts for this table, such as junction tables with more than two foreign keys. The search is only available when the actor can view the related table and the junction table's foreign key points at its primary key; otherwise the value box takes the key.
+
+Without JavaScript, the value box shows the key, for example ``5972``, and "has" and "does not have" filter on the key typed into it.
 
 .. _many_to_many_row_page:
 

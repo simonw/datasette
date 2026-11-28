@@ -5082,6 +5082,7 @@ def m2m_server(tmp_path):
             person_id integer not null references people(id),
             job text not null,
             department text,
+            credited integer not null default 1,
             primary key (movie_id, person_id)
         );
         create table reviews (
@@ -5100,7 +5101,8 @@ def m2m_server(tmp_path):
         with recursive n(i) as (select 1 union all select i + 1 from n where i < 300)
         insert into movie_actors (movie_id, person_id) select 2, i from n;
         insert into movie_actors values (1, 1, 'Lead'), (1, 2, null);
-        insert into movie_crew values (1, 3, 'Editor', 'Editorial');
+        insert into movie_crew (movie_id, person_id, job, department)
+            values (1, 3, 'Editor', 'Editorial');
         insert into users values (1, 'ursula'), (2, 'victor');
         insert into reviews values
             (1, 1, 1, 2, 'First impression: not for me.'),
@@ -5273,13 +5275,11 @@ def test_m2m_edit_dialog_extra_columns(page, m2m_server):
     assert lead.locator(".m2m-visually-hidden").inner_text() == "role: Lead"
     crew = dialog.locator('.row-edit-m2m-field[data-m2m="movie_crew"]')
     assert crew.locator(".m2m-chip-label").all_inner_texts() == [
-        "Person 3 · Editor · Editorial"
+        "Person 3 · Editor · Editorial · credited: 1"
     ]
-    # job is required, so links cannot be added here
-    assert crew.locator(".m2m-editor-input").count() == 0
-    note = crew.locator(".m2m-editor-required-note")
-    assert "each movie_crew row needs job" in note.inner_text()
-    assert note.locator("a").get_attribute("href") == "/m2m/movie_crew"
+    # job is required, and is filled in when adding, see
+    # test_m2m_edit_dialog_sets_extra_columns
+    assert crew.locator(".m2m-editor-input").count() == 1
     # A pair linked by two junction rows is one chip with a count, and long
     # text is truncated in the chip but not in the title
     reviews = dialog.locator('.row-edit-m2m-field[data-m2m="reviews"]')
@@ -5318,14 +5318,21 @@ def test_m2m_edit_dialog_extra_columns(page, m2m_server):
         "Person 2 will be removed when you save."
     )
     actors.locator(".m2m-chip[data-key='2'] .m2m-chip-undo").click()
-    # Adding: new links are saved with the extra columns empty
+    # Adding opens a form for the extra columns; an optional one can be
+    # left empty
     actors.locator(".m2m-editor-input").click()
     page.keyboard.type("Person 5")
     actors.locator(".datasette-autocomplete-option").first.wait_for()
     page.keyboard.press("Enter")
     actors.locator(".m2m-chip-new").wait_for()
-    assert actors.locator(".m2m-editor-new-links-note").inner_text() == (
-        "New links are saved with role empty."
+    assert page.evaluate("document.activeElement.name") == "role"
+    page.keyboard.press("Enter")
+    assert actors.locator(".m2m-chip-form").count() == 0
+    # Reviews can link a pair more than once, so their values are not
+    # editable here
+    assert reviews.locator(".m2m-chip-edit").count() == 0
+    assert "can link the same rows more than once" in (
+        reviews.locator(".m2m-editor-pair-note").inner_text()
     )
     with page.expect_navigation():
         dialog.locator(".row-edit-save").click()
@@ -5336,6 +5343,158 @@ def test_m2m_edit_dialog_extra_columns(page, m2m_server):
     assert 1 not in [i["value"] for i in items]
     assert [i["through"] for i in items] == [{"role": None}, {"role": None}]
     assert data["reviews"]["rows"]["1"]["total"] == 2
+
+
+def m2m_dialog(page, url):
+    page.goto(url)
+    page.locator(".row-page-actions summary").first.click()
+    page.locator('button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    dialog.locator(".m2m-chip").first.wait_for()
+    return dialog
+
+
+def m2m_through(m2m_server, movie, name):
+    data = httpx2.get(
+        f"{m2m_server}m2m/movies/{movie}.json?_extra=m2m&_m2m_size=100"
+    ).json()["m2m"][name]["rows"][str(movie)]
+    return {i["value"]: i["through"] for i in data["items"]}
+
+
+@pytest.mark.playwright
+def test_m2m_edit_dialog_sets_extra_columns(page, m2m_server):
+    dialog = m2m_dialog(page, f"{m2m_server}m2m/movies/1")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    lead = actors.locator(".m2m-chip[data-key='1']")
+    # Edit a role: the form opens under the chip with the current value
+    edit = lead.locator(".m2m-chip-edit")
+    assert edit.get_attribute("aria-label") == "Edit role for Person 1"
+    edit.click()
+    form = actors.locator(".m2m-chip-form")
+    assert form.locator("input[name=role]").input_value() == "Lead"
+    assert page.evaluate("document.activeElement.name") == "role"
+    form.locator("input[name=role]").fill("Narrator")
+    form.locator(".m2m-chip-form-done").click()
+    assert form.count() == 0
+    assert lead.locator(".m2m-chip-label").inner_text() == "Person 1 · Narrator"
+    assert "edited" in lead.locator(".m2m-chip-badge").inner_text().lower()
+    assert "1 to change" in actors.locator(".m2m-editor-summary").inner_text()
+    # Removing an edited link describes what is in the database, and wins
+    lead.locator(".m2m-chip-remove").click()
+    assert actors.locator(".m2m-editor-message").inner_text() == (
+        "Person 1 will be removed when you save, deleting role: Lead."
+    )
+    assert "1 to remove" in actors.locator(".m2m-editor-summary").inner_text()
+    assert "to change" not in actors.locator(".m2m-editor-summary").inner_text()
+    # Undoing the removal brings the edit back
+    lead.locator(".m2m-chip-undo").click()
+    assert lead.locator(".m2m-chip-label").inner_text() == "Person 1 · Narrator"
+    # Undo the edit, then edit again
+    lead.locator(".m2m-chip-unedit").click()
+    assert lead.locator(".m2m-chip-label").inner_text() == "Person 1 · Lead"
+    lead.locator(".m2m-chip-edit").click()
+    form.locator("input[name=role]").fill("Narrator")
+    page.keyboard.press("Enter")
+
+    # Add an actor with a role
+    actors.locator(".m2m-editor-input").click()
+    page.keyboard.type("Person 9")
+    actors.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Enter")
+    new_form = actors.locator(".m2m-chip-form")
+    new_form.wait_for()
+    new_key = actors.locator(".m2m-chip-new").get_attribute("data-key")
+    page.keyboard.type("Cameo")
+    page.keyboard.press("Enter")
+    assert (
+        actors.locator(".m2m-chip-new .m2m-chip-label")
+        .inner_text()
+        .endswith(" · Cameo")
+    )
+
+    # Add crew: job is required, credited has a default
+    crew = dialog.locator('.row-edit-m2m-field[data-m2m="movie_crew"]')
+    crew.locator(".m2m-editor-input").click()
+    page.keyboard.type("Person 4")
+    crew.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Enter")
+    crew_form = crew.locator(".m2m-chip-form")
+    crew_form.wait_for()
+    crew_key = crew.locator(".m2m-chip-new").get_attribute("data-key")
+    assert page.evaluate("document.activeElement.name") == "job"
+    crew_form.locator(".m2m-chip-form-done").click()
+    # Not confirmed: the error is shown on the field
+    assert crew_form.count() == 1
+    assert crew_form.locator(
+        ".row-edit-field-validation-error:not([hidden])"
+    ).inner_text() == ("job is required")
+    assert "job is required" in crew.locator(".m2m-editor-message").inner_text()
+    # Saving is not possible either
+    posted = []
+    page.on("request", lambda r: r.method == "POST" and posted.append(r.url))
+    dialog.locator(".row-edit-save").click()
+    page.wait_for_timeout(300)
+    assert posted == []
+    assert crew_form.count() == 1
+    crew_form.locator("input[name=job]").fill("Gaffer")
+    crew_form.locator(".m2m-chip-form-done").click()
+    assert crew_form.count() == 0
+    with page.expect_navigation():
+        dialog.locator(".row-edit-save").click()
+    actors_through = m2m_through(m2m_server, 1, "movie_actors")
+    assert actors_through[1] == {"role": "Narrator"}
+    assert actors_through[int(new_key)] == {"role": "Cameo"}
+    crew_through = m2m_through(m2m_server, 1, "movie_crew")
+    # The default applied to credited
+    assert crew_through[int(crew_key)] == {
+        "job": "Gaffer",
+        "department": None,
+        "credited": 1,
+    }
+
+
+@pytest.mark.playwright
+def test_m2m_edit_dialog_edits_paged_in_link(page, m2m_server):
+    dialog = m2m_dialog(page, f"{m2m_server}m2m/movies/2")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    actors.locator(".m2m-editor-more").click()
+    page.wait_for_function(
+        "document.querySelectorAll('[data-m2m=movie_actors] .m2m-chip').length == 70"
+    )
+    # Person 231 was loaded by "Show 50 more"
+    chip = actors.locator(".m2m-chip[data-key='231']")
+    chip.locator(".m2m-chip-edit").click()
+    actors.locator(".m2m-chip-form input[name=role]").fill("Extra")
+    page.keyboard.press("Enter")
+    assert chip.locator(".m2m-chip-label").inner_text() == "Person 231 · Extra"
+    with page.expect_navigation():
+        dialog.locator(".row-edit-save").click()
+    # The 100 highest keys include 231
+    assert m2m_through(m2m_server, 2, "movie_actors")[231] == {"role": "Extra"}
+
+
+@pytest.mark.playwright
+def test_m2m_edit_dialog_extra_columns_permissions(page, m2m_server):
+    # Without can_update there is no way to edit values, and without
+    # can_add no way to add links (and so no form for new ones)
+    def without_permissions(route):
+        response = route.fetch()
+        data = response.json()
+        for name in ("movie_actors", "movie_crew"):
+            data["m2m"][name]["can_update"] = False
+        data["m2m"]["movie_crew"]["can_add"] = False
+        route.fulfill(response=response, json=data)
+
+    page.route("**/m2m/movies/1.json*", without_permissions)
+    dialog = m2m_dialog(page, f"{m2m_server}m2m/movies/1")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    crew = dialog.locator('.row-edit-m2m-field[data-m2m="movie_crew"]')
+    assert actors.locator(".m2m-chip-edit").count() == 0
+    assert actors.locator(".m2m-chip-extra-editable").count() == 0
+    assert crew.locator(".m2m-chip-edit").count() == 0
+    assert crew.locator(".m2m-editor-input").count() == 0
+    # Adding still works where can_add is true, with the form
+    assert actors.locator(".m2m-editor-input").count() == 1
 
 
 def m2m_filter_query(page):

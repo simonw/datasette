@@ -7439,6 +7439,10 @@ a.m2m-total:is(:link, :visited) {
     max-height: 15rem;
     overflow-y: auto;
 }
+/* An open form is not squeezed into the scrolling list */
+.m2m-editor-chips:has(.m2m-chip-form) {
+    max-height: none;
+}
 .m2m-editor-chips[hidden] {
     display: none;
 }
@@ -7485,12 +7489,93 @@ a.m2m-total:is(:link, :visited) {
     white-space: nowrap;
     border: 0;
 }
-a.m2m-chip-label:is(:link, :visited) {
+.m2m-chip-label a:is(:link, :visited, :hover, :focus, :active) {
     color: inherit;
     text-decoration: none;
 }
-a.m2m-chip-label:hover {
+.m2m-chip-label a:hover {
     text-decoration: underline;
+}
+/* Clicking the values opens the form, like the edit button */
+.m2m-chip-extra-editable {
+    cursor: pointer;
+}
+.m2m-chip-extra-editable:hover {
+    text-decoration: underline dotted;
+}
+/* Linked, with staged changes to its extra columns */
+.m2m-chip-edited {
+    border-style: dashed;
+    border-color: #1e4f8f;
+}
+.m2m-chip-edited .m2m-chip-badge {
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    background: #c5d9f2;
+    color: #1e4f8f;
+    opacity: 1;
+}
+.m2m-chip-editing {
+    box-shadow: 0 0 0 2px #c5d9f2;
+}
+.m2m-chip-button.m2m-chip-edit {
+    font-size: 0.85rem;
+}
+/* The form for one link's extra columns, directly after its chip */
+.m2m-chip-form {
+    flex: 1 1 100%;
+    box-sizing: border-box;
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+    margin: 0 0 4px;
+    padding: 10px 12px;
+    border: 1px solid #c5d9f2;
+    border-radius: 8px;
+    background: #eef5fd;
+    color: var(--ink);
+}
+.m2m-chip-form-invalid {
+    border-color: #e2bcbc;
+}
+.m2m-chip-form-heading {
+    margin: 0;
+    color: #1e4f8f;
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+.m2m-chip-form .row-edit-field {
+    grid-template-columns: minmax(70px, 120px) minmax(0, 1fr);
+    gap: 8px;
+}
+.m2m-chip-form .row-edit-input {
+    background: #fff;
+}
+.m2m-chip-form-buttons {
+    display: flex;
+    gap: 8px;
+}
+.m2m-chip-form-buttons button {
+    appearance: none;
+    padding: 4px 14px;
+    border: 1px solid #c5d9f2;
+    border-radius: 5px;
+    background: #fff;
+    color: #1e4f8f;
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.85rem;
+}
+.m2m-chip-form-buttons .m2m-chip-form-done {
+    border-color: #1e4f8f;
+    background: #1e4f8f;
+    color: #fff;
+}
+@media (max-width: 576px) {
+    .m2m-chip-form .row-edit-field {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2px;
+    }
 }
 /* Staged additions: white with a dashed accent border and a filled
    "new" badge, so they stand apart from the light blue linked chips */

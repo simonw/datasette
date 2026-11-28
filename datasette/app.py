@@ -126,6 +126,7 @@ from .views.database import (
 )
 from .views.execute_write import ExecuteWriteAnalyzeView, ExecuteWriteView
 from .views.index import IndexView
+from .views.m2m_write import M2MWriteView
 from .views.row import RowDeleteView, RowUpdateView, RowView
 from .views.special import (
     AllowDebugView,
@@ -3240,6 +3241,10 @@ ORDER BY allowed.parent, allowed.child
         add_route(
             RowUpdateView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^/]+?)/(?P<pks>[^/]+?)/-/update$",
+        )
+        add_route(
+            M2MWriteView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^/]+?)/(?P<pks>[^/]+?)/-/m2m/(?P<m2m>[^/]+)$",
         )
         return [
             # Compile any strings to regular expressions

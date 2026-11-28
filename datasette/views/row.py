@@ -10,9 +10,9 @@ import sqlite_utils
 
 from datasette.database import QueryInterrupted, columns_for_results
 from datasette.events import DeleteRowEvent, UpdateRowEvent
+from datasette.extras import ExtraScope, extra_names_from_request
 from datasette.m2m import M2M_ROW_DEFAULT_SIZE, m2m_data_for_rows, m2m_size_from_request
 from datasette.m2m_html import row_m2m_sections
-from datasette.extras import ExtraScope, extra_names_from_request
 from datasette.plugins import pm
 from datasette.resources import TableResource
 from datasette.rows import label_rows

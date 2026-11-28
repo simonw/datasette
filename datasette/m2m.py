@@ -646,7 +646,15 @@ def m2m_relation_info(displayed):
 
 
 async def m2m_data_for_rows(
-    datasette, request, db, table, rows, pks, size, row_paths=None
+    datasette,
+    request,
+    db,
+    table,
+    rows,
+    pks,
+    size,
+    row_paths=None,
+    displayed_relations=None,
 ):
     """
     The data for the ``m2m`` extra: ``{name: {...relation info, "timed_out",
@@ -654,9 +662,10 @@ async def m2m_data_for_rows(
     ``table``, for the given rows. ``row_paths`` is a list of the row path
     for each row - computed from ``pks`` if not provided.
     """
-    displayed_relations = await displayed_m2m_relations_for_table(
-        datasette, request, db.name, table
-    )
+    if displayed_relations is None:
+        displayed_relations = await displayed_m2m_relations_for_table(
+            datasette, request, db.name, table
+        )
     if not displayed_relations:
         return {}
     if row_paths is None:

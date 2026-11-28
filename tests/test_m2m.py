@@ -3,10 +3,15 @@ Tests for ?_m2m. filters and the ?_facet_m2m= facet, which filter and facet
 a table by a many-to-many relationship through a junction table.
 """
 
+import time
+
 import pytest
 import pytest_asyncio
 
+import datasette.m2m
 from datasette.app import Datasette
+from datasette.database import QueryInterrupted
+from datasette.m2m import displayed_m2m_relations_for_table
 
 M2M = "_m2m.roadside_attraction_characteristics"
 TABLE = "/fixtures/roadside_attractions.json?_extra=human_description_en"
@@ -354,3 +359,487 @@ async def test_m2m_facet_html(ds_client):
     assert response.status_code == 200
     assert '<span class="facet-info-type">m2m</span>' in response.text
     assert ">Paranormal</a>" in response.text
+
+
+# ---------------------------------------------------------------------------
+# Displaying many-to-many relationships on table and row pages
+# ---------------------------------------------------------------------------
+
+
+def _write_token(ds, actor_id="root", permissions=None):
+    to_sign = {"a": actor_id, "token": "dstok", "t": int(time.time())}
+    if permissions:
+        to_sign["_r"] = {"a": permissions}
+    return "dstok_{}".format(ds.sign(to_sign, namespace="token"))
+
+
+def _headers(token):
+    return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+
+DISPLAY_SCHEMA = """
+    create table movies (id integer primary key, title text);
+    create table actors (id integer primary key, name text);
+    create table genres (id integer primary key, name text);
+    create table studios (id integer primary key, name text);
+    -- Composite primary key with a payload column
+    create table movie_actors (
+        movie_id integer references movies(id),
+        actor_id integer references actors(id),
+        role text,
+        primary key (movie_id, actor_id)
+    );
+    -- Two columns and nothing else, a rowid table
+    create table movie_genres (
+        movie_id integer references movies(id),
+        genre_id integer references genres(id)
+    );
+    -- Two columns plus an integer primary key
+    create table movie_studios (
+        id integer primary key,
+        movie_id integer references movies(id),
+        studio_id integer references studios(id)
+    );
+    -- Not a junction table: it has a body
+    create table reviews (
+        id integer primary key,
+        movie_id integer references movies(id),
+        actor_id integer references actors(id),
+        body text
+    );
+    -- Not a junction table: three foreign keys
+    create table credits (
+        movie_id integer references movies(id),
+        actor_id integer references actors(id),
+        studio_id integer references studios(id)
+    );
+    -- Self-referential
+    create table related_movies (
+        movie_id integer references movies(id),
+        related_id integer references movies(id),
+        primary key (movie_id, related_id)
+    );
+    -- A junction with a NOT NULL payload column
+    create table movie_awards (
+        movie_id integer references movies(id),
+        genre_id integer references genres(id),
+        year integer not null,
+        primary key (movie_id, genre_id)
+    );
+    create view movies_view as select * from movies;
+    insert into movies values (1, 'Alien'), (2, 'Brazil'), (3, 'Cube');
+    insert into actors values (1, 'Ann'), (2, 'Bo'), (3, 'Cy'), (4, 'Di'),
+        (5, 'Ed'), (6, 'Flo'), (7, 'Gus');
+    insert into genres values (1, 'Horror'), (2, 'Comedy');
+    insert into studios values (1, 'Fox');
+    insert into movie_actors values (1, 1, 'lead'), (1, 2, null), (1, 3, null),
+        (1, 4, null), (1, 5, null), (1, 6, null), (1, 7, null), (2, 1, null);
+    insert into movie_genres values (1, 1), (2, 2), (2, 1);
+    insert into movie_studios values (1, 1, 1);
+    insert into reviews values (1, 1, 1, 'Great');
+    insert into credits values (1, 1, 1);
+    insert into related_movies values (1, 2), (1, 3), (3, 1);
+"""
+
+
+@pytest_asyncio.fixture
+async def movies_ds():
+    ds = Datasette(memory=True)
+    ds.root_enabled = True
+    db = ds.add_memory_database("test_m2m_display", name="data")
+    await db.execute_write_script(DISPLAY_SCHEMA)
+    await ds.invoke_startup()
+    return ds
+
+
+class _Request:
+    actor = None
+
+    def __init__(self):
+        self.args = {}
+
+
+async def _displayed_names(ds, table):
+    return [
+        d.name
+        for d in await displayed_m2m_relations_for_table(ds, _Request(), "data", table)
+    ]
+
+
+async def test_m2m_detection_heuristic(movies_ds):
+    assert await _displayed_names(movies_ds, "movies") == [
+        "movie_actors",
+        "movie_awards",
+        "movie_genres",
+        "movie_studios",
+        "related_movies.related_id",
+        "related_movies.movie_id",
+    ]
+    # The other direction works too
+    assert await _displayed_names(movies_ds, "actors") == ["movie_actors"]
+    # Views and tables with no relationships
+    assert await _displayed_names(movies_ds, "movies_view") == []
+    assert await _displayed_names(movies_ds, "reviews") == []
+
+
+async def test_m2m_detection_config():
+    ds = Datasette(
+        memory=True,
+        config={
+            "databases": {
+                "data": {
+                    "tables": {
+                        "movies": {
+                            "m2m": [
+                                {"name": "reviews.actor_id", "label": "Reviewers"},
+                                "movie_genres",
+                                "nope",
+                            ]
+                        },
+                        "actors": {"m2m": False},
+                    }
+                }
+            }
+        },
+    )
+    db = ds.add_memory_database("test_m2m_display_config", name="data")
+    await db.execute_write_script(DISPLAY_SCHEMA)
+    await ds.invoke_startup()
+    displayed = await displayed_m2m_relations_for_table(
+        ds, _Request(), "data", "movies"
+    )
+    assert [(d.name, d.label) for d in displayed] == [
+        ("reviews.actor_id", "Reviewers"),
+        ("movie_genres", "genres"),
+    ]
+    assert await _displayed_names(ds, "actors") == []
+
+
+async def test_m2m_detection_permissions():
+    ds = Datasette(
+        memory=True,
+        config={
+            "databases": {
+                "data": {
+                    "tables": {
+                        "movie_actors": {"allow": False},
+                        "studios": {"allow": False},
+                    }
+                }
+            }
+        },
+    )
+    db = ds.add_memory_database("test_m2m_display_perms", name="data")
+    await db.execute_write_script(DISPLAY_SCHEMA)
+    await ds.invoke_startup()
+    names = await _displayed_names(ds, "movies")
+    # No view-table on the junction, or on the other table
+    assert "movie_actors" not in names
+    assert "movie_studios" not in names
+    assert "movie_genres" in names
+
+
+async def _m2m_extra(ds, path):
+    response = await ds.client.get(path)
+    assert response.status_code == 200, response.text
+    return response.json()["m2m"]
+
+
+async def test_m2m_extra_table_json(movies_ds):
+    m2m = await _m2m_extra(movies_ds, "/data/movies.json?_extra=m2m")
+    actors = m2m["movie_actors"]
+    assert {k: v for k, v in actors.items() if k != "rows"} == {
+        "name": "movie_actors",
+        "label": "actors",
+        "junction": "movie_actors",
+        "table": "actors",
+        "column": "actor_id",
+        "other_column": "id",
+        "near_column": "movie_id",
+        "label_column": "name",
+        "can_add": False,
+        "can_remove": False,
+        "timed_out": False,
+        "error": None,
+    }
+    # Movie 1 has seven actors: five shown, highest key first
+    assert actors["rows"]["1"] == {
+        "total": 7,
+        "total_capped": False,
+        "truncated": True,
+        "items": [
+            {"value": 7, "label": "Gus", "url": "/data/actors/7"},
+            {"value": 6, "label": "Flo", "url": "/data/actors/6"},
+            {"value": 5, "label": "Ed", "url": "/data/actors/5"},
+            {"value": 4, "label": "Di", "url": "/data/actors/4"},
+            {"value": 3, "label": "Cy", "url": "/data/actors/3"},
+        ],
+        "url": "/data/actors?_m2m.movie_actors=1",
+    }
+    assert actors["rows"]["2"]["items"] == [
+        {"value": 1, "label": "Ann", "url": "/data/actors/1"}
+    ]
+    assert actors["rows"]["3"] == {
+        "total": 0,
+        "total_capped": False,
+        "truncated": False,
+        "items": [],
+        "url": "/data/actors?_m2m.movie_actors=3",
+    }
+    # The "see all" link lists exactly those rows
+    response = await movies_ds.client.get("/data/actors.json?_m2m.movie_actors=1")
+    assert len(response.json()["rows"]) == 7
+
+    # ?_m2m_size=
+    m2m = await _m2m_extra(movies_ds, "/data/movies.json?_extra=m2m&_m2m_size=2")
+    assert [i["value"] for i in m2m["movie_actors"]["rows"]["1"]["items"]] == [7, 6]
+    # ?_nom2m=1
+    assert await _m2m_extra(movies_ds, "/data/movies.json?_extra=m2m&_nom2m=1") == {}
+    # Not included unless asked for
+    response = await movies_ds.client.get("/data/movies.json")
+    assert "m2m" not in response.json()
+
+
+async def test_m2m_self_referential_display(movies_ds):
+    m2m = await _m2m_extra(movies_ds, "/data/movies.json?_extra=m2m")
+    related = m2m["related_movies.related_id"]
+    # Movie 1 lists movies 2 and 3 as related
+    assert [i["label"] for i in related["rows"]["1"]["items"]] == ["Cube", "Brazil"]
+    url = related["rows"]["1"]["url"]
+    assert url == "/data/movies?_m2m.related_movies.movie_id=1"
+    response = await movies_ds.client.get(url.replace("movies?", "movies.json?"))
+    assert [r["id"] for r in response.json()["rows"]] == [2, 3]
+    # The other direction: movies that list movie 1 as related
+    reverse = m2m["related_movies.movie_id"]
+    assert [i["label"] for i in reverse["rows"]["1"]["items"]] == ["Cube"]
+
+
+async def test_m2m_count_cap(movies_ds, monkeypatch):
+    monkeypatch.setattr(datasette.m2m, "M2M_COUNT_CAP", 3)
+    m2m = await _m2m_extra(movies_ds, "/data/movies.json?_extra=m2m")
+    entry = m2m["movie_actors"]["rows"]["1"]
+    assert entry["total"] == 3
+    assert entry["total_capped"] is True
+    assert entry["truncated"] is True
+    response = await movies_ds.client.get("/data/movies")
+    assert ">3+ total</a>" in response.text
+
+
+async def test_m2m_text_primary_keys():
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_m2m_text_pks", name="data")
+    await db.execute_write_script("""
+        create table posts (slug text primary key, title text);
+        create table tags (tag text primary key);
+        create table post_tags (
+            post_slug text references posts(slug),
+            tag text references tags(tag),
+            primary key (post_slug, tag)
+        );
+        insert into posts values ('1', 'One'), ('hello', 'Hello');
+        insert into tags values ('a'), ('b'), ('10');
+        insert into post_tags values ('1', 'a'), ('1', '10'), ('hello', 'b');
+    """)
+    await ds.invoke_startup()
+    m2m = await _m2m_extra(ds, "/data/posts.json?_extra=m2m")
+    rows = m2m["post_tags"]["rows"]
+    assert [i["value"] for i in rows["1"]["items"]] == ["a", "10"]
+    assert rows["1"]["items"][0]["url"] == "/data/tags/a"
+    assert [i["value"] for i in rows["hello"]["items"]] == ["b"]
+    # And from the other side
+    m2m = await _m2m_extra(ds, "/data/tags.json?_extra=m2m")
+    assert [i["value"] for i in m2m["post_tags"]["rows"]["10"]["items"]] == ["1"]
+
+
+async def test_m2m_extra_row_json(movies_ds):
+    m2m = await _m2m_extra(movies_ds, "/data/movies/1.json?_extra=m2m")
+    entry = m2m["movie_actors"]["rows"]["1"]
+    # Row pages show up to 20
+    assert len(entry["items"]) == 7
+    assert entry["truncated"] is False
+
+
+async def test_m2m_timeout_does_not_break_page(movies_ds, monkeypatch):
+    async def fake_fetch(*args, **kwargs):
+        raise QueryInterrupted(None, "select 1", {})
+
+    monkeypatch.setattr(datasette.m2m, "fetch_m2m_items", fake_fetch)
+    response = await movies_ds.client.get("/data/movies")
+    assert response.status_code == 200
+    assert "timed out" in response.text
+    m2m = await _m2m_extra(movies_ds, "/data/movies.json?_extra=m2m")
+    assert m2m["movie_actors"]["timed_out"] is True
+    assert m2m["movie_actors"]["rows"] == {}
+
+
+async def test_m2m_table_html(movies_ds):
+    response = await movies_ds.client.get("/data/movies")
+    assert response.status_code == 200
+    html = response.text
+    assert (
+        '<th class="col-m2m col-m2m-movie_actors" scope="col" data-m2m="movie_actors"'
+        in html
+    )
+    assert '<span class="m2m-via">via movie_actors</span>' in html
+    assert (
+        '<td class="col-m2m col-m2m-movie_actors" data-m2m="movie_actors" '
+        'data-row-path="1" data-m2m-total="7">'
+    ) in html
+    assert '<a class="m2m-item" href="/data/actors/7" data-value="7">Gus</a>' in html
+    assert (
+        '<a class="m2m-total" href="/data/actors?_m2m.movie_actors=1">7 total</a>'
+        in html
+    )
+    assert 'class="datasette-m2m-columns"' in html
+    # Not for views, or with ?_nom2m=1
+    response = await movies_ds.client.get("/data/movies_view")
+    assert "col-m2m" not in response.text
+    response = await movies_ds.client.get("/data/movies?_nom2m=1")
+    assert "col-m2m" not in response.text
+    # CSV is unchanged
+    response = await movies_ds.client.get("/data/movies.csv")
+    assert response.text.splitlines()[0] == "id,title"
+
+
+async def test_m2m_row_html(movies_ds):
+    response = await movies_ds.client.get("/data/movies/1")
+    assert response.status_code == 200
+    html = response.text
+    assert '<section class="row-m2m">' in html
+    assert 'data-m2m-write-path="/data/movies/1/-/m2m/movie_actors"' in html
+    assert '<a class="m2m-item" href="/data/actors/1" data-value="1">Ann</a>' in html
+    assert (
+        '<a class="row-m2m-total" href="/data/actors?_m2m.movie_actors=1">'
+        "7 total</a>"
+    ) in html
+
+
+async def _post_m2m(ds, path, body, token=None):
+    token = token or _write_token(ds)
+    return await ds.client.post(path, json=body, headers=_headers(token))
+
+
+async def test_m2m_write_add_remove(movies_ds):
+    path = "/data/movies/3/-/m2m/movie_genres"
+    response = await _post_m2m(movies_ds, path, {"add": [1, "2"]})
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["ok"] is True
+    assert data["added"] == 2
+    assert data["total"] == 2
+    assert [i["label"] for i in data["items"]] == ["Comedy", "Horror"]
+    assert data["url"] == "/data/genres?_m2m.movie_genres=3"
+    assert data["can_add"] is True and data["can_remove"] is True
+    # Adding again does not create duplicates
+    response = await _post_m2m(movies_ds, path, {"add": [1]})
+    assert response.json()["added"] == 0
+    db = movies_ds.get_database("data")
+    count = (
+        await db.execute("select count(*) from movie_genres where movie_id = 3")
+    ).first()[0]
+    assert count == 2
+    # Stored with the other table's type
+    types = [
+        r[0]
+        for r in await db.execute(
+            "select typeof(genre_id) from movie_genres where movie_id = 3"
+        )
+    ]
+    assert types == ["integer", "integer"]
+    # Remove
+    response = await _post_m2m(movies_ds, path, {"remove": [1]})
+    assert response.json()["removed"] == 1
+    assert [i["value"] for i in response.json()["items"]] == [2]
+    # Self-referential relationships can be edited too
+    response = await _post_m2m(
+        movies_ds, "/data/movies/2/-/m2m/related_movies.related_id", {"add": [3]}
+    )
+    assert response.status_code == 200, response.text
+    assert [i["value"] for i in response.json()["items"]] == [3]
+
+
+@pytest.mark.parametrize(
+    "path,body,status,error",
+    (
+        (
+            "/data/movies/1/-/m2m/movie_genres",
+            {"add": [99]},
+            400,
+            "Values not found in genres.id: 99",
+        ),
+        (
+            "/data/movies/1/-/m2m/movie_genres",
+            {"add": "1"},
+            400,
+            "add must be a list of strings or numbers",
+        ),
+        (
+            "/data/movies/1/-/m2m/movie_genres",
+            {"nope": [1]},
+            400,
+            "Invalid keys: nope",
+        ),
+        (
+            "/data/movies/1/-/m2m/no_such_table",
+            {"add": [1]},
+            404,
+            "Invalid _m2m: no_such_table is not a many-to-many table for movies",
+        ),
+        (
+            "/data/movies/99/-/m2m/movie_genres",
+            {"add": [1]},
+            404,
+            "Record not found: ['99']",
+        ),
+        (
+            "/data/movies/1/-/m2m/movie_awards",
+            {"add": [1]},
+            400,
+            (
+                "Cannot add links through movie_awards: column year must be "
+                "set, so insert rows into the movie_awards table directly"
+            ),
+        ),
+    ),
+)
+async def test_m2m_write_errors(movies_ds, path, body, status, error):
+    response = await _post_m2m(movies_ds, path, body)
+    assert response.status_code == status, response.text
+    assert response.json()["errors"] == [error]
+
+
+async def test_m2m_write_permissions(movies_ds):
+    path = "/data/movies/3/-/m2m/movie_genres"
+    # Anonymous
+    response = await movies_ds.client.post(
+        path, json={"add": [1]}, headers={"Content-Type": "application/json"}
+    )
+    assert response.status_code == 403
+    # Token that can insert but not delete
+    token = _write_token(movies_ds, permissions=["vt", "ir"])
+    response = await _post_m2m(movies_ds, path, {"add": [1]}, token=token)
+    assert response.status_code == 200, response.text
+    assert response.json()["can_remove"] is False
+    response = await _post_m2m(movies_ds, path, {"remove": [1]}, token=token)
+    assert response.status_code == 403
+    assert response.json()["errors"] == [
+        "Permission denied: need delete-row on movie_genres"
+    ]
+    # And the other way round
+    token = _write_token(movies_ds, permissions=["vt", "dr"])
+    response = await _post_m2m(movies_ds, path, {"add": [2]}, token=token)
+    assert response.status_code == 403
+    response = await _post_m2m(movies_ds, path, {"remove": [1]}, token=token)
+    assert response.status_code == 200
+
+
+async def test_m2m_can_add_can_remove_exposed(movies_ds):
+    cookies = {"ds_actor": movies_ds.client.actor_cookie({"id": "root"})}
+    response = await movies_ds.client.get(
+        "/data/movies.json?_extra=m2m", cookies=cookies
+    )
+    actors = response.json()["m2m"]["movie_actors"]
+    assert actors["can_add"] is True
+    assert actors["can_remove"] is True
+    response = await movies_ds.client.get("/data/movies", cookies=cookies)
+    assert 'data-m2m-can-add="1" data-m2m-can-remove="1"' in response.text

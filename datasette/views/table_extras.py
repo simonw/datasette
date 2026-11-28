@@ -6,7 +6,14 @@ from datasette.column_types import SQLiteType
 from datasette.database import QueryInterrupted
 from datasette.extras import Extra, ExtraExample, ExtraRegistry, ExtraScope, Provider
 from datasette.facets import start_suggest_deadline
-from datasette.m2m import M2M_PREFIX
+from datasette.m2m import (
+    M2M_PREFIX,
+    M2M_ROW_DEFAULT_SIZE,
+    M2M_TABLE_DEFAULT_SIZE,
+    m2m_data_for_rows,
+    m2m_size_from_request,
+)
+from datasette.m2m_html import attach_m2m_cells
 from datasette.plugins import pm
 from datasette.resources import DatabaseResource, TableResource
 from datasette.utils import (
@@ -1230,6 +1237,70 @@ class ForeignKeyTablesExtra(Extra):
         )
 
 
+def m2m_disabled(request):
+    return bool(request.args.get("_nom2m"))
+
+
+class M2MExtra(Extra):
+    name = "m2m"
+    description = (
+        "Many-to-many relationships for the rows on this page, through "
+        "junction tables. Maps each relationship name to its ``junction``, "
+        "other ``table``, ``column``, ``label_column``, ``can_add``, "
+        "``can_remove`` and ``timed_out`` keys, plus ``rows`` mapping each row "
+        "path to ``total``, ``total_capped``, ``truncated``, ``url`` and up "
+        "to ``?_m2m_size=`` related ``items``."
+    )
+    example = ExtraExample(
+        "/fixtures/roadside_attractions.json?_extra=m2m&_size=1",
+    )
+    examples: ClassVar[dict[ExtraScope, ExtraExample | list[ExtraExample]]] = {
+        ExtraScope.ROW: ExtraExample(
+            "/fixtures/roadside_attractions/4.json?_extra=m2m"
+        ),
+    }
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE, ExtraScope.ROW}
+    expensive = True
+
+    async def resolve(self, context):
+        if getattr(context, "is_view", False) or m2m_disabled(context.request):
+            return {}
+        default_size = (
+            M2M_ROW_DEFAULT_SIZE
+            if context.scope == ExtraScope.ROW
+            else M2M_TABLE_DEFAULT_SIZE
+        )
+        return await m2m_data_for_rows(
+            context.datasette,
+            context.request,
+            context.db,
+            context.table_name,
+            context.rows,
+            context.pks,
+            m2m_size_from_request(context.request, default_size),
+        )
+
+
+class M2MColumnsExtra(Extra):
+    name = "m2m_columns"
+    description = (
+        "Many-to-many relationships shown as extra columns at the end of the "
+        "HTML table. Each display row gets a matching ``m2m_cells`` list."
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+    # Contains markupsafe values - not JSON serializable
+    public = False
+
+    async def resolve(self, context, m2m, display_columns_and_rows):
+        return attach_m2m_cells(
+            m2m,
+            display_columns_and_rows["rows"],
+            str(
+                context.datasette.urls.table(context.database_name, context.table_name)
+            ),
+        )
+
+
 class ExtrasExtra(Extra):
     description = "List of ``?_extra=`` blocks that can be used on this page. Each item has ``name``, ``description``, ``toggle_url`` and ``selected`` keys."
     example = ExtraExample(
@@ -1318,6 +1389,7 @@ TABLE_EXTRA_BUNDLES = {
         "expandable_columns",
         "form_hidden_args",
         "set_column_type_ui",
+        "m2m_columns",
     ]
 }
 
@@ -1362,6 +1434,8 @@ TABLE_EXTRA_CLASSES = [
     ExpandedColumnsExtra,
     ForeignKeyTablesExtra,
     FormHiddenArgsExtra,
+    M2MExtra,
+    M2MColumnsExtra,
 ]
 
 

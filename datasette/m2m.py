@@ -14,11 +14,22 @@ given, the "near" column is the one remaining foreign key in J that points
 at T, which also covers junction tables that connect a table to itself.
 """
 
+import json
 import re
+import sqlite3
+import urllib.parse
 from dataclasses import dataclass
 
+from datasette.database import QueryInterrupted
 from datasette.resources import TableResource
-from datasette.utils import escape_sqlite, tilde_decode, tilde_encode
+from datasette.utils import (
+    encode_key_value,
+    escape_sqlite,
+    path_from_row_pks,
+    tilde_decode,
+    tilde_encode,
+    untyped_columns,
+)
 from datasette.utils.asgi import BadRequest
 
 M2M_PREFIX = "_m2m."
@@ -267,3 +278,428 @@ async def m2m_relations_for_table(datasette, request, database, table):
             except BadRequest:
                 continue
     return relations
+
+
+# ---------------------------------------------------------------------------
+# Displaying many-to-many relationships on table and row pages
+# ---------------------------------------------------------------------------
+
+# Related items shown per row on the table page, and on the row page
+M2M_TABLE_DEFAULT_SIZE = 5
+M2M_ROW_DEFAULT_SIZE = 20
+# Largest ?_m2m_size= accepted
+M2M_MAX_SIZE = 100
+# Related items are counted up to this many, then reported as "10,000+"
+M2M_COUNT_CAP = 10_000
+
+
+@dataclass
+class DisplayedM2M:
+    "A many-to-many relationship shown automatically on table and row pages"
+
+    relation: M2MRelation
+    # Text for the column header / section heading
+    label: str
+    # Label column of the other table, or None to show the key values
+    label_column: str | None
+    # Relationship name from the other table's point of view, used for the
+    # /db/other?_m2m.<reverse_name>=<value> "see all" link
+    reverse_name: str
+    # True if other_column is the other table's single primary key, so each
+    # related item can link to its row page
+    other_column_is_pk: bool
+    # True if other_column needs typed key encoding in row URLs
+    other_column_typed: bool
+    can_add: bool = False
+    can_remove: bool = False
+
+    @property
+    def name(self):
+        return self.relation.name
+
+
+def _is_junction_shape(columns, pks, fk_columns):
+    """
+    A junction table has exactly two single-column foreign keys and either:
+
+    - its primary key is exactly those two columns (other payload columns
+      such as ``role`` are then allowed), or
+    - it has no columns other than those two, plus an optional single-column
+      integer primary key
+    """
+    fk_columns = set(fk_columns)
+    if len(fk_columns) != 2:
+        return False
+    if set(pks) == fk_columns and len(pks) == 2:
+        return True
+    others = [c for c in columns if c.name not in fk_columns and not c.hidden]
+    if not others:
+        return True
+    if len(others) == 1 and pks == [others[0].name]:
+        return (others[0].type or "").strip().upper() == "INTEGER"
+    return False
+
+
+async def _junction_candidates(db, table):
+    """
+    ``[(junction, [(column, other_table), (column, other_table)])]`` for every
+    table shaped like a junction table with at least one foreign key to
+    ``table``.
+    """
+    results = await db.execute("""
+        select m.name as junction, f.id as id, f."from" as column,
+          f."table" as other_table,
+          (select count(*) from pragma_foreign_key_list(m.name) f2
+           where f2.id = f.id) as size
+        from sqlite_master m, pragma_foreign_key_list(m.name) f
+        where m.type = 'table'
+        order by m.name, f.id, f.seq
+    """)
+    by_junction = {}
+    for row in results.rows:
+        by_junction.setdefault(row["junction"], []).append(
+            (row["id"], row["size"], row["column"], row["other_table"])
+        )
+    candidates = []
+    for junction, fks in by_junction.items():
+        if _same_table(junction, table):
+            continue
+        # Exactly two foreign key constraints, each on a single column
+        if len({fk_id for fk_id, _, _, _ in fks}) != 2 or any(
+            size != 1 for _, size, _, _ in fks
+        ):
+            continue
+        pairs = [(column, other) for _, _, column, other in fks]
+        if not any(_same_table(other, table) for _, other in pairs):
+            continue
+        columns = await db.table_column_details(junction)
+        pks = await db.primary_keys(junction)
+        if _is_junction_shape(columns, pks, [c for c, _ in pairs]):
+            candidates.append((junction, pairs))
+    return candidates
+
+
+async def _displayed_from_relation(datasette, request, db, relation, label=None):
+    "Return a DisplayedM2M for relation, or None if it cannot be displayed"
+    if relation.other_column is None:
+        return None
+    if not await db.table_exists(relation.other_table):
+        return None
+    if not await datasette.allowed(
+        action="view-table",
+        resource=TableResource(database=db.name, table=relation.other_table),
+        actor=request.actor if request is not None else None,
+    ):
+        return None
+    other_pks = await db.primary_keys(relation.other_table)
+    other_columns = await db.table_column_details(relation.other_table)
+    other_column_type = next(
+        (c.type for c in other_columns if c.name == relation.other_column), ""
+    )
+    junction_fks = await db.foreign_keys_for_table(relation.junction)
+    # From the other table's side, is the junction's far column needed to
+    # identify the relationship?
+    other_side_far = [
+        fk
+        for fk in junction_fks
+        if not _same_table(fk["other_table"], relation.other_table)
+    ]
+    reverse_name = tilde_encode(relation.junction)
+    if len(other_side_far) != 1 or _same_table(relation.table, relation.other_table):
+        reverse_name += "." + tilde_encode(relation.near_column)
+    actor = request.actor if request is not None else None
+    can_add = can_remove = False
+    if db.is_mutable:
+        permissions = await datasette.allowed_many(
+            actions=["insert-row", "delete-row"],
+            resource=TableResource(database=db.name, table=relation.junction),
+            actor=actor,
+        )
+        can_add = bool(permissions.get("insert-row"))
+        can_remove = bool(permissions.get("delete-row"))
+    return DisplayedM2M(
+        relation=relation,
+        label=label or relation.other_table,
+        label_column=await db.label_column_for_table(relation.other_table),
+        reverse_name=reverse_name,
+        other_column_is_pk=other_pks == [relation.other_column],
+        other_column_typed=(other_column_type or "").strip().upper() in ("", "BLOB"),
+        can_add=can_add,
+        can_remove=can_remove,
+    )
+
+
+async def displayed_m2m_relations_for_table(datasette, request, database, table):
+    """
+    The many-to-many relationships to show automatically on the table and
+    row pages for ``table``.
+
+    Without configuration these are the tables that look like junction
+    tables, see ``_is_junction_shape()``. The ``m2m`` table configuration key
+    can be ``false`` to show none, or a list of relationship names
+    (``"junction"`` or ``"junction.far_column"``), or dictionaries with
+    ``name`` and an optional ``label``, to show exactly those.
+
+    The actor must be able to view the junction table and the other table.
+    Only tables with a single-column primary key are supported.
+    """
+    db = datasette.get_database(database)
+    if not await db.table_exists(table):
+        return []
+    pks = await db.primary_keys(table)
+    if len(pks) != 1:
+        return []
+    config = (await datasette.table_config(database, table)) or {}
+    m2m_config = config.get("m2m")
+    if m2m_config is False:
+        return []
+    displayed = []
+    if isinstance(m2m_config, list):
+        for entry in m2m_config:
+            label = None
+            if isinstance(entry, dict):
+                name = entry.get("name")
+                label = entry.get("label")
+            else:
+                name = entry
+            if not name:
+                continue
+            try:
+                junction, far_column = parse_m2m_name(name)
+                relation = await resolve_m2m_relation(
+                    datasette, request, database, table, junction, far_column
+                )
+            except BadRequest:
+                continue
+            item = await _displayed_from_relation(
+                datasette, request, db, relation, label=label
+            )
+            if item is not None:
+                displayed.append(item)
+        return displayed
+
+    for junction, pairs in await _junction_candidates(db, table):
+        self_referential = all(_same_table(other, table) for _, other in pairs)
+        if self_referential:
+            # One relationship for each direction, named junction.far_column
+            far_columns = [column for column, _ in pairs]
+        else:
+            far_columns = [None]
+        for far_column in far_columns:
+            try:
+                relation = await resolve_m2m_relation(
+                    datasette, request, database, table, junction, far_column
+                )
+            except BadRequest:
+                continue
+            label = None
+            if self_referential:
+                label = f"{relation.other_table} ({relation.far_column})"
+            item = await _displayed_from_relation(
+                datasette, request, db, relation, label=label
+            )
+            if item is not None:
+                displayed.append(item)
+    return displayed
+
+
+def _row_key_value(row, column):
+    try:
+        value = row[column]
+    except (KeyError, IndexError):
+        return None
+    if isinstance(value, dict):
+        value = value.get("value")
+    return value
+
+
+def _json_key(value):
+    # Values that can be passed through json_each() and compared with the
+    # junction table's near column
+    return isinstance(value, (int, float, str)) and not isinstance(value, bool)
+
+
+def m2m_size_from_request(request, default):
+    "The number of related items to show per row, from ?_m2m_size="
+    size = request.args.get("_m2m_size") if request is not None else None
+    if not size:
+        return default
+    try:
+        size = int(size)
+    except ValueError:
+        raise BadRequest("_m2m_size must be an integer")
+    if size < 0:
+        raise BadRequest("_m2m_size must be a positive integer")
+    return min(size, M2M_MAX_SIZE)
+
+
+async def fetch_m2m_items(datasette, db, displayed, keys, size, time_limit_ms=None):
+    """
+    Fetch up to ``size`` related items, and a capped count, for each value in
+    ``keys`` (values of the relation's ``table_column``), using one query.
+
+    Returns ``{key: {"total", "total_capped", "truncated", "items"}}``. Raises
+    ``QueryInterrupted`` or ``sqlite3.Error`` on a timeout or error.
+    """
+    relation = displayed.relation
+    keys = [key for key in dict.fromkeys(keys) if _json_key(key)]
+    if not keys:
+        return {}
+    label_select = (
+        f"O.{escape_sqlite(displayed.label_column)}"
+        if displayed.label_column
+        else "null"
+    )
+    sql = """
+    with page(id) as (select value from json_each(:m2m_ids))
+    select page.id as id,
+      (select count(*) from (
+          select distinct J.{far} from {junction} J
+          where J.{near} = page.id and J.{far} is not null
+          limit :m2m_count_cap
+      )) as total,
+      (select json_group_array(json_array(far, label)) from (
+          select distinct J.{far} as far, {label_select} as label
+          from {junction} J left join {other} O on O.{other_column} = J.{far}
+          where J.{near} = page.id and J.{far} is not null
+          order by J.{far} desc limit :m2m_size
+      )) as items
+    from page
+    """.format(
+        far=escape_sqlite(relation.far_column),
+        near=escape_sqlite(relation.near_column),
+        junction=escape_sqlite(relation.junction),
+        other=escape_sqlite(relation.other_table),
+        other_column=escape_sqlite(relation.other_column),
+        label_select=label_select,
+    )
+    results = await db.execute(
+        sql,
+        {
+            "m2m_ids": json.dumps(keys),
+            "m2m_count_cap": M2M_COUNT_CAP + 1,
+            "m2m_size": size,
+        },
+        custom_time_limit=time_limit_ms,
+    )
+    fetched = {}
+    for row in results.rows:
+        raw_items = json.loads(row["items"]) if row["items"] else []
+        total = row["total"]
+        total_capped = total > M2M_COUNT_CAP
+        if total_capped:
+            total = M2M_COUNT_CAP
+        items = [
+            m2m_item(datasette, db, displayed, value, label)
+            for value, label in raw_items
+        ]
+        fetched[row["id"]] = {
+            "total": total,
+            "total_capped": total_capped,
+            "truncated": total_capped or total > len(items),
+            "items": items,
+        }
+    return fetched
+
+
+def m2m_item(datasette, db, displayed, value, label):
+    relation = displayed.relation
+    if displayed.other_column_is_pk:
+        url = datasette.urls.row(
+            db.name,
+            relation.other_table,
+            encode_key_value(value, displayed.other_column_typed),
+        )
+    else:
+        column = relation.other_column
+        if column.startswith("_"):
+            column += "__exact"
+        url = f"{datasette.urls.table(db.name, relation.other_table)}?{urllib.parse.urlencode({column: str(value)})}"
+    return {
+        "value": value,
+        "label": label if label not in (None, "") else str(value),
+        "url": str(url),
+    }
+
+
+def m2m_see_all_url(datasette, db, displayed, key):
+    return "{}?{}".format(
+        datasette.urls.table(db.name, displayed.relation.other_table),
+        urllib.parse.urlencode({f"{M2M_PREFIX}{displayed.reverse_name}": str(key)}),
+    )
+
+
+def m2m_relation_info(displayed):
+    relation = displayed.relation
+    return {
+        "name": displayed.name,
+        "label": displayed.label,
+        "junction": relation.junction,
+        "table": relation.other_table,
+        "column": relation.far_column,
+        "other_column": relation.other_column,
+        "near_column": relation.near_column,
+        "label_column": displayed.label_column,
+        "can_add": displayed.can_add,
+        "can_remove": displayed.can_remove,
+    }
+
+
+async def m2m_data_for_rows(
+    datasette, request, db, table, rows, pks, size, row_paths=None
+):
+    """
+    The data for the ``m2m`` extra: ``{name: {...relation info, "timed_out",
+    "rows": {row_path: {...}}}}`` for the displayed relationships of
+    ``table``, for the given rows. ``row_paths`` is a list of the row path
+    for each row - computed from ``pks`` if not provided.
+    """
+    displayed_relations = await displayed_m2m_relations_for_table(
+        datasette, request, db.name, table
+    )
+    if not displayed_relations:
+        return {}
+    if row_paths is None:
+        typed_pks = untyped_columns(await db.table_column_details(table))
+        row_paths = [
+            path_from_row_pks(row, pks, not pks, typed_columns=typed_pks)
+            for row in rows
+        ]
+    data = {}
+    for displayed in displayed_relations:
+        relation = displayed.relation
+        info = m2m_relation_info(displayed)
+        info["timed_out"] = False
+        info["error"] = None
+        info["rows"] = {}
+        keys_by_path = {}
+        for row, row_path in zip(rows, row_paths):
+            key = _row_key_value(row, relation.table_column)
+            if key is not None and _json_key(key):
+                keys_by_path[row_path] = key
+        fetched = {}
+        try:
+            fetched = await fetch_m2m_items(
+                datasette,
+                db,
+                displayed,
+                list(keys_by_path.values()),
+                size,
+                time_limit_ms=datasette.setting("facet_time_limit_ms"),
+            )
+        except QueryInterrupted:
+            info["timed_out"] = True
+        except sqlite3.Error as e:
+            info["error"] = str(e)
+        if not info["timed_out"] and not info["error"]:
+            for row_path, key in keys_by_path.items():
+                entry = fetched.get(key) or {
+                    "total": 0,
+                    "total_capped": False,
+                    "truncated": False,
+                    "items": [],
+                }
+                entry["url"] = m2m_see_all_url(datasette, db, displayed, key)
+                info["rows"][row_path] = entry
+        data[displayed.name] = info
+    return data

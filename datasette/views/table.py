@@ -117,6 +117,7 @@ class TableContext(Context):
     form_hidden_args: list = from_extra()
     human_description_en: str = from_extra()
     is_view: bool = from_extra()
+    m2m_columns: list = from_extra()
     metadata: dict = from_extra()
     primary_keys: list = from_extra()
     private: bool = from_extra()
@@ -276,6 +277,8 @@ class Row:
         self.pk_path = pk_path
         self.row_path = row_path
         self.row_label = row_label
+        # Cells for many-to-many relationship columns, see m2m_html.py
+        self.m2m_cells = []
 
     def __iter__(self):
         return iter(self.cells)
@@ -2160,6 +2163,7 @@ async def table_view_traced(datasette, request):
             filter_description_en=data["filter_description_en"],
             sort_description_en=data["sort_description_en"],
             is_view=data["is_view"],
+            m2m_columns=data["m2m_columns"],
             metadata=data["metadata"],
             next_url=data["next_url"],
             primary_keys=data["primary_keys"],

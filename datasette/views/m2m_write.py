@@ -381,9 +381,7 @@ class M2MWriteView(BaseView):
         except _NotLinked as e:
             # Nothing was written: the whole request is one transaction
             return Response.error(
-                [
-                    f"Cannot update {json.dumps(e.value)}: it is not linked to this row"
-                ],
+                [f"Cannot update {json.dumps(e.value)}: it is not linked to this row"],
                 400,
             )
         except Exception as e:  # noqa: BLE001

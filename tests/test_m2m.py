@@ -1558,8 +1558,10 @@ async def test_m2m_write_add_with_extra_columns(extra_ds):
     response = await _post_m2m(extra_ds, "/data/films/2/-/m2m/film_crew", {"add": [1]})
     assert response.status_code == 400
     assert response.json()["errors"] == [
-        "Cannot add 1 through film_crew: column job must be set, for example "
-        '{"value": 1, "through": {"job": ...}}'
+        (
+            "Cannot add 1 through film_crew: column job must be set, for example "
+            '{"value": 1, "through": {"job": ...}}'
+        )
     ]
     # So is null
     response = await _post_m2m(
@@ -1636,8 +1638,10 @@ async def test_m2m_write_add_with_extra_columns(extra_ds):
         (
             "/data/films/1/-/m2m/film_actors",
             {"update": [1]},
-            'update items must be objects like {"value": 1, "through": '
-            '{"column": "value"}}',
+            (
+                'update items must be objects like {"value": 1, "through": '
+                '{"column": "value"}}'
+            ),
         ),
         (
             "/data/films/1/-/m2m/film_actors",
@@ -1652,9 +1656,11 @@ async def test_m2m_write_add_with_extra_columns(extra_ds):
         (
             "/data/films/1/-/m2m/reviews",
             {"update": [{"value": 1, "through": {"stars": 3}}]},
-            "Cannot update links through reviews: it can link the same pair of "
-            "rows more than once, so a value does not identify one row. Update "
-            "rows in the reviews table directly",
+            (
+                "Cannot update links through reviews: it can link the same pair of "
+                "rows more than once, so a value does not identify one row. Update "
+                "rows in the reviews table directly"
+            ),
         ),
     ),
 )

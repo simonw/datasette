@@ -5092,7 +5092,15 @@ def m2m_server(tmp_path):
             stars integer,
             body text
         );
+        -- Not a junction table: the delete dialog warns about it
+        create table trailers (
+            id integer primary key,
+            movie_id integer references movies(id),
+            url text
+        );
         insert into movies values (1, 'Alien'), (2, 'Brazil');
+        insert into trailers values (1, 1, 'https://example.com/1'),
+            (2, 1, 'https://example.com/2');
         insert into genres values ('horror', 'Horror'), ('comedy', 'Comedy'),
             ('drama', 'Drama');
         insert into movie_genres values (1, 'horror');
@@ -5621,3 +5629,169 @@ def test_m2m_filter_form_add_change_remove(page, m2m_server):
     assert row.locator("input.filter-value").get_attribute("name") == (
         "_filter_value_1"
     )
+
+
+def m2m_movie_references(m2m_server, movie_id):
+    "Junction and other rows that point at a movie, by table"
+    sql = (
+        "select (select count(*) from movies where id = :id) as movies, "
+        "(select count(*) from movie_genres where movie_id = :id) as movie_genres, "
+        "(select count(*) from movie_actors where movie_id = :id) as movie_actors, "
+        "(select count(*) from movie_crew where movie_id = :id) as movie_crew, "
+        "(select count(*) from reviews where movie_id = :id) as reviews, "
+        "(select count(*) from trailers where movie_id = :id) as trailers"
+    )
+    return httpx2.get(
+        f"{m2m_server}m2m/-/query.json",
+        params={"sql": sql, "id": movie_id, "_shape": "array"},
+    ).json()[0]
+
+
+MOVIE_1_REFERENCES = {
+    "movies": 1,
+    "movie_genres": 1,
+    "movie_actors": 2,
+    "movie_crew": 1,
+    "reviews": 3,
+    "trailers": 2,
+}
+
+
+def open_m2m_delete_dialog(page, m2m_server, movie_id):
+    page.goto(f"{m2m_server}m2m/movies?id={movie_id}")
+    page.locator(f'tr[data-row="{movie_id}"] button[data-row-action="delete"]').click()
+    dialog = page.locator("#row-delete-dialog")
+    dialog.wait_for()
+    return dialog
+
+
+def wait_for_delete_references(page):
+    page.wait_for_function(
+        "document.querySelector('#row-delete-dialog .row-delete-references')"
+        " && !document.querySelector("
+        "'#row-delete-dialog .row-delete-references-loading')"
+    )
+
+
+@pytest.mark.playwright
+def test_row_delete_dialog_lists_links_and_deletes_them(page, m2m_server):
+    assert m2m_movie_references(m2m_server, 1) == MOVIE_1_REFERENCES
+    dialog = open_m2m_delete_dialog(page, m2m_server, 1)
+    wait_for_delete_references(page)
+    assert dialog.locator(".row-delete-links li").all_inner_texts() == [
+        "1 genres via movie_genres",
+        "2 people via movie_actors, including role",
+        "1 people via movie_crew, including job, department and credited",
+        "2 users via reviews (3 rows), including stars and body",
+    ]
+    # trailers is not a junction table: a warning, with a link
+    warning = dialog.locator(".row-delete-warnings li")
+    assert warning.inner_text() == (
+        "2 rows in trailers reference this row and will be left pointing at "
+        "a row that no longer exists."
+    )
+    assert warning.locator("a").get_attribute("href") == "/m2m/trailers?movie_id=1"
+    checkbox = dialog.get_by_role("checkbox", name="Also delete its 7 links")
+    assert checkbox.is_checked()
+    assert dialog.locator(".row-delete-links-note").inner_text() == (
+        "Deletes 7 rows from movie_genres, movie_actors, movie_crew and "
+        "reviews, along with the row."
+    )
+    # The warning is part of the dialog's description, and focus stays on
+    # the Delete button while it loads
+    assert dialog.get_attribute("aria-describedby") == "row-delete-message"
+    assert dialog.locator("#row-delete-message .row-delete-links").count() == 1
+    assert page.evaluate("document.activeElement.textContent") == "Delete"
+
+    with page.expect_request("**/1/-/delete") as request:
+        dialog.locator(".row-delete-confirm").click()
+    assert json.loads(request.value.post_data) == {
+        "delete_links": ["movie_genres", "movie_actors", "movie_crew", "reviews"]
+    }
+    page.locator(
+        ".row-mutation-status", has_text="Deleted row 1 and 7 links."
+    ).wait_for()
+    page.locator('tr[data-row="1"]').wait_for(state="detached")
+    assert m2m_movie_references(m2m_server, 1) == {
+        "movies": 0,
+        "movie_genres": 0,
+        "movie_actors": 0,
+        "movie_crew": 0,
+        "reviews": 0,
+        # Never deleted
+        "trailers": 2,
+    }
+
+
+@pytest.mark.playwright
+def test_row_delete_dialog_unchecked_leaves_links(page, m2m_server):
+    # From the row page, with Row actions
+    page.goto(f"{m2m_server}m2m/movies/1")
+    page.locator(".row-page-actions summary").first.click()
+    page.locator('button[data-row-action="delete"]').click()
+    dialog = page.locator("#row-delete-dialog")
+    dialog.wait_for()
+    wait_for_delete_references(page)
+    checkbox = dialog.get_by_role("checkbox", name="Also delete its 7 links")
+    checkbox.uncheck()
+    assert dialog.locator(".row-delete-links-note").inner_text() == (
+        "Its 7 links will be left behind in movie_genres, movie_actors, "
+        "movie_crew and reviews, pointing at a row that no longer exists."
+    )
+    with page.expect_request("**/1/-/delete?_redirect_to_table=1") as request:
+        dialog.locator(".row-delete-confirm").click()
+    # Exactly the request the dialog sent before
+    assert request.value.post_data is None
+    page.wait_for_url(f"{m2m_server}m2m/movies")
+    assert m2m_movie_references(m2m_server, 1) == {**MOVIE_1_REFERENCES, "movies": 0}
+
+
+@pytest.mark.playwright
+def test_row_delete_dialog_row_page_deletes_links(page, m2m_server):
+    page.goto(f"{m2m_server}m2m/movies/1")
+    page.locator(".row-page-actions summary").first.click()
+    page.locator('button[data-row-action="delete"]').click()
+    dialog = page.locator("#row-delete-dialog")
+    dialog.wait_for()
+    wait_for_delete_references(page)
+    dialog.locator(".row-delete-confirm").click()
+    page.wait_for_url(f"{m2m_server}m2m/movies")
+    assert (
+        "Deleted row 1 (Alien) and 7 links"
+        in page.locator(".message-info").inner_text()
+    )
+    assert m2m_movie_references(m2m_server, 1)["movie_actors"] == 0
+
+
+@pytest.mark.playwright
+def test_row_delete_dialog_with_nothing_pointing_at_the_row(page, m2m_server):
+    response = httpx2.post(
+        f"{m2m_server}m2m/movies/-/insert",
+        json={"row": {"id": 3, "title": "Cube"}},
+    )
+    assert response.status_code == 201, response.text
+    dialog = open_m2m_delete_dialog(page, m2m_server, 3)
+    wait_for_delete_references(page)
+    assert dialog.locator(".row-delete-references").is_hidden()
+    assert dialog.locator(".row-delete-links-option").is_hidden()
+    assert dialog.locator(".row-delete-message").inner_text() == (
+        "Cube\n\nThis can't be undone."
+    )
+
+
+@pytest.mark.playwright
+def test_row_delete_dialog_lookup_failure_still_deletes(page, m2m_server):
+    page.route("**/m2m/movies/1.json?*", lambda route: route.abort())
+    dialog = open_m2m_delete_dialog(page, m2m_server, 1)
+    dialog.locator(".row-delete-warning").wait_for()
+    assert (
+        dialog.locator(".row-delete-warning")
+        .inner_text()
+        .startswith("Links and references to this row could not be checked.")
+    )
+    assert dialog.locator(".row-delete-links-option").is_hidden()
+    with page.expect_request("**/1/-/delete") as request:
+        dialog.locator(".row-delete-confirm").click()
+    assert request.value.post_data is None
+    page.locator(".row-mutation-status", has_text="Deleted row 1.").wait_for()
+    assert m2m_movie_references(m2m_server, 1) == {**MOVIE_1_REFERENCES, "movies": 0}

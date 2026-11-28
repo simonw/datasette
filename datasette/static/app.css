@@ -3844,6 +3844,93 @@ dialog.row-delete-dialog {
     color: #fff;
 }
 
+/* The message, the links option and the error scroll together, so a long
+   list of links never pushes the buttons off a small screen */
+.row-delete-body {
+    min-height: 0;
+    overflow: auto;
+}
+
+/* What links to the row, loaded when the dialog opens */
+.row-delete-message .row-delete-references {
+    margin: 0 0 0.6rem;
+}
+
+.row-delete-message .row-delete-references[hidden] {
+    display: none;
+}
+
+.row-delete-message .row-delete-checking {
+    color: var(--muted);
+}
+
+.row-delete-message .row-delete-intro {
+    margin: 0 0 0.25rem;
+}
+
+.row-delete-message .row-delete-list {
+    margin: 0 0 0.6rem;
+    padding: 0;
+    list-style: none;
+}
+
+.row-delete-message .row-delete-links li {
+    margin: 0 0 2px;
+    padding: 1px 8px;
+    border-left: 3px solid #c5d9f2;
+    background: #eef5fd;
+    color: #1e4f8f;
+    overflow-wrap: anywhere;
+}
+
+.row-delete-message .row-delete-links-left li {
+    border-left-color: #e2bcbc;
+    background: #fff;
+    color: var(--ink);
+}
+
+.row-delete-message .row-delete-warning,
+.row-delete-message .row-delete-warnings li {
+    padding-left: 8px;
+    border-left: 3px solid #e2bcbc;
+    overflow-wrap: anywhere;
+}
+
+.row-delete-message .row-delete-warnings li {
+    margin: 0 0 0.25rem;
+}
+
+.row-delete-links-option {
+    margin: 0;
+    padding: 12px 24px 0;
+    font-size: 0.95rem;
+}
+
+.row-delete-links-option[hidden] {
+    display: none;
+}
+
+.row-delete-links-choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.row-delete-links-choice input {
+    flex-shrink: 0;
+    width: 1.1rem;
+    height: 1.1rem;
+    margin: 0.15rem 0 0;
+}
+
+.row-delete-links-note {
+    margin: 0.3rem 0 0 calc(1.1rem + 8px);
+    color: var(--muted);
+    font-size: 0.9rem;
+}
+
 .row-delete-dialog .modal-btn-danger:hover {
     background: #991b1b;
 }

@@ -4417,11 +4417,21 @@ function ensureRowDeleteDialog(manager) {
     <div class="modal-header">
       <span class="modal-title" id="row-delete-title">Delete row</span>
     </div>
-    <div class="row-delete-message" id="row-delete-message">
-      <p class="row-delete-label" hidden></p>
-      <p>This can't be undone.</p>
+    <div class="row-delete-body">
+      <div class="row-delete-message" id="row-delete-message">
+        <p class="row-delete-label" hidden></p>
+        <div class="row-delete-references" aria-live="polite" hidden></div>
+        <p>This can't be undone.</p>
+      </div>
+      <div class="row-delete-links-option" hidden>
+        <label class="row-delete-links-choice">
+          <input type="checkbox" class="row-delete-links-checkbox" checked aria-describedby="row-delete-links-note">
+          <span class="row-delete-links-checkbox-label"></span>
+        </label>
+        <p class="row-delete-links-note" id="row-delete-links-note" aria-live="polite"></p>
+      </div>
+      <p class="row-delete-error" role="alert" hidden></p>
     </div>
-    <p class="row-delete-error" role="alert" hidden></p>
     <div class="modal-footer">
       <button type="button" class="modal-btn modal-btn-ghost row-delete-cancel">Cancel</button>
       <button type="button" class="modal-btn modal-btn-danger row-delete-confirm">Delete</button>
@@ -4435,6 +4445,13 @@ function ensureRowDeleteDialog(manager) {
     title: dialog.querySelector(".modal-title"),
     message: dialog.querySelector(".row-delete-message"),
     label: dialog.querySelector(".row-delete-label"),
+    referencesBox: dialog.querySelector(".row-delete-references"),
+    linksOption: dialog.querySelector(".row-delete-links-option"),
+    linksCheckbox: dialog.querySelector(".row-delete-links-checkbox"),
+    linksCheckboxLabel: dialog.querySelector(
+      ".row-delete-links-checkbox-label",
+    ),
+    linksNote: dialog.querySelector(".row-delete-links-note"),
     error: dialog.querySelector(".row-delete-error"),
     cancelButton: dialog.querySelector(".row-delete-cancel"),
     confirmButton: dialog.querySelector(".row-delete-confirm"),
@@ -4443,7 +4460,15 @@ function ensureRowDeleteDialog(manager) {
     currentPkPath: null,
     manager: manager,
     isBusy: false,
+    // What links to the row, from rowDeleteReferencesUrl(): null until it
+    // has loaded, and the lookup that is current, to ignore stale ones
+    references: null,
+    referencesLookup: 0,
   };
+
+  rowDeleteDialogState.linksCheckbox.addEventListener("change", function () {
+    updateRowDeleteLinksNote(rowDeleteDialogState);
+  });
 
   rowDeleteDialogState.cancelButton.addEventListener("click", function () {
     modal.requestClose("cancel");
@@ -4475,12 +4500,18 @@ function ensureRowDeleteDialog(manager) {
       setRowDeleteDialogBusy(state, true);
 
       try {
-        var response = await fetch(state.currentDeleteUrl, {
+        var deleteLinks = rowDeleteLinksToSend(state);
+        var request = {
           method: "POST",
           headers: {
             Accept: "application/json",
           },
-        });
+        };
+        if (deleteLinks) {
+          request.headers["Content-Type"] = "application/json";
+          request.body = JSON.stringify({ delete_links: deleteLinks });
+        }
+        var response = await fetch(state.currentDeleteUrl, request);
         var data = null;
         try {
           data = await response.json();
@@ -4500,9 +4531,12 @@ function ensureRowDeleteDialog(manager) {
           state.currentRow,
           state.manager,
         );
-        var statusMessage = state.currentPkPath
-          ? "Deleted row " + state.currentPkPath + "."
-          : "Deleted row.";
+        var statusMessage =
+          (state.currentPkPath
+            ? "Deleted row " + state.currentPkPath
+            : "Deleted row") +
+          rowDeleteLinksDeletedText(data && data.links_deleted) +
+          ".";
         state.modal.close({ restoreFocus: false });
         state.currentRow.remove();
         showRowMutationStatus(state.manager, statusMessage, false);
@@ -4567,6 +4601,410 @@ function openRowDeleteDialog(button, manager) {
 
   state.modal.show({ returnFocusTo: button });
   state.confirmButton.focus();
+  loadRowDeleteReferences(state, row);
+}
+
+// What points at a row: its many-to-many links, and rows in other tables
+// with a foreign key to it. Counts stop at 10,000 and are time limited.
+function rowDeleteReferencesUrl(row) {
+  var url = rowResourceUrl(row);
+  if (!url) {
+    return "";
+  }
+  url.pathname = url.pathname + ".json";
+  url.searchParams.set("_extra", "m2m,referenced_by");
+  url.searchParams.set("_m2m_size", "0");
+  return url.toString();
+}
+
+// Longest the dialog waits before saying the references could not be checked
+var ROW_DELETE_REFERENCES_TIMEOUT_MS = 15000;
+
+async function loadRowDeleteReferences(state, row) {
+  var lookup = ++state.referencesLookup;
+  state.references = null;
+  renderRowDeleteReferences(state, { loading: true });
+  var url = rowDeleteReferencesUrl(row);
+  var references = null;
+  try {
+    if (!url) {
+      throw new Error("No row URL");
+    }
+    var controller = window.AbortController ? new AbortController() : null;
+    var timer = setTimeout(function () {
+      if (controller) {
+        controller.abort();
+      }
+    }, ROW_DELETE_REFERENCES_TIMEOUT_MS);
+    var response;
+    try {
+      response = await fetch(url, {
+        headers: { Accept: "application/json" },
+        signal: controller ? controller.signal : undefined,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!response.ok) {
+      throw new Error("HTTP " + response.status);
+    }
+    references = rowDeleteReferencesFromJson(await response.json());
+  } catch (_error) {
+    references = { failed: true };
+  }
+  if (lookup !== state.referencesLookup || !state.modal.dialog.open) {
+    return;
+  }
+  state.references = references;
+  renderRowDeleteReferences(state, references);
+}
+
+// {links: [...], removable: [...], leftBehind: [...], warnings: [...]}
+// from the row JSON with ?_extra=m2m,referenced_by
+function rowDeleteReferencesFromJson(data) {
+  var m2m = (data && data.m2m) || {};
+  var referencedBy = (data && data.referenced_by) || [];
+  var junctionColumns = {};
+  var links = [];
+  Object.keys(m2m).forEach(function (name) {
+    var relation = m2m[name];
+    var key = relation.junction + "\u0000" + relation.near_column;
+    junctionColumns[key] = true;
+    var reference = referencedBy.find(function (item) {
+      return (
+        item.other_table === relation.junction &&
+        item.other_column === relation.near_column
+      );
+    });
+    var entry = relation.rows ? Object.values(relation.rows)[0] : null;
+    var counted = !!entry && !relation.timed_out && !relation.error;
+    var link = {
+      name: name,
+      label: relation.label,
+      junction: relation.junction,
+      canRemove: !!relation.can_remove,
+      extraColumns: (relation.extra_columns || []).map(function (column) {
+        return column.name;
+      }),
+      counted: counted,
+      total: counted ? entry.total : null,
+      totalCapped: counted && !!entry.total_capped,
+      // Junction rows, which is what deleting the links deletes
+      rows: reference && reference.count !== null ? reference.count : null,
+      rowsCapped: !!(reference && reference.count_capped),
+    };
+    var hasLinks = counted ? link.total > 0 || link.rows > 0 : link.rows !== 0;
+    if (hasLinks) {
+      links.push(link);
+    }
+  });
+  var tableCounts = {};
+  referencedBy.forEach(function (item) {
+    tableCounts[item.other_table] = (tableCounts[item.other_table] || 0) + 1;
+  });
+  var warnings = referencedBy
+    .filter(function (item) {
+      return (
+        !junctionColumns[item.other_table + "\u0000" + item.other_column] &&
+        item.count !== 0
+      );
+    })
+    .map(function (item) {
+      return {
+        table: item.other_table,
+        column: item.other_column,
+        showColumn: tableCounts[item.other_table] > 1,
+        count: item.count,
+        countCapped: !!item.count_capped,
+        url: item.link,
+      };
+    });
+  return {
+    links: links,
+    removable: links.filter(function (link) {
+      return link.canRemove;
+    }),
+    leftBehind: links.filter(function (link) {
+      return !link.canRemove;
+    }),
+    warnings: warnings,
+  };
+}
+
+function rowDeleteCountText(count, capped) {
+  return m2mNumberText(count) + (capped ? "+" : "");
+}
+
+function rowDeleteExtraColumnsText(columns) {
+  if (columns.length <= 1) {
+    return columns.join("");
+  }
+  return (
+    columns.slice(0, -1).join(", ") + " and " + columns[columns.length - 1]
+  );
+}
+
+// "9 people via movie_actors, including role"
+function rowDeleteLinkText(link) {
+  var text;
+  if (link.counted) {
+    text =
+      rowDeleteCountText(link.total, link.totalCapped) +
+      " " +
+      link.label +
+      " via " +
+      link.junction;
+    // Junction tables that can link a pair more than once
+    if (
+      link.rows !== null &&
+      !link.totalCapped &&
+      link.rows !== link.total &&
+      link.rows > 0
+    ) {
+      text +=
+        " (" +
+        rowDeleteCountText(link.rows, link.rowsCapped) +
+        " " +
+        m2mPluralize(link.rows, "row", "rows") +
+        ")";
+    }
+  } else {
+    text = link.label + " via " + link.junction + " (could not be counted)";
+  }
+  if (link.extraColumns.length) {
+    text += ", including " + rowDeleteExtraColumnsText(link.extraColumns);
+  }
+  return text;
+}
+
+// The number of links that deleting them would delete, or null when that
+// is not known exactly (a capped or failed count)
+function rowDeleteLinksCount(links) {
+  var total = 0;
+  for (var i = 0; i < links.length; i++) {
+    var link = links[i];
+    if (link.rows !== null) {
+      if (link.rowsCapped) {
+        return null;
+      }
+      total += link.rows;
+    } else if (link.counted && !link.totalCapped) {
+      total += link.total;
+    } else {
+      return null;
+    }
+  }
+  return total;
+}
+
+function rowDeleteLinksPhrase(links) {
+  var count = rowDeleteLinksCount(links);
+  if (count === null) {
+    return "all its links";
+  }
+  return "its " + (count === 1 ? "link" : m2mNumberText(count) + " links");
+}
+
+function rowDeleteJunctionNames(links) {
+  return rowDeleteExtraColumnsText(
+    Array.from(
+      new Set(
+        links.map(function (link) {
+          return link.junction;
+        }),
+      ),
+    ),
+  );
+}
+
+function appendRowDeleteList(container, className, items) {
+  var list = document.createElement("ul");
+  list.className = "row-delete-list " + className;
+  items.forEach(function (item) {
+    var li = document.createElement("li");
+    if (typeof item === "string") {
+      li.textContent = item;
+    } else {
+      li.appendChild(item);
+    }
+    list.appendChild(li);
+  });
+  container.appendChild(list);
+  return list;
+}
+
+function appendRowDeleteParagraph(container, className, text) {
+  var p = document.createElement("p");
+  p.className = className;
+  p.textContent = text;
+  container.appendChild(p);
+  return p;
+}
+
+function renderRowDeleteReferences(state, references) {
+  var box = state.referencesBox;
+  box.textContent = "";
+  state.linksOption.hidden = true;
+  state.linksCheckbox.checked = true;
+  box.classList.remove("row-delete-references-loading");
+  if (references.loading) {
+    box.hidden = false;
+    box.classList.add("row-delete-references-loading");
+    appendRowDeleteParagraph(
+      box,
+      "row-delete-checking",
+      "Checking what links to this row\u2026",
+    );
+    return;
+  }
+  if (references.failed) {
+    box.hidden = false;
+    appendRowDeleteParagraph(
+      box,
+      "row-delete-warning",
+      "Links and references to this row could not be checked. Deleting it " +
+        "may leave rows in other tables pointing at a row that no longer exists.",
+    );
+    return;
+  }
+  var links = references.links;
+  if (!links.length && !references.warnings.length) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  if (references.removable.length) {
+    appendRowDeleteParagraph(box, "row-delete-intro", "This row is linked to:");
+    appendRowDeleteList(
+      box,
+      "row-delete-links",
+      references.removable.map(rowDeleteLinkText),
+    );
+  }
+  if (references.leftBehind.length) {
+    appendRowDeleteParagraph(
+      box,
+      "row-delete-intro row-delete-warning",
+      references.removable.length
+        ? "You cannot delete these links, so they will be left behind, " +
+            "pointing at a row that no longer exists:"
+        : "These links will be left behind, pointing at a row that no " +
+            "longer exists, because you cannot delete them:",
+    );
+    appendRowDeleteList(
+      box,
+      "row-delete-links row-delete-links-left",
+      references.leftBehind.map(rowDeleteLinkText),
+    );
+  }
+  if (references.warnings.length) {
+    appendRowDeleteList(
+      box,
+      "row-delete-warnings",
+      references.warnings.map(function (warning) {
+        var fragment = document.createDocumentFragment();
+        var a = document.createElement("a");
+        a.href = warning.url;
+        var where =
+          " in " +
+          warning.table +
+          (warning.showColumn ? " (" + warning.column + ")" : "");
+        if (warning.count === null) {
+          a.textContent = "Rows" + where;
+          fragment.appendChild(a);
+          fragment.appendChild(
+            document.createTextNode(
+              " may reference this row (they could not be counted), and " +
+                "would be left pointing at a row that no longer exists.",
+            ),
+          );
+          return fragment;
+        }
+        var one = warning.count === 1 && !warning.countCapped;
+        a.textContent =
+          rowDeleteCountText(warning.count, warning.countCapped) +
+          (one ? " row" : " rows") +
+          where;
+        fragment.appendChild(a);
+        fragment.appendChild(
+          document.createTextNode(
+            (one ? " references" : " reference") +
+              " this row and will be left pointing at a row that no " +
+              "longer exists.",
+          ),
+        );
+        return fragment;
+      }),
+    );
+  }
+  if (references.removable.length) {
+    state.linksOption.hidden = false;
+    state.linksCheckboxLabel.textContent =
+      "Also delete " + rowDeleteLinksPhrase(references.removable);
+    updateRowDeleteLinksNote(state);
+  }
+}
+
+function updateRowDeleteLinksNote(state) {
+  var references = state.references;
+  if (!references || !references.removable.length) {
+    state.linksNote.textContent = "";
+    return;
+  }
+  var removable = references.removable;
+  var count = rowDeleteLinksCount(removable);
+  var where = " from " + rowDeleteJunctionNames(removable);
+  if (state.linksCheckbox.checked) {
+    state.linksNote.textContent =
+      (count === null
+        ? "Deletes all of them"
+        : count === 1
+          ? "Deletes 1 row"
+          : "Deletes " + m2mNumberText(count) + " rows") +
+      where +
+      ", along with the row.";
+  } else {
+    state.linksNote.textContent =
+      (count === null
+        ? "Its links"
+        : count === 1
+          ? "Its 1 link"
+          : "Its " + m2mNumberText(count) + " links") +
+      " will be left behind in " +
+      rowDeleteJunctionNames(removable) +
+      ", pointing at a row that no longer exists.";
+  }
+}
+
+// The delete_links list to send, or null to send no body
+function rowDeleteLinksToSend(state) {
+  var references = state.references;
+  if (
+    !references ||
+    !references.removable ||
+    !references.removable.length ||
+    state.linksOption.hidden ||
+    !state.linksCheckbox.checked
+  ) {
+    return null;
+  }
+  return references.removable.map(function (link) {
+    return link.name;
+  });
+}
+
+// " and 20 links", from the delete response's links_deleted
+function rowDeleteLinksDeletedText(linksDeleted) {
+  if (!linksDeleted) {
+    return "";
+  }
+  var total = Object.values(linksDeleted).reduce(function (sum, count) {
+    return sum + (count || 0);
+  }, 0);
+  if (!total) {
+    return "";
+  }
+  return " and " + m2mNumberText(total) + (total === 1 ? " link" : " links");
 }
 
 function isBase64JsonValue(value) {

@@ -77,7 +77,10 @@ nouns = "Harbor Orchard Signal Empire Garden Mirror Highway Winter Lantern Machi
 first = "Ada Grace Alan Linus Barbara Ken Margaret Dennis Edsger Radia Guido Anita Tim Hedy Claude Joan Donald Frances".split()
 last = "Lovelace Hopper Turing Torvalds Liskov Thompson Hamilton Ritchie Dijkstra Perlman Rossum Borg Lee Lamarr Shannon Clarke Knuth Allen".split()
 
-movies = [(i, f"The {r.choice(adjectives)} {r.choice(nouns)}", r.randint(1950, 2026)) for i in range(1, 41)]
+movies = [
+    (i, f"The {r.choice(adjectives)} {r.choice(nouns)}", r.randint(1950, 2026))
+    for i in range(1, 41)
+]
 movies.append((41, "Cast of Thousands", 1999))
 movies.append((42, "The Ensemble", 2011))
 movies.append((43, "Nobody Is In This One", 2020))
@@ -87,35 +90,66 @@ db.executemany("insert into movies values (?, ?, ?)", movies)
 people = [(i, f"{r.choice(first)} {r.choice(last)} {i}") for i in range(1, 12001)]
 db.executemany("insert into people values (?, ?)", people)
 
-genres = [(n.lower().replace(" ", "-"), n) for n in ["Drama", "Comedy", "Science Fiction", "Horror", "Documentary", "Film Noir", "Musical", "Western"]]
+genres = [
+    (n.lower().replace(" ", "-"), n)
+    for n in [
+        "Drama",
+        "Comedy",
+        "Science Fiction",
+        "Horror",
+        "Documentary",
+        "Film Noir",
+        "Musical",
+        "Western",
+    ]
+]
 db.executemany("insert into genres values (?, ?)", genres)
 tag_names = "cult-classic slow-burn heist road-trip time-travel one-take black-and-white ensemble remake sequel based-on-a-book twist-ending found-footage cyberpunk coming-of-age courtroom space dystopia".split()
 db.executemany("insert into tags values (?, ?)", list(enumerate(tag_names, 1)))
-db.executemany("insert into users values (?, ?)", [(i, f"user{i}") for i in range(1, 21)])
+db.executemany(
+    "insert into users values (?, ?)", [(i, f"user{i}") for i in range(1, 21)]
+)
 
 roles = ["Lead", "Supporting", "Cameo", "Narrator", None]
 for movie_id in range(1, 41):
     for person_id in r.sample(range(1, 200), r.randint(0, 9)):
-        db.execute("insert into movie_actors values (?, ?, ?)", (movie_id, person_id, r.choice(roles)))
+        db.execute(
+            "insert into movie_actors values (?, ?, ?)",
+            (movie_id, person_id, r.choice(roles)),
+        )
     for person_id in r.sample(range(1, 60), r.randint(1, 2)):
         db.execute("insert into movie_directors values (?, ?)", (movie_id, person_id))
     for slug, _ in r.sample(genres, r.randint(1, 3)):
         db.execute("insert into movie_genres values (?, ?)", (movie_id, slug))
     for tag_id in r.sample(range(1, len(tag_names) + 1), r.randint(0, 7)):
-        db.execute("insert into movie_tags (movie_id, tag_id) values (?, ?)", (movie_id, tag_id))
+        db.execute(
+            "insert into movie_tags (movie_id, tag_id) values (?, ?)",
+            (movie_id, tag_id),
+        )
     for related_id in r.sample(range(1, 41), r.randint(0, 3)):
         if related_id != movie_id:
-            db.execute("insert or ignore into related_movies values (?, ?)", (movie_id, related_id))
+            db.execute(
+                "insert or ignore into related_movies values (?, ?)",
+                (movie_id, related_id),
+            )
     for user_id in r.sample(range(1, 21), r.randint(0, 4)):
         db.execute(
             "insert into reviews (movie_id, user_id, stars, body) values (?, ?, ?, ?)",
             (movie_id, user_id, r.randint(1, 5), "A review."),
         )
 # 10,000 actors in one movie, 300 in another
-db.executemany("insert into movie_actors values (41, ?, 'Extra')", [(i,) for i in range(1001, 11001)])
-db.executemany("insert into movie_actors values (42, ?, 'Supporting')", [(i,) for i in range(200, 500)])
+db.executemany(
+    "insert into movie_actors values (41, ?, 'Extra')",
+    [(i,) for i in range(1001, 11001)],
+)
+db.executemany(
+    "insert into movie_actors values (42, ?, 'Supporting')",
+    [(i,) for i in range(200, 500)],
+)
 # 11,000 actors: past the 10,000 cap on counts
-db.executemany("insert into movie_actors values (44, ?, 'Extra')", [(i,) for i in range(1, 11001)])
+db.executemany(
+    "insert into movie_actors values (44, ?, 'Extra')", [(i,) for i in range(1, 11001)]
+)
 db.execute("insert into movie_directors values (41, 1)")
 db.execute("insert into movie_genres values (41, 'drama')")
 db.commit()

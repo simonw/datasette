@@ -7572,6 +7572,9 @@ button.m2m-editor-more[hidden] {
     color: var(--muted);
     font-size: 0.8rem;
 }
+.m2m-editor-note a:is(:link, :visited, :hover, :focus, :active) {
+    color: #1e4f8f;
+}
 .m2m-editor-message[hidden],
 .m2m-editor-note[hidden] {
     display: none;

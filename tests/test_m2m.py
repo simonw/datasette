@@ -1535,10 +1535,11 @@ async def test_m2m_extra_columns_write_api(extra_ds):
         headers=_headers(token),
     )
     assert response.status_code == 400
-    assert response.json()["errors"] == [
+    message = (
         "Cannot add links through film_crew: column job must be set, so insert "
         "rows into the film_crew table directly"
-    ]
+    )
+    assert response.json()["errors"] == [message]
     # Removing a link that is not unique deletes every junction row, and the
     # response has the remaining items with their extra columns
     response = await extra_ds.client.post(

@@ -716,7 +716,8 @@ function updateFilterRowButtons(manager) {
     var addButton = row.querySelector(".filter-row-add");
     var column = row.querySelector("select");
     if (removeButton) {
-      removeButton.hidden = index === 0;
+      // Every row can be removed, apart from a lone blank row
+      removeButton.hidden = rows.length === 1 && !column.value;
     }
     if (addButton) {
       addButton.hidden = index !== rows.length - 1 || !column.value;
@@ -780,7 +781,13 @@ function addFilterRowButtons(row, manager) {
     var rows = filterRowsWithControls(manager);
     var rowIndex = rows.indexOf(row);
     var focusRow = rows[rowIndex + 1] || rows[rowIndex - 1] || null;
-    row.remove();
+    if (rows.length === 1) {
+      // The form always keeps one row: blank it instead of removing it
+      resetFilterRow(row);
+      focusRow = row;
+    } else {
+      row.remove();
+    }
     updateFilterRowButtons(manager);
     if (focusRow) {
       var focusTarget =

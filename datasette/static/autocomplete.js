@@ -307,6 +307,12 @@
       }
 
       var inputRect = this.input.getBoundingClientRect();
+      if (inputRect.bottom > visibleBottom || inputRect.top < visibleTop) {
+        // Partly hidden, for example by an on-screen keyboard that just
+        // opened: bring the whole input into view first
+        this.input.scrollIntoView({ block: "nearest" });
+        inputRect = this.input.getBoundingClientRect();
+      }
       var below = visibleBottom - inputRect.bottom - gap - margin;
       var above = inputRect.top - visibleTop - gap - margin;
       var openAbove =

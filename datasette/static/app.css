@@ -7329,29 +7329,30 @@ a.m2m-total:is(:link, :visited) {
 /* Editing many-to-many links. The edit button sits at the end of each
    editable m2m cell and in each row page section. */
 button.m2m-edit-button {
+    /* Icon only, a smaller version of .row-inline-action, the edit and
+       delete buttons in the primary key cell */
     appearance: none;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 0.25rem;
-    min-width: 1.6rem;
-    min-height: 1.3rem;
+    min-width: 20px;
+    min-height: 20px;
     margin: 0;
-    padding: 0 0.4rem;
-    border: 1px dashed #9dbde6;
-    border-radius: 999px;
+    padding: 2px;
+    border: 1px solid rgba(74, 85, 104, 0.24);
+    border-radius: 4px;
     background: transparent;
-    color: #1e4f8f;
+    color: #4a5568;
     cursor: pointer;
     font: inherit;
     font-size: 0.75rem;
     line-height: 1.5;
-    vertical-align: top;
+    vertical-align: middle;
 }
 button.m2m-edit-button:hover,
 button.m2m-edit-button:focus-visible {
-    border-style: solid;
-    background: #eef5fd;
+    background: rgba(74, 85, 104, 0.07);
 }
 button.m2m-edit-button:focus-visible {
     outline: 3px solid #b3d4ff;
@@ -7363,21 +7364,27 @@ button.m2m-edit-button[aria-busy="true"] {
 .m2m-edit-icon {
     display: block;
     flex: none;
-    width: 12px;
-    height: 12px;
+    width: 11px;
+    height: 11px;
 }
 .row-m2m-relationship h3 button.m2m-edit-button {
     margin-left: 0.35rem;
-    font-weight: 400;
 }
-@media (pointer: coarse) {
+@media (max-width: 640px) {
     button.m2m-edit-button {
-        min-width: 2rem;
-        min-height: 1.75rem;
+        min-width: 24px;
+        min-height: 24px;
+        padding: 3px;
+    }
+    .m2m-edit-icon {
+        width: 12px;
+        height: 12px;
     }
 }
 .row-m2m-status {
     margin: 0 0 0.5rem;
+    border-left-color: #1a56db;
+    background: #eef5fd;
 }
 
 .m2m-editor {

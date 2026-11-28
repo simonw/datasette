@@ -953,6 +953,8 @@ The available table extras are listed below.
             "label_column": "name",
             "can_add": false,
             "can_remove": false,
+            "other_column_is_pk": true,
+            "autocomplete_url": "/fixtures/attraction_characteristic/-/autocomplete",
             "timed_out": false,
             "error": null,
             "rows": {
@@ -1301,6 +1303,8 @@ The following extras are available for row JSON responses.
             "label_column": "name",
             "can_add": false,
             "can_remove": false,
+            "other_column_is_pk": true,
+            "autocomplete_url": "/fixtures/attraction_characteristic/-/autocomplete",
             "timed_out": false,
             "error": null,
             "rows": {
@@ -1531,6 +1535,187 @@ The following extras are available for arbitrary SQL query responses and stored,
         false
 
 .. [[[end]]]
+
+.. _json_api_m2m:
+
+Many-to-many relationships
+--------------------------
+
+The :ref:`many-to-many relationships <many_to_many>` that Datasette shows on table and row pages are available in table and row JSON using three extras. All three run extra queries, so they are only included when requested.
+
+Add ``?_m2m_size=N`` to change how many related rows are returned for each row, up to 100. The default is 5 for table JSON and 20 for row JSON, and a value that is not an integer returns a ``400`` error. ``?_nom2m=1`` turns off the ``m2m`` and ``m2m_rows`` extras.
+
+These extras are ignored by :ref:`CSV and TSV exports <csv_export>`, which only include the table's own columns.
+
+.. _json_api_m2m_extra:
+
+The m2m extra
+~~~~~~~~~~~~~
+
+``?_extra=m2m`` adds a ``"m2m"`` key describing each relationship, with the related rows for every row on the page. Here is a single relationship from ``/m2m/movies/2.json?_extra=m2m&_m2m_size=3``:
+
+.. code-block:: json
+
+    {
+      "m2m": {
+        "movie_tags": {
+          "name": "movie_tags",
+          "label": "tags",
+          "junction": "movie_tags",
+          "table": "tags",
+          "column": "tag_id",
+          "other_column": "id",
+          "near_column": "movie_id",
+          "label_column": "tag",
+          "can_add": true,
+          "can_remove": true,
+          "other_column_is_pk": true,
+          "autocomplete_url": "/m2m/tags/-/autocomplete",
+          "timed_out": false,
+          "error": null,
+          "rows": {
+            "2": {
+              "total": 7,
+              "total_capped": false,
+              "truncated": true,
+              "items": [
+                {
+                  "value": 18,
+                  "label": "dystopia",
+                  "url": "/m2m/tags/18"
+                },
+                {
+                  "value": 17,
+                  "label": "space",
+                  "url": "/m2m/tags/17"
+                },
+                {
+                  "value": 12,
+                  "label": "twist-ending",
+                  "url": "/m2m/tags/12"
+                }
+              ],
+              "url": "/m2m/tags?_m2m.movie_tags=2"
+            }
+          }
+        }
+      }
+    }
+
+Each relationship is keyed by its :ref:`name <many_to_many_names>` and has the following keys:
+
+``name``
+    The relationship name, used by the ``?_m2m.NAME=`` filters and the :ref:`write API <M2MWriteView>`.
+``label``
+    The text shown for this relationship in the HTML interface - the name of the related table, the :ref:`configured <table_configuration_m2m>` label, or for a :ref:`self-referential relationship <many_to_many_self_referential>` the table name followed by the column, such as ``movies (related_id)``.
+``junction``
+    The junction table.
+``table``
+    The related table.
+``column``
+    The column in the junction table that points at the related table.
+``near_column``
+    The column in the junction table that points at this table.
+``other_column``
+    The column in the related table that ``column`` refers to.
+``other_column_is_pk``
+    ``true`` if ``other_column`` is the primary key of the related table.
+``label_column``
+    The :ref:`label column <table_configuration_label_column>` of the related table, or ``null`` if it does not have one.
+``autocomplete_url``
+    The :ref:`autocomplete endpoint <TableAutocompleteView>` for searching the related table for rows to link, or ``null`` if ``other_column`` is not its primary key.
+``can_add`` and ``can_remove``
+    Whether the current actor can add or remove links, which requires the :ref:`actions_insert_row` or :ref:`actions_delete_row` permission on the junction table.
+``timed_out`` and ``error``
+    ``timed_out`` is ``true`` if the query for this relationship took longer than :ref:`setting_facet_time_limit_ms`, and ``error`` is an error message if the query failed. In both cases ``rows`` is an empty object.
+``rows``
+    The related rows for each row on the page, keyed by that row's path - the same key that is used for :ref:`?_shape=object <json_api_shapes>`. Every row on the page is included, even if it has no related rows.
+
+Each item in ``rows`` has these keys:
+
+``total``
+    The number of related rows, counted up to 10,000.
+``total_capped``
+    ``true`` if there are more than 10,000 related rows, in which case ``total`` is ``10000``.
+``truncated``
+    ``true`` if ``items`` does not include every related row.
+``items``
+    Up to ``?_m2m_size=`` related rows, each with the ``value`` from the junction table, a ``label`` and the ``url`` of the related row. If the related table has no label column the label is the value as a string.
+``url``
+    The URL of the related table filtered to just the rows related to this row, using a ``?_m2m.`` filter.
+
+.. _json_api_m2m_rows:
+
+The m2m_rows extra
+~~~~~~~~~~~~~~~~~~
+
+``?_extra=m2m_rows`` adds the same data to the rows themselves, as an extra key at the end of each row for every relationship. Abbreviated from ``/m2m/movies.json?_extra=m2m_rows&_col=title&_m2m_size=1&_size=1``, showing two of that table's relationships:
+
+.. code-block:: json
+
+    {
+      "rows": [
+        {
+          "id": 1,
+          "title": "The Iron Orchard",
+          "movie_actors": {
+            "total": 3,
+            "truncated": true,
+            "items": [
+              {
+                "value": 181,
+                "label": "Ada Perlman 181"
+              }
+            ]
+          },
+          "movie_tags": {
+            "total": 0,
+            "truncated": false,
+            "items": []
+          }
+        }
+      ]
+    }
+
+The value is always an object with ``total``, ``truncated`` and ``items`` keys, even for a row with no related rows. The items do not include a ``url``. ``"total_capped": true`` is added if the count stopped at 10,000. The value is ``null`` for every row if the query for that relationship timed out or failed.
+
+If a relationship has the same name as a column in the table, its key is ``_m2m.NAME`` instead.
+
+This works with every :ref:`?_shape= <json_api_shapes>`, including ``?_shape=array&_nl=on``. With ``?_shape=arrays`` the values are appended to each row's list, and ``?_extra=columns`` includes the relationship names at the end of the list of columns. On a row page the keys are added to ``"row"``.
+
+``m2m_rows`` can be combined with the ``m2m`` extra.
+
+.. _json_api_m2m_through:
+
+The m2m_through extra
+~~~~~~~~~~~~~~~~~~~~~
+
+A junction table can have extra columns describing each link, such as the ``role`` column in a ``movie_actors`` table. When a table is filtered using exactly one :ref:`?_m2m.NAME=value <json_api_table_m2m>` filter, ``?_extra=m2m_through`` adds those columns from the junction row that links each row to that value, as a ``_m2m.NAME.through`` key.
+
+``/m2m/people.json?_m2m.movie_actors=1&_extra=m2m_through`` returns the actors in movie 1, with their roles in that movie (abbreviated):
+
+.. code-block:: json
+
+    {
+      "rows": [
+        {
+          "id": 37,
+          "name": "Barbara Clarke 37",
+          "_m2m.movie_actors.through": {
+            "role": null
+          }
+        },
+        {
+          "id": 177,
+          "name": "Barbara Hamilton 177",
+          "_m2m.movie_actors.through": {
+            "role": "Narrator"
+          }
+        }
+      ]
+    }
+
+The columns included are all of the junction table's columns apart from its two foreign keys and an integer primary key. If more than one junction row links a row to the value, the first one is used. The extra has no effect on table JSON without a single ``?_m2m.NAME=value`` filter, or if the junction table has no other columns. It is only available for table JSON, not for row JSON.
 
 .. _TableCountView:
 
@@ -1771,6 +1956,8 @@ Special table arguments
 
     Use :ref:`facet_by_m2m` to show counts for each related value, with links that apply these filters.
 
+    The names used by these filters are the same :ref:`relationship names <many_to_many_names>` that Datasette uses when it shows :ref:`many-to-many relationships <many_to_many>` on table and row pages, and the "N total" links on those pages use these filters.
+
     This replaces the ``?_through={json}`` parameter from earlier releases, which now returns a ``400`` error. ``?_through={"table": "TABLE", "column": "COLUMN", "value": "value"}`` can usually be written as ``?_m2m.TABLE.COLUMN=value``.
 
 ``?_next=TOKEN``
@@ -1791,6 +1978,12 @@ Special table arguments
 
 ``?_nocount=1``
     Disable the ``select count(*)`` query used on this page - a count of ``None`` will be returned instead.
+
+``?_m2m_size=N``
+    The number of related rows to show for each :ref:`many-to-many relationship <many_to_many>`, up to 100. Defaults to 5 on the table page and 20 on the row page. Also applies to the :ref:`m2m and m2m_rows extras <json_api_m2m>`.
+
+``?_nom2m=1``
+    Turn off :ref:`many-to-many relationships <many_to_many>` for this page, skipping the queries used to fetch them.
 
 .. _expand_foreign_keys:
 
@@ -2332,10 +2525,10 @@ Any errors will use the :ref:`standard error format <json_api_errors>`, with a `
 
 .. _M2MWriteView:
 
-Editing many-to-many links
-~~~~~~~~~~~~~~~~~~~~~~~~~~
+Adding and removing many-to-many links
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-To link a row to rows of another table through a junction table, or to unlink them, make a ``POST`` to ``/<database>/<table>/<row-pks>/-/m2m/<relationship>``, where ``<relationship>`` is a name from the ``m2m`` extra such as ``movie_actors`` or ``related_movies.related_id``. Adding requires the :ref:`actions_insert_row` permission on the junction table and removing requires :ref:`actions_delete_row` on it.
+To link a row to rows in another table through a :ref:`many-to-many relationship <many_to_many>`, or to remove those links, make a ``POST`` to ``/<database>/<table>/<row-pks>/-/m2m/<relationship>``. This inserts and deletes rows in the junction table.
 
 ::
 
@@ -2346,11 +2539,72 @@ To link a row to rows of another table through a junction table, or to unlink th
 .. code-block:: json
 
     {
-        "add": [3, 4],
+        "add": [3, 5],
         "remove": [7]
     }
 
-Values that are already linked are not added again, and values that do not exist in the other table return a ``400`` error. The response includes ``added`` and ``removed`` counts and the row's fresh ``total``, ``items`` and ``url``, in the same shape as an entry in the ``m2m`` extra.
+``<row-pks>`` is the :ref:`tilde-encoded <internals_tilde_encoding>` primary key of the row. ``<relationship>`` is a :ref:`relationship name <many_to_many_names>`, such as ``movie_tags`` or ``related_movies.related_id``. This can be any relationship that can be used with the :ref:`?_m2m.NAME= filters <json_api_table_m2m>`, including ones that are not shown automatically.
+
+``add`` and ``remove`` are both optional lists of values for the junction table column that points at the related table - usually primary keys of rows in the related table. Values must be strings or numbers, and each list can contain up to 1,000 values.
+
+Adding requires the :ref:`actions_insert_row` permission on the junction table, and removing requires the :ref:`actions_delete_row` permission on the junction table. The actor also needs :ref:`actions_view_table` for the table, the junction table and the related table.
+
+Removals are applied first, then additions, in a single write. Adding a value that is already linked does nothing, and removing a value that is not linked does nothing. Each added value must exist in the related table, and is stored using the related table's own value, so ``"3"`` sent for an integer primary key is stored as the integer ``3``.
+
+If successful, this will return a ``200`` status code. The response includes the number of junction rows ``added`` and ``removed``, followed by the row's links after the change in the same format as an item in the ``rows`` of the :ref:`m2m extra <json_api_m2m_extra>`. For example, adding tags 3 and 5 to a movie with no tags:
+
+::
+
+    POST /m2m/movies/1/-/m2m/movie_tags
+
+.. code-block:: json
+
+    {
+        "add": [3, 5]
+    }
+
+Returns:
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "added": 2,
+        "removed": 0,
+        "name": "movie_tags",
+        "row_path": "1",
+        "can_add": true,
+        "can_remove": true,
+        "timed_out": false,
+        "total": 2,
+        "total_capped": false,
+        "truncated": false,
+        "items": [
+            {
+                "value": 5,
+                "label": "time-travel",
+                "url": "/m2m/tags/5"
+            },
+            {
+                "value": 3,
+                "label": "heist",
+                "url": "/m2m/tags/3"
+            }
+        ],
+        "url": "/m2m/tags?_m2m.movie_tags=1"
+    }
+
+Up to 20 items are returned. Add ``?_m2m_size=N`` to the URL to return a different number, up to 100.
+
+Any errors will use the :ref:`standard error format <json_api_errors>`. These checks are made before anything is written:
+
+- ``400`` if the body is not a JSON object, has keys other than ``add`` and ``remove``, or either list is not a list of strings and numbers or has more than 1,000 values.
+- ``400`` if any of the values to add do not exist in the related table, for example ``Values not found in tags.id: 99``.
+- ``400`` if the junction table has other ``NOT NULL`` columns without a default value, which cannot be filled in by this API. Insert rows into the junction table directly using the :ref:`insert API <TableInsertView>` instead.
+- ``403`` if the actor does not have permission to add or remove links, for example ``Permission denied: need insert-row on movie_tags``, or if the database is immutable.
+- ``404`` if the database, table or row does not exist, or if there is no relationship with that name that the actor can see.
+
+Adding links records an ``insert-rows`` :ref:`event <events>` for the junction table, and removing them records a ``delete-row`` event for the junction table with the primary key of the row whose links were removed, since junction table rows often have no primary key of their own.
 
 .. _TableCreateView:
 

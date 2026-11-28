@@ -298,7 +298,7 @@ Selecting a facet value applies the matching :ref:`?_m2m.TABLE=value <json_api_t
 
 If the junction table has more than one foreign key to other tables, name the one to facet by: ``?_facet_m2m=TABLE.COLUMN``.
 
-Datasette suggests these facets for any table that has a junction table pointing at it, provided the actor can view the junction table.
+Datasette suggests these facets for any table that has a junction table pointing at it, provided the actor can view the junction table. Any table with a foreign key to the current table and a foreign key to another table can be used here, including tables that do not match the stricter rules Datasette uses to decide which :ref:`many-to-many relationships <many_to_many>` to show on the table page, described in :ref:`many_to_many_detection`.
 
 In configuration, use ``m2m`` as the facet type:
 

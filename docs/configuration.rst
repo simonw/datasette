@@ -1035,13 +1035,117 @@ You can turn on facets by default for specific tables. ``facet_size`` controls h
         }
 .. [[[end]]]
 
-You can also specify :ref:`array <facet_by_json_array>` or :ref:`date <facet_by_date>` facets using JSON objects with a single key of ``array`` or ``date``:
+You can also specify :ref:`array <facet_by_json_array>`, :ref:`date <facet_by_date>` or :ref:`many-to-many <facet_by_m2m>` facets using JSON objects with a single key of ``array``, ``date`` or ``m2m``:
 
 .. code-block:: yaml
 
     facets:
     - array: tags
     - date: created
+    - m2m: movie_tags
+
+.. _table_configuration_m2m:
+
+``m2m``
+^^^^^^^
+
+Datasette automatically shows :ref:`many-to-many relationships <many_to_many>` on the table and row pages for any junction tables it detects, as described in :ref:`many_to_many_detection`. The ``m2m`` key controls which relationships are shown for a table.
+
+Set it to ``false`` to show no relationships for that table:
+
+.. [[[cog
+    config_example(cog, textwrap.dedent(
+      """
+        databases:
+          mydatabase:
+            tables:
+              people:
+                m2m: false
+      """).strip()
+    )
+.. ]]]
+
+.. tab:: datasette.yaml
+
+    .. code-block:: yaml
+
+        databases:
+          mydatabase:
+            tables:
+              people:
+                m2m: false
+
+.. tab:: datasette.json
+
+    .. code-block:: json
+
+        {
+          "databases": {
+            "mydatabase": {
+              "tables": {
+                "people": {
+                  "m2m": false
+                }
+              }
+            }
+          }
+        }
+.. [[[end]]]
+
+Or set it to a list to show exactly those relationships, in that order. Each item is either a :ref:`relationship name <many_to_many_names>` or an object with a ``name`` key and an optional ``label`` key, which replaces the column heading and the section heading on the row page:
+
+.. [[[cog
+    config_example(cog, textwrap.dedent(
+      """
+        databases:
+          mydatabase:
+            tables:
+              movies:
+                m2m:
+                - movie_actors
+                - name: reviews.user_id
+                  label: Reviewers
+      """).strip()
+    )
+.. ]]]
+
+.. tab:: datasette.yaml
+
+    .. code-block:: yaml
+
+        databases:
+          mydatabase:
+            tables:
+              movies:
+                m2m:
+                - movie_actors
+                - name: reviews.user_id
+                  label: Reviewers
+
+.. tab:: datasette.json
+
+    .. code-block:: json
+
+        {
+          "databases": {
+            "mydatabase": {
+              "tables": {
+                "movies": {
+                  "m2m": [
+                    "movie_actors",
+                    {
+                      "name": "reviews.user_id",
+                      "label": "Reviewers"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+.. [[[end]]]
+
+A list can include relationships through tables that are not detected as junction tables automatically, such as a ``reviews`` table with a foreign key to ``movies`` and a foreign key to ``users``. Use ``junction.column`` to name the foreign key column that points at the related table when the junction table has more than one foreign key to other tables. Names that do not match a many-to-many relationship are ignored.
 
 .. _table_configuration_fts:
 

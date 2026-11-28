@@ -348,6 +348,27 @@ Here is an example of a custom ``_table.html`` template:
         </div>
     {% endfor %}
 
+The :ref:`many-to-many relationships <many_to_many>` shown as extra columns by
+the default template are available as ``m2m_columns``, a list with one
+dictionary per relationship including ``name``, ``label``, ``junction`` and
+``table`` keys. Each row in ``display_rows`` has a matching ``row.m2m_cells``
+list, in the same order, where each cell has the rendered HTML links as
+``value`` and the number of related rows as ``total``:
+
+.. code-block:: jinja
+
+    {% for row in display_rows %}
+        <div data-row="{{ row.row_path }}">
+            <h2>{{ row["title"] }}</h2>
+            {% for m2m_cell in row.m2m_cells %}
+                <p>{{ m2m_columns[loop.index0].label }}: {{ m2m_cell.value }}</p>
+            {% endfor %}
+        </div>
+    {% endfor %}
+
+On the row page, the relationships are available as ``m2m_sections`` - see
+:ref:`template_context`.
+
 If your custom table template should support Datasette's row editing UI, include
 ``data-row="{{ row.row_path }}"`` on the outer element that represents each row.
 This does not need to be a ``<tr>``: it can be a ``<div>``, ``<li>`` or any other

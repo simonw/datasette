@@ -1,0 +1,206 @@
+.. _many_to_many:
+
+Many-to-many relationships
+==========================
+
+A many-to-many relationship connects rows in one table to any number of rows in another table, and the other way round. A movie can have many actors and an actor can appear in many movies.
+
+SQLite models these using a junction table, which has a foreign key to each of the two tables it connects:
+
+.. code-block:: sql
+
+    create table movies (id integer primary key, title text);
+    create table people (id integer primary key, name text);
+    create table movie_actors (
+        movie_id integer references movies(id),
+        person_id integer references people(id),
+        role text,
+        primary key (movie_id, person_id)
+    );
+
+Datasette detects junction tables like this one and shows the related rows on the table and row pages, as an extra column for each relationship. The same data is available from the :ref:`JSON API <json_api_m2m>`, tables can be filtered by it using :ref:`?_m2m.TABLE=value <json_api_table_m2m>` and faceted by it using :ref:`?_facet_m2m=TABLE <facet_by_m2m>`, and links can be added and removed using the :ref:`write API <M2MWriteView>` or the row edit dialog.
+
+.. _many_to_many_detection:
+
+How junction tables are detected
+--------------------------------
+
+A table is treated as a junction table for another table when all of the following are true:
+
+- It has exactly two foreign keys, each on a single column, and at least one of them points at the other table.
+- Either its primary key is exactly those two columns, or it has no columns other than those two apart from an optional single-column ``INTEGER`` primary key.
+
+The first form allows extra columns describing the link, such as the ``role`` column in ``movie_actors`` above. These are known as payload columns, and can be returned using the :ref:`m2m_through extra <json_api_m2m_through>`. Both of these are junction tables too:
+
+.. code-block:: sql
+
+    -- Just the two foreign keys
+    create table movie_genres (
+        movie_id integer references movies(id),
+        genre_slug text references genres(slug)
+    );
+    -- The two foreign keys and an integer primary key
+    create table movie_tags (
+        id integer primary key,
+        movie_id integer references movies(id),
+        tag_id integer references tags(id)
+    );
+
+A table such as ``reviews (id, movie_id, user_id, stars, body)`` is not treated as a junction table, because it has other columns and its primary key is not the two foreign keys. Nor is any table with three or more foreign keys. You can still show relationships through tables like these by listing them in the :ref:`m2m table configuration <table_configuration_m2m>`.
+
+Relationships are only shown for tables with a single-column primary key. Tables with a compound primary key, tables without a primary key that use ``rowid``, and views do not show them.
+
+.. _many_to_many_names:
+
+Relationship names
+------------------
+
+Each relationship has a name, which is used for its column in the JSON API, in the :ref:`m2m table configuration <table_configuration_m2m>`, by the :ref:`write API <M2MWriteView>` and by the ``?_m2m.NAME=`` filters.
+
+The name is usually the name of the junction table, such as ``movie_actors``. When the name of the junction table is not enough to identify the relationship, the name is ``junction.column``, where ``column`` is the junction table column that points at the related table.
+
+Table and column names that contain a full stop are :ref:`tilde encoded <internals_tilde_encoding>` in relationship names, so ``.`` becomes ``~2E``.
+
+.. _many_to_many_self_referential:
+
+Self-referential relationships
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A junction table can connect a table to itself, with both of its foreign keys pointing at the same table:
+
+.. code-block:: sql
+
+    create table related_movies (
+        movie_id integer references movies(id),
+        related_id integer references movies(id),
+        primary key (movie_id, related_id)
+    );
+
+This produces two relationships, one in each direction:
+
+- ``related_movies.related_id``, labelled ``movies (related_id)``, lists the movies in the ``related_id`` column of the junction rows where ``movie_id`` is the current movie.
+- ``related_movies.movie_id``, labelled ``movies (movie_id)``, lists the movies in the ``movie_id`` column of the junction rows where ``related_id`` is the current movie.
+
+.. _many_to_many_table_page:
+
+On the table page
+-----------------
+
+Each relationship is shown as an extra column at the end of the table, after the table's own columns. The column heading is the name of the related table followed by the name of the junction table, for example "people via movie_actors". These are not columns of the table, so they do not have the column options menu used for sorting and faceting.
+
+Each cell shows up to 5 related rows, linking to their row pages. If a row has more related rows than that, the cell ends with an "N total" link to the related table filtered to just the rows related to this one, for example ``/m2m/people?_m2m.movie_actors=41``.
+
+Related rows are counted up to 10,000. A row with more than that shows "10,000+ total".
+
+Add ``?_m2m_size=N`` to the URL to show a different number of related rows in each cell, up to a maximum of 100. ``?_m2m_size=0`` shows just the "N total" links.
+
+Add ``?_nom2m=1`` to the URL to turn the relationship columns off.
+
+.. _many_to_many_row_page:
+
+On the row page
+---------------
+
+The row page shows a "Related rows" section, before the "Referenced by" section, with a heading for each relationship. Each heading is followed by up to 20 of the related rows, or "None" if there are no related rows. If there are any, the heading includes an "N total" link to the full list of related rows. ``?_m2m_size=`` and ``?_nom2m=1`` work on the row page too.
+
+.. _many_to_many_labels:
+
+Labels
+------
+
+Related rows are shown using the :ref:`label column <table_configuration_label_column>` of the related table. If the related table has no label column, or the label is empty, the value of the key is shown instead. To control the text shown for related rows, set ``label_column`` in the configuration for the related table:
+
+.. [[[cog
+    from metadata_doc import config_example
+    import textwrap
+    config_example(cog, textwrap.dedent(
+      """
+        databases:
+          m2m:
+            tables:
+              people:
+                label_column: name
+      """).strip()
+    )
+.. ]]]
+
+.. tab:: datasette.yaml
+
+    .. code-block:: yaml
+
+        databases:
+          m2m:
+            tables:
+              people:
+                label_column: name
+
+.. tab:: datasette.json
+
+    .. code-block:: json
+
+        {
+          "databases": {
+            "m2m": {
+              "tables": {
+                "people": {
+                  "label_column": "name"
+                }
+              }
+            }
+          }
+        }
+.. [[[end]]]
+
+Related rows are listed in descending order of the key stored in the junction table. If the same pair of rows is linked by more than one junction row it is shown and counted once.
+
+.. _many_to_many_permissions:
+
+Permissions
+-----------
+
+A relationship is only shown if the actor has the :ref:`actions_view_table` permission for both the junction table and the related table.
+
+Adding links requires the :ref:`actions_insert_row` permission on the junction table, and removing them requires :ref:`actions_delete_row` on the junction table. Links cannot be edited in a database that is :ref:`immutable <performance_immutable_mode>`.
+
+.. _many_to_many_performance:
+
+Performance
+-----------
+
+Showing relationships does not change the SQL query used for the table. Instead, Datasette runs one extra query for each relationship, which fetches the related rows and counts for every row on the current page at once.
+
+Each of these queries is subject to the :ref:`setting_facet_time_limit_ms` time limit. If a query takes longer than that, the cells for that relationship show "timed out" and the rest of the page is displayed as normal.
+
+These queries look up rows in the junction table using its foreign key columns, so you should make sure both of those columns are indexed. A primary key covering both columns, such as ``primary key (movie_id, person_id)``, acts as an index on its first column, so you only need to add an index for the second one:
+
+.. code-block:: sql
+
+    create index movie_actors_person_id on movie_actors(person_id);
+
+Without these indexes, large junction tables are likely to time out.
+
+Use ``?_nom2m=1`` or the :ref:`m2m table configuration <table_configuration_m2m>` to turn the extra queries off.
+
+.. _many_to_many_configuration:
+
+Configuring relationships
+-------------------------
+
+The ``m2m`` table configuration key controls which relationships are shown for a table. Set it to ``false`` to show none, or to a list of relationship names to show exactly those relationships, in that order. See :ref:`table_configuration_m2m` for details.
+
+.. _many_to_many_editing:
+
+Editing relationships
+---------------------
+
+Actors who can edit a row can edit its relationships in the row edit dialog, available from the table page and from the "Edit row" item in the row actions menu on the row page. Each relationship that the actor can edit has its own field under a "Related rows" heading, after the row's columns:
+
+- The rows that are currently linked are shown as chips. Use the × button on a chip to remove that link.
+- Type in the search box above the chips to search the related table, then choose a row from the suggestions to link it. Rows that are already linked are marked as such in the suggestions.
+- Changes are shown in the dialog and are only saved when the row is saved.
+
+The insert row dialog has the same fields for choosing rows to link the new row to.
+
+The row edit dialog requires the :ref:`actions_update_row` permission on the table, and the insert row dialog requires :ref:`actions_insert_row` on the table. Adding links through either dialog also requires the :ref:`actions_insert_row` permission on the junction table, and removing them requires :ref:`actions_delete_row` on the junction table. The search box is only available when the junction table's foreign key points at the related table's primary key.
+
+The dialogs save these changes using the :ref:`many-to-many write API <M2MWriteView>`, which can also be used directly.

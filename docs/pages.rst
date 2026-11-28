@@ -150,6 +150,8 @@ The HTML interface is worth spending some time exploring. As with other pages, y
 
 The query string arguments are described in more detail here: :ref:`table_arguments`
 
+If other tables are connected to this table through a junction table, the related rows are shown in extra columns at the end of the table. See :ref:`many_to_many`.
+
 You can also use the table page to interactively construct a SQL query - by applying different filters and a sort order for example - and then click the "View and edit SQL" button to see the SQL query that was used for the page and edit and re-submit it.
 
 Some examples:
@@ -182,6 +184,8 @@ Rows which are the targets of foreign key references from other tables will show
 `../fixtures/facet_cities/1 <https://latest.datasette.io/fixtures/facet_cities/1>`_
 
 Note that this URL includes the encoded primary key of the record.
+
+Rows that are related to other rows through a junction table show those rows in a "Related rows" section - see :ref:`many_to_many_row_page`.
 
 The "Export data" button on a row page offers that row as TSV, CSV or JSON, to view, download or copy - see :ref:`csv_export`.
 

@@ -883,7 +883,16 @@ async def test_m2m_extra_table_json(movies_ds):
         "other_column_is_pk": True,
         "autocomplete_url": "/data/actors/-/autocomplete",
         "extra_columns": [
-            {"name": "role", "type": "TEXT", "notnull": False, "has_default": False}
+            {
+                "name": "role",
+                "type": "TEXT",
+                "notnull": False,
+                "has_default": False,
+                "default": None,
+                "sqlite_type": "TEXT",
+                "column_type": None,
+                "autocomplete_url": None,
+            }
         ],
         "unique_pair": True,
         "timed_out": False,
@@ -1366,6 +1375,14 @@ EXTRA_SCHEMA = """
     );
     create unique index film_critics_pair on film_critics(film_id, user_id)
         where outlet is not null;
+    -- Three foreign keys, configured: the third is an extra column
+    create table categories (id integer primary key, name text);
+    create table film_awards (
+        film_id integer references films(id),
+        person_id integer references people(id),
+        category_id integer references categories(id),
+        primary key (film_id, person_id)
+    );
     insert into films values (1, 'Alien'), (2, 'Brazil');
     insert into people values (1, 'Ada'), (2, 'Grace'), (3, 'Hedy');
     insert into users values (1, 'u1'), (2, 'u2');
@@ -1394,6 +1411,7 @@ async def extra_ds():
                                 "film_fans",
                                 "film_critics",
                                 {"name": "reviews", "label": "reviewers"},
+                                "film_awards.person_id",
                             ]
                         }
                     }
@@ -1408,21 +1426,35 @@ async def extra_ds():
     return ds
 
 
+def _extra(name, type, notnull=False, default=None, autocomplete_url=None):
+    return {
+        "name": name,
+        "type": type,
+        "notnull": notnull,
+        "has_default": default is not None,
+        "default": default,
+        "sqlite_type": type,
+        "column_type": None,
+        "autocomplete_url": autocomplete_url,
+    }
+
+
 async def test_m2m_extra_columns_metadata(extra_ds):
     m2m = await _m2m_extra(extra_ds, "/data/films/1.json?_extra=m2m")
-    assert m2m["film_actors"]["extra_columns"] == [
-        {"name": "role", "type": "TEXT", "notnull": False, "has_default": False}
-    ]
+    assert m2m["film_actors"]["extra_columns"] == [_extra("role", "TEXT")]
     assert m2m["film_actors"]["unique_pair"] is True
     assert m2m["film_crew"]["extra_columns"] == [
-        {"name": "job", "type": "TEXT", "notnull": True, "has_default": False},
-        {
-            "name": "department",
-            "type": "TEXT",
-            "notnull": False,
-            "has_default": False,
-        },
-        {"name": "credited", "type": "INTEGER", "notnull": True, "has_default": True},
+        _extra("job", "TEXT", notnull=True),
+        _extra("department", "TEXT"),
+        _extra("credited", "INTEGER", notnull=True, default="1"),
+    ]
+    # An extra column that is a foreign key can be searched
+    assert m2m["film_awards.person_id"]["extra_columns"] == [
+        _extra(
+            "category_id",
+            "INTEGER",
+            autocomplete_url="/data/categories/-/autocomplete",
+        )
     ]
     assert m2m["film_crew"]["unique_pair"] is True
     # The integer primary key is not an extra column

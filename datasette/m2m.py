@@ -333,6 +333,8 @@ class DisplayedM2M:
     unique_pair: bool = True
     # Columns to order a pair's junction rows by, when it is not unique
     junction_order: list = field(default_factory=list)
+    # extra_column_info() for each of extra_columns
+    extra_column_infos: list = field(default_factory=list)
 
     @property
     def name(self):
@@ -359,14 +361,65 @@ async def junction_extra_columns(db, relation):
     ]
 
 
-def extra_column_info(column):
-    "The description of an extra column used in the JSON API"
+def extra_column_info(column, column_type=None, autocomplete_url=None):
+    """
+    The description of an extra column used in the JSON API. The editing UI
+    uses ``default``, ``sqlite_type``, ``column_type`` and
+    ``autocomplete_url`` to build a form field for it, as the row edit
+    dialog does for the table's own columns.
+    """
+    from datasette.column_types import SQLiteType
+
     return {
         "name": column.name,
         "type": column.type or "",
         "notnull": bool(column.notnull),
         "has_default": column.default_value is not None,
+        "default": column.default_value,
+        "sqlite_type": SQLiteType.from_declared_type(column.type).value,
+        "column_type": column_type,
+        "autocomplete_url": autocomplete_url,
     }
+
+
+async def _extra_column_infos(datasette, request, db, relation, extra_columns):
+    "``extra_column_info()`` for each extra column, with column types and links"
+    if not extra_columns:
+        return []
+    column_types = await datasette.get_column_types(db.name, relation.junction)
+    autocomplete_urls = {}
+    for fk in await db.foreign_keys_for_table(relation.junction):
+        if fk["column"] not in {c.name for c in extra_columns}:
+            continue
+        if not await db.table_exists(fk["other_table"]):
+            continue
+        other_pks = await db.primary_keys(fk["other_table"])
+        if len(other_pks) != 1 or fk["other_column"] not in (None, other_pks[0]):
+            continue
+        if not await datasette.allowed(
+            action="view-table",
+            resource=TableResource(database=db.name, table=fk["other_table"]),
+            actor=request.actor if request is not None else None,
+        ):
+            continue
+        autocomplete_urls[fk["column"]] = "{}/-/autocomplete".format(
+            datasette.urls.table(db.name, fk["other_table"])
+        )
+    infos = []
+    for column in extra_columns:
+        column_type = column_types.get(column.name)
+        infos.append(
+            extra_column_info(
+                column,
+                (
+                    {"type": column_type.name, "config": column_type.config}
+                    if column_type
+                    else None
+                ),
+                autocomplete_urls.get(column.name),
+            )
+        )
+    return infos
 
 
 def extra_column_required(column):
@@ -527,6 +580,9 @@ async def _displayed_from_relation(datasette, request, db, relation, label=None)
         can_remove=can_remove,
         can_update=can_update,
         extra_columns=extra_columns,
+        extra_column_infos=await _extra_column_infos(
+            datasette, request, db, relation, extra_columns
+        ),
         unique_pair=unique_pair,
         junction_order=(
             []
@@ -820,7 +876,7 @@ def m2m_relation_info(displayed):
         "can_add": displayed.can_add,
         "can_remove": displayed.can_remove,
         "can_update": displayed.can_update,
-        "extra_columns": [extra_column_info(c) for c in displayed.extra_columns],
+        "extra_columns": displayed.extra_column_infos,
         "unique_pair": displayed.unique_pair,
     }
 

@@ -1,0 +1,121 @@
+"""
+Build demos/m2m/m2m.db, a database for trying out the many-to-many prototype.
+
+    uv run python demos/m2m/build_demo.py
+
+Covers: a plain junction with a compound primary key, two junctions between
+the same pair of tables, a junction with a payload column, a junction with
+its own integer primary key, a self-referential junction, text primary keys,
+a row with 10,000 related rows, one with 300, and a table that has two
+foreign keys but is NOT a junction (reviews).
+"""
+
+import pathlib
+import random
+import sqlite3
+
+path = pathlib.Path(__file__).parent / "m2m.db"
+path.unlink(missing_ok=True)
+db = sqlite3.connect(path)
+r = random.Random(42)
+
+db.executescript("""
+create table movies (id integer primary key, title text, year integer);
+create table people (id integer primary key, name text);
+create table genres (slug text primary key, name text);
+create table tags (id integer primary key, tag text);
+create table users (id integer primary key, username text);
+
+-- compound primary key junction with a payload column
+create table movie_actors (
+    movie_id integer not null references movies(id),
+    person_id integer not null references people(id),
+    role text,
+    primary key (movie_id, person_id)
+);
+-- second junction between the same pair of tables
+create table movie_directors (
+    movie_id integer not null references movies(id),
+    person_id integer not null references people(id),
+    primary key (movie_id, person_id)
+);
+-- text primary key on the far side
+create table movie_genres (
+    movie_id integer not null references movies(id),
+    genre_slug text not null references genres(slug),
+    primary key (movie_id, genre_slug)
+);
+-- junction with its own integer primary key, no compound key
+create table movie_tags (
+    id integer primary key,
+    movie_id integer references movies(id),
+    tag_id integer references tags(id)
+);
+create index movie_tags_movie on movie_tags(movie_id);
+create index movie_tags_tag on movie_tags(tag_id);
+-- self-referential junction
+create table related_movies (
+    movie_id integer not null references movies(id),
+    related_id integer not null references movies(id),
+    primary key (movie_id, related_id)
+);
+-- NOT a junction: two foreign keys plus real content
+create table reviews (
+    id integer primary key,
+    movie_id integer references movies(id),
+    user_id integer references users(id),
+    stars integer,
+    body text
+);
+create index movie_actors_person on movie_actors(person_id);
+create index movie_directors_person on movie_directors(person_id);
+create index movie_genres_genre on movie_genres(genre_slug);
+""")
+
+adjectives = "Silent Crimson Last Electric Hollow Midnight Golden Broken Distant Paper Iron Velvet Burning Frozen Secret".split()
+nouns = "Harbor Orchard Signal Empire Garden Mirror Highway Winter Lantern Machine River Carnival Atlas Echo Kingdom".split()
+first = "Ada Grace Alan Linus Barbara Ken Margaret Dennis Edsger Radia Guido Anita Tim Hedy Claude Joan Donald Frances".split()
+last = "Lovelace Hopper Turing Torvalds Liskov Thompson Hamilton Ritchie Dijkstra Perlman Rossum Borg Lee Lamarr Shannon Clarke Knuth Allen".split()
+
+movies = [(i, f"The {r.choice(adjectives)} {r.choice(nouns)}", r.randint(1950, 2026)) for i in range(1, 41)]
+movies.append((41, "Cast of Thousands", 1999))
+movies.append((42, "The Ensemble", 2011))
+movies.append((43, "Nobody Is In This One", 2020))
+db.executemany("insert into movies values (?, ?, ?)", movies)
+
+people = [(i, f"{r.choice(first)} {r.choice(last)} {i}") for i in range(1, 12001)]
+db.executemany("insert into people values (?, ?)", people)
+
+genres = [(n.lower().replace(" ", "-"), n) for n in ["Drama", "Comedy", "Science Fiction", "Horror", "Documentary", "Film Noir", "Musical", "Western"]]
+db.executemany("insert into genres values (?, ?)", genres)
+tag_names = "cult-classic slow-burn heist road-trip time-travel one-take black-and-white ensemble remake sequel based-on-a-book twist-ending found-footage cyberpunk coming-of-age courtroom space dystopia".split()
+db.executemany("insert into tags values (?, ?)", list(enumerate(tag_names, 1)))
+db.executemany("insert into users values (?, ?)", [(i, f"user{i}") for i in range(1, 21)])
+
+roles = ["Lead", "Supporting", "Cameo", "Narrator", None]
+for movie_id in range(1, 41):
+    for person_id in r.sample(range(1, 200), r.randint(0, 9)):
+        db.execute("insert into movie_actors values (?, ?, ?)", (movie_id, person_id, r.choice(roles)))
+    for person_id in r.sample(range(1, 60), r.randint(1, 2)):
+        db.execute("insert into movie_directors values (?, ?)", (movie_id, person_id))
+    for slug, _ in r.sample(genres, r.randint(1, 3)):
+        db.execute("insert into movie_genres values (?, ?)", (movie_id, slug))
+    for tag_id in r.sample(range(1, len(tag_names) + 1), r.randint(0, 7)):
+        db.execute("insert into movie_tags (movie_id, tag_id) values (?, ?)", (movie_id, tag_id))
+    for related_id in r.sample(range(1, 41), r.randint(0, 3)):
+        if related_id != movie_id:
+            db.execute("insert or ignore into related_movies values (?, ?)", (movie_id, related_id))
+    for user_id in r.sample(range(1, 21), r.randint(0, 4)):
+        db.execute(
+            "insert into reviews (movie_id, user_id, stars, body) values (?, ?, ?, ?)",
+            (movie_id, user_id, r.randint(1, 5), "A review."),
+        )
+# 10,000 actors in one movie, 300 in another
+db.executemany("insert into movie_actors values (41, ?, 'Extra')", [(i,) for i in range(1001, 11001)])
+db.executemany("insert into movie_actors values (42, ?, 'Supporting')", [(i,) for i in range(200, 500)])
+db.execute("insert into movie_directors values (41, 1)")
+db.execute("insert into movie_genres values (41, 'drama')")
+db.commit()
+db.execute("analyze")
+db.commit()
+print(path)

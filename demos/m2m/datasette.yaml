@@ -1,0 +1,9 @@
+# Demo only: lets every visitor edit, so the m2m editing UI can be tried
+# without signing in. Serve this on a private network.
+title: Many-to-many prototype
+databases:
+  m2m:
+    permissions:
+      insert-row: true
+      update-row: true
+      delete-row: true

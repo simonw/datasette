@@ -7,6 +7,21 @@ databases:
       insert-row: true
       update-row: true
       delete-row: true
+    tables:
+      movies:
+        # reviews is not detected as a junction table (it has an id, two
+        # foreign keys and other columns), so it is listed here to show a
+        # relationship whose links are not unique and carry a lot of data
+        m2m:
+        - movie_actors
+        - movie_crew
+        - movie_directors
+        - movie_genres
+        - movie_tags
+        - related_movies.related_id
+        - related_movies.movie_id
+        - name: reviews
+          label: reviewers
   simonwillisonblog:
     permissions:
       insert-row: true

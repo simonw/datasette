@@ -4,7 +4,7 @@ Build demos/m2m/m2m.db, a database for trying out the many-to-many prototype.
     uv run python demos/m2m/build_demo.py
 
 Covers: a plain junction with a compound primary key, two junctions between
-the same pair of tables, a junction with a payload column, a junction with
+the same pair of tables, junctions with extra columns (one optional, one required), a junction with
 its own integer primary key, a self-referential junction, text primary keys,
 a row with 10,000 related rows, one with 11,000 (past the count cap), one with 300, and a table that has two
 foreign keys but is NOT a junction (reviews).
@@ -33,6 +33,16 @@ create table movie_actors (
     role text,
     primary key (movie_id, person_id)
 );
+-- extra columns, one of them required: adding a link has to supply "job"
+create table movie_crew (
+    movie_id integer not null references movies(id),
+    person_id integer not null references people(id),
+    job text not null,
+    department text,
+    credited integer not null default 1,
+    primary key (movie_id, person_id)
+);
+create index movie_crew_person on movie_crew(person_id);
 -- second junction between the same pair of tables
 create table movie_directors (
     movie_id integer not null references movies(id),
@@ -110,7 +120,21 @@ db.executemany(
     "insert into users values (?, ?)", [(i, f"user{i}") for i in range(1, 21)]
 )
 
+review_bodies = [
+    "A slow start, but the last half hour is extraordinary and worth the wait.",
+    "Beautifully shot. I have no idea what it was about.",
+    "Saw it twice in one weekend.",
+    "The score does most of the work here.",
+]
 roles = ["Lead", "Supporting", "Cameo", "Narrator", None]
+jobs = [
+    ("Cinematographer", "Camera"),
+    ("Editor", "Editorial"),
+    ("Composer", "Music"),
+    ("Gaffer", "Lighting"),
+    ("Costume designer", None),
+    ("Stunt coordinator", "Stunts"),
+]
 for movie_id in range(1, 41):
     for person_id in r.sample(range(1, 200), r.randint(0, 9)):
         db.execute(
@@ -119,6 +143,12 @@ for movie_id in range(1, 41):
         )
     for person_id in r.sample(range(1, 60), r.randint(1, 2)):
         db.execute("insert into movie_directors values (?, ?)", (movie_id, person_id))
+    for person_id in r.sample(range(300, 400), r.randint(0, 4)):
+        job, department = r.choice(jobs)
+        db.execute(
+            "insert into movie_crew values (?, ?, ?, ?, ?)",
+            (movie_id, person_id, job, department, r.choice([1, 1, 1, 0])),
+        )
     for slug, _ in r.sample(genres, r.randint(1, 3)):
         db.execute("insert into movie_genres values (?, ?)", (movie_id, slug))
     for tag_id in r.sample(range(1, len(tag_names) + 1), r.randint(0, 7)):
@@ -135,8 +165,15 @@ for movie_id in range(1, 41):
     for user_id in r.sample(range(1, 21), r.randint(0, 4)):
         db.execute(
             "insert into reviews (movie_id, user_id, stars, body) values (?, ?, ?, ?)",
-            (movie_id, user_id, r.randint(1, 5), "A review."),
+            (movie_id, user_id, r.randint(1, 5), r.choice(review_bodies)),
         )
+# One user reviewed the same movie twice, so reviews is not unique on the pair
+db.execute(
+    "insert into reviews (movie_id, user_id, stars, body) values (40, 1, 2, 'First impression: not for me.')"
+)
+db.execute(
+    "insert into reviews (movie_id, user_id, stars, body) values (40, 1, 5, 'Second viewing: I was wrong.')"
+)
 # 10,000 actors in one movie, 300 in another
 db.executemany(
     "insert into movie_actors values (41, ?, 'Extra')",

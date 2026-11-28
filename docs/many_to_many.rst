@@ -18,7 +18,7 @@ SQLite models these using a junction table, which has a foreign key to each of t
         primary key (movie_id, person_id)
     );
 
-Datasette detects junction tables like this one and shows the related rows on the table and row pages, as an extra column for each relationship. The same data is available from the :ref:`JSON API <json_api_m2m>`, tables can be filtered by it using :ref:`?_m2m.TABLE=value <json_api_table_m2m>`, also available from the :ref:`table page filter form <many_to_many_filter_form>`, and faceted by it using :ref:`?_facet_m2m=TABLE <facet_by_m2m>`, and links can be added and removed using the :ref:`write API <M2MWriteView>` or the row edit dialog.
+Datasette detects junction tables like this one and shows the related rows on the table and row pages, as an extra column for each relationship. The same data is available from the :ref:`JSON API <json_api_m2m>`, tables can be filtered by it using :ref:`?_m2m.TABLE=value <json_api_table_m2m>`, also available from the :ref:`table page filter form <many_to_many_filter_form>`, and faceted by it using :ref:`?_facet_m2m=TABLE <facet_by_m2m>`, and links can be added and removed using the :ref:`write API <M2MWriteView>` or the row edit dialog. Deleting a row can :ref:`delete its links too <many_to_many_deleting>`.
 
 .. _many_to_many_detection:
 
@@ -241,3 +241,21 @@ The insert row dialog has the same fields for choosing rows to link the new row 
 The row edit dialog requires the :ref:`actions_update_row` permission on the table, and the insert row dialog requires :ref:`actions_insert_row` on the table. Adding links through either dialog also requires the :ref:`actions_insert_row` permission on the junction table, removing them requires :ref:`actions_delete_row` on the junction table, and changing the extra columns of existing links requires :ref:`actions_update_row` on the junction table. The search box is only available when the junction table's foreign key points at the related table's primary key.
 
 The dialogs save these changes using the :ref:`many-to-many write API <M2MWriteView>`, which can also be used directly.
+
+.. _many_to_many_deleting:
+
+Deleting rows
+-------------
+
+Datasette does not turn on SQLite's foreign key enforcement, so deleting a row does not delete anything that points at it, even where a foreign key is declared with ``ON DELETE CASCADE``. The junction table rows that linked it to other rows are left behind, along with the values of their :ref:`extra columns <many_to_many_extra_columns>`, pointing at a row that no longer exists. If a new row is later given the same primary key, it inherits those links.
+
+The delete row dialog, on the table page and in the row actions menu of the row page, says what points at the row before it is deleted:
+
+- One line for each relationship that has links, such as "9 people via movie_actors, including role". Counts stop at 10,000, shown as "10,000+". The extra columns of the junction table are named, since their values are deleted or left behind with the links. A junction table that can link the same pair of rows more than once also shows its number of rows, such as "2 reviewers via reviews (3 rows)".
+- A warning for each table that references the row through an ordinary foreign key, such as "3 rows in reviews reference this row and will be left pointing at a row that no longer exists", linking to those rows. These rows are never deleted by the dialog. Junction tables shown as relationships are not listed again here.
+
+A checkbox, checked by default, also deletes the links, for example "Also delete its 20 links". The links and the row are deleted in one transaction. Uncheck it to leave the links behind. Relationships whose junction table the actor cannot delete rows from, which needs the :ref:`actions_delete_row` permission, are listed separately as links that will be left behind.
+
+A row that nothing points at gets the plain dialog. If the dialog cannot find out what points at the row, it says so, and the row can still be deleted.
+
+The dialog deletes links using the ``delete_links`` key of the :ref:`row delete API <RowDeleteView_delete_links>`, which can also be used directly.

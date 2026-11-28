@@ -353,3 +353,60 @@ Code: `m2m_filter_ui()` at the end of `datasette/m2m.py` (exposed to the templat
 - `autocomplete.js` now loads on table pages that have a searchable relationship, for every visitor, not just editors.
 - Narrow layout: the autocomplete wrapper takes the value input's grid slot (second line, beside the row buttons). Checked in WebKit with the iPhone 13 profile and a 390×420 viewport: the list opens above the input, inside the visible area.
 - Known gaps: the select label is truncated in the narrow layout ("blog_tag (via blog"); the full text shows when it is opened. `in`/`notin` rows show keys, not labels. The `_sort` select is still submitted by the form, so applying filters adds `?_sort=id` as before.
+
+## Deleting rows: the dialog warns, and can delete the links
+
+Datasette does not set `PRAGMA foreign_keys = ON` (unchanged, a separate decision), so deleting a row used to leave its junction rows behind, extra column values included, and a reused id inherited them. Movie 2 in the demo left 20.
+
+### Lookup
+
+The dialog fetches `GET /db/table/PK.json?_extra=m2m,referenced_by&_m2m_size=0` when it opens.
+
+- `m2m` with `_m2m_size=0`: each displayed relationship's `total` / `total_capped` (distinct related rows, capped at 10,000), `can_remove`, `extra_columns`, `junction`, `near_column`, `label`.
+- `referenced_by` (new, public, row scope, `expensive`): the row page's `foreign_key_tables` (`RowView.foreign_key_tables`, also behind "Referenced by" / `?_extra=foreign_key_tables`) called with `count_cap=M2M_COUNT_CAP, time_limit_ms=facet_time_limit_ms`. Each count is `(select count(*) from (select 1 from T where col = :id limit 10001))`, so at most 10,001 rows are read per table; items gain `count_capped`. A timeout gives every item `count: null` (the uncapped `foreign_key_tables` still returns `[]` on a timeout, unchanged). Only tables the actor can view are included, as before.
+- In the browser (`rowDeleteReferencesFromJson`): a `referenced_by` item whose `(other_table, other_column)` is a displayed relationship's `(junction, near_column)` gives that relationship its junction row count (what deleting deletes) and is not listed again; the rest with a non-zero count are the warning-only list.
+
+### Dialog
+
+`ensureRowDeleteDialog` / `loadRowDeleteReferences` / `renderRowDeleteReferences` in `edit-tools.js`, CSS after `.row-delete-dialog .modal-btn-danger` in `app.css`.
+
+- "This row is linked to:" then one light blue line per relationship with links: `9 people via movie_actors, including role`, `10,000+ people via movie_actors`, `2 reviewers via reviews (3 rows), including stars and body` (the row count only when it differs from the related-row count), `people via movie_actors (could not be counted)` for a timed-out relationship.
+- Relationships without `can_remove`: a separate muted-red list "You cannot delete these links, so they will be left behind, pointing at a row that no longer exists:".
+- Warnings, muted red left border: `<a href="/db/reviews?movie_id=40">3 rows in reviews</a> reference this row and will be left pointing at a row that no longer exists.` The column is added, `(movie_id)`, when the same table references the row through more than one column. A null count: "Rows in X may reference this row (they could not be counted)...".
+- Checkbox (only when something removable has links), checked by default: `Also delete its 20 links` / `its link` / `all its links` (any capped or uncounted count). The sum uses the junction row counts from `referenced_by`, falling back to the m2m totals. Note under it (`aria-live`): checked "Deletes 20 rows from movie_actors, ... and movie_tags, along with the row."; unchecked "Its 20 links will be left behind in ..., pointing at a row that no longer exists."
+- Loading: "Checking what links to this row…" (muted). Failure (HTTP error, network error, or 15 s timeout via `AbortController`): "Links and references to this row could not be checked. Deleting it may leave rows in other tables pointing at a row that no longer exists." Delete stays enabled throughout.
+- Decision: pressing Delete before the lookup has finished (or after it failed) sends no `delete_links`, i.e. the previous behaviour, rather than `true`, since the user has not seen what would go.
+- Nothing pointing at the row: the references box is hidden, the dialog is as before.
+- Accessibility: the references box is inside `#row-delete-message` (the dialog's `aria-describedby`) and is `aria-live="polite"`, so the result is announced after the dialog opens. Focus stays on Delete. The checkbox has a label and `aria-describedby` on its note. The message, checkbox and error scroll together in `.row-delete-body`, so the buttons stay visible on a phone.
+- Stale lookups (dialog reopened for another row) are ignored by a counter.
+- After deleting on the table page the status reads "Deleted row 2 and 20 links."; the row page flash message reads "Deleted row 2 (The Velvet Garden) and 20 links". Navigation unchanged.
+
+### API
+
+`POST /db/table/PK/-/delete` with an optional JSON body (`RowDeleteView`, `_optional_json_body`, `_links_to_delete` in `views/row.py`):
+
+```json
+{"delete_links": ["movie_actors", "movie_crew"]}
+```
+
+- No body, an empty body, a form body or `{}`: exactly the previous behaviour and `{"ok": true}` response. Any other key: 400 `Invalid keys: x`. Invalid JSON 400, non-object 400.
+- A list: relationship names; only relationships displayed for the table (`displayed_m2m_relations_for_table`) are accepted. Decision: the m2m write API also accepts names such as `reviews` that `?_m2m.` resolves but the table does not display; delete does not, so a non-junction table (the warning-only list) can never be deleted from, and the list is exactly what the dialog shows. Unknown: 400 `Not a many-to-many relationship of movies: nope. Use one of: movie_actors, ...`. Without `can_remove` on any named one: 403 `Permission denied: need delete-row on movie_genres`, nothing deleted. Immutable database: 403 `Database is immutable`.
+- `true`: every displayed relationship with `can_remove`; the others are skipped and reported in `links_skipped` (decision: skip rather than refuse, as suggested). `false`: no links (response still has `links_deleted: {}`).
+- Self-referential: each direction is its own relationship; naming both deletes rows where either column is this row.
+- One `delete from J where near = :near` per relationship, no per-row loop, before the row delete, inside the same `execute_write_fn` (one transaction). A failing row delete (tested with a `raise(abort)` trigger) rolls the links back. Movie 44's 11,000 links: one statement.
+- Response: `{"ok": true, "links_deleted": {"movie_actors": 9, ...}}`, plus `"links_skipped": [...]` for `true`, plus `"redirect"` with `?_redirect_to_table=1`. Counts are junction rows (cursor rowcount), so a non-unique junction (reviews) counts reviews, not reviewers.
+- Events: one `DeleteRowEvent(table=junction, pks=[near value])` per relationship that lost rows, as the m2m write API does for removals, then the row's own `DeleteRowEvent` last.
+
+### Tests
+
+- `tests/test_m2m.py`: `test_row_delete_*` (default unchanged, empty body, list, one direction, true, true skipping, permission denied, errors, invalid JSON, transaction, events + redirect + flash message, extra columns, non-unique configured relationship, 3,001 links, immutable) and `test_referenced_by_extra*` (counts, cap, timeout).
+- `tests/test_playwright.py` (chromium + webkit): `test_row_delete_dialog_lists_links_and_deletes_them`, `test_row_delete_dialog_unchecked_leaves_links`, `test_row_delete_dialog_row_page_deletes_links`, `test_row_delete_dialog_with_nothing_pointing_at_the_row`, `test_row_delete_dialog_lookup_failure_still_deletes`. The `m2m_server` fixture gained a `trailers` table (one foreign key to movies, not a junction).
+- Screenshots: `demos/m2m/screenshots/delete-*.png`.
+
+### Gaps
+
+- Counts in the lines are related rows; the checkbox count is junction rows. They differ only for junctions that link a pair more than once, where the line says "(3 rows)".
+- A junction row that links a row to itself (`related_movies (40, 40)`) is counted under both directions in the checkbox total.
+- Tables the actor cannot view are not mentioned, so the warning list can be incomplete for a restricted actor.
+- Like `foreign_key_tables`, `referenced_by` only works for single-column primary keys and compares the referencing column with the primary key value, even when the foreign key references another column.
+- Deleting links does not refresh other rows on the table page whose m2m cells showed the deleted row (self-referential relationships).

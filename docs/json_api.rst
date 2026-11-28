@@ -2622,6 +2622,46 @@ If successful, this will return a ``200`` status code and a ``{"ok": true}`` res
 
 Any errors will use the :ref:`standard error format <json_api_errors>`, with a ``400`` status code for a bad input or a ``403`` status code for an authentication or permission error.
 
+Datasette does not turn on SQLite's foreign key enforcement, so deleting a row does not delete rows in other tables that reference it, even if their foreign keys use ``ON DELETE CASCADE``. Those rows are left pointing at a row that no longer exists.
+
+.. _RowDeleteView_delete_links:
+
+Deleting many-to-many links along with a row
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The request body can be a JSON object with a ``delete_links`` key, to also delete the row's :ref:`many-to-many links <many_to_many>`: the rows in junction tables that point at it. They are deleted in the same transaction as the row, so if the row cannot be deleted the links are kept.
+
+.. code-block:: json
+
+    {
+        "delete_links": ["movie_actors", "movie_crew"]
+    }
+
+``delete_links`` is a list of :ref:`relationship names <many_to_many_names>`, the same names used by the :ref:`?_m2m.NAME= filters <json_api_table_m2m>`. Only the relationships that are shown for the table can be used - those in the :ref:`m2m extra <json_api_m2m_extra>` - so a table that is not a junction table, or that the :ref:`m2m table configuration <table_configuration_m2m>` leaves out, is never deleted from. Every junction table row that points at the row is deleted, however many there are. For a :ref:`self-referential junction table <many_to_many_self_referential>`, name both relationships, such as ``related_movies.related_id`` and ``related_movies.movie_id``, to delete the junction rows that point at the row from either column.
+
+Each named relationship needs the :ref:`actions_delete_row` permission on its junction table. If any of them is missing, the response is a ``403`` error and nothing is deleted, not even the row. An unknown relationship name is a ``400`` error, and so is any other key in the body.
+
+``"delete_links": true`` deletes the links of every relationship shown for the table that the actor can delete from, and skips the others. ``false`` deletes no links.
+
+The response includes the number of junction table rows deleted for each relationship. With ``true`` it also lists the relationships that were skipped:
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "links_deleted": {
+            "movie_actors": 9,
+            "movie_crew": 4
+        },
+        "links_skipped": []
+    }
+
+These counts are junction table rows, so a junction table that can link the same pair of rows more than once can count more rows than the ``total`` the ``m2m`` extra shows for the relationship. Each relationship that had links deleted records a ``delete-row`` :ref:`event <plugin_event_tracking>` for its junction table, as the :ref:`write API <M2MWriteView>` does when it removes links, before the event for the row itself.
+
+Without ``delete_links`` the request and its response are exactly as described above.
+
+To see what points at a row before deleting it, request the row JSON with ``?_extra=m2m,referenced_by&_m2m_size=0``. The ``m2m`` extra gives each relationship's count and whether the actor can delete its links (``can_remove``), and the ``referenced_by`` extra counts the rows in each table that reference the row through a foreign key, up to 10,000. This is what the row delete dialog uses.
+
 .. _M2MWriteView:
 
 Adding and removing many-to-many links

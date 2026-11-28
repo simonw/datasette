@@ -15,3 +15,5 @@ databases:
     tables:
       blog_tag:
         label_column: tag
+      blog_blogmark:
+        label_column: link_title

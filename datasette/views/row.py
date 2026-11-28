@@ -10,6 +10,8 @@ import sqlite_utils
 
 from datasette.database import QueryInterrupted, columns_for_results
 from datasette.events import DeleteRowEvent, UpdateRowEvent
+from datasette.m2m import M2M_ROW_DEFAULT_SIZE, m2m_data_for_rows, m2m_size_from_request
+from datasette.m2m_html import row_m2m_sections
 from datasette.extras import ExtraScope, extra_names_from_request
 from datasette.plugins import pm
 from datasette.resources import TableResource
@@ -46,7 +48,12 @@ from .table import (
     display_columns_and_rows,
     row_label_from_label_column,
 )
-from .table_extras import RowExtraContext, resolve_row_extras, table_extra_registry
+from .table_extras import (
+    RowExtraContext,
+    m2m_disabled,
+    resolve_row_extras,
+    table_extra_registry,
+)
 
 
 @dataclass
@@ -62,6 +69,7 @@ class RowContext(Context):
     database: str = from_extra()
     database_color: str = from_extra()
     foreign_key_tables: list = from_extra()
+    m2m: dict = from_extra()
     metadata: dict = from_extra()
     primary_keys: list = from_extra()
     private: bool = from_extra()
@@ -96,6 +104,11 @@ class RowContext(Context):
     custom_table_templates: list = field(
         metadata={
             "help": "Custom template names that were considered for displaying this row's table, in lookup order."
+        }
+    )
+    m2m_sections: list = field(
+        metadata={
+            "help": "Many-to-many relationships to show for this row, one dictionary per relationship with ``name``, ``label``, ``junction``, ``table``, ``can_add``, ``can_remove``, ``write_path_template``, ``row_path``, ``entry`` (the row's entry from the ``m2m`` extra), ``total_text`` and rendered ``html`` keys."
         }
     )
     row_actions: list = field(
@@ -318,6 +331,8 @@ class RowView(BaseView):
                     database=context["database"],
                     database_color=context["database_color"],
                     foreign_key_tables=context["foreign_key_tables"],
+                    m2m=context["m2m"],
+                    m2m_sections=context["m2m_sections"],
                     metadata=context["metadata"],
                     primary_keys=context["primary_keys"],
                     private=context["private"],
@@ -544,8 +559,25 @@ class RowView(BaseView):
                 if extra_links:
                     row_actions.extend(extra_links)
 
+            m2m = {}
+            if is_table and not m2m_disabled(request):
+                m2m = await m2m_data_for_rows(
+                    self.ds,
+                    request,
+                    db,
+                    table,
+                    rows,
+                    pks,
+                    m2m_size_from_request(request, M2M_ROW_DEFAULT_SIZE),
+                    row_paths=[row_path],
+                )
+
             return {
                 "private": private,
+                "m2m": m2m,
+                "m2m_sections": row_m2m_sections(
+                    m2m, row_path, str(self.ds.urls.table(database, table))
+                ),
                 "columns": [d[0] for d in display_description],
                 "foreign_key_tables": await self.foreign_key_tables(
                     database, table, pk_values, actor=request.actor

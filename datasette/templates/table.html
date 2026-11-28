@@ -23,6 +23,9 @@
 @media only screen and (max-width: 576px) {
 {% for column in display_columns -%}
     .rows-and-columns td:nth-of-type({{ loop.index }}):before { content: "{{ column.name|escape_css_string }}"; }
+{% endfor %}
+{%- for m2m_column in m2m_columns or [] %}
+    .rows-and-columns td.{{ m2m_column.css_class }}:before { content: "{{ m2m_column.label|escape_css_string }} (via {{ m2m_column.junction|escape_css_string }})"; }
 {% endfor %}}
 </style>
 {% endblock %}

@@ -7226,3 +7226,82 @@ ul.query-list {
         border-bottom-color: Highlight;
     }
 }
+
+/* Many-to-many relationships: extra columns at the end of the table, and a
+   section on the row page. These are not real columns of the table. */
+table.rows-and-columns th.col-m2m {
+    background: rgba(232, 240, 228, 0.9);
+    border-left: 1px dashed var(--rule);
+    font-weight: 600;
+}
+table.rows-and-columns th.col-m2m .m2m-via {
+    color: var(--muted);
+    font-size: 0.75rem;
+    font-weight: 400;
+}
+table.rows-and-columns td.col-m2m {
+    border-left: 1px dashed var(--rule);
+    white-space: normal;
+    min-width: 8rem;
+}
+.m2m-items {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    vertical-align: top;
+}
+a.m2m-item:is(:link, :visited) {
+    display: inline-block;
+    padding: 0 0.45rem;
+    border: 1px solid #cfe0c6;
+    border-radius: 999px;
+    background: #f3f8f0;
+    color: #2f5d23;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    text-decoration: none;
+    white-space: nowrap;
+    max-width: 16rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+a.m2m-item:hover {
+    border-color: #8fb67f;
+    text-decoration: none;
+}
+a.m2m-total:is(:link, :visited) {
+    color: var(--muted, #6b6b6b);
+    font-size: 0.75rem;
+    white-space: nowrap;
+}
+.m2m-timed-out,
+.m2m-none {
+    color: #6b6b6b;
+    font-size: 0.8125rem;
+    font-style: italic;
+}
+.row-m2m {
+    max-width: 60rem;
+    margin: 0 0 1.5rem;
+}
+.row-m2m h2 {
+    margin: 0 0 0.5rem;
+    font-size: 1.05rem;
+}
+.row-m2m-relationship {
+    padding: 0.4rem 0;
+    border-top: 1px solid #d8e6f5;
+}
+.row-m2m-relationship h3 {
+    margin: 0 0 0.35rem;
+    font-size: 0.9375rem;
+}
+.row-m2m-via {
+    color: #6b6b6b;
+    font-size: 0.8125rem;
+    font-weight: 400;
+}
+.row-m2m-total {
+    font-size: 0.8125rem;
+    font-weight: 400;
+}

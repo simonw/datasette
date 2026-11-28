@@ -43,6 +43,18 @@
 
 {% include custom_table_templates %}
 
+{% if m2m_sections %}
+<section class="row-m2m">
+    <h2>Related rows</h2>
+    {% for section in m2m_sections %}
+    <div class="row-m2m-relationship {{ section.css_class }}" data-m2m="{{ section.name }}" data-row-path="{{ section.row_path }}" data-m2m-table="{{ section.table }}" data-m2m-junction="{{ section.junction }}" data-m2m-can-add="{{ 1 if section.can_add else 0 }}" data-m2m-can-remove="{{ 1 if section.can_remove else 0 }}" data-m2m-write-path="{{ section.write_path_template.replace("{row_path}", section.row_path) }}"{% if section.entry %} data-m2m-total="{{ section.entry.total }}"{% endif %}>
+        <h3><span class="row-m2m-label">{{ section.label }}</span> <span class="row-m2m-via">via {{ section.junction }}</span>{% if section.entry and section.entry.total %} <a class="row-m2m-total" href="{{ section.entry.url }}">{{ section.total_text }}</a>{% endif %}</h3>
+        <div class="row-m2m-items col-m2m" data-m2m="{{ section.name }}" data-row-path="{{ section.row_path }}">{{ section.html }}</div>
+    </div>
+    {% endfor %}
+</section>
+{% endif %}
+
 {% if foreign_key_tables %}
 <section class="row-referenced-by">
     <h2>Referenced by</h2>

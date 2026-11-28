@@ -21,7 +21,7 @@ def total_text(entry):
     return f"{total} total"
 
 
-def m2m_items_html(entry):
+def m2m_items_html(entry, include_total=True):
     "Links to the related rows, followed by a 'N total' link when truncated"
     bits = []
     for item in entry["items"]:
@@ -35,7 +35,7 @@ def m2m_items_html(entry):
     html = ""
     if bits:
         html = '<span class="m2m-items">{}</span>'.format("".join(bits))
-    if entry["truncated"]:
+    if include_total and entry["truncated"]:
         html += ' <a class="m2m-total" href="{url}">{text}</a>'.format(
             url=markupsafe.escape(entry["url"]),
             text=markupsafe.escape(total_text(entry)),
@@ -97,3 +97,29 @@ def attach_m2m_cells(m2m, display_rows, table_url):
             )
         row.m2m_cells = cells
     return headers
+
+
+def row_m2m_sections(m2m, row_path, table_url):
+    "One section per relationship for the row page"
+    sections = []
+    for name, info in m2m.items():
+        header = m2m_column_header(name, info, table_url)
+        entry = info["rows"].get(row_path)
+        if header["timed_out"]:
+            html = markupsafe.Markup(
+                '<span class="m2m-timed-out" title="{}">timed out</span>'
+            ).format(info["error"] or "Fetching related rows took too long")
+        elif entry is None or not entry["items"]:
+            html = markupsafe.Markup('<span class="m2m-none">None</span>')
+        else:
+            html = m2m_items_html(entry, include_total=False)
+        sections.append(
+            {
+                **header,
+                "row_path": row_path,
+                "entry": entry,
+                "html": html,
+                "total_text": total_text(entry) if entry else None,
+            }
+        )
+    return sections

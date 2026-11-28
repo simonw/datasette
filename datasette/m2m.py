@@ -681,6 +681,14 @@ async def m2m_data_for_rows(
     for displayed in displayed_relations:
         relation = displayed.relation
         info = m2m_relation_info(displayed)
+        other_table_url = datasette.urls.table(db.name, relation.other_table)
+        info["other_column_is_pk"] = displayed.other_column_is_pk
+        # Searches the other table for rows to link, see the editing UI
+        info["autocomplete_url"] = (
+            f"{other_table_url}/-/autocomplete"
+            if displayed.other_column_is_pk
+            else None
+        )
         info["timed_out"] = False
         info["error"] = None
         info["rows"] = {}

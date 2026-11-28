@@ -54,6 +54,11 @@
       selector: 'button[data-row-action="delete"]',
       open: "openRowDeleteDialog",
     },
+    {
+      // Only rendered when the actor can add or remove links
+      selector: 'button[data-m2m-action="edit"]',
+      open: "openM2MEditDialog",
+    },
   ];
 
   function loadEditTools() {

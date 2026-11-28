@@ -4,9 +4,10 @@
 
 {% block extra_head %}
 {{- super() -}}
-{% if row_mutation_ui %}
+{% set m2m_editable = (m2m_sections or [])|selectattr("editable")|list %}
+{% if row_mutation_ui or m2m_editable %}
 <script>window._datasetteTableData = {{ table_page_data|tojson }};</script>
-{% if table_page_data.foreignKeys %}
+{% if table_page_data.foreignKeys or m2m_editable %}
 <script src="{{ static('autocomplete.js') }}" defer></script>
 {% endif %}
 <script src="{{ static('edit-tools-loader.js') }}" data-edit-tools-src="{{ static('edit-tools.js') }}" defer></script>
@@ -48,7 +49,7 @@
     <h2>Related rows</h2>
     {% for section in m2m_sections %}
     <div class="row-m2m-relationship {{ section.css_class }}" data-m2m="{{ section.name }}" data-row-path="{{ section.row_path }}" data-m2m-table="{{ section.table }}" data-m2m-junction="{{ section.junction }}" data-m2m-can-add="{{ 1 if section.can_add else 0 }}" data-m2m-can-remove="{{ 1 if section.can_remove else 0 }}" data-m2m-write-path="{{ section.write_path_template.replace("{row_path}", section.row_path) }}"{% if section.entry %} data-m2m-total="{{ section.entry.total }}"{% endif %}>
-        <h3><span class="row-m2m-label">{{ section.label }}</span> <span class="row-m2m-via">via {{ section.junction }}</span>{% if section.entry and section.entry.total %} <a class="row-m2m-total" href="{{ section.entry.url }}">{{ section.total_text }}</a>{% endif %}</h3>
+        <h3><span class="row-m2m-label">{{ section.label }}</span> <span class="row-m2m-via">via {{ section.junction }}</span>{% if section.entry and section.entry.total %} <a class="row-m2m-total" href="{{ section.entry.url }}">{{ section.total_text }}</a>{% endif %}{% if section.editable %} <button type="button" class="m2m-edit-button m2m-edit-button-labelled" data-m2m-action="edit" aria-label="Edit {{ section.label }} links via {{ section.junction }}" title="Edit {{ section.label }} links"><svg class="m2m-edit-icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg> Edit</button>{% endif %}</h3>
         <div class="row-m2m-items col-m2m" data-m2m="{{ section.name }}" data-row-path="{{ section.row_path }}">{{ section.html }}</div>
     </div>
     {% endfor %}

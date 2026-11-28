@@ -191,7 +191,20 @@
         if (fetchId !== this.fetchId) {
           return;
         }
-        this.results = (data && data.rows) || [];
+        var rows = (data && data.rows) || [];
+        // Optional hook: an async function that can annotate rows with
+        // disabled: true and note: "..." before they are shown
+        if (typeof this.prepareResults === "function") {
+          try {
+            rows = (await this.prepareResults(rows)) || rows;
+          } catch (_error) {
+            // Show the rows without annotations
+          }
+          if (fetchId !== this.fetchId) {
+            return;
+          }
+        }
+        this.results = rows;
         this.render();
       } catch (_error) {
         if (fetchId !== this.fetchId) {
@@ -221,6 +234,16 @@
         option.dataset.index = String(index);
         option.dataset.value = autocompleteValueFromRow(row);
         option.textContent = autocompleteLabelFromRow(row);
+        if (row._disabled) {
+          option.setAttribute("aria-disabled", "true");
+          option.classList.add("datasette-autocomplete-option-disabled");
+        }
+        if (row._note) {
+          var note = document.createElement("span");
+          note.className = "datasette-autocomplete-note";
+          note.textContent = " " + row._note;
+          option.appendChild(note);
+        }
         option.addEventListener("mousedown", (ev) => {
           ev.preventDefault();
           this.chooseIndex(index);
@@ -301,6 +324,17 @@
     chooseIndex(index) {
       var row = this.results[index];
       if (!row) {
+        return;
+      }
+      if (row._disabled) {
+        this.status.textContent =
+          autocompleteLabelFromRow(row) + (row._note ? ": " + row._note : "");
+        this.dispatchEvent(
+          new CustomEvent("datasette-autocomplete-unavailable", {
+            bubbles: true,
+            detail: { row: row },
+          }),
+        );
         return;
       }
       var value = autocompleteValueFromRow(row);

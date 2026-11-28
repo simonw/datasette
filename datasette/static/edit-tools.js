@@ -4320,7 +4320,9 @@ function rowJsonUrl(row) {
     return "";
   }
   url.pathname = url.pathname + ".json";
-  url.searchParams.set("_extra", "columns,column_types,column_details");
+  url.searchParams.set("_extra", "columns,column_types,column_details,m2m");
+  // The first page of each many-to-many relationship, for its editor
+  url.searchParams.set("_m2m_size", "20");
   return url.toString();
 }
 
@@ -5267,6 +5269,7 @@ function destroyRowEditFields(state) {
       revokeRowEditBinaryPreview(binaryControl);
     });
   state.fields.innerHTML = "";
+  state.m2mEditors = [];
 }
 
 function createRowEditField(column, value, isPk, columnType, index, options) {
@@ -6673,6 +6676,23 @@ function rowPathFromRowData(row, primaryKeys, columns) {
   return bits.join(",");
 }
 
+async function refreshRowEditRowQuietly(state) {
+  if (isRowPage()) {
+    state.shouldReloadOnClose = true;
+    return;
+  }
+  try {
+    var updatedRow = await fetchUpdatedRowElement(state);
+    if (updatedRow && state.currentRow && document.contains(state.currentRow)) {
+      var importedRow = document.importNode(updatedRow, true);
+      state.currentRow.replaceWith(importedRow);
+      state.currentRow = importedRow;
+    }
+  } catch (_error) {
+    // The dialog already shows an error
+  }
+}
+
 function addInsertedRowToPage(rowElement) {
   var importedRow = document.importNode(rowElement, true);
   var firstRow = document.querySelector("[data-row]");
@@ -6718,31 +6738,38 @@ async function saveRowEditDialog(state) {
       );
     }
     var formValues = collectRowFormValues(state);
-    if (state.mode === "edit" && !Object.keys(formValues).length) {
+    var m2mChanges = rowEditM2MChanges(state);
+    var hasRowChanges = Object.keys(formValues).length > 0;
+    if (state.mode === "edit" && !hasRowChanges && !m2mChanges.length) {
       hideRowMutationStatus();
       state.modal.close();
       return;
     }
-    var payload =
-      state.mode === "insert"
-        ? { row: formValues, return: true }
-        : { update: formValues, return: true };
-    var response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify(payload),
-    });
     var data = null;
-    try {
-      data = await response.json();
-    } catch (_error) {
-      data = null;
-    }
-    if (!response.ok || (data && data.ok === false)) {
-      throw rowMutationRequestError(response, data);
+    if (state.mode === "insert" || hasRowChanges) {
+      var payload =
+        state.mode === "insert"
+          ? { row: formValues, return: true }
+          : { update: formValues, return: true };
+      var response = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+      try {
+        data = await response.json();
+      } catch (_error) {
+        data = null;
+      }
+      if (!response.ok || (data && data.ok === false)) {
+        throw rowMutationRequestError(response, data);
+      }
+      if (state.mode === "edit") {
+        markRowEditFieldsSaved(state);
+      }
     }
 
     if (state.mode === "insert") {
@@ -6758,11 +6785,21 @@ async function saveRowEditDialog(state) {
         state.modal.close({ restoreFocus: false });
         var missingIdStatus = showRowMutationStatus(
           state.manager,
-          "Inserted row. Refresh the page to see it.",
-          false,
+          "Inserted row. Refresh the page to see it." +
+            (m2mChanges.length ? " Its links were not added." : ""),
+          !!m2mChanges.length,
         );
         missingIdStatus.focus();
         return;
+      }
+      // Links can only be added once the row exists
+      var linkErrorText = "";
+      if (m2mChanges.length) {
+        try {
+          await saveRowEditM2MChanges(state, insertedRowId, m2mChanges);
+        } catch (error) {
+          linkErrorText = " " + error.message;
+        }
       }
 
       state.currentRowId = insertedRowId;
@@ -6774,7 +6811,8 @@ async function saveRowEditDialog(state) {
         state.modal.close({ restoreFocus: false });
         var refreshFailedStatus = showRowMutationStatus(
           state.manager,
-          "Inserted row, but could not refresh the table row. Refresh the page to see it.",
+          "Inserted row, but could not refresh the table row. Refresh the page to see it." +
+            linkErrorText,
           true,
         );
         refreshFailedStatus.focus();
@@ -6787,7 +6825,11 @@ async function saveRowEditDialog(state) {
         );
         var addedRow = addInsertedRowToPage(insertedRow);
         state.modal.close({ restoreFocus: false });
-        showRowMutationStatus(state.manager, insertedStatusMessage, false);
+        showRowMutationStatus(
+          state.manager,
+          insertedStatusMessage + linkErrorText,
+          !!linkErrorText,
+        );
         if (addedRow) {
           var insertedFocusTarget =
             addedRow.querySelector('button[data-row-action="edit"]') ||
@@ -6798,12 +6840,25 @@ async function saveRowEditDialog(state) {
         state.modal.close({ restoreFocus: false });
         var filteredStatus = showRowMutationStatus(
           state.manager,
-          "Inserted row. It does not match the current filters.",
-          false,
+          "Inserted row. It does not match the current filters." +
+            linkErrorText,
+          !!linkErrorText,
         );
         filteredStatus.focus();
       }
       return;
+    }
+
+    if (m2mChanges.length) {
+      try {
+        await saveRowEditM2MChanges(state, state.currentRowId, m2mChanges);
+      } catch (error) {
+        // Whatever was saved should show up on the page behind the dialog
+        await refreshRowEditRowQuietly(state);
+        setRowEditDialogSaving(state, false);
+        showRowEditDialogError(state, error.message);
+        return;
+      }
     }
 
     if (isRowPage()) {
@@ -6884,6 +6939,7 @@ function renderRowEditFields(state, data) {
       ),
     );
   });
+  renderRowEditM2MFields(state, data.m2m, state.currentRowId);
 
   state.hasLoaded = true;
   updateRowEditDialogButtons(state);
@@ -6943,6 +6999,7 @@ function renderRowInsertFields(state, data) {
     emptyMessage.textContent = "This row will use the table defaults.";
     state.fields.appendChild(emptyMessage);
   }
+  renderRowInsertM2MFields(state);
 
   state.hasLoaded = true;
   updateRowEditDialogButtons(state);
@@ -7093,6 +7150,7 @@ function ensureRowEditDialog(manager) {
     shouldReloadOnClose: false,
     redirectOnCloseUrl: null,
     copyTemplateResetTimer: null,
+    m2mEditors: [],
     loadId: 0,
     manager: manager,
     isLoading: false,
@@ -7398,6 +7456,1361 @@ function openRowInsertDialog(button, manager) {
   renderRowInsertFields(state, insertData);
 }
 
+// Many-to-many link editor
+//
+// Used for each editable many-to-many relationship in the row edit and
+// insert dialogs, and on its own in the quick edit dialog opened from a
+// table cell or a row page section. It only ever works in deltas: the
+// current links are shown a page at a time, and Save sends the staged
+// additions and removals to POST <row>/-/m2m/<name> as {"add", "remove"}.
+
+var M2M_EDITOR_PAGE_SIZE = 50;
+// The write API accepts at most this many values in each list
+var M2M_WRITE_CHUNK_SIZE = 1000;
+var M2M_EDIT_DIALOG_ID = "m2m-edit-dialog";
+var m2mEditDialogState = null;
+var m2mEditorCount = 0;
+
+function m2mValueKey(value) {
+  return JSON.stringify(value);
+}
+
+function m2mDisplayLabel(label, value) {
+  if (label === null || typeof label === "undefined" || label === "") {
+    return String(value);
+  }
+  return String(label);
+}
+
+function m2mOtherTableUrl(relation, entry) {
+  if (relation.autocomplete_url) {
+    return relation.autocomplete_url.replace(/\/-\/autocomplete\/?$/, "");
+  }
+  if (entry && entry.url) {
+    return entry.url.split("?")[0];
+  }
+  return null;
+}
+
+function m2mOtherRowUrl(editor, value) {
+  if (!editor.relation.other_column_is_pk || !editor.otherTableUrl) {
+    return null;
+  }
+  var bit = encodeKeyValue(value, false);
+  return bit === null ? null : editor.otherTableUrl + "/" + bit;
+}
+
+function m2mNumberText(count) {
+  return Number(count).toLocaleString("en-US");
+}
+
+function m2mPluralize(count, singular, plural) {
+  return count === 1 ? singular : plural;
+}
+
+// /db/other.json?_m2m.junction=key&... for the rows linked to this row
+function m2mLinkedRowsUrl(editor, options) {
+  options = options || {};
+  var url = new URL(editor.entryUrl, location.href);
+  url.pathname = url.pathname.replace(/\/$/, "") + ".json";
+  var relation = editor.relation;
+  var otherColumn = relation.other_column;
+  url.searchParams.set("_shape", "objects");
+  url.searchParams.set("_size", String(options.size || M2M_EDITOR_PAGE_SIZE));
+  url.searchParams.set("_sort_desc", otherColumn);
+  url.searchParams.append("_col", otherColumn);
+  if (relation.label_column && relation.label_column !== otherColumn) {
+    url.searchParams.append("_col", relation.label_column);
+  }
+  ["_nom2m", "_nocount", "_nofacet", "_nosuggest"].forEach(function (key) {
+    url.searchParams.set(key, "1");
+  });
+  if (options.filter) {
+    url.searchParams.set(
+      (relation.label_column || otherColumn) + "__contains",
+      options.filter,
+    );
+  }
+  if (options.before !== undefined) {
+    // Keyset paging that continues from the items the server rendered,
+    // which are ordered by the far key, descending
+    url.searchParams.set(otherColumn + "__lt", String(options.before));
+  }
+  if (options.values) {
+    url.searchParams.set(otherColumn + "__in", JSON.stringify(options.values));
+  }
+  if (options.next) {
+    url.searchParams.set("_next", options.next);
+  }
+  return url.toString();
+}
+
+async function m2mFetchJson(url) {
+  var response = await fetch(url, {
+    headers: {
+      Accept: "application/json",
+    },
+  });
+  var data = null;
+  try {
+    data = await response.json();
+  } catch (_error) {
+    data = null;
+  }
+  if (!response.ok || (data && data.ok === false)) {
+    throw rowMutationRequestError(response, data);
+  }
+  return data;
+}
+
+function m2mItemFromTableRow(editor, row) {
+  var relation = editor.relation;
+  var value = row[relation.other_column];
+  return {
+    value: value,
+    label: m2mDisplayLabel(
+      relation.label_column ? row[relation.label_column] : null,
+      value,
+    ),
+    url: m2mOtherRowUrl(editor, value),
+  };
+}
+
+function m2mEditorHasChanges(editor) {
+  return editor.added.size > 0 || editor.removed.size > 0;
+}
+
+function m2mEditorDelta(editor) {
+  return {
+    add: Array.from(editor.added.values()).map(function (item) {
+      return item.value;
+    }),
+    remove: Array.from(editor.removed.values()).map(function (item) {
+      return item.value;
+    }),
+  };
+}
+
+function m2mEditorSetMessage(editor, message, isError) {
+  editor.message.textContent = message || "";
+  editor.message.hidden = !message;
+  editor.message.classList.toggle("m2m-editor-message-error", !!isError);
+}
+
+function m2mEditorSummaryText(editor) {
+  var tableName = editor.relation.table;
+  var bits = [];
+  var total = editor.total;
+  if (!total && !editor.added.size) {
+    bits.push(editor.insertMode ? "No links yet" : "Nothing linked yet");
+  } else if (total) {
+    bits.push(
+      m2mNumberText(total) + (editor.totalCapped ? "+" : "") + " linked",
+    );
+    if (editor.filterText) {
+      bits.push(
+        m2mNumberText(editor.filterItems ? editor.filterItems.length : 0) +
+          (editor.filterHasMore ? "+" : "") +
+          " " +
+          m2mPluralize(
+            editor.filterItems ? editor.filterItems.length : 0,
+            "match",
+            "matches",
+          ),
+      );
+    } else if (editor.loaded.length < total) {
+      bits.push("showing " + m2mNumberText(editor.loaded.length));
+    }
+  }
+  var changes = [];
+  if (editor.added.size) {
+    changes.push(editor.added.size + " to add");
+  }
+  if (editor.removed.size) {
+    changes.push(editor.removed.size + " to remove");
+  }
+  if (changes.length) {
+    bits.push(changes.join(", "));
+  }
+  if (!bits.length) {
+    bits.push(tableName);
+  }
+  return bits.join(" · ");
+}
+
+function m2mCreateChip(editor, item, kind) {
+  var key = m2mValueKey(item.value);
+  var label = m2mDisplayLabel(item.label, item.value);
+  var chip = document.createElement("li");
+  chip.className = "m2m-chip";
+  if (kind !== "linked") {
+    chip.classList.add("m2m-chip-" + kind);
+  }
+  chip.dataset.key = key;
+
+  var text;
+  if (item.url && kind !== "removed") {
+    text = document.createElement("a");
+    text.href = item.url;
+    text.target = "_blank";
+    text.rel = "noopener noreferrer";
+  } else {
+    text = document.createElement(kind === "removed" ? "s" : "span");
+  }
+  text.className = "m2m-chip-label";
+  text.textContent = label;
+  text.title = label;
+  chip.appendChild(text);
+
+  if (kind === "new" || kind === "removed") {
+    var badge = document.createElement("span");
+    badge.className = "m2m-chip-badge";
+    badge.textContent = kind === "new" ? "new" : "removed";
+    chip.appendChild(badge);
+  }
+
+  var action = null;
+  if (kind === "new") {
+    action = { name: "unadd", text: "×", label: "Don't add " + label };
+  } else if (kind === "removed") {
+    action = { name: "undo", text: "↺", label: "Undo removing " + label };
+  } else if (editor.canRemove) {
+    action = { name: "remove", text: "×", label: "Remove " + label };
+  }
+  if (action) {
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "m2m-chip-button m2m-chip-" + action.name;
+    button.dataset.chipAction = action.name;
+    button.setAttribute("aria-label", action.label);
+    button.title = action.label;
+    var glyph = document.createElement("span");
+    glyph.setAttribute("aria-hidden", "true");
+    glyph.textContent = action.text;
+    button.appendChild(glyph);
+    chip.appendChild(button);
+  }
+  return chip;
+}
+
+function m2mEditorVisibleItems(editor) {
+  return editor.filterText ? editor.filterItems || [] : editor.loaded;
+}
+
+function m2mEditorRender(editor, focus) {
+  var list = editor.chips;
+  list.textContent = "";
+  var filter = editor.filterText.toLowerCase();
+  editor.added.forEach(function (item) {
+    if (filter && item.label.toLowerCase().indexOf(filter) === -1) {
+      return;
+    }
+    list.appendChild(m2mCreateChip(editor, item, "new"));
+  });
+  m2mEditorVisibleItems(editor).forEach(function (item) {
+    var key = m2mValueKey(item.value);
+    list.appendChild(
+      m2mCreateChip(
+        editor,
+        item,
+        editor.removed.has(key) ? "removed" : "linked",
+      ),
+    );
+  });
+  list.hidden = !list.children.length;
+
+  var hasMore = editor.filterText ? editor.filterHasMore : editor.hasMore;
+  editor.moreButton.hidden = !hasMore;
+  editor.moreButton.disabled = editor.isLoadingMore;
+  editor.moreButton.textContent = editor.isLoadingMore
+    ? "Loading..."
+    : "Show " + M2M_EDITOR_PAGE_SIZE + " more";
+  if (editor.filterWrap) {
+    editor.filterWrap.hidden = !editor.showFilter;
+  }
+  editor.summary.textContent = m2mEditorSummaryText(editor);
+
+  if (focus) {
+    var target = null;
+    if (focus.key) {
+      list.querySelectorAll(".m2m-chip").forEach(function (chip) {
+        if (!target && chip.dataset.key === focus.key) {
+          target = chip.querySelector(".m2m-chip-button");
+        }
+      });
+    }
+    if (!target && typeof focus.index === "number") {
+      var buttons = list.querySelectorAll(".m2m-chip-button");
+      target =
+        buttons[Math.min(focus.index, buttons.length - 1)] ||
+        editor.input ||
+        null;
+    }
+    if (target) {
+      target.focus();
+    }
+  }
+}
+
+function m2mEditorChanged(editor) {
+  if (editor.onChange) {
+    editor.onChange(editor);
+  }
+}
+
+function m2mEditorChipIndex(editor, chip) {
+  return Array.prototype.indexOf.call(
+    editor.chips.querySelectorAll(".m2m-chip"),
+    chip,
+  );
+}
+
+function m2mEditorFindItem(editor, key) {
+  var items = editor.loaded.concat(editor.filterItems || []);
+  for (var i = 0; i < items.length; i += 1) {
+    if (m2mValueKey(items[i].value) === key) {
+      return items[i];
+    }
+  }
+  return null;
+}
+
+function m2mEditorHandleChipAction(editor, button) {
+  var chip = button.closest(".m2m-chip");
+  var key = chip.dataset.key;
+  var action = button.dataset.chipAction;
+  var index = m2mEditorChipIndex(editor, chip);
+  if (action === "unadd") {
+    var addedItem = editor.added.get(key);
+    editor.added.delete(key);
+    m2mEditorSetMessage(
+      editor,
+      (addedItem ? addedItem.label : "It") + " will not be added.",
+    );
+    m2mEditorRender(editor, { index: index });
+  } else if (action === "remove") {
+    var item = m2mEditorFindItem(editor, key);
+    if (!item) {
+      return;
+    }
+    editor.removed.set(key, item);
+    m2mEditorSetMessage(editor, item.label + " will be removed when you save.");
+    m2mEditorRender(editor, { key: key });
+  } else if (action === "undo") {
+    var removedItem = editor.removed.get(key);
+    editor.removed.delete(key);
+    m2mEditorSetMessage(
+      editor,
+      (removedItem ? removedItem.label : "It") + " will stay linked.",
+    );
+    m2mEditorRender(editor, { key: key });
+  }
+  m2mEditorChanged(editor);
+}
+
+function m2mEditorFlashChip(editor, key) {
+  editor.chips.querySelectorAll(".m2m-chip").forEach(function (chip) {
+    if (chip.dataset.key === key) {
+      chip.classList.remove("m2m-chip-flash");
+      // Restart the animation
+      void chip.offsetWidth;
+      chip.classList.add("m2m-chip-flash");
+      chip.scrollIntoView({ block: "nearest" });
+    }
+  });
+}
+
+function m2mEditorAddRow(editor, row) {
+  var otherColumn = editor.relation.other_column;
+  var pks = (row && row.pks) || {};
+  if (!Object.prototype.hasOwnProperty.call(pks, otherColumn)) {
+    m2mEditorSetMessage(editor, "That row cannot be linked from here.", true);
+    return;
+  }
+  var value = pks[otherColumn];
+  var key = m2mValueKey(value);
+  var label = m2mDisplayLabel(row.label, value);
+  if (editor.removed.has(key)) {
+    editor.removed.delete(key);
+    m2mEditorSetMessage(editor, label + " will stay linked.");
+  } else if (editor.added.has(key)) {
+    m2mEditorSetMessage(editor, label + " is already going to be added.");
+    m2mEditorFlashChip(editor, key);
+    return;
+  } else if (editor.linkedKeys.has(key)) {
+    m2mEditorSetMessage(editor, label + " is already linked.");
+    m2mEditorFlashChip(editor, key);
+    return;
+  } else {
+    editor.added.set(key, {
+      value: value,
+      label: label,
+      url: m2mOtherRowUrl(editor, value),
+    });
+    m2mEditorSetMessage(
+      editor,
+      label +
+        (editor.insertMode
+          ? " will be linked to the new row."
+          : " will be added when you save."),
+    );
+  }
+  m2mEditorRender(editor);
+  m2mEditorFlashChip(editor, key);
+  m2mEditorChanged(editor);
+}
+
+// Marks autocomplete suggestions that are already linked, so they are
+// not offered again. Items that have not been loaded yet are checked with
+// one query against the other table.
+async function m2mEditorAnnotateSuggestions(editor, rows) {
+  var otherColumn = editor.relation.other_column;
+  var unknown = [];
+  rows.forEach(function (row) {
+    var pks = row.pks || {};
+    if (!Object.prototype.hasOwnProperty.call(pks, otherColumn)) {
+      row._disabled = true;
+      row._note = "cannot be linked";
+      return;
+    }
+    var key = m2mValueKey(pks[otherColumn]);
+    if (editor.added.has(key)) {
+      row._disabled = true;
+      row._note = "added";
+    } else if (editor.removed.has(key)) {
+      row._note = "removed, choose to keep";
+    } else if (editor.linkedKeys.has(key)) {
+      row._disabled = true;
+      row._note = "linked";
+    } else if (!editor.allLinkedLoaded && editor.entryUrl) {
+      unknown.push(pks[otherColumn]);
+    }
+  });
+  if (!unknown.length) {
+    return rows;
+  }
+  var data = await m2mFetchJson(
+    m2mLinkedRowsUrl(editor, { values: unknown, size: unknown.length }),
+  );
+  var linked = new Set(
+    (data.rows || []).map(function (row) {
+      return m2mValueKey(row[otherColumn]);
+    }),
+  );
+  rows.forEach(function (row) {
+    var pks = row.pks || {};
+    if (linked.has(m2mValueKey(pks[otherColumn]))) {
+      editor.linkedKeys.add(m2mValueKey(pks[otherColumn]));
+      row._disabled = true;
+      row._note = "linked";
+    }
+  });
+  return rows;
+}
+
+function m2mEditorRememberLinked(editor, items) {
+  items.forEach(function (item) {
+    editor.linkedKeys.add(m2mValueKey(item.value));
+  });
+}
+
+async function m2mEditorLoadMore(editor) {
+  if (editor.isLoadingMore || !editor.entryUrl) {
+    return;
+  }
+  var filtering = !!editor.filterText;
+  var options = filtering
+    ? { filter: editor.filterText, next: editor.filterNext }
+    : { next: editor.next };
+  if (!filtering && !editor.next && editor.loaded.length) {
+    options.before = editor.loaded[editor.loaded.length - 1].value;
+  }
+  var loadId = (editor.loadId += 1);
+  var focusIndex = editor.chips.querySelectorAll(".m2m-chip").length;
+  editor.isLoadingMore = true;
+  m2mEditorRender(editor);
+  try {
+    var data = await m2mFetchJson(m2mLinkedRowsUrl(editor, options));
+    if (loadId !== editor.loadId) {
+      return;
+    }
+    var items = (data.rows || []).map(function (row) {
+      return m2mItemFromTableRow(editor, row);
+    });
+    m2mEditorRememberLinked(editor, items);
+    if (filtering) {
+      editor.filterItems = (editor.filterItems || []).concat(items);
+      editor.filterNext = data.next || null;
+      editor.filterHasMore = !!data.next;
+    } else {
+      var seen = new Set(
+        editor.loaded.map(function (item) {
+          return m2mValueKey(item.value);
+        }),
+      );
+      items.forEach(function (item) {
+        if (!seen.has(m2mValueKey(item.value))) {
+          editor.loaded.push(item);
+        }
+      });
+      editor.next = data.next || null;
+      editor.hasMore = !!data.next;
+      editor.allLinkedLoaded = !editor.hasMore;
+    }
+    editor.isLoadingMore = false;
+    m2mEditorSetMessage(
+      editor,
+      items.length
+        ? "Showing " + items.length + " more."
+        : "There are no more links to show.",
+    );
+    m2mEditorRender(editor, items.length ? { index: focusIndex } : null);
+  } catch (error) {
+    if (loadId !== editor.loadId) {
+      return;
+    }
+    editor.isLoadingMore = false;
+    m2mEditorRender(editor);
+    m2mEditorSetMessage(
+      editor,
+      "Could not load more links: " + (error.message || "unknown error"),
+      true,
+    );
+  }
+}
+
+async function m2mEditorApplyFilter(editor) {
+  var text = editor.filterInput.value.trim();
+  editor.filterText = text;
+  editor.filterItems = null;
+  editor.filterNext = null;
+  editor.filterHasMore = false;
+  var loadId = (editor.loadId += 1);
+  editor.isLoadingMore = false;
+  m2mEditorSetMessage(editor, "");
+  if (!text) {
+    m2mEditorRender(editor);
+    return;
+  }
+  var lower = text.toLowerCase();
+  if (editor.allLinkedLoaded || !editor.entryUrl) {
+    editor.filterItems = editor.loaded.filter(function (item) {
+      return item.label.toLowerCase().indexOf(lower) !== -1;
+    });
+    m2mEditorRender(editor);
+    return;
+  }
+  editor.isLoadingMore = true;
+  m2mEditorRender(editor);
+  try {
+    var data = await m2mFetchJson(m2mLinkedRowsUrl(editor, { filter: text }));
+    if (loadId !== editor.loadId) {
+      return;
+    }
+    editor.filterItems = (data.rows || []).map(function (row) {
+      return m2mItemFromTableRow(editor, row);
+    });
+    m2mEditorRememberLinked(editor, editor.filterItems);
+    editor.filterNext = data.next || null;
+    editor.filterHasMore = !!data.next;
+    editor.isLoadingMore = false;
+    m2mEditorRender(editor);
+  } catch (error) {
+    if (loadId !== editor.loadId) {
+      return;
+    }
+    editor.isLoadingMore = false;
+    editor.filterItems = [];
+    m2mEditorRender(editor);
+    m2mEditorSetMessage(
+      editor,
+      "Could not filter links: " + (error.message || "unknown error"),
+      true,
+    );
+  }
+}
+
+function m2mEditorReset(editor, entry) {
+  entry = entry || { total: 0, total_capped: false, items: [] };
+  editor.entryUrl = entry.url || editor.entryUrl || null;
+  editor.total = entry.total || 0;
+  editor.totalCapped = !!entry.total_capped;
+  editor.loaded = (entry.items || []).map(function (item) {
+    return {
+      value: item.value,
+      label: m2mDisplayLabel(item.label, item.value),
+      url: item.url || null,
+    };
+  });
+  editor.linkedKeys = new Set();
+  m2mEditorRememberLinked(editor, editor.loaded);
+  editor.hasMore = editor.loaded.length < editor.total || editor.totalCapped;
+  editor.allLinkedLoaded = !editor.hasMore;
+  editor.next = null;
+  editor.added = new Map();
+  editor.removed = new Map();
+  editor.filterText = "";
+  editor.filterItems = null;
+  editor.filterNext = null;
+  editor.filterHasMore = false;
+  editor.isLoadingMore = false;
+  editor.loadId += 1;
+  // A filter box is only worth showing for longer lists
+  editor.showFilter = !editor.insertMode && editor.total > 10;
+  if (editor.filterInput) {
+    editor.filterInput.value = "";
+  }
+  m2mEditorRender(editor);
+}
+
+// relation: one relationship from the m2m extra (or the
+// datasette-m2m-columns data), entry: its entry for this row, or null when
+// inserting a new row.
+function createM2MLinkEditor(relation, entry, options) {
+  options = options || {};
+  m2mEditorCount += 1;
+  var idPrefix = "m2m-editor-" + m2mEditorCount;
+  var editor = {
+    relation: relation,
+    entry: entry,
+    insertMode: !!options.insertMode,
+    canAdd: !!(relation.can_add && relation.autocomplete_url),
+    canRemove: !!relation.can_remove,
+    otherTableUrl: m2mOtherTableUrl(relation, entry),
+    onChange: options.onChange || null,
+    loadId: 0,
+    input: null,
+    filterInput: null,
+    filterWrap: null,
+  };
+
+  var element = document.createElement("div");
+  element.className = "m2m-editor";
+  editor.element = element;
+
+  if (editor.canAdd) {
+    var autocomplete = document.createElement("datasette-autocomplete");
+    autocomplete.className = "m2m-editor-add";
+    autocomplete.setAttribute("src", relation.autocomplete_url);
+    autocomplete.setAttribute("suggest-on-focus", "");
+    var input = document.createElement("input");
+    input.type = "text";
+    input.className = "m2m-editor-input";
+    input.id = idPrefix + "-add";
+    input.placeholder = "Add " + relation.table + "...";
+    input.setAttribute(
+      "aria-label",
+      "Search " + relation.table + " to link" + (options.labelSuffix || ""),
+    );
+    autocomplete.appendChild(input);
+    autocomplete.prepareResults = function (rows) {
+      return m2mEditorAnnotateSuggestions(editor, rows);
+    };
+    autocomplete.addEventListener(
+      "datasette-autocomplete-select",
+      function (ev) {
+        ev.stopPropagation();
+        input.value = "";
+        m2mEditorAddRow(editor, ev.detail && ev.detail.row);
+      },
+    );
+    // A suggestion marked as already linked or added: say so
+    autocomplete.addEventListener(
+      "datasette-autocomplete-unavailable",
+      function (ev) {
+        ev.stopPropagation();
+        input.value = "";
+        autocomplete.close();
+        m2mEditorAddRow(editor, ev.detail && ev.detail.row);
+      },
+    );
+    // Enter picks a suggestion, and never submits the surrounding form
+    input.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+      }
+    });
+    input.addEventListener("change", function (ev) {
+      // The change event from choosing a suggestion is not a row edit
+      ev.stopPropagation();
+    });
+    // Clicking the box shows suggestions even if it already had focus
+    input.addEventListener("click", function () {
+      if (
+        autocomplete.listbox &&
+        autocomplete.listbox.hidden &&
+        autocomplete.scheduleSearch
+      ) {
+        autocomplete.scheduleSearch();
+      }
+    });
+    element.appendChild(autocomplete);
+    editor.input = input;
+  } else if (relation.can_add && !relation.autocomplete_url) {
+    var note = document.createElement("p");
+    note.className = "m2m-editor-note";
+    note.textContent =
+      "Links can only be added here when they point at the primary key of " +
+      relation.table +
+      ".";
+    element.appendChild(note);
+  }
+
+  var bar = document.createElement("div");
+  bar.className = "m2m-editor-bar";
+  var summary = document.createElement("span");
+  summary.className = "m2m-editor-summary";
+  bar.appendChild(summary);
+  editor.summary = summary;
+  if (!editor.insertMode) {
+    var filterWrap = document.createElement("span");
+    filterWrap.className = "m2m-editor-filter";
+    var filterInput = document.createElement("input");
+    filterInput.type = "search";
+    filterInput.className = "m2m-editor-filter-input";
+    filterInput.placeholder = "Filter linked";
+    filterInput.setAttribute(
+      "aria-label",
+      "Filter linked " + relation.table + (options.labelSuffix || ""),
+    );
+    filterWrap.appendChild(filterInput);
+    bar.appendChild(filterWrap);
+    editor.filterWrap = filterWrap;
+    editor.filterInput = filterInput;
+    var filterTimer = null;
+    filterInput.addEventListener("input", function () {
+      clearTimeout(filterTimer);
+      filterTimer = setTimeout(function () {
+        m2mEditorApplyFilter(editor);
+      }, 250);
+    });
+    filterInput.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        clearTimeout(filterTimer);
+        m2mEditorApplyFilter(editor);
+      } else if (ev.key === "Escape" && filterInput.value) {
+        // Clear the filter rather than closing the dialog
+        ev.preventDefault();
+        filterInput.value = "";
+        clearTimeout(filterTimer);
+        m2mEditorApplyFilter(editor);
+      }
+    });
+    filterInput.addEventListener("change", function (ev) {
+      ev.stopPropagation();
+    });
+  }
+  element.appendChild(bar);
+
+  var chips = document.createElement("ul");
+  chips.className = "m2m-editor-chips";
+  chips.setAttribute(
+    "aria-label",
+    "Linked " + relation.table + (options.labelSuffix || ""),
+  );
+  chips.addEventListener("click", function (ev) {
+    var button = ev.target.closest(".m2m-chip-button");
+    if (button) {
+      m2mEditorHandleChipAction(editor, button);
+    }
+  });
+  element.appendChild(chips);
+  editor.chips = chips;
+
+  var more = document.createElement("button");
+  more.type = "button";
+  more.className = "m2m-editor-more button-as-link";
+  more.addEventListener("click", function () {
+    m2mEditorLoadMore(editor);
+  });
+  element.appendChild(more);
+  editor.moreButton = more;
+
+  var message = document.createElement("p");
+  message.className = "m2m-editor-message";
+  message.setAttribute("role", "status");
+  message.setAttribute("aria-live", "polite");
+  message.hidden = true;
+  element.appendChild(message);
+  editor.message = message;
+
+  m2mEditorReset(editor, entry);
+  return editor;
+}
+
+// Focuses the add box without popping up suggestions over the current
+// links, which is what focusing it normally does
+function m2mEditorFocus(editor) {
+  var target =
+    editor.input ||
+    editor.chips.querySelector(".m2m-chip-button") ||
+    editor.filterInput;
+  if (!target) {
+    return false;
+  }
+  var autocomplete = target.closest("datasette-autocomplete");
+  if (autocomplete && autocomplete.hasAttribute("suggest-on-focus")) {
+    autocomplete.removeAttribute("suggest-on-focus");
+    target.focus();
+    autocomplete.setAttribute("suggest-on-focus", "");
+  } else {
+    target.focus();
+  }
+  return true;
+}
+
+// Sends the staged changes, in chunks if there are a lot of them. Returns
+// the last response, which describes the links after the change.
+async function saveM2MEditorChanges(editor, writeUrl) {
+  var delta = m2mEditorDelta(editor);
+  var requested = delta.add.length;
+  var added = 0;
+  var removed = 0;
+  var data = null;
+  while (delta.add.length || delta.remove.length || !data) {
+    var body = {};
+    if (delta.remove.length) {
+      body.remove = delta.remove.splice(0, M2M_WRITE_CHUNK_SIZE);
+    }
+    if (delta.add.length) {
+      body.add = delta.add.splice(0, M2M_WRITE_CHUNK_SIZE);
+    }
+    var response = await fetch(writeUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    try {
+      data = await response.json();
+    } catch (_error) {
+      data = null;
+    }
+    if (!response.ok || !data || data.ok === false) {
+      throw rowMutationRequestError(response, data);
+    }
+    added += data.added || 0;
+    removed += data.removed || 0;
+  }
+  return {
+    data: data,
+    added: added,
+    removed: removed,
+    alreadyLinked: requested - added,
+  };
+}
+
+function m2mSaveResultText(relation, result) {
+  var bits = [];
+  if (result.added) {
+    bits.push("added " + result.added);
+  }
+  if (result.removed) {
+    bits.push("removed " + result.removed);
+  }
+  var text = bits.length
+    ? relation.label + ": " + bits.join(", ")
+    : relation.label + ": no changes";
+  if (result.alreadyLinked > 0) {
+    text += " (" + result.alreadyLinked + " already linked)";
+  }
+  return text;
+}
+
+// Many-to-many relationships for the row edit dialog
+
+function m2mRowWriteUrl(rowPath, name) {
+  var url = tableBaseUrl();
+  url.pathname =
+    url.pathname.replace(/\/$/, "") + "/" + rowPath + "/-/m2m/" + name;
+  return url.toString();
+}
+
+function createRowEditM2MField(state, relation, entry, options) {
+  options = options || {};
+  var field = document.createElement("div");
+  field.className = "row-edit-field row-edit-m2m-field";
+  field.setAttribute("role", "group");
+  m2mEditorCount += 1;
+  var labelId = "row-edit-m2m-label-" + m2mEditorCount;
+  field.setAttribute("aria-labelledby", labelId);
+  field.dataset.m2m = relation.name;
+
+  var label = document.createElement("div");
+  label.className = "row-edit-label row-edit-m2m-label";
+  label.id = labelId;
+  var labelName = document.createElement("span");
+  labelName.className = "row-edit-m2m-name";
+  labelName.textContent = relation.label;
+  label.appendChild(labelName);
+  var via = document.createElement("span");
+  via.className = "row-edit-m2m-via";
+  via.textContent = "via " + relation.junction;
+  label.appendChild(via);
+
+  var controlWrap = document.createElement("div");
+  controlWrap.className = "row-edit-control-wrap";
+  var editor = createM2MLinkEditor(relation, entry, {
+    insertMode: options.insertMode,
+    labelSuffix: " via " + relation.junction,
+  });
+  controlWrap.appendChild(editor.element);
+  field.appendChild(label);
+  field.appendChild(controlWrap);
+  // rowEditDialogHasChanges() asks each field if it has changed
+  field._datasetteColumnFormField = {
+    hasChanged: function () {
+      return m2mEditorHasChanges(editor);
+    },
+  };
+  state.m2mEditors.push({ relation: relation, editor: editor, field: field });
+  return field;
+}
+
+function appendRowEditM2MHeading(state) {
+  var heading = document.createElement("h3");
+  heading.className = "row-edit-m2m-heading";
+  heading.textContent = "Related rows";
+  state.fields.appendChild(heading);
+}
+
+function renderRowEditM2MFields(state, m2m, rowPath) {
+  var names = Object.keys(m2m || {});
+  var shown = 0;
+  names.forEach(function (name) {
+    var relation = m2m[name];
+    if (!relation.can_add && !relation.can_remove) {
+      return;
+    }
+    if (relation.timed_out || relation.error) {
+      return;
+    }
+    var entry = relation.rows && relation.rows[rowPath];
+    if (!entry) {
+      return;
+    }
+    if (!shown) {
+      appendRowEditM2MHeading(state);
+    }
+    shown += 1;
+    state.fields.appendChild(createRowEditM2MField(state, relation, entry));
+  });
+}
+
+// For the insert dialog: relationships come from the
+// datasette-m2m-columns data on the table page
+function tableM2MColumns() {
+  var script = document.querySelector("script.datasette-m2m-columns");
+  if (!script) {
+    return [];
+  }
+  try {
+    return JSON.parse(script.textContent) || [];
+  } catch (_error) {
+    return [];
+  }
+}
+
+function renderRowInsertM2MFields(state) {
+  var shown = 0;
+  tableM2MColumns().forEach(function (relation) {
+    if (!relation.can_add || !relation.autocomplete_url) {
+      return;
+    }
+    if (!shown) {
+      appendRowEditM2MHeading(state);
+    }
+    shown += 1;
+    state.fields.appendChild(
+      createRowEditM2MField(state, relation, null, { insertMode: true }),
+    );
+  });
+}
+
+function rowEditM2MChanges(state) {
+  return (state.m2mEditors || []).filter(function (item) {
+    return m2mEditorHasChanges(item.editor);
+  });
+}
+
+// Saves each changed relationship. Stops at the first error, which is
+// shown next to that relationship and thrown again.
+async function saveRowEditM2MChanges(state, rowPath, changes) {
+  var results = [];
+  for (var i = 0; i < changes.length; i += 1) {
+    var item = changes[i];
+    try {
+      var result = await saveM2MEditorChanges(
+        item.editor,
+        m2mRowWriteUrl(rowPath, item.relation.name),
+      );
+    } catch (error) {
+      m2mEditorSetMessage(item.editor, error.message, true);
+      throw new Error(
+        "Could not save " +
+          item.relation.label +
+          " via " +
+          item.relation.junction +
+          ": " +
+          error.message,
+      );
+    }
+    if (!item.editor.insertMode) {
+      m2mEditorReset(item.editor, result.data);
+    }
+    results.push(m2mSaveResultText(item.relation, result));
+  }
+  return results;
+}
+
+// After the row itself has been saved, treat its current values as the
+// saved ones so that trying again only sends what is left
+function markRowEditFieldsSaved(state) {
+  state.fields.querySelectorAll(".row-edit-input").forEach(function (control) {
+    control.dataset.initialValue = control.value;
+    control.dataset.initialValueKind = rowEditControlValueKind(control);
+    markRowEditControlClean(control);
+  });
+}
+
+// Quick edit dialog for one relationship of one row
+
+function m2mEditContext(button) {
+  var container = button.closest("td[data-m2m], .row-m2m-relationship");
+  if (!container) {
+    return null;
+  }
+  var tr = button.closest("tr[data-row]");
+  return {
+    container: container,
+    name: container.getAttribute("data-m2m"),
+    rowPath: container.getAttribute("data-row-path"),
+    tr: tr,
+    rowDisplay: tr ? rowDisplayLabel(tr) : null,
+    rowLabel: tr ? rowTitleLabel(tr) : null,
+  };
+}
+
+function m2mRowJsonUrl(rowPath) {
+  var url = tableBaseUrl();
+  url.pathname = url.pathname.replace(/\/$/, "") + "/" + rowPath + ".json";
+  url.searchParams.set("_extra", "m2m");
+  url.searchParams.set("_m2m_size", "20");
+  return url.toString();
+}
+
+function setM2MEditDialogBusy(state, isBusy) {
+  state.isSaving = isBusy;
+  state.modal.busy = isBusy;
+  updateM2MEditDialogButtons(state);
+}
+
+function updateM2MEditDialogButtons(state) {
+  var hasChanges = !!(state.editor && m2mEditorHasChanges(state.editor));
+  state.saveButton.disabled = state.isSaving || state.isLoading;
+  state.cancelButton.disabled = state.isSaving;
+  state.cancelButton.hidden = !hasChanges;
+  state.saveButton.textContent = state.isSaving
+    ? "Saving..."
+    : hasChanges
+      ? "Save"
+      : "Done";
+}
+
+function showM2MEditDialogError(state, message) {
+  state.error.hidden = false;
+  state.error.textContent = message;
+  state.error.focus();
+}
+
+function clearM2MEditDialogError(state) {
+  state.error.hidden = true;
+  state.error.textContent = "";
+}
+
+function ensureM2MEditDialog(manager) {
+  if (m2mEditDialogState) {
+    return m2mEditDialogState;
+  }
+  var modal = DatasetteModal.create();
+  var dialog = modal.dialog;
+  dialog.id = M2M_EDIT_DIALOG_ID;
+  dialog.className = "row-edit-dialog m2m-edit-dialog";
+  dialog.setAttribute("aria-labelledby", "m2m-edit-title");
+  dialog.innerHTML = `
+    <div class="modal-header">
+      <span class="modal-title" id="m2m-edit-title">Edit links</span>
+    </div>
+    <form class="row-edit-form m2m-edit-form" method="post">
+      <p class="row-edit-summary m2m-edit-row" hidden></p>
+      <p class="row-edit-loading" role="status" aria-live="polite" hidden>Loading links...</p>
+      <p class="row-edit-error" role="alert" tabindex="-1" hidden></p>
+      <div class="modal-body m2m-edit-body"></div>
+      <div class="modal-footer">
+        <button type="button" class="modal-btn modal-btn-ghost m2m-edit-cancel">Cancel</button>
+        <button type="submit" class="modal-btn modal-btn-primary m2m-edit-save">Done</button>
+      </div>
+    </form>
+  `;
+  document.body.appendChild(modal);
+
+  var state = {
+    modal: modal,
+    dialog: dialog,
+    form: dialog.querySelector("form"),
+    title: dialog.querySelector(".modal-title"),
+    rowLine: dialog.querySelector(".m2m-edit-row"),
+    loading: dialog.querySelector(".row-edit-loading"),
+    error: dialog.querySelector(".row-edit-error"),
+    body: dialog.querySelector(".m2m-edit-body"),
+    cancelButton: dialog.querySelector(".m2m-edit-cancel"),
+    saveButton: dialog.querySelector(".m2m-edit-save"),
+    manager: manager,
+    context: null,
+    editor: null,
+    relation: null,
+    loadId: 0,
+    isLoading: false,
+    isSaving: false,
+  };
+  m2mEditDialogState = state;
+
+  state.form.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    saveM2MEditDialog(state);
+  });
+  state.cancelButton.addEventListener("click", function () {
+    modal.requestClose("cancel");
+  });
+  modal.beforeClose = function (source) {
+    if (
+      source === "cancel" ||
+      !state.editor ||
+      !m2mEditorHasChanges(state.editor)
+    ) {
+      return true;
+    }
+    return confirmDiscardInDialog("Discard changes to these links?");
+  };
+  dialog.addEventListener("close", function () {
+    state.loadId += 1;
+    state.editor = null;
+    state.body.textContent = "";
+    clearM2MEditDialogError(state);
+    setM2MEditDialogBusy(state, false);
+  });
+  return state;
+}
+
+async function openM2MEditDialog(button, manager) {
+  var context = m2mEditContext(button);
+  if (!context || !context.name || !context.rowPath) {
+    return;
+  }
+  var state = ensureM2MEditDialog(manager);
+  state.manager = manager;
+  state.context = context;
+  state.editor = null;
+  state.relation = null;
+  state.loadId += 1;
+  var loadId = state.loadId;
+  state.body.textContent = "";
+  clearM2MEditDialogError(state);
+
+  var label =
+    context.container.querySelector(".row-m2m-label") ||
+    document.querySelector(
+      'th[data-m2m="' + CSS.escape(context.name) + '"] .m2m-header-label',
+    );
+  setRowDialogTitle(
+    state.title,
+    "Edit",
+    label ? label.textContent : context.name,
+    "links",
+  );
+  if (context.rowDisplay) {
+    state.rowLine.hidden = false;
+    state.rowLine.textContent =
+      "Row " +
+      context.rowDisplay +
+      (context.rowLabel && context.rowLabel !== context.rowDisplay
+        ? " · " + context.rowLabel
+        : "");
+  } else {
+    state.rowLine.hidden = true;
+    state.rowLine.textContent = "";
+  }
+  state.isLoading = true;
+  state.loading.hidden = false;
+  updateM2MEditDialogButtons(state);
+  state.modal.show({ returnFocusTo: button });
+  state.saveButton.focus();
+
+  try {
+    var data = await m2mFetchJson(m2mRowJsonUrl(context.rowPath));
+    if (loadId !== state.loadId) {
+      return;
+    }
+    var relation = data.m2m && data.m2m[context.name];
+    var entry = relation && relation.rows && relation.rows[context.rowPath];
+    if (!relation || !entry) {
+      throw new Error(
+        relation && (relation.timed_out || relation.error)
+          ? "Loading these links took too long."
+          : "Could not find these links.",
+      );
+    }
+    state.relation = relation;
+    state.editor = createM2MLinkEditor(relation, entry, {
+      labelSuffix: " via " + relation.junction,
+      onChange: function () {
+        updateM2MEditDialogButtons(state);
+      },
+    });
+    var via = document.createElement("p");
+    via.className = "m2m-edit-via";
+    via.textContent =
+      "Linked " +
+      relation.table +
+      " rows, stored in the " +
+      relation.junction +
+      " table.";
+    state.body.appendChild(via);
+    state.body.appendChild(state.editor.element);
+    state.isLoading = false;
+    state.loading.hidden = true;
+    updateM2MEditDialogButtons(state);
+    if (!window.matchMedia || !matchMedia("(pointer: coarse)").matches) {
+      m2mEditorFocus(state.editor);
+    }
+  } catch (error) {
+    if (loadId !== state.loadId) {
+      return;
+    }
+    state.isLoading = false;
+    state.loading.hidden = true;
+    updateM2MEditDialogButtons(state);
+    showM2MEditDialogError(state, error.message || "Could not load links");
+  }
+}
+
+// Replaces the row on the table page, or the section on the row page,
+// with a fresh copy from the server, and returns its edit button
+async function refreshM2MContext(context) {
+  if (context.tr) {
+    var response = await fetch(rowFragmentUrlById(context.rowPath), {
+      headers: { Accept: "text/html" },
+    });
+    if (!response.ok) {
+      throw new Error("Could not refresh row: HTTP " + response.status);
+    }
+    var doc = new DOMParser().parseFromString(
+      await response.text(),
+      "text/html",
+    );
+    var fresh = findDataRowElement(doc, context.rowPath);
+    if (!fresh || !document.contains(context.tr)) {
+      return null;
+    }
+    var imported = document.importNode(fresh, true);
+    context.tr.replaceWith(imported);
+    return imported.querySelector(
+      'td[data-m2m="' +
+        CSS.escape(context.name) +
+        '"] button[data-m2m-action="edit"]',
+    );
+  }
+  var pageResponse = await fetch(location.href, {
+    headers: { Accept: "text/html" },
+  });
+  if (!pageResponse.ok) {
+    throw new Error("Could not refresh: HTTP " + pageResponse.status);
+  }
+  var pageDoc = new DOMParser().parseFromString(
+    await pageResponse.text(),
+    "text/html",
+  );
+  var selector =
+    '.row-m2m-relationship[data-m2m="' + CSS.escape(context.name) + '"]';
+  var freshSection = pageDoc.querySelector(selector);
+  if (!freshSection || !document.contains(context.container)) {
+    return null;
+  }
+  var importedSection = document.importNode(freshSection, true);
+  context.container.replaceWith(importedSection);
+  return importedSection.querySelector('button[data-m2m-action="edit"]');
+}
+
+// The row page has no table to put the usual status message above
+function showRowM2MStatus(message) {
+  var section = document.querySelector(".row-m2m");
+  if (!section) {
+    return showRowMutationStatus({ selectors: {} }, message, false);
+  }
+  var status = section.querySelector(".row-m2m-status");
+  if (!status) {
+    status = document.createElement("p");
+    status.className = "row-mutation-status row-m2m-status";
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    status.setAttribute("tabindex", "-1");
+    var heading = section.querySelector("h2");
+    section.insertBefore(status, heading ? heading.nextSibling : null);
+  }
+  status.hidden = false;
+  status.textContent = message;
+  return status;
+}
+
+async function saveM2MEditDialog(state) {
+  if (state.isSaving || state.isLoading) {
+    return;
+  }
+  if (!state.editor || !m2mEditorHasChanges(state.editor)) {
+    state.modal.close();
+    return;
+  }
+  clearM2MEditDialogError(state);
+  setM2MEditDialogBusy(state, true);
+  var context = state.context;
+  var result;
+  try {
+    var writeUrl =
+      context.container.getAttribute("data-m2m-write-path") ||
+      m2mRowWriteUrl(context.rowPath, context.name);
+    result = await saveM2MEditorChanges(state.editor, writeUrl);
+  } catch (error) {
+    setM2MEditDialogBusy(state, false);
+    m2mEditorSetMessage(state.editor, error.message, true);
+    showM2MEditDialogError(state, error.message || "Could not save links");
+    return;
+  }
+  var message =
+    m2mSaveResultText(state.relation, result) +
+    (context.rowDisplay ? " for row " + context.rowDisplay : "") +
+    ".";
+  var focusTarget = null;
+  try {
+    focusTarget = await refreshM2MContext(context);
+  } catch (_error) {
+    message += " Refresh the page to see the change.";
+  }
+  m2mEditorReset(state.editor, result.data);
+  setM2MEditDialogBusy(state, false);
+  state.modal.close({ restoreFocus: !focusTarget });
+  var status = context.tr
+    ? showRowMutationStatus(state.manager, message, false)
+    : showRowM2MStatus(message);
+  if (focusTarget) {
+    focusTarget.focus();
+  } else if (!document.contains(context.container)) {
+    status.focus();
+  }
+}
+
 // Loaded on demand by edit-tools-loader.js, which calls these when the
 // corresponding buttons are clicked.
 window.datasetteEditTools = {
@@ -7406,4 +8819,5 @@ window.datasetteEditTools = {
   openRowInsertDialog: openRowInsertDialog,
   openRowEditDialog: openRowEditDialog,
   openRowDeleteDialog: openRowDeleteDialog,
+  openM2MEditDialog: openM2MEditDialog,
 };

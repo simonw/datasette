@@ -30,7 +30,7 @@
                     <td class="col-{{ cell.column|to_css_class }} type-{{ cell.value_type }}">{{ cell.value }}</td>
                 {% endfor %}
                 {% for m2m_cell in row.m2m_cells %}
-                    <td class="col-m2m {{ m2m_cell.css_class }}" data-m2m="{{ m2m_cell.name }}" data-row-path="{{ m2m_cell.row_path or "" }}"{% if m2m_cell.total is not none %} data-m2m-total="{{ m2m_cell.total }}"{% if m2m_cell.total_capped %} data-m2m-total-capped="1"{% endif %}{% endif %}>{{ m2m_cell.value }}</td>
+                    <td class="col-m2m {{ m2m_cell.css_class }}" data-m2m="{{ m2m_cell.name }}" data-row-path="{{ m2m_cell.row_path or "" }}"{% if m2m_cell.total is not none %} data-m2m-total="{{ m2m_cell.total }}"{% if m2m_cell.total_capped %} data-m2m-total-capped="1"{% endif %}{% endif %}>{{ m2m_cell.value }}{% if m2m_cell.editable %} <button type="button" class="m2m-edit-button" data-m2m-action="edit" aria-label="Edit {{ m2m_cell.label }} links for row {{ row.pk_path }}{% if row.row_label and row.row_label != row.pk_path %} {{ row.row_label }}{% endif %}" title="Edit {{ m2m_cell.label }} links"><svg class="m2m-edit-icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg></button>{% endif %}</td>
                 {% endfor %}
             </tr>
         {% endfor %}

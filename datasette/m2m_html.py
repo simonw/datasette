@@ -58,6 +58,8 @@ def m2m_column_header(name, info, table_url):
         "table": info["table"],
         "can_add": info["can_add"],
         "can_remove": info["can_remove"],
+        "other_column_is_pk": info.get("other_column_is_pk", False),
+        "autocomplete_url": info.get("autocomplete_url"),
         "timed_out": info["timed_out"] or bool(info["error"]),
         "title": (
             "Related {} rows, through the {} junction table. This is not a column of this table."
@@ -88,7 +90,15 @@ def attach_m2m_cells(m2m, display_rows, table_url):
             cells.append(
                 {
                     "name": header["name"],
+                    "label": header["label"],
                     "css_class": header["css_class"],
+                    # Show a button that opens the link editor for this cell
+                    "editable": bool(
+                        row.row_path
+                        and entry is not None
+                        and not header["timed_out"]
+                        and (header["can_add"] or header["can_remove"])
+                    ),
                     "value": html,
                     "total": entry["total"] if entry else None,
                     "total_capped": entry["total_capped"] if entry else False,
@@ -116,6 +126,11 @@ def row_m2m_sections(m2m, row_path, table_url):
         sections.append(
             {
                 **header,
+                "editable": bool(
+                    entry is not None
+                    and not header["timed_out"]
+                    and (header["can_add"] or header["can_remove"])
+                ),
                 "row_path": row_path,
                 "entry": entry,
                 "html": html,

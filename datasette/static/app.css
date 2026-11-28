@@ -7230,7 +7230,7 @@ ul.query-list {
 /* Many-to-many relationships: extra columns at the end of the table, and a
    section on the row page. These are not real columns of the table. */
 table.rows-and-columns th.col-m2m {
-    background: rgba(232, 240, 228, 0.9);
+    background: #d3e3f6;
     border-left: 1px dashed var(--rule);
     font-weight: 600;
 }
@@ -7245,20 +7245,22 @@ table.rows-and-columns td.col-m2m {
     min-width: 8rem;
 }
 .m2m-items {
-    display: inline-flex;
+    /* Block level, so the "N total" link and the edit button that follow
+       always start on a new line */
+    display: flex;
     flex-wrap: wrap;
     gap: 0.25rem;
-    vertical-align: top;
+    margin-bottom: 0.25rem;
     max-width: 100%;
     min-width: 0;
 }
 a.m2m-item:is(:link, :visited) {
     display: inline-block;
     padding: 0 0.45rem;
-    border: 1px solid #cfe0c6;
+    border: 1px solid #c5d9f2;
     border-radius: 999px;
-    background: #f3f8f0;
-    color: #2f5d23;
+    background: #eef5fd;
+    color: #1e4f8f;
     font-size: 0.8125rem;
     line-height: 1.5;
     text-decoration: none;
@@ -7270,7 +7272,7 @@ a.m2m-item:is(:link, :visited) {
     vertical-align: top;
 }
 a.m2m-item:hover {
-    border-color: #8fb67f;
+    border-color: #7fa8dc;
     text-decoration: none;
 }
 a.m2m-total:is(:link, :visited) {
@@ -7308,4 +7310,282 @@ a.m2m-total:is(:link, :visited) {
 .row-m2m-total {
     font-size: 0.8125rem;
     font-weight: 400;
+}
+
+/* Editing many-to-many links. The edit button sits at the end of each
+   editable m2m cell and in each row page section. */
+button.m2m-edit-button {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    min-width: 1.6rem;
+    min-height: 1.3rem;
+    margin: 0;
+    padding: 0 0.4rem;
+    border: 1px dashed #9dbde6;
+    border-radius: 999px;
+    background: transparent;
+    color: #1e4f8f;
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.75rem;
+    line-height: 1.5;
+    vertical-align: top;
+}
+button.m2m-edit-button:hover,
+button.m2m-edit-button:focus-visible {
+    border-style: solid;
+    background: #eef5fd;
+}
+button.m2m-edit-button:focus-visible {
+    outline: 3px solid #b3d4ff;
+    outline-offset: 1px;
+}
+button.m2m-edit-button[aria-busy="true"] {
+    cursor: progress;
+}
+.m2m-edit-icon {
+    display: block;
+    flex: none;
+    width: 12px;
+    height: 12px;
+}
+.row-m2m-relationship h3 button.m2m-edit-button {
+    margin-left: 0.35rem;
+    font-weight: 400;
+}
+@media (pointer: coarse) {
+    button.m2m-edit-button {
+        min-width: 2rem;
+        min-height: 1.75rem;
+    }
+}
+.row-m2m-status {
+    margin: 0 0 0.5rem;
+}
+
+.m2m-editor {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+}
+.m2m-editor datasette-autocomplete {
+    max-width: none;
+}
+.m2m-editor-input,
+.m2m-editor-filter-input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    padding: 8px 10px;
+    color: var(--ink);
+    background: #fff;
+    font: inherit;
+}
+.m2m-editor datasette-autocomplete input[type="text"].m2m-editor-input {
+    max-width: none;
+}
+.m2m-editor-input:focus,
+.m2m-editor-filter-input:focus {
+    border-color: var(--accent);
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+}
+.m2m-editor-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+    min-width: 0;
+}
+.m2m-editor-summary {
+    color: var(--muted);
+    font-size: 0.8rem;
+}
+.m2m-editor-filter[hidden] {
+    display: none;
+}
+.m2m-editor-filter-input {
+    width: 11rem;
+    max-width: 100%;
+    padding: 4px 8px;
+    font-size: 0.85rem;
+}
+.m2m-editor-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0;
+    padding: 2px;
+    list-style: none;
+    max-height: 15rem;
+    overflow-y: auto;
+}
+.m2m-editor-chips[hidden] {
+    display: none;
+}
+.m2m-chip {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+    padding-left: 0.6rem;
+    border: 1px solid #c5d9f2;
+    border-radius: 999px;
+    background: #eef5fd;
+    color: #1e4f8f;
+    font-size: 0.85rem;
+    line-height: 1.4;
+}
+.m2m-chip:not(:has(.m2m-chip-button)) {
+    padding-right: 0.6rem;
+}
+.m2m-chip-label {
+    min-width: 0;
+    padding: 2px 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+a.m2m-chip-label:is(:link, :visited) {
+    color: inherit;
+    text-decoration: none;
+}
+a.m2m-chip-label:hover {
+    text-decoration: underline;
+}
+/* Staged additions: white with a dashed accent border and a filled
+   "new" badge, so they stand apart from the light blue linked chips */
+.m2m-chip-new {
+    border-style: dashed;
+    border-color: #1a56db;
+    background: #fff;
+    color: #1a3f9e;
+}
+.m2m-chip-new .m2m-chip-badge {
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    background: #1a56db;
+    color: #fff;
+    opacity: 1;
+}
+.m2m-chip-removed {
+    border-style: dashed;
+    border-color: #e2bcbc;
+    background: #fff;
+    color: #7a7a7a;
+}
+.m2m-chip-badge {
+    flex: none;
+    margin-left: 0.35rem;
+    font-size: 0.68rem;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    opacity: 0.85;
+}
+.m2m-chip-button {
+    appearance: none;
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 1.6rem;
+    height: 1.6rem;
+    margin: 0 0 0 0.1rem;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    font-size: 1rem;
+    line-height: 1;
+}
+.m2m-chip-button:hover {
+    background: rgba(0, 0, 0, 0.07);
+}
+.m2m-chip-button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+.m2m-chip-flash {
+    animation: m2m-chip-flash 1.2s ease-out;
+}
+@keyframes m2m-chip-flash {
+    from { box-shadow: 0 0 0 3px rgba(26, 86, 219, 0.5); }
+    to { box-shadow: 0 0 0 3px rgba(26, 86, 219, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .m2m-chip-flash {
+        animation: none;
+        outline: 2px solid var(--accent);
+    }
+}
+button.m2m-editor-more {
+    justify-self: start;
+    font-size: 0.85rem;
+}
+button.m2m-editor-more[hidden] {
+    display: none;
+}
+.m2m-editor-message,
+.m2m-editor-note {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.8rem;
+}
+.m2m-editor-message[hidden] {
+    display: none;
+}
+.m2m-editor-message-error {
+    color: #b42318;
+}
+.row-edit-m2m-heading {
+    margin: 4px 0 0;
+    padding-top: 12px;
+    border-top: 1px solid var(--rule);
+    color: var(--ink);
+    font-size: 0.9rem;
+}
+.row-edit-m2m-label {
+    display: flex;
+    flex-direction: column;
+}
+.row-edit-m2m-via {
+    color: var(--muted);
+    font-size: 0.72rem;
+}
+.datasette-autocomplete-option-disabled {
+    color: var(--muted);
+    cursor: default;
+}
+.datasette-autocomplete-option-disabled[aria-selected="true"] {
+    font-weight: 400;
+}
+.datasette-autocomplete-note {
+    color: var(--muted);
+    font-size: 0.75rem;
+    font-style: italic;
+    font-weight: 400;
+}
+dialog.m2m-edit-dialog {
+    width: min(560px, calc(100vw - 32px));
+}
+.m2m-edit-via {
+    margin: 0 0 10px;
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+@media (max-width: 576px) {
+    dialog.m2m-edit-dialog {
+        width: 95vw;
+    }
+    .m2m-edit-dialog .m2m-edit-body {
+        padding-left: 18px;
+        padding-right: 18px;
+    }
 }

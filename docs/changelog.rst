@@ -17,6 +17,7 @@ Unreleased
   - New ``POST /<database>/<table>/<row-pks>/-/m2m/<relationship>`` write API for adding and removing links, which requires ``insert-row`` or ``delete-row`` on the junction table. See :ref:`M2MWriteView`.
   - The row edit and insert row dialogs can now add and remove many-to-many links, using a search of the related table. See :ref:`many_to_many_editing`.
   - ``?_m2m.`` filters are shown as rows in the table page filter form, which can also add them: choose a relationship from the "Related tables" group in the column list, then search the related table by label. See :ref:`many_to_many_filter_form`.
+- Arbitrary SQL queries can now use ``explain`` and ``explain query plan`` with ``insert``, ``update``, ``delete`` and ``replace`` statements.
 
 .. _v1_0_a44:
 

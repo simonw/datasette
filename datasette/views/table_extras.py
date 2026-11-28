@@ -7,6 +7,7 @@ from datasette.database import QueryInterrupted
 from datasette.extras import Extra, ExtraExample, ExtraRegistry, ExtraScope, Provider
 from datasette.facets import start_suggest_deadline
 from datasette.m2m import (
+    M2M_COUNT_CAP,
     M2M_PREFIX,
     M2M_ROW_DEFAULT_SIZE,
     M2M_TABLE_DEFAULT_SIZE,
@@ -1270,6 +1271,32 @@ class ForeignKeyTablesExtra(Extra):
         )
 
 
+class ReferencedByExtra(Extra):
+    name = "referenced_by"
+    description = (
+        "Like ``foreign_key_tables``, but each ``count`` stops at 10,000, "
+        "with ``count_capped`` set to ``true`` if there are more, and the "
+        "counts are subject to the ``facet_time_limit_ms`` time limit. If "
+        "that is exceeded every ``count`` is ``null``. Used by the row "
+        "delete dialog to say what refers to the row."
+    )
+    example = ExtraExample(
+        "/fixtures/simple_primary_key/1.json?_extra=referenced_by",
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.ROW}
+    expensive = True
+
+    async def resolve(self, context):
+        return await context.foreign_key_tables(
+            context.database_name,
+            context.table_name,
+            context.pk_values,
+            actor=context.request.actor,
+            count_cap=M2M_COUNT_CAP,
+            time_limit_ms=context.datasette.setting("facet_time_limit_ms"),
+        )
+
+
 def m2m_disabled(request):
     return bool(request.args.get("_nom2m"))
 
@@ -1559,6 +1586,7 @@ TABLE_EXTRA_CLASSES = [
     ExpandableColumnsExtra,
     ExpandedColumnsExtra,
     ForeignKeyTablesExtra,
+    ReferencedByExtra,
     FormHiddenArgsExtra,
     M2MExtra,
     M2MRowsExtra,

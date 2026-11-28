@@ -11,7 +11,12 @@ import sqlite_utils
 from datasette.database import QueryInterrupted, columns_for_results
 from datasette.events import DeleteRowEvent, UpdateRowEvent
 from datasette.extras import ExtraScope, extra_names_from_request
-from datasette.m2m import M2M_ROW_DEFAULT_SIZE, m2m_data_for_rows, m2m_size_from_request
+from datasette.m2m import (
+    M2M_ROW_DEFAULT_SIZE,
+    displayed_m2m_relations_for_table,
+    m2m_data_for_rows,
+    m2m_size_from_request,
+)
 from datasette.m2m_html import row_m2m_sections
 from datasette.plugins import pm
 from datasette.resources import TableResource
@@ -33,7 +38,12 @@ from datasette.utils import (
     to_css_class,
     untyped_columns,
 )
-from datasette.utils.asgi import Forbidden, NotFound, PayloadTooLarge, Response
+from datasette.utils.asgi import (
+    Forbidden,
+    NotFound,
+    PayloadTooLarge,
+    Response,
+)
 from datasette.utils.sqlite import check_structured_write_table
 
 from . import Context, from_extra
@@ -658,7 +668,17 @@ class RowView(BaseView):
             ),
         )
 
-    async def foreign_key_tables(self, database, table, pk_values, *, actor):
+    async def foreign_key_tables(
+        self, database, table, pk_values, *, actor, count_cap=None, time_limit_ms=None
+    ):
+        """
+        Tables with foreign keys that reference this row, with a ``count``
+        of the referencing rows and a ``link`` to them.
+
+        With ``count_cap`` each count stops at that number, and the items
+        gain ``count_capped``. A timeout then gives ``count: None`` for every
+        item, instead of an empty list.
+        """
         if len(pk_values) != 1:
             return []
         db = self.ds.databases[database]
@@ -678,20 +698,34 @@ class RowView(BaseView):
         if len(foreign_keys) == 0:
             return []
 
+        if count_cap is None:
+            count_sql = "(select count(*) from {table} where {column}=:id)"
+        else:
+            count_sql = (
+                "(select count(*) from (select 1 from {table} where {column}=:id "
+                "limit :count_limit))"
+            )
         sql = "select " + ", ".join(
             [
-                "(select count(*) from {table} where {column}=:id)".format(
+                count_sql.format(
                     table=escape_sqlite(fk["other_table"]),
                     column=escape_sqlite(fk["other_column"]),
                 )
                 for fk in foreign_keys
             ]
         )
+        params = {"id": pk_values[0]}
+        if count_cap is not None:
+            params["count_limit"] = count_cap + 1
+        timed_out = False
         try:
-            rows = list(await db.execute(sql, {"id": pk_values[0]}))
+            rows = list(await db.execute(sql, params, custom_time_limit=time_limit_ms))
         except QueryInterrupted:
             # Almost certainly hit the timeout
-            return []
+            if count_cap is None:
+                return []
+            timed_out = True
+            rows = [[None] * len(foreign_keys)]
 
         foreign_table_counts = dict(
             zip(
@@ -704,6 +738,13 @@ class RowView(BaseView):
             count = (
                 foreign_table_counts.get((fk["other_table"], fk["other_column"])) or 0
             )
+            extra = {}
+            if count_cap is not None:
+                if timed_out:
+                    count = None
+                extra["count_capped"] = bool(count is not None and count > count_cap)
+                if extra["count_capped"]:
+                    count = count_cap
             key = fk["other_column"]
             if key.startswith("_"):
                 key += "__exact"
@@ -712,7 +753,7 @@ class RowView(BaseView):
                 key,
                 ",".join(str(value) for value in pk_values),
             )
-            foreign_key_tables.append({**fk, "count": count, "link": link})
+            foreign_key_tables.append({**fk, "count": count, **extra, "link": link})
         return foreign_key_tables
 
 
@@ -799,16 +840,69 @@ class RowDeleteView(BaseView):
         if not ok:
             return resolved
 
-        # Delete table
+        # An optional JSON body: {"delete_links": [names] | true}
+        try:
+            data = await _optional_json_body(request)
+        except _BodyError as e:
+            return Response.error([e.message], e.status)
+        if data is not None:
+            if not isinstance(data, dict):
+                return Response.error(["JSON must be a dictionary"])
+            invalid_keys = set(data.keys()) - {"delete_links"}
+            if invalid_keys:
+                return Response.error(
+                    ["Invalid keys: {}".format(", ".join(sorted(invalid_keys)))]
+                )
+        delete_links = None
+        links = []
+        links_skipped = None
+        if data is not None and "delete_links" in data:
+            delete_links = data["delete_links"]
+            try:
+                links, links_skipped = await _links_to_delete(
+                    self.ds, request, resolved, delete_links
+                )
+            except _BodyError as e:
+                return Response.error([e.message], e.status)
+
         def delete_row(conn):
             check_structured_write_table(conn, resolved.table)
+            # The links first, in the same transaction, so a failure to
+            # delete the row leaves them in place
+            for _, relation, near_value in links:
+                check_structured_write_table(conn, relation.junction)
+            links_deleted = {}
+            for name, relation, near_value in links:
+                junction = escape_sqlite(relation.junction)
+                near = escape_sqlite(relation.near_column)
+                cursor = conn.execute(
+                    f"delete from {junction} where {near} = :near",
+                    {"near": near_value},
+                )
+                links_deleted[name] = cursor.rowcount
             sqlite_utils.Database(conn)[resolved.table].delete(resolved.pk_values)
+            return links_deleted
 
         try:
-            await resolved.db.execute_write_fn(delete_row, request=request)
+            links_deleted = await resolved.db.execute_write_fn(
+                delete_row, request=request
+            )
         except Exception as e:  # noqa: BLE001
             # TODO: narrow to expected write errors so Datasette bugs surface as 500s
             return Response.error([str(e)], 400)
+
+        # As the many-to-many write API does for removed links: the junction
+        # rows have no single primary key, so each event names the row
+        for name, relation, near_value in links:
+            if links_deleted.get(name):
+                await self.ds.track_event(
+                    DeleteRowEvent(
+                        actor=request.actor,
+                        database=resolved.db.name,
+                        table=relation.junction,
+                        pks=[near_value],
+                    )
+                )
 
         await self.ds.track_event(
             DeleteRowEvent(
@@ -819,16 +913,109 @@ class RowDeleteView(BaseView):
             )
         )
 
+        result = {"ok": True}
+        if delete_links is not None:
+            result["links_deleted"] = links_deleted
+            if links_skipped is not None:
+                result["links_skipped"] = links_skipped
+
         if request.args.get("_redirect_to_table"):
             table_url = self.ds.urls.table(resolved.db.name, resolved.table)
-            self.ds.add_message(
-                request,
-                await _row_flash_message(self.ds, request, "Deleted", resolved),
-                self.ds.INFO,
-            )
-            return Response.json({"ok": True, "redirect": str(table_url)}, status=200)
+            message = await _row_flash_message(self.ds, request, "Deleted", resolved)
+            num_links = sum(links_deleted.values())
+            if num_links:
+                message += " and {:,} link{}".format(
+                    num_links, "" if num_links == 1 else "s"
+                )
+            self.ds.add_message(request, message, self.ds.INFO)
+            result["redirect"] = str(table_url)
 
-        return Response.json({"ok": True}, status=200)
+        return Response.json(result, status=200)
+
+
+class _BodyError(Exception):
+    def __init__(self, message, status=400):
+        self.message = message
+        self.status = status
+
+
+async def _optional_json_body(request):
+    "The JSON body of a request, or None if it has no body (or a form body)"
+    content_type = request.headers.get("content-type", "")
+    if content_type.startswith(
+        ("application/x-www-form-urlencoded", "multipart/form-data")
+    ):
+        return None
+    try:
+        body = await request.post_body()
+    except PayloadTooLarge as e:
+        raise _BodyError(str(e), 413)
+    if not body.strip():
+        return None
+    try:
+        return json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        raise _BodyError(f"Invalid JSON: {e}")
+
+
+async def _links_to_delete(datasette, request, resolved, delete_links):
+    """
+    The junction rows to delete along with a row, for ``delete_links``: a
+    list of relationship names, or ``true`` for every relationship displayed
+    for the table that the actor can remove links from.
+
+    Returns ``([(name, relation, near_value)], skipped)``, where ``skipped``
+    lists the relationships ``true`` left out, or is None for a list.
+    """
+    db = resolved.db
+    table = resolved.table
+    skipped = None
+    if delete_links is not False and not db.is_mutable:
+        raise _BodyError("Database is immutable", 403)
+    # Only the relationships shown for the table: a table such as reviews,
+    # that ?_m2m.reviews= could filter by, is never deleted from by this
+    available = await displayed_m2m_relations_for_table(
+        datasette, request, db.name, table
+    )
+    if delete_links is True:
+        skipped = [d.name for d in available if not d.can_remove]
+        displayed = [d for d in available if d.can_remove]
+    elif delete_links is False:
+        displayed = []
+    elif isinstance(delete_links, list):
+        if not all(isinstance(name, str) for name in delete_links):
+            raise _BodyError("delete_links must be a list of relationship names")
+        by_name = {d.name: d for d in available}
+        names = list(dict.fromkeys(delete_links))
+        unknown = [name for name in names if name not in by_name]
+        displayed = [by_name[name] for name in names if name in by_name]
+        if unknown:
+            raise _BodyError(
+                "Not a many-to-many relationship of {}: {}. Use one of: {}".format(
+                    table,
+                    ", ".join(unknown),
+                    ", ".join(d.name for d in available) or "(none)",
+                )
+            )
+        denied = [d for d in displayed if not d.can_remove]
+        if denied:
+            raise _BodyError(
+                "Permission denied: need delete-row on {}".format(
+                    ", ".join(dict.fromkeys(d.relation.junction for d in denied))
+                ),
+                403,
+            )
+    else:
+        raise _BodyError("delete_links must be true or a list of relationship names")
+    links = []
+    for item in displayed:
+        relation = item.relation
+        try:
+            near_value = resolved.row[relation.table_column]
+        except (KeyError, IndexError):
+            raise _BodyError(f"Row has no {relation.table_column} column to link with")
+        links.append((item.name, relation, near_value))
+    return links, skipped
 
 
 class RowUpdateView(BaseView):

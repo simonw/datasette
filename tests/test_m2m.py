@@ -11,6 +11,7 @@ import pytest
 import pytest_asyncio
 from bs4 import BeautifulSoup as Soup
 
+import datasette.database
 import datasette.m2m
 from datasette.app import Datasette
 from datasette.database import QueryInterrupted
@@ -1833,3 +1834,410 @@ async def test_m2m_write_update_permission(extra_ds):
     assert columns[0]["can_update"] is True
     response = await extra_ds.client.get("/data/films/1", cookies=cookies)
     assert 'data-m2m-can-update="1"' in response.text
+
+
+# ---------------------------------------------------------------------------
+# Deleting a row along with its links: POST .../-/delete {"delete_links": ...}
+# ---------------------------------------------------------------------------
+
+
+def _restricted_token(ds, everywhere, tables):
+    "A token for root that can do ``everywhere`` anywhere, plus per-table actions"
+    to_sign = {
+        "a": "root",
+        "token": "dstok",
+        "t": int(time.time()),
+        "_r": {"a": everywhere, "r": {"data": tables}},
+    }
+    return "dstok_{}".format(ds.sign(to_sign, namespace="token"))
+
+
+async def _counts(ds, movie_id=1):
+    "Junction and referencing rows for a movie, by table"
+    db = ds.get_database("data")
+    sql = """
+    select
+      (select count(*) from movies where id = :id) as movies,
+      (select count(*) from movie_actors where movie_id = :id) as movie_actors,
+      (select count(*) from movie_genres where movie_id = :id) as movie_genres,
+      (select count(*) from movie_studios where movie_id = :id) as movie_studios,
+      (select count(*) from related_movies
+         where movie_id = :id or related_id = :id) as related_movies,
+      (select count(*) from reviews where movie_id = :id) as reviews,
+      (select count(*) from credits where movie_id = :id) as credits
+    """
+    return dict((await db.execute(sql, {"id": movie_id})).dicts()[0])
+
+
+MOVIE_1 = {
+    "movies": 1,
+    "movie_actors": 7,
+    "movie_genres": 1,
+    "movie_studios": 1,
+    "related_movies": 3,
+    "reviews": 1,
+    "credits": 1,
+}
+
+
+MOVIE_RELATIONSHIPS = "movie_actors, movie_awards, movie_genres, movie_studios, related_movies.related_id, related_movies.movie_id"
+
+
+async def _delete(ds, path, body=None, token=None):
+    token = token or _write_token(ds)
+    if body is None:
+        return await ds.client.post(path, headers={"Authorization": f"Bearer {token}"})
+    return await ds.client.post(path, json=body, headers=_headers(token))
+
+
+async def test_row_delete_without_delete_links_leaves_links(movies_ds):
+    assert await _counts(movies_ds) == MOVIE_1
+    response = await _delete(movies_ds, "/data/movies/1/-/delete")
+    assert response.status_code == 200
+    # Exactly the existing response
+    assert response.json() == {"ok": True}
+    # Datasette does not enforce foreign keys: the links are left behind
+    assert await _counts(movies_ds) == {**MOVIE_1, "movies": 0}
+
+
+async def test_row_delete_empty_json_body_is_the_default(movies_ds):
+    response = await _delete(movies_ds, "/data/movies/1/-/delete", {})
+    assert response.json() == {"ok": True}
+    assert await _counts(movies_ds) == {**MOVIE_1, "movies": 0}
+
+
+async def test_row_delete_links_list(movies_ds):
+    response = await _delete(
+        movies_ds,
+        "/data/movies/1/-/delete",
+        {
+            "delete_links": [
+                "movie_actors",
+                "related_movies.related_id",
+                "related_movies.movie_id",
+            ]
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "ok": True,
+        # Self-referential: both directions, when both are named
+        "links_deleted": {
+            "movie_actors": 7,
+            "related_movies.related_id": 2,
+            "related_movies.movie_id": 1,
+        },
+    }
+    assert await _counts(movies_ds) == {
+        **MOVIE_1,
+        "movies": 0,
+        "movie_actors": 0,
+        "related_movies": 0,
+    }
+    # Other rows' links are untouched
+    assert (await _counts(movies_ds, 2))["movie_actors"] == 1
+
+
+async def test_row_delete_links_one_direction(movies_ds):
+    response = await _delete(
+        movies_ds,
+        "/data/movies/1/-/delete",
+        {"delete_links": ["related_movies.movie_id"]},
+    )
+    assert response.json()["links_deleted"] == {"related_movies.movie_id": 1}
+    db = movies_ds.get_database("data")
+    rows = [
+        tuple(r) for r in await db.execute("select * from related_movies order by 1, 2")
+    ]
+    # (3, 1) is gone, the movie_id = 1 rows are still there
+    assert rows == [(1, 2), (1, 3)]
+
+
+async def test_row_delete_links_true(movies_ds):
+    response = await _delete(
+        movies_ds, "/data/movies/1/-/delete", {"delete_links": True}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "ok": True,
+        "links_deleted": {
+            "movie_actors": 7,
+            "movie_awards": 0,
+            "movie_genres": 1,
+            "movie_studios": 1,
+            "related_movies.related_id": 2,
+            "related_movies.movie_id": 1,
+        },
+        "links_skipped": [],
+    }
+    # Tables that are not junction tables are never touched
+    assert await _counts(movies_ds) == {
+        "movies": 0,
+        "movie_actors": 0,
+        "movie_genres": 0,
+        "movie_studios": 0,
+        "related_movies": 0,
+        "reviews": 1,
+        "credits": 1,
+    }
+
+
+async def test_row_delete_links_true_skips_what_it_cannot_delete(movies_ds):
+    token = _restricted_token(
+        movies_ds,
+        ["vt"],
+        {"movies": ["dr"], "movie_actors": ["dr"], "movie_genres": ["dr"]},
+    )
+    response = await _delete(
+        movies_ds, "/data/movies/1/-/delete", {"delete_links": True}, token=token
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "ok": True,
+        "links_deleted": {"movie_actors": 7, "movie_genres": 1},
+        "links_skipped": [
+            "movie_awards",
+            "movie_studios",
+            "related_movies.related_id",
+            "related_movies.movie_id",
+        ],
+    }
+    counts = await _counts(movies_ds)
+    assert (counts["movie_actors"], counts["movie_studios"]) == (0, 1)
+
+
+async def test_row_delete_links_permission_denied(movies_ds):
+    token = _restricted_token(
+        movies_ds, ["vt"], {"movies": ["dr"], "movie_actors": ["dr"]}
+    )
+    response = await _delete(
+        movies_ds,
+        "/data/movies/1/-/delete",
+        {"delete_links": ["movie_actors", "movie_genres"]},
+        token=token,
+    )
+    assert response.status_code == 403
+    assert response.json()["errors"] == [
+        "Permission denied: need delete-row on movie_genres"
+    ]
+    # Nothing was deleted, not even the row
+    assert await _counts(movies_ds) == MOVIE_1
+
+
+@pytest.mark.parametrize(
+    "body,error",
+    (
+        (
+            {"delete_links": ["movie_actors", "nope"]},
+            "Not a many-to-many relationship of movies: nope. Use one of: "
+            + MOVIE_RELATIONSHIPS,
+        ),
+        (
+            # ?_m2m.reviews= works, but it is not a displayed relationship
+            {"delete_links": ["reviews"]},
+            "Not a many-to-many relationship of movies: reviews. Use one of: "
+            + MOVIE_RELATIONSHIPS,
+        ),
+        (
+            {"delete_links": "movie_actors"},
+            "delete_links must be true or a list of relationship names",
+        ),
+        (
+            {"delete_links": [1]},
+            "delete_links must be a list of relationship names",
+        ),
+        ({"delete_links": True, "other": 1}, "Invalid keys: other"),
+        ([], "JSON must be a dictionary"),
+    ),
+)
+async def test_row_delete_links_errors(movies_ds, body, error):
+    response = await _delete(movies_ds, "/data/movies/1/-/delete", body)
+    assert response.status_code == 400
+    assert response.json()["errors"] == [error]
+    assert await _counts(movies_ds) == MOVIE_1
+
+
+async def test_row_delete_links_invalid_json(movies_ds):
+    response = await movies_ds.client.post(
+        "/data/movies/1/-/delete",
+        content=b"{nope",
+        headers=_headers(_write_token(movies_ds)),
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"][0].startswith("Invalid JSON")
+    assert await _counts(movies_ds) == MOVIE_1
+
+
+async def test_row_delete_links_is_one_transaction(movies_ds):
+    db = movies_ds.get_database("data")
+    await db.execute_write("""
+        create trigger keep_alien before delete on movies when old.id = 1
+        begin select raise(abort, 'Alien stays'); end
+    """)
+    response = await _delete(
+        movies_ds, "/data/movies/1/-/delete", {"delete_links": True}
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == ["Alien stays"]
+    # The links were deleted first, and rolled back
+    assert await _counts(movies_ds) == MOVIE_1
+
+
+async def test_row_delete_links_events_and_redirect(movies_ds):
+    from datasette.events import DeleteRowEvent
+
+    events = []
+
+    async def track(event):
+        events.append(event)
+
+    movies_ds.track_event = track
+    response = await _delete(
+        movies_ds,
+        "/data/movies/1/-/delete?_redirect_to_table=1",
+        {"delete_links": ["movie_actors", "movie_awards", "movie_genres"]},
+    )
+    assert response.json() == {
+        "ok": True,
+        "links_deleted": {"movie_actors": 7, "movie_awards": 0, "movie_genres": 1},
+        "redirect": "/data/movies",
+    }
+    # One event per relationship that lost links, as the m2m write API
+    # does, then the row's own event
+    assert [(type(e), e.table, e.pks) for e in events] == [
+        (DeleteRowEvent, "movie_actors", [1]),
+        (DeleteRowEvent, "movie_genres", [1]),
+        (DeleteRowEvent, "movies", ["1"]),
+    ]
+    messages = movies_ds.unsign(response.cookies["ds_messages"], "messages")
+    assert messages == [["Deleted row 1 (Alien) and 8 links", 1]]
+
+
+async def test_row_delete_links_with_extra_columns(extra_ds):
+    db = extra_ds.get_database("data")
+    before = (
+        await db.execute("select count(*) from film_crew where film_id = 1")
+    ).first()[0]
+    assert before
+    response = await _delete(
+        extra_ds, "/data/films/1/-/delete", {"delete_links": ["film_crew"]}
+    )
+    assert response.json()["links_deleted"] == {"film_crew": before}
+    assert (
+        await db.execute("select count(*) from film_crew where film_id = 1")
+    ).first()[0] == 0
+
+
+async def test_row_delete_links_configured_non_unique_relationship(extra_ds):
+    # reviews is configured as a relationship and can link a pair twice:
+    # every junction row is deleted, and counted
+    db = extra_ds.get_database("data")
+    before = (
+        await db.execute("select count(*) from reviews where film_id = 1")
+    ).first()[0]
+    response = await _delete(
+        extra_ds, "/data/films/1/-/delete", {"delete_links": ["reviews"]}
+    )
+    assert response.json()["links_deleted"] == {"reviews": before}
+
+
+async def test_row_delete_links_many_rows(movies_ds):
+    db = movies_ds.get_database("data")
+    await db.execute_write_fn(
+        lambda conn: conn.executemany(
+            "insert into actors (id, name) values (?, ?)",
+            [(i, f"Extra {i}") for i in range(100, 3100)],
+        )
+    )
+    await db.execute_write(
+        "insert into movie_actors (movie_id, actor_id) select 2, id from actors "
+        "where id >= 100"
+    )
+    response = await _delete(
+        movies_ds, "/data/movies/2/-/delete", {"delete_links": ["movie_actors"]}
+    )
+    assert response.json()["links_deleted"] == {"movie_actors": 3001}
+
+
+async def test_row_delete_links_immutable(movies_ds):
+    db = movies_ds.get_database("data")
+    db.is_mutable = False
+    try:
+        response = await _delete(
+            movies_ds, "/data/movies/1/-/delete", {"delete_links": True}
+        )
+    finally:
+        db.is_mutable = True
+    assert response.status_code == 403
+    assert response.json()["errors"] == ["Database is immutable"]
+
+
+# The lookup the delete dialog uses:
+# /db/table/pk.json?_extra=m2m,referenced_by&_m2m_size=0
+
+
+async def test_referenced_by_extra(movies_ds):
+    response = await movies_ds.client.get(
+        "/data/movies/1.json?_extra=m2m,referenced_by&_m2m_size=0"
+    )
+    data = response.json()
+    referenced_by = {
+        (item["other_table"], item["other_column"]): (
+            item["count"],
+            item["count_capped"],
+            item["link"],
+        )
+        for item in data["referenced_by"]
+    }
+    assert referenced_by == {
+        ("credits", "movie_id"): (1, False, "/data/credits?movie_id=1"),
+        ("movie_actors", "movie_id"): (7, False, "/data/movie_actors?movie_id=1"),
+        ("movie_awards", "movie_id"): (0, False, "/data/movie_awards?movie_id=1"),
+        ("movie_genres", "movie_id"): (1, False, "/data/movie_genres?movie_id=1"),
+        ("movie_studios", "movie_id"): (1, False, "/data/movie_studios?movie_id=1"),
+        ("related_movies", "movie_id"): (2, False, "/data/related_movies?movie_id=1"),
+        ("related_movies", "related_id"): (
+            1,
+            False,
+            "/data/related_movies?related_id=1",
+        ),
+        ("reviews", "movie_id"): (1, False, "/data/reviews?movie_id=1"),
+    }
+    # The m2m extra with _m2m_size=0 has the counts and no items
+    actors = data["m2m"]["movie_actors"]
+    assert actors["rows"]["1"]["total"] == 7
+    assert actors["rows"]["1"]["items"] == []
+    assert actors["near_column"] == "movie_id"
+    # foreign_key_tables is unchanged
+    response = await movies_ds.client.get(
+        "/data/movies/1.json?_extra=foreign_key_tables"
+    )
+    assert "count_capped" not in response.json()["foreign_key_tables"][0]
+
+
+async def test_referenced_by_extra_cap_and_timeout(movies_ds, monkeypatch):
+    import datasette.views.table_extras
+
+    monkeypatch.setattr(datasette.views.table_extras, "M2M_COUNT_CAP", 3)
+    response = await movies_ds.client.get("/data/movies/1.json?_extra=referenced_by")
+    actors = next(
+        item
+        for item in response.json()["referenced_by"]
+        if item["other_table"] == "movie_actors"
+    )
+    assert (actors["count"], actors["count_capped"]) == (3, True)
+
+    original_execute = datasette.database.Database.execute
+
+    async def interrupted(self, sql, *args, **kwargs):
+        if "limit :count_limit" in sql:
+            raise QueryInterrupted(None, sql, {})
+        return await original_execute(self, sql, *args, **kwargs)
+
+    monkeypatch.setattr(datasette.database.Database, "execute", interrupted)
+    response = await movies_ds.client.get("/data/movies/1.json?_extra=referenced_by")
+    assert response.status_code == 200
+    items = response.json()["referenced_by"]
+    assert items and all(
+        item["count"] is None and item["count_capped"] is False for item in items
+    )

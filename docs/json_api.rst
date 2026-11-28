@@ -1287,6 +1287,56 @@ The following extras are available for row JSON responses.
           }
         ]
 
+``referenced_by``
+    Like ``foreign_key_tables``, but each ``count`` stops at 10,000, with ``count_capped`` set to ``true`` if there are more, and the counts are subject to the ``facet_time_limit_ms`` time limit. If that is exceeded every ``count`` is ``null``. Used by the row delete dialog to say what refers to the row. (May execute additional queries.)
+
+    ``GET /fixtures/simple_primary_key/1.json?_extra=referenced_by``
+
+    .. code-block:: json
+
+        [
+          {
+            "other_table": "complex_foreign_keys",
+            "column": "id",
+            "other_column": "f1",
+            "count": 1,
+            "count_capped": false,
+            "link": "/fixtures/complex_foreign_keys?f1=1"
+          },
+          {
+            "other_table": "complex_foreign_keys",
+            "column": "id",
+            "other_column": "f2",
+            "count": 0,
+            "count_capped": false,
+            "link": "/fixtures/complex_foreign_keys?f2=1"
+          },
+          {
+            "other_table": "complex_foreign_keys",
+            "column": "id",
+            "other_column": "f3",
+            "count": 1,
+            "count_capped": false,
+            "link": "/fixtures/complex_foreign_keys?f3=1"
+          },
+          {
+            "other_table": "foreign_key_references",
+            "column": "id",
+            "other_column": "foreign_key_with_blank_label",
+            "count": 0,
+            "count_capped": false,
+            "link": "/fixtures/foreign_key_references?foreign_key_with_blank_label=1"
+          },
+          {
+            "other_table": "foreign_key_references",
+            "column": "id",
+            "other_column": "foreign_key_with_label",
+            "count": 1,
+            "count_capped": false,
+            "link": "/fixtures/foreign_key_references?foreign_key_with_label=1"
+          }
+        ]
+
 ``m2m``
     Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to its ``junction``, other ``table``, ``column``, ``label_column``, ``can_add``, ``can_remove``, ``can_update``, ``extra_columns``, ``unique_pair`` and ``timed_out`` keys, plus ``rows`` mapping each row path to ``total``, ``total_capped``, ``truncated``, ``url`` and up to ``?_m2m_size=`` related ``items``. If the junction table has extra columns each item has their values as ``through``. (May execute additional queries.)
 

@@ -7260,6 +7260,19 @@ table.rows-and-columns td.col-m2m {
     max-width: 100%;
     min-width: 0;
 }
+/* No gap below the pills unless the "N total" link follows them */
+.m2m-items:last-child {
+    margin-bottom: 0;
+}
+@media (max-width: 576px) {
+    /* Stacked cards: line up with the other fields of the card */
+    table.rows-and-columns td.col-m2m {
+        border-left: 0;
+    }
+    table.rows-and-columns td.col-m2m .m2m-items {
+        margin-top: 0.2rem;
+    }
+}
 a.m2m-item:is(:link, :visited) {
     display: inline-block;
     padding: 0 0.45rem;

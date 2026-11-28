@@ -6,7 +6,7 @@ Build demos/m2m/m2m.db, a database for trying out the many-to-many prototype.
 Covers: a plain junction with a compound primary key, two junctions between
 the same pair of tables, a junction with a payload column, a junction with
 its own integer primary key, a self-referential junction, text primary keys,
-a row with 10,000 related rows, one with 300, and a table that has two
+a row with 10,000 related rows, one with 11,000 (past the count cap), one with 300, and a table that has two
 foreign keys but is NOT a junction (reviews).
 """
 
@@ -81,6 +81,7 @@ movies = [(i, f"The {r.choice(adjectives)} {r.choice(nouns)}", r.randint(1950, 2
 movies.append((41, "Cast of Thousands", 1999))
 movies.append((42, "The Ensemble", 2011))
 movies.append((43, "Nobody Is In This One", 2020))
+movies.append((44, "Cast of Eleven Thousand", 2024))
 db.executemany("insert into movies values (?, ?, ?)", movies)
 
 people = [(i, f"{r.choice(first)} {r.choice(last)} {i}") for i in range(1, 12001)]
@@ -113,6 +114,8 @@ for movie_id in range(1, 41):
 # 10,000 actors in one movie, 300 in another
 db.executemany("insert into movie_actors values (41, ?, 'Extra')", [(i,) for i in range(1001, 11001)])
 db.executemany("insert into movie_actors values (42, ?, 'Supporting')", [(i,) for i in range(200, 500)])
+# 11,000 actors: past the 10,000 cap on counts
+db.executemany("insert into movie_actors values (44, ?, 'Extra')", [(i,) for i in range(1, 11001)])
 db.execute("insert into movie_directors values (41, 1)")
 db.execute("insert into movie_genres values (41, 'drama')")
 db.commit()

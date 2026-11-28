@@ -881,25 +881,45 @@ async def test_m2m_extra_table_json(movies_ds):
         "can_remove": False,
         "other_column_is_pk": True,
         "autocomplete_url": "/data/actors/-/autocomplete",
+        "extra_columns": [
+            {"name": "role", "type": "TEXT", "notnull": False, "has_default": False}
+        ],
+        "unique_pair": True,
         "timed_out": False,
         "error": None,
     }
-    # Movie 1 has seven actors: five shown, highest key first
+    # Movie 1 has seven actors: five shown, highest key first, each with
+    # the junction table's extra columns
     assert actors["rows"]["1"] == {
         "total": 7,
         "total_capped": False,
         "truncated": True,
         "items": [
-            {"value": 7, "label": "Gus", "url": "/data/actors/7"},
-            {"value": 6, "label": "Flo", "url": "/data/actors/6"},
-            {"value": 5, "label": "Ed", "url": "/data/actors/5"},
-            {"value": 4, "label": "Di", "url": "/data/actors/4"},
-            {"value": 3, "label": "Cy", "url": "/data/actors/3"},
+            {
+                "value": i,
+                "label": label,
+                "url": f"/data/actors/{i}",
+                "through": {"role": None},
+            }
+            for i, label in ((7, "Gus"), (6, "Flo"), (5, "Ed"), (4, "Di"), (3, "Cy"))
         ],
         "url": "/data/actors?_m2m.movie_actors=1",
     }
     assert actors["rows"]["2"]["items"] == [
-        {"value": 1, "label": "Ann", "url": "/data/actors/1"}
+        {
+            "value": 1,
+            "label": "Ann",
+            "url": "/data/actors/1",
+            "through": {"role": None},
+        }
+    ]
+    # A junction table with no extra columns: items have no "through"
+    genres = m2m["movie_genres"]
+    assert genres["extra_columns"] == []
+    assert genres["unique_pair"] is False
+    assert genres["rows"]["2"]["items"] == [
+        {"value": 2, "label": "Comedy", "url": "/data/genres/2"},
+        {"value": 1, "label": "Horror", "url": "/data/genres/1"},
     ]
     assert actors["rows"]["3"] == {
         "total": 0,
@@ -1294,3 +1314,246 @@ async def test_m2m_editing_scripts_only_for_editors(movies_ds):
     actors = response.json()["m2m"]["movie_actors"]
     assert actors["autocomplete_url"] == "/data/actors/-/autocomplete"
     assert actors["rows"]["1"]["total"] == 7
+
+
+# ---------------------------------------------------------------------------
+# Junction tables with extra columns
+# ---------------------------------------------------------------------------
+
+EXTRA_SCHEMA = """
+    create table films (id integer primary key, title text);
+    create table people (id integer primary key, name text);
+    create table users (id integer primary key, name text);
+    -- One optional extra column, unique on the pair through the primary key
+    create table film_actors (
+        film_id integer references films(id),
+        person_id integer references people(id),
+        role text,
+        primary key (film_id, person_id)
+    );
+    -- Several extra columns, one required, one with a default
+    create table film_crew (
+        film_id integer references films(id),
+        person_id integer references people(id),
+        job text not null,
+        department text,
+        credited integer not null default 1,
+        primary key (film_id, person_id)
+    );
+    -- Not unique on the pair
+    create table reviews (
+        id integer primary key,
+        film_id integer references films(id),
+        user_id integer references users(id),
+        stars integer,
+        body text
+    );
+    -- Unique through an index on the pair, declared in the other order
+    create table film_fans (
+        id integer primary key,
+        film_id integer references films(id),
+        user_id integer references users(id),
+        since text
+    );
+    create unique index film_fans_pair on film_fans(user_id, film_id);
+    -- A partial unique index does not make the pair unique
+    create table film_critics (
+        id integer primary key,
+        film_id integer references films(id),
+        user_id integer references users(id),
+        outlet text
+    );
+    create unique index film_critics_pair on film_critics(film_id, user_id)
+        where outlet is not null;
+    insert into films values (1, 'Alien'), (2, 'Brazil');
+    insert into people values (1, 'Ada'), (2, 'Grace'), (3, 'Hedy');
+    insert into users values (1, 'u1'), (2, 'u2');
+    insert into film_actors values (1, 1, 'Lead'), (1, 2, null), (2, 1, 'Cameo');
+    insert into film_crew values (1, 2, 'Editor', 'Editorial', 1),
+        (1, 3, 'Gaffer', null, 0);
+    insert into reviews values (1, 1, 1, 2, 'First impression'),
+        (2, 1, 1, 5, 'Second viewing'), (3, 1, 2, 4, null);
+    insert into film_fans values (1, 1, 2, '2020');
+    insert into film_critics values (1, 1, 1, 'Times');
+"""
+
+
+@pytest_asyncio.fixture
+async def extra_ds():
+    ds = Datasette(
+        memory=True,
+        config={
+            "databases": {
+                "data": {
+                    "tables": {
+                        "films": {
+                            "m2m": [
+                                "film_actors",
+                                "film_crew",
+                                "film_fans",
+                                "film_critics",
+                                {"name": "reviews", "label": "reviewers"},
+                            ]
+                        }
+                    }
+                }
+            }
+        },
+    )
+    ds.root_enabled = True
+    db = ds.add_memory_database("test_m2m_extra_columns", name="data")
+    await db.execute_write_script(EXTRA_SCHEMA)
+    await ds.invoke_startup()
+    return ds
+
+
+async def test_m2m_extra_columns_metadata(extra_ds):
+    m2m = await _m2m_extra(extra_ds, "/data/films/1.json?_extra=m2m")
+    assert m2m["film_actors"]["extra_columns"] == [
+        {"name": "role", "type": "TEXT", "notnull": False, "has_default": False}
+    ]
+    assert m2m["film_actors"]["unique_pair"] is True
+    assert m2m["film_crew"]["extra_columns"] == [
+        {"name": "job", "type": "TEXT", "notnull": True, "has_default": False},
+        {
+            "name": "department",
+            "type": "TEXT",
+            "notnull": False,
+            "has_default": False,
+        },
+        {"name": "credited", "type": "INTEGER", "notnull": True, "has_default": True},
+    ]
+    assert m2m["film_crew"]["unique_pair"] is True
+    # The integer primary key is not an extra column
+    assert [c["name"] for c in m2m["reviews"]["extra_columns"]] == ["stars", "body"]
+    assert m2m["reviews"]["unique_pair"] is False
+    assert m2m["film_fans"]["unique_pair"] is True
+    assert m2m["film_critics"]["unique_pair"] is False
+    # The insert dialog gets the same keys from the table page
+    cookies = {"ds_actor": extra_ds.client.actor_cookie({"id": "root"})}
+    response = await extra_ds.client.get("/data/films", cookies=cookies)
+    columns = json.loads(
+        response.text.split('class="datasette-m2m-columns">')[1].split("</script>")[0]
+    )
+    by_name = {c["name"]: c for c in columns}
+    assert by_name["film_crew"]["extra_columns"] == m2m["film_crew"]["extra_columns"]
+    assert by_name["reviews"]["unique_pair"] is False
+
+
+async def test_m2m_extra_columns_items(extra_ds):
+    m2m = await _m2m_extra(extra_ds, "/data/films/1.json?_extra=m2m")
+    actors = m2m["film_actors"]["rows"]["1"]["items"]
+    assert [(i["label"], i["through"]) for i in actors] == [
+        ("Grace", {"role": None}),
+        ("Ada", {"role": "Lead"}),
+    ]
+    assert "junction_rows" not in actors[0]
+    crew = m2m["film_crew"]["rows"]["1"]["items"]
+    assert [(i["label"], i["through"]) for i in crew] == [
+        ("Hedy", {"job": "Gaffer", "department": None, "credited": 0}),
+        ("Grace", {"job": "Editor", "department": "Editorial", "credited": 1}),
+    ]
+    # Not unique: a list of every junction row for the pair, and a count
+    reviews = m2m["reviews"]["rows"]["1"]
+    assert reviews["total"] == 2
+    assert [
+        (i["label"], i["junction_rows"], i["through"]) for i in reviews["items"]
+    ] == [
+        ("u2", 1, [{"stars": 4, "body": None}]),
+        (
+            "u1",
+            2,
+            [
+                {"stars": 2, "body": "First impression"},
+                {"stars": 5, "body": "Second viewing"},
+            ],
+        ),
+    ]
+    # Table page JSON has the same items, m2m_rows inline values do not
+    response = await extra_ds.client.get(
+        "/data/films.json?_extra=m2m,m2m_rows&_shape=objects"
+    )
+    data = response.json()
+    assert data["m2m"]["film_actors"]["rows"]["1"]["items"] == actors
+    assert data["rows"][0]["film_actors"]["items"] == [
+        {"value": 2, "label": "Grace"},
+        {"value": 1, "label": "Ada"},
+    ]
+
+
+async def test_m2m_extra_columns_through_rows_limit(extra_ds, monkeypatch):
+    monkeypatch.setattr(datasette.m2m, "M2M_THROUGH_ROWS_LIMIT", 1)
+    m2m = await _m2m_extra(extra_ds, "/data/films/1.json?_extra=m2m")
+    u1 = m2m["reviews"]["rows"]["1"]["items"][1]
+    assert u1["junction_rows"] == 2
+    assert u1["through"] == [{"stars": 2, "body": "First impression"}]
+
+
+async def test_m2m_extra_columns_editor_paging(extra_ds):
+    # The URL the row edit dialog uses for "Show more" and "Filter linked",
+    # from the other table's side, with ?_nom2m=1
+    response = await extra_ds.client.get(
+        "/data/people.json?_m2m.film_crew=1&_extra=m2m_through&_shape=objects"
+        "&_sort_desc=id&_col=id&_col=name&_nom2m=1&_nocount=1&_size=1"
+    )
+    data = response.json()
+    assert data["rows"] == [
+        {
+            "id": 3,
+            "name": "Hedy",
+            "_m2m.film_crew.through": {
+                "job": "Gaffer",
+                "department": None,
+                "credited": 0,
+            },
+        }
+    ]
+    response = await extra_ds.client.get(_path(data["next_url"]))
+    assert response.json()["rows"][0]["_m2m.film_crew.through"]["job"] == "Editor"
+    # Not unique: a list with one object per junction row
+    response = await extra_ds.client.get(
+        "/data/users.json?_m2m.reviews=1&_extra=m2m_through&_shape=objects"
+        "&_sort_desc=id&_col=id&_nom2m=1&_nocount=1&name__contains=u1"
+    )
+    assert response.json()["rows"] == [
+        {
+            "id": 1,
+            "_m2m.reviews.through": [
+                {"stars": 2, "body": "First impression"},
+                {"stars": 5, "body": "Second viewing"},
+            ],
+        }
+    ]
+
+
+async def test_m2m_extra_columns_write_api(extra_ds):
+    token = _write_token(extra_ds)
+    # Required extra column: adding is refused
+    response = await extra_ds.client.post(
+        "/data/films/2/-/m2m/film_crew",
+        json={"add": [1]},
+        headers=_headers(token),
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == [
+        "Cannot add links through film_crew: column job must be set, so insert "
+        "rows into the film_crew table directly"
+    ]
+    # Removing a link that is not unique deletes every junction row, and the
+    # response has the remaining items with their extra columns
+    response = await extra_ds.client.post(
+        "/data/films/1/-/m2m/reviews",
+        json={"remove": [1]},
+        headers=_headers(token),
+    )
+    data = response.json()
+    assert data["removed"] == 2
+    assert data["items"] == [
+        {
+            "value": 2,
+            "label": "u2",
+            "url": "/data/users/2",
+            "through": [{"stars": 4, "body": None}],
+            "junction_rows": 1,
+        }
+    ]

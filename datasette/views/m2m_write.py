@@ -13,6 +13,7 @@ from datasette.m2m import (
     M2M_ROW_DEFAULT_SIZE,
     _displayed_from_relation,
     displayed_m2m_relations_for_table,
+    extra_column_required,
     m2m_data_for_rows,
     m2m_size_from_request,
     parse_m2m_name,
@@ -144,19 +145,11 @@ class M2MWriteView(BaseView):
                     ],
                     400,
                 )
-            # Other NOT NULL columns without defaults cannot be filled in here
-            pks = await db.primary_keys(relation.junction)
+            # Extra NOT NULL columns without defaults cannot be filled in here
             required = [
                 column.name
-                for column in await db.table_column_details(relation.junction)
-                if column.notnull
-                and column.default_value is None
-                and not getattr(column, "generated", None)
-                and column.name not in (relation.near_column, relation.far_column)
-                and not (
-                    pks == [column.name]
-                    and (column.type or "").strip().upper() == "INTEGER"
-                )
+                for column in displayed.extra_columns
+                if extra_column_required(column)
             ]
             if required:
                 return Response.error(

@@ -18,7 +18,7 @@ import json
 import re
 import sqlite3
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from datasette.database import QueryInterrupted
 from datasette.resources import TableResource
@@ -324,10 +324,101 @@ class DisplayedM2M:
     other_column_typed: bool
     can_add: bool = False
     can_remove: bool = False
+    # The junction's extra columns, see junction_extra_columns()
+    extra_columns: list = field(default_factory=list)
+    # True if each pair of rows can be linked by at least one junction row,
+    # see junction_pair_is_unique()
+    unique_pair: bool = True
+    # Columns to order a pair's junction rows by, when it is not unique
+    junction_order: list = field(default_factory=list)
 
     @property
     def name(self):
         return self.relation.name
+
+
+async def junction_extra_columns(db, relation):
+    """
+    The junction table's extra columns for ``relation``, such as a ``role``:
+    every column other than the two foreign keys, a single-column
+    ``INTEGER`` primary key (the rowid), hidden columns and generated columns.
+    Returns ``Column`` objects, in table order.
+    """
+    pks = await db.primary_keys(relation.junction)
+    return [
+        column
+        for column in await db.table_column_details(relation.junction)
+        if column.name not in (relation.near_column, relation.far_column)
+        and not column.hidden
+        and not column.generated
+        and not (
+            pks == [column.name] and (column.type or "").strip().upper() == "INTEGER"
+        )
+    ]
+
+
+def extra_column_info(column):
+    "The description of an extra column used in the JSON API"
+    return {
+        "name": column.name,
+        "type": column.type or "",
+        "notnull": bool(column.notnull),
+        "has_default": column.default_value is not None,
+    }
+
+
+def extra_column_required(column):
+    "True if a new junction row cannot be inserted without a value for this"
+    return bool(column.notnull) and column.default_value is None
+
+
+def _unique_indexes_fn(junction):
+    def fn(conn):
+        return tuple(
+            tuple(row)
+            for row in conn.execute(
+                """
+                select il.name, ii.name from pragma_index_list(:t) il,
+                  pragma_index_info(il.name) ii
+                where il."unique" and not il.partial
+                order by il.name, ii.seqno
+                """,
+                {"t": junction},
+            ).fetchall()
+        )
+
+    return fn
+
+
+async def junction_pair_is_unique(db, relation):
+    """
+    True if the junction table can hold at most one row for each pair of
+    linked rows: its primary key, or a unique index without a ``where``
+    clause, is exactly the two foreign key columns, in either order.
+    """
+    pair = {relation.near_column, relation.far_column}
+    if len(pair) != 2:
+        return False
+    pks = await db.primary_keys(relation.junction)
+    if len(pks) == 2 and set(pks) == pair:
+        return True
+    rows = await db._cached_schema_lookup(
+        ("m2m_unique_indexes", relation.junction),
+        _unique_indexes_fn(relation.junction),
+        table=relation.junction,
+    )
+    indexes = {}
+    for index_name, column in rows:
+        indexes.setdefault(index_name, []).append(column)
+    return any(
+        len(columns) == 2 and set(columns) == pair for columns in indexes.values()
+    )
+
+
+async def _junction_order(db, relation):
+    "Columns to list one pair's junction rows by, in a stable order"
+    pks = await db.primary_keys(relation.junction)
+    return pks or ["rowid"]
 
 
 def _is_junction_shape(columns, pks, fk_columns):
@@ -411,6 +502,8 @@ async def _displayed_from_relation(datasette, request, db, relation, label=None)
     if len(other_side_far) != 1 or _same_table(relation.table, relation.other_table):
         reverse_name += "." + tilde_encode(relation.near_column)
     actor = request.actor if request is not None else None
+    extra_columns = await junction_extra_columns(db, relation)
+    unique_pair = await junction_pair_is_unique(db, relation)
     can_add = can_remove = False
     if db.is_mutable:
         permissions = await datasette.allowed_many(
@@ -429,6 +522,13 @@ async def _displayed_from_relation(datasette, request, db, relation, label=None)
         other_column_typed=(other_column_type or "").strip().upper() in ("", "BLOB"),
         can_add=can_add,
         can_remove=can_remove,
+        extra_columns=extra_columns,
+        unique_pair=unique_pair,
+        junction_order=(
+            []
+            if unique_pair or not extra_columns
+            else await _junction_order(db, relation)
+        ),
     )
 
 
@@ -536,6 +636,31 @@ def m2m_size_from_request(request, default):
     return min(size, M2M_MAX_SIZE)
 
 
+# Most junction rows listed for one link when the pair is not unique
+M2M_THROUGH_ROWS_LIMIT = 10
+
+
+def _extra_value_sql(alias, column):
+    # JSON cannot hold binary values, so describe them instead
+    sql = f"{alias}.{escape_sqlite(column)}"
+    return (
+        f"case when typeof({sql}) = 'blob' "
+        f"then '<Binary: ' || length({sql}) || ' bytes>' else {sql} end"
+    )
+
+
+def _through_object_sql(alias, columns):
+    return "json_object({})".format(
+        ", ".join(
+            "{}, {}".format(
+                "'" + column.name.replace("'", "''") + "'",
+                _extra_value_sql(alias, column.name),
+            )
+            for column in columns
+        )
+    )
+
+
 async def fetch_m2m_items(datasette, db, displayed, keys, size, time_limit_ms=None):
     """
     Fetch up to ``size`` related items, and a capped count, for each value in
@@ -543,6 +668,11 @@ async def fetch_m2m_items(datasette, db, displayed, keys, size, time_limit_ms=No
 
     Returns ``{key: {"total", "total_capped", "truncated", "items"}}``. Raises
     ``QueryInterrupted`` or ``sqlite3.Error`` on a timeout or error.
+
+    If the junction table has extra columns each item has their values as
+    ``through``: an object for a unique pair, or a list of objects (one per
+    junction row, up to ``M2M_THROUGH_ROWS_LIMIT``) plus a ``junction_rows``
+    count when the pair is not unique.
     """
     relation = displayed.relation
     keys = [key for key in dict.fromkeys(keys) if _json_key(key)]
@@ -553,7 +683,52 @@ async def fetch_m2m_items(datasette, db, displayed, keys, size, time_limit_ms=No
         if displayed.label_column
         else "null"
     )
-    sql = """
+    far = escape_sqlite(relation.far_column)
+    near = escape_sqlite(relation.near_column)
+    junction = escape_sqlite(relation.junction)
+    other = escape_sqlite(relation.other_table)
+    other_column = escape_sqlite(relation.other_column)
+    extra_columns = displayed.extra_columns
+    if extra_columns:
+        # Still one query: the extra columns of the junction rows for each
+        # of the (at most size) items shown, found through the junction's
+        # primary key or the index on the pair
+        order = ", ".join(
+            f"J2.{escape_sqlite(c)}" for c in (displayed.junction_order or ["rowid"])
+        )
+        limit = 1 if displayed.unique_pair else M2M_THROUGH_ROWS_LIMIT
+        through_select = f"""(select json_group_array(json(obj)) from (
+                select {_through_object_sql("J2", extra_columns)} as obj
+                from {junction} J2
+                where J2.{near} = page.id and J2.{far} = shown.far
+                order by {order} limit {limit}
+              ))"""
+        if displayed.unique_pair:
+            count_select = "1"
+        else:
+            count_select = f"""(select count(*) from {junction} J2
+                where J2.{near} = page.id and J2.{far} = shown.far)"""
+        items_select = f"""(select json_group_array(
+              json_array(far, label, json(through), junction_rows)) from (
+            select shown.far as far, shown.label as label,
+              {through_select} as through,
+              {count_select} as junction_rows
+            from (
+              select distinct J.{far} as far, {label_select} as label
+              from {junction} J left join {other} O on O.{other_column} = J.{far}
+              where J.{near} = page.id and J.{far} is not null
+              order by J.{far} desc limit :m2m_size
+            ) shown
+            order by shown.far desc
+          ))"""
+    else:
+        items_select = f"""(select json_group_array(json_array(far, label)) from (
+          select distinct J.{far} as far, {label_select} as label
+          from {junction} J left join {other} O on O.{other_column} = J.{far}
+          where J.{near} = page.id and J.{far} is not null
+          order by J.{far} desc limit :m2m_size
+      ))"""
+    sql = f"""
     with page(id) as (select value from json_each(:m2m_ids))
     select page.id as id,
       (select count(*) from (
@@ -561,21 +736,9 @@ async def fetch_m2m_items(datasette, db, displayed, keys, size, time_limit_ms=No
           where J.{near} = page.id and J.{far} is not null
           limit :m2m_count_cap
       )) as total,
-      (select json_group_array(json_array(far, label)) from (
-          select distinct J.{far} as far, {label_select} as label
-          from {junction} J left join {other} O on O.{other_column} = J.{far}
-          where J.{near} = page.id and J.{far} is not null
-          order by J.{far} desc limit :m2m_size
-      )) as items
+      {items_select} as items
     from page
-    """.format(
-        far=escape_sqlite(relation.far_column),
-        near=escape_sqlite(relation.near_column),
-        junction=escape_sqlite(relation.junction),
-        other=escape_sqlite(relation.other_table),
-        other_column=escape_sqlite(relation.other_column),
-        label_select=label_select,
-    )
+    """
     results = await db.execute(
         sql,
         {
@@ -592,10 +755,17 @@ async def fetch_m2m_items(datasette, db, displayed, keys, size, time_limit_ms=No
         total_capped = total > M2M_COUNT_CAP
         if total_capped:
             total = M2M_COUNT_CAP
-        items = [
-            m2m_item(datasette, db, displayed, value, label)
-            for value, label in raw_items
-        ]
+        items = []
+        for raw in raw_items:
+            item = m2m_item(datasette, db, displayed, raw[0], raw[1])
+            if extra_columns:
+                through = raw[2] or []
+                if displayed.unique_pair:
+                    item["through"] = through[0] if through else None
+                else:
+                    item["through"] = through
+                    item["junction_rows"] = raw[3]
+            items.append(item)
         fetched[row["id"]] = {
             "total": total,
             "total_capped": total_capped,
@@ -645,6 +815,8 @@ def m2m_relation_info(displayed):
         "label_column": displayed.label_column,
         "can_add": displayed.can_add,
         "can_remove": displayed.can_remove,
+        "extra_columns": [extra_column_info(c) for c in displayed.extra_columns],
+        "unique_pair": displayed.unique_pair,
     }
 
 
@@ -805,19 +977,10 @@ async def inline_m2m_through(datasette, request, db, table, rows, table_columns)
     relation = await resolve_m2m_relation(
         datasette, request, db.name, table, junction, far_column
     )
-    junction_pks = await db.primary_keys(junction)
-    payload = [
-        column.name
-        for column in await db.table_column_details(junction)
-        if column.name not in (relation.near_column, relation.far_column)
-        and not column.hidden
-        and not (
-            junction_pks == [column.name]
-            and (column.type or "").strip().upper() == "INTEGER"
-        )
-    ]
+    payload = [c.name for c in await junction_extra_columns(db, relation)]
     if not payload:
         return None
+    unique_pair = await junction_pair_is_unique(db, relation)
     keys = [_row_key_value(row, relation.table_column) for row in rows]
     json_keys = [
         key for key in dict.fromkeys(keys) if key is not None and _json_key(key)
@@ -828,8 +991,10 @@ async def inline_m2m_through(datasette, request, db, table, rows, table_columns)
     )
     sql = (
         "select {near} as m2m_near, {payload} from {junction} "
-        "where {near} in (select value from json_each(:m2m_ids)) and ({far_sql})"
+        "where {near} in (select value from json_each(:m2m_ids)) and ({far_sql}) "
+        "order by {order}"
     ).format(
+        order=", ".join(escape_sqlite(c) for c in await _junction_order(db, relation)),
         near=escape_sqlite(relation.near_column),
         payload=", ".join(escape_sqlite(c) for c in payload),
         junction=escape_sqlite(junction),
@@ -841,7 +1006,12 @@ async def inline_m2m_through(datasette, request, db, table, rows, table_columns)
             sql, {"m2m_ids": json.dumps(json_keys), "m2m_value": value}
         )
         for row in results.rows:
-            by_key.setdefault(row["m2m_near"], {c: row[c] for c in payload})
+            values = {c: row[c] for c in payload}
+            if unique_pair:
+                by_key.setdefault(row["m2m_near"], values)
+            else:
+                # Every junction row for the pair, in primary key order
+                by_key.setdefault(row["m2m_near"], []).append(values)
     column_name = f"{M2M_PREFIX}{relation.name}.through"
     if column_name in set(table_columns):
         column_name = "_" + column_name

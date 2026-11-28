@@ -1280,9 +1280,11 @@ class M2MExtra(Extra):
         "Many-to-many relationships for the rows on this page, through "
         "junction tables. Maps each relationship name to its ``junction``, "
         "other ``table``, ``column``, ``label_column``, ``can_add``, "
-        "``can_remove`` and ``timed_out`` keys, plus ``rows`` mapping each row "
-        "path to ``total``, ``total_capped``, ``truncated``, ``url`` and up "
-        "to ``?_m2m_size=`` related ``items``."
+        "``can_remove``, ``extra_columns``, ``unique_pair`` and ``timed_out`` "
+        "keys, plus ``rows`` mapping each row path to ``total``, "
+        "``total_capped``, ``truncated``, ``url`` and up to ``?_m2m_size=`` "
+        "related ``items``. If the junction table has extra columns each item "
+        "has their values as ``through``."
     )
     example = ExtraExample(
         "/fixtures/roadside_attractions.json?_extra=m2m&_size=1",
@@ -1368,8 +1370,10 @@ class M2MThroughExtra(Extra):
     description = (
         "When the table is filtered by exactly one ``?_m2m.J=value`` filter, "
         "adds a ``_m2m.J.through`` virtual column to each row holding the "
-        "junction table's other columns, such as a ``role``, for the junction "
-        "row that links it to that value."
+        "junction table's extra columns, such as a ``role``, for the junction "
+        "row that links it to that value. If the junction table can link the "
+        "same pair of rows more than once the value is a list, with one "
+        "object for each junction row."
     )
     example = ExtraExample(
         value={

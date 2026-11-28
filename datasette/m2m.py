@@ -715,3 +715,129 @@ async def m2m_data_for_rows(
                 info["rows"][row_path] = entry
         data[displayed.name] = info
     return data
+
+
+def row_paths_for_rows(rows, pks, typed_pks):
+    return [
+        path_from_row_pks(row, pks, not pks, typed_columns=typed_pks) for row in rows
+    ]
+
+
+def m2m_inline_value(entry):
+    "The value of a many-to-many virtual column in a row of the JSON API"
+    if entry is None:
+        return {"total": 0, "truncated": False, "items": []}
+    value = {
+        "total": entry["total"],
+        "truncated": entry["truncated"],
+        "items": [
+            {"value": item["value"], "label": item["label"]} for item in entry["items"]
+        ],
+    }
+    if entry["total_capped"]:
+        value["total_capped"] = True
+    return value
+
+
+def inline_m2m_rows(m2m, row_paths, table_columns):
+    """
+    The ``m2m_rows`` extra: ``{"columns": [...], "rows": [{column: value}]}``
+    with one dictionary per row, in the same order as ``row_paths``. A
+    relationship whose name is also a real column is called ``_m2m.NAME``.
+    """
+    table_columns = set(table_columns)
+    keys = {
+        name: (f"{M2M_PREFIX}{name}" if name in table_columns else name) for name in m2m
+    }
+    rows = []
+    for row_path in row_paths:
+        rows.append(
+            {
+                keys[name]: (
+                    None
+                    if info["timed_out"] or info["error"]
+                    else m2m_inline_value(info["rows"].get(row_path))
+                )
+                for name, info in m2m.items()
+            }
+        )
+    return {"columns": list(keys.values()), "rows": rows}
+
+
+def _single_exact_m2m_filter(request):
+    "``(name, value)`` if the request has exactly one ``_m2m.NAME=value`` filter"
+    found = []
+    for key in request.args:
+        parsed = parse_m2m_key(key)
+        if parsed is None:
+            continue
+        found.append((key, parsed))
+    if len(found) != 1:
+        return None
+    key, (junction, far_column, lookup) = found[0]
+    values = request.args.getlist(key)
+    if lookup != "exact" or len(values) != 1:
+        return None
+    return junction, far_column, values[0]
+
+
+async def inline_m2m_through(datasette, request, db, table, rows, table_columns):
+    """
+    The ``m2m_through`` extra. When the table is filtered by exactly one
+    ``?_m2m.J=value`` filter each row matches junction rows with that value,
+    and this returns their payload columns - the junction's columns other
+    than its two foreign keys and an integer primary key - as
+    ``{"columns": ["_m2m.J.through"], "rows": [{"_m2m.J.through": {...}}]}``.
+    Returns None if there is no such filter or no payload columns.
+    """
+    found = _single_exact_m2m_filter(request)
+    if found is None:
+        return None
+    junction, far_column, value = found
+    relation = await resolve_m2m_relation(
+        datasette, request, db.name, table, junction, far_column
+    )
+    junction_pks = await db.primary_keys(junction)
+    payload = [
+        column.name
+        for column in await db.table_column_details(junction)
+        if column.name not in (relation.near_column, relation.far_column)
+        and not column.hidden
+        and not (
+            junction_pks == [column.name]
+            and (column.type or "").strip().upper() == "INTEGER"
+        )
+    ]
+    if not payload:
+        return None
+    keys = [_row_key_value(row, relation.table_column) for row in rows]
+    json_keys = [
+        key for key in dict.fromkeys(keys) if key is not None and _json_key(key)
+    ]
+    far_sql = " or ".join(
+        f"{escape_sqlite(relation.far_column)} = {placeholder}"
+        for placeholder in relation.value_placeholders("m2m_value", value)
+    )
+    sql = (
+        "select {near} as m2m_near, {payload} from {junction} "
+        "where {near} in (select value from json_each(:m2m_ids)) and ({far_sql})"
+    ).format(
+        near=escape_sqlite(relation.near_column),
+        payload=", ".join(escape_sqlite(c) for c in payload),
+        junction=escape_sqlite(junction),
+        far_sql=far_sql,
+    )
+    by_key = {}
+    if json_keys:
+        results = await db.execute(
+            sql, {"m2m_ids": json.dumps(json_keys), "m2m_value": value}
+        )
+        for row in results.rows:
+            by_key.setdefault(row["m2m_near"], {c: row[c] for c in payload})
+    column_name = f"{M2M_PREFIX}{relation.name}.through"
+    if column_name in set(table_columns):
+        column_name = "_" + column_name
+    return {
+        "columns": [column_name],
+        "rows": [{column_name: by_key.get(key)} for key in keys],
+    }

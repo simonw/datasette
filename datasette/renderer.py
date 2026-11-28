@@ -14,6 +14,9 @@ from datasette.utils import (
 )
 from datasette.utils.asgi import Response
 
+# Extras whose data is merged into each row as extra columns, see m2m.py
+INLINE_ROW_EXTRAS = ("m2m_rows", "m2m_through")
+
 
 class RowStream:
     """
@@ -144,6 +147,26 @@ async def json_renderer(
 
     # Everything other than the rows comes from the page dictionary
     data = {"ok": True, **page, "rows": rows}
+
+    # Extras such as m2m_rows that add virtual columns to the rows
+    inline_extras = [
+        data.pop(key) for key in INLINE_ROW_EXTRAS if key in data and not error
+    ]
+    inline_extras = [extra for extra in inline_extras if extra]
+    if inline_extras:
+        data["rows"] = [
+            {
+                **_dict(row),
+                **{
+                    k: v for extra in inline_extras for k, v in extra["rows"][i].items()
+                },
+            }
+            for i, row in enumerate(data["rows"])
+        ]
+        extra_columns = [c for extra in inline_extras for c in extra["columns"]]
+        columns = list(columns or []) + extra_columns
+        if isinstance(data.get("columns"), list):
+            data["columns"] = data["columns"] + extra_columns
 
     # Handle the _json= parameter which may modify data["rows"]
     json_cols = []

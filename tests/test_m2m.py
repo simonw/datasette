@@ -3,6 +3,7 @@ Tests for ?_m2m. filters and the ?_facet_m2m= facet, which filter and facet
 a table by a many-to-many relationship through a junction table.
 """
 
+import json
 import time
 
 import pytest
@@ -843,3 +844,96 @@ async def test_m2m_can_add_can_remove_exposed(movies_ds):
     assert actors["can_remove"] is True
     response = await movies_ds.client.get("/data/movies", cookies=cookies)
     assert 'data-m2m-can-add="1" data-m2m-can-remove="1"' in response.text
+
+
+async def test_m2m_rows_extra_shapes(movies_ds):
+    base = "/data/movies.json?_extra=m2m_rows&_m2m_size=1&_sort=id"
+    response = await movies_ds.client.get(base)
+    data = response.json()
+    assert "m2m_rows" not in data
+    first = data["rows"][0]
+    assert list(first)[:2] == ["id", "title"]
+    assert first["movie_actors"] == {
+        "total": 7,
+        "truncated": True,
+        "items": [{"value": 7, "label": "Gus"}],
+    }
+    # A row with nothing related
+    assert data["rows"][2]["movie_actors"] == {
+        "total": 0,
+        "truncated": False,
+        "items": [],
+    }
+    assert "related_movies.related_id" in first
+    # Combined with the sidecar block
+    response = await movies_ds.client.get(base + "&_extra=m2m")
+    assert set(response.json()["m2m"]) == set(first) - {"id", "title"}
+    # _shape=array and _nl=on
+    response = await movies_ds.client.get(base + "&_shape=array")
+    assert response.json()[0] == first
+    response = await movies_ds.client.get(base + "&_shape=array&_nl=on")
+    assert json.loads(response.text.splitlines()[0]) == first
+    # _shape=object
+    response = await movies_ds.client.get(base + "&_shape=object")
+    assert response.json()["1"] == first
+    # _shape=arrays, with the columns extra
+    response = await movies_ds.client.get(base + "&_shape=arrays&_extra=columns")
+    data = response.json()
+    assert data["columns"] == list(first)
+    assert data["rows"][0] == list(first.values())
+    # CSV ignores it
+    response = await movies_ds.client.get(
+        "/data/movies.csv?_extra=m2m_rows&_size=1&_sort=id"
+    )
+    assert response.text.splitlines() == ["id,title", "1,Alien"]
+
+
+async def test_m2m_rows_extra_row_page_and_cap(movies_ds, monkeypatch):
+    monkeypatch.setattr(datasette.m2m, "M2M_COUNT_CAP", 3)
+    response = await movies_ds.client.get("/data/movies/1.json?_extra=m2m_rows")
+    row = response.json()["row"]
+    assert row["movie_actors"]["total"] == 3
+    assert row["movie_actors"]["total_capped"] is True
+    assert "total_capped" not in row["movie_genres"]
+
+
+async def test_m2m_rows_extra_name_collision():
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_m2m_collision", name="data")
+    await db.execute_write_script("""
+        create table posts (id integer primary key, post_tags text);
+        create table tags (id integer primary key, name text);
+        create table post_tags (
+            post_id integer references posts(id),
+            tag_id integer references tags(id)
+        );
+        insert into posts values (1, 'real column');
+        insert into tags values (1, 'red');
+        insert into post_tags values (1, 1);
+    """)
+    await ds.invoke_startup()
+    response = await ds.client.get("/data/posts.json?_extra=m2m_rows")
+    row = response.json()["rows"][0]
+    assert row["post_tags"] == "real column"
+    assert row["_m2m.post_tags"]["items"] == [{"value": 1, "label": "red"}]
+
+
+async def test_m2m_through_extra(movies_ds):
+    response = await movies_ds.client.get(
+        "/data/actors.json?_m2m.movie_actors=1&_extra=m2m_through&_sort=id&_size=2"
+    )
+    rows = response.json()["rows"]
+    assert rows == [
+        {"id": 1, "name": "Ann", "_m2m.movie_actors.through": {"role": "lead"}},
+        {"id": 2, "name": "Bo", "_m2m.movie_actors.through": {"role": None}},
+    ]
+    # No effect without exactly one exact _m2m. filter
+    response = await movies_ds.client.get(
+        "/data/actors.json?_extra=m2m_through&_size=1"
+    )
+    assert list(response.json()["rows"][0]) == ["id", "name"]
+    # Or for a junction with no payload columns
+    response = await movies_ds.client.get(
+        "/data/genres.json?_m2m.movie_genres=1&_extra=m2m_through&_size=1"
+    )
+    assert list(response.json()["rows"][0]) == ["id", "name"]

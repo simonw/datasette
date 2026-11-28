@@ -973,6 +973,55 @@ The available table extras are listed below.
           }
         }
 
+``m2m_rows``
+    Adds the data from the ``m2m`` extra to each row as virtual columns, one per many-to-many relationship, at the end of the row. Each value is an object like ``{"total": 315, "truncated": true, "items": [{"value": 7, "label": "Ada"}]}``, with ``"total_capped": true`` if the count stopped at 10,000. A relationship with the same name as a column is called ``_m2m.NAME``. Works with every ``?_shape=``. (May execute additional queries.)
+
+    Shape abbreviated from /fixtures/roadside_attractions.json?_extra=m2m_rows - this extra adds keys to the rows rather than a key of its own.
+
+    .. code-block:: json
+
+        {
+          "rows": [
+            {
+              "pk": 4,
+              "name": "Bigfoot Discovery Museum",
+              "roadside_attraction_characteristics": {
+                "total": 2,
+                "truncated": false,
+                "items": [
+                  {
+                    "value": 2,
+                    "label": "Paranormal"
+                  },
+                  {
+                    "value": 1,
+                    "label": "Museum"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+
+``m2m_through``
+    When the table is filtered by exactly one ``?_m2m.J=value`` filter, adds a ``_m2m.J.through`` virtual column to each row holding the junction table's other columns, such as a ``role``, for the junction row that links it to that value. (May execute additional queries.)
+
+    From a table filtered with ``?_m2m.movie_actors=8``. This extra adds a key to the rows rather than a key of its own.
+
+    .. code-block:: json
+
+        {
+          "rows": [
+            {
+              "id": 27,
+              "name": "Anita Thompson",
+              "_m2m.movie_actors.through": {
+                "role": "Cameo"
+              }
+            }
+          ]
+        }
+
 Row JSON responses
 ~~~~~~~~~~~~~~~~~~
 
@@ -1275,6 +1324,36 @@ The following extras are available for row JSON responses.
               }
             }
           }
+        }
+
+``m2m_rows``
+    Adds the data from the ``m2m`` extra to each row as virtual columns, one per many-to-many relationship, at the end of the row. Each value is an object like ``{"total": 315, "truncated": true, "items": [{"value": 7, "label": "Ada"}]}``, with ``"total_capped": true`` if the count stopped at 10,000. A relationship with the same name as a column is called ``_m2m.NAME``. Works with every ``?_shape=``. (May execute additional queries.)
+
+    Shape abbreviated from /fixtures/roadside_attractions.json?_extra=m2m_rows - this extra adds keys to the rows rather than a key of its own.
+
+    .. code-block:: json
+
+        {
+          "rows": [
+            {
+              "pk": 4,
+              "name": "Bigfoot Discovery Museum",
+              "roadside_attraction_characteristics": {
+                "total": 2,
+                "truncated": false,
+                "items": [
+                  {
+                    "value": 2,
+                    "label": "Paranormal"
+                  },
+                  {
+                    "value": 1,
+                    "label": "Museum"
+                  }
+                ]
+              }
+            }
+          ]
         }
 
 Query JSON responses

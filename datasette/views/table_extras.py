@@ -10,8 +10,11 @@ from datasette.m2m import (
     M2M_PREFIX,
     M2M_ROW_DEFAULT_SIZE,
     M2M_TABLE_DEFAULT_SIZE,
+    inline_m2m_rows,
+    inline_m2m_through,
     m2m_data_for_rows,
     m2m_size_from_request,
+    row_paths_for_rows,
 )
 from datasette.m2m_html import attach_m2m_cells
 from datasette.plugins import pm
@@ -21,6 +24,7 @@ from datasette.utils import (
     call_with_supported_arguments,
     table_xinfo_hidden,
     to_css_class,
+    untyped_columns,
 )
 
 
@@ -1281,6 +1285,94 @@ class M2MExtra(Extra):
         )
 
 
+class M2MRowsExtra(Extra):
+    name = "m2m_rows"
+    description = (
+        "Adds the data from the ``m2m`` extra to each row as virtual columns, "
+        "one per many-to-many relationship, at the end of the row. Each value "
+        'is an object like ``{"total": 315, "truncated": true, "items": '
+        '[{"value": 7, "label": "Ada"}]}``, with ``"total_capped": true`` if '
+        "the count stopped at 10,000. A relationship with the same name as a "
+        "column is called ``_m2m.NAME``. Works with every ``?_shape=``."
+    )
+    example = ExtraExample(
+        value={
+            "rows": [
+                {
+                    "pk": 4,
+                    "name": "Bigfoot Discovery Museum",
+                    "roadside_attraction_characteristics": {
+                        "total": 2,
+                        "truncated": False,
+                        "items": [
+                            {"value": 2, "label": "Paranormal"},
+                            {"value": 1, "label": "Museum"},
+                        ],
+                    },
+                }
+            ]
+        },
+        note=(
+            "Shape abbreviated from "
+            "/fixtures/roadside_attractions.json?_extra=m2m_rows - this "
+            "extra adds keys to the rows rather than a key of its own."
+        ),
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE, ExtraScope.ROW}
+    expensive = True
+
+    async def resolve(self, context, m2m):
+        if not m2m:
+            return None
+        typed_pks = untyped_columns(
+            await context.db.table_column_details(context.table_name)
+        )
+        return inline_m2m_rows(
+            m2m,
+            row_paths_for_rows(context.rows, context.pks, typed_pks),
+            getattr(context, "table_columns", None) or context.columns,
+        )
+
+
+class M2MThroughExtra(Extra):
+    name = "m2m_through"
+    description = (
+        "When the table is filtered by exactly one ``?_m2m.J=value`` filter, "
+        "adds a ``_m2m.J.through`` virtual column to each row holding the "
+        "junction table's other columns, such as a ``role``, for the junction "
+        "row that links it to that value."
+    )
+    example = ExtraExample(
+        value={
+            "rows": [
+                {
+                    "id": 27,
+                    "name": "Anita Thompson",
+                    "_m2m.movie_actors.through": {"role": "Cameo"},
+                }
+            ]
+        },
+        note=(
+            "From a table filtered with ``?_m2m.movie_actors=8``. This extra "
+            "adds a key to the rows rather than a key of its own."
+        ),
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+    expensive = True
+
+    async def resolve(self, context):
+        if context.is_view:
+            return None
+        return await inline_m2m_through(
+            context.datasette,
+            context.request,
+            context.db,
+            context.table_name,
+            context.rows,
+            context.table_columns,
+        )
+
+
 class M2MColumnsExtra(Extra):
     name = "m2m_columns"
     description = (
@@ -1435,6 +1527,8 @@ TABLE_EXTRA_CLASSES = [
     ForeignKeyTablesExtra,
     FormHiddenArgsExtra,
     M2MExtra,
+    M2MRowsExtra,
+    M2MThroughExtra,
     M2MColumnsExtra,
 ]
 

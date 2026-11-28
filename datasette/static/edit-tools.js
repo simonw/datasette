@@ -7511,6 +7511,188 @@ function m2mPluralize(count, singular, plural) {
   return count === 1 ? singular : plural;
 }
 
+// Extra columns: the junction table's columns other than its two foreign
+// keys, such as a role. Each item carries their values as throughRows, a
+// list with one object per junction row (normally exactly one), and
+// junctionRows, the number of junction rows the link stands for.
+
+// Longest value shown in a chip, and in the message about a removal
+var M2M_CHIP_VALUE_LENGTH = 28;
+var M2M_MESSAGE_VALUE_LENGTH = 80;
+
+function m2mTruncate(text, max) {
+  text = String(text).replace(/\s+/g, " ").trim();
+  return text.length > max ? text.slice(0, max - 1).trimEnd() + "…" : text;
+}
+
+function m2mNormalizeThrough(through, junctionRows) {
+  var rows = [];
+  if (Array.isArray(through)) {
+    rows = through.filter(function (row) {
+      return row && typeof row === "object";
+    });
+  } else if (through && typeof through === "object") {
+    rows = [through];
+  }
+  return {
+    throughRows: rows,
+    junctionRows:
+      typeof junctionRows === "number" ? junctionRows : rows.length || 1,
+  };
+}
+
+// [{name, value}] for the non-null extra column values of one junction row
+function m2mExtraValues(editor, row) {
+  var values = [];
+  (editor.extraColumns || []).forEach(function (column) {
+    if (!row || !Object.prototype.hasOwnProperty.call(row, column.name)) {
+      return;
+    }
+    var value = row[column.name];
+    if (value === null || typeof value === "undefined" || value === "") {
+      return;
+    }
+    values.push({
+      name: column.name,
+      value: String(value),
+      // Numbers mean little without their column name: "stars: 4"
+      named: typeof value === "number",
+    });
+  });
+  return values;
+}
+
+function m2mItemHasExtraData(editor, item) {
+  return (item.throughRows || []).some(function (row) {
+    return m2mExtraValues(editor, row).length > 0;
+  });
+}
+
+function m2mExtraValuesText(values, max) {
+  return values
+    .map(function (bit) {
+      return bit.name + ": " + (max ? m2mTruncate(bit.value, max) : bit.value);
+    })
+    .join(", ");
+}
+
+// Shown in the chip after the label: "Lead", "Editor · Editorial", or
+// "2 rows" for a link that stands for more than one junction row
+function m2mChipExtraText(editor, item) {
+  if (item.junctionRows > 1) {
+    return m2mNumberText(item.junctionRows) + " rows";
+  }
+  return m2mExtraValues(editor, (item.throughRows || [])[0])
+    .map(function (bit) {
+      var value = m2mTruncate(bit.value, M2M_CHIP_VALUE_LENGTH);
+      return bit.named ? bit.name + ": " + value : value;
+    })
+    .join(" · ");
+}
+
+// Every extra column value, for the chip's tooltip and description
+function m2mExtraDescription(editor, item, max) {
+  var rows = item.throughRows || [];
+  if (item.junctionRows > 1) {
+    var lines = [
+      m2mNumberText(item.junctionRows) +
+        " rows in " +
+        editor.relation.junction +
+        ":",
+    ];
+    rows.forEach(function (row, index) {
+      var text = m2mExtraValuesText(m2mExtraValues(editor, row), max);
+      lines.push(index + 1 + ". " + (text || "no values"));
+    });
+    if (rows.length < item.junctionRows) {
+      lines.push(
+        "and " + m2mNumberText(item.junctionRows - rows.length) + " more",
+      );
+    }
+    return lines.join("\n");
+  }
+  return m2mExtraValuesText(m2mExtraValues(editor, rows[0]), max);
+}
+
+// ", deleting role: Lead" - what a removal deletes along with the link
+function m2mRemovalDetail(editor, item) {
+  var rows = item.throughRows || [];
+  if (item.junctionRows > 1) {
+    var text =
+      ", deleting " +
+      m2mNumberText(item.junctionRows) +
+      " rows from " +
+      editor.relation.junction;
+    var parts = rows.map(function (row, index) {
+      return (
+        "(" +
+        (index + 1) +
+        ") " +
+        (m2mExtraValuesText(
+          m2mExtraValues(editor, row),
+          M2M_MESSAGE_VALUE_LENGTH,
+        ) || "no values")
+      );
+    });
+    if (m2mItemHasExtraData(editor, item)) {
+      text +=
+        (rows.length < item.junctionRows ? ", including " : ": ") +
+        parts.join(" ");
+    }
+    return text;
+  }
+  var values = m2mExtraValues(editor, rows[0]);
+  if (!values.length) {
+    return "";
+  }
+  return ", deleting " + m2mExtraValuesText(values, M2M_MESSAGE_VALUE_LENGTH);
+}
+
+// "New links are saved with role empty."
+function m2mNewLinksNote(editor) {
+  var empty = [];
+  var defaults = [];
+  (editor.extraColumns || []).forEach(function (column) {
+    (column.has_default ? defaults : empty).push(column.name);
+  });
+  var bits = [];
+  if (empty.length) {
+    bits.push(m2mJoinNames(empty) + " empty");
+  }
+  if (defaults.length) {
+    bits.push(
+      m2mJoinNames(defaults) +
+        " set to " +
+        m2mPluralize(defaults.length, "its default", "their defaults"),
+    );
+  }
+  return bits.length
+    ? "New links are saved with " + bits.join(" and ") + "."
+    : "";
+}
+
+// Ends text with a full stop, unless it ends with one already
+function m2mSentence(text) {
+  return /[.!?…]$/.test(text) ? text : text + ".";
+}
+
+function m2mJoinNames(names) {
+  if (names.length < 2) {
+    return names.join("");
+  }
+  return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+}
+
+function m2mJunctionTableUrl(editor) {
+  if (!editor.otherTableUrl) {
+    return null;
+  }
+  return editor.otherTableUrl.replace(
+    /\/[^/]*$/,
+    "/" + tildeEncode(editor.relation.junction),
+  );
+}
+
 // /db/other.json?_m2m.junction=key&... for the rows linked to this row
 function m2mLinkedRowsUrl(editor, options) {
   options = options || {};
@@ -7528,6 +7710,11 @@ function m2mLinkedRowsUrl(editor, options) {
   ["_nom2m", "_nocount", "_nofacet", "_nosuggest"].forEach(function (key) {
     url.searchParams.set(key, "1");
   });
+  if (editor.extraColumns.length && !options.values) {
+    // Each row gets the junction row's extra columns as
+    // "_m2m.NAME.through": an object, or a list if the pair is not unique
+    url.searchParams.set("_extra", "m2m_through");
+  }
   if (options.filter) {
     url.searchParams.set(
       (relation.label_column || otherColumn) + "__contains",
@@ -7569,6 +7756,10 @@ async function m2mFetchJson(url) {
 function m2mItemFromTableRow(editor, row) {
   var relation = editor.relation;
   var value = row[relation.other_column];
+  var throughKey = Object.keys(row).find(function (key) {
+    return /^_*_m2m\..+\.through$/.test(key);
+  });
+  var through = m2mNormalizeThrough(throughKey ? row[throughKey] : null);
   return {
     value: value,
     label: m2mDisplayLabel(
@@ -7576,6 +7767,19 @@ function m2mItemFromTableRow(editor, row) {
       value,
     ),
     url: m2mOtherRowUrl(editor, value),
+    throughRows: through.throughRows,
+    junctionRows: through.junctionRows,
+  };
+}
+
+function m2mItemFromEntry(item) {
+  var through = m2mNormalizeThrough(item.through, item.junction_rows);
+  return {
+    value: item.value,
+    label: m2mDisplayLabel(item.label, item.value),
+    url: item.url || null,
+    throughRows: through.throughRows,
+    junctionRows: through.junctionRows,
   };
 }
 
@@ -7594,10 +7798,12 @@ function m2mEditorDelta(editor) {
   };
 }
 
-function m2mEditorSetMessage(editor, message, isError) {
+function m2mEditorSetMessage(editor, message, isError, isDeletion) {
   editor.message.textContent = message || "";
   editor.message.hidden = !message;
   editor.message.classList.toggle("m2m-editor-message-error", !!isError);
+  // Saving will delete extra column values along with the link
+  editor.message.classList.toggle("m2m-editor-message-deletes", !!isDeletion);
 }
 
 function m2mEditorSummaryText(editor) {
@@ -7661,8 +7867,46 @@ function m2mCreateChip(editor, item, kind) {
     text = document.createElement(kind === "removed" ? "s" : "span");
   }
   text.className = "m2m-chip-label";
-  text.textContent = label;
-  text.title = label;
+  var name = document.createElement("span");
+  name.className = "m2m-chip-name";
+  name.textContent = label;
+  text.appendChild(name);
+  var title = label;
+  var describedBy = null;
+  if (kind !== "new" && editor.extraColumns.length) {
+    var extraText = m2mChipExtraText(editor, item);
+    if (extraText) {
+      var extra = document.createElement("span");
+      extra.className = "m2m-chip-extra";
+      extra.textContent = " · " + extraText;
+      // The description below is read instead
+      extra.setAttribute("aria-hidden", "true");
+      text.appendChild(extra);
+    }
+    var description = m2mExtraDescription(editor, item);
+    if (description) {
+      title += "\n" + description;
+      var hidden = document.createElement("span");
+      hidden.className = "m2m-visually-hidden";
+      m2mEditorCount += 1;
+      hidden.id = "m2m-chip-extra-" + m2mEditorCount;
+      hidden.textContent = description.replace(/\n/g, "; ");
+      chip.appendChild(hidden);
+      describedBy = hidden.id;
+    }
+    if (kind === "removed") {
+      var detail = m2mRemovalDetail(editor, item);
+      if (detail) {
+        title += "\n\n" + m2mSentence("Will be removed when you save" + detail);
+      }
+    }
+  } else if (kind === "new" && editor.extraColumns.length) {
+    title += "\n" + m2mNewLinksNote(editor);
+  }
+  text.title = title;
+  if (describedBy) {
+    text.setAttribute("aria-describedby", describedBy);
+  }
   chip.appendChild(text);
 
   if (kind === "new" || kind === "removed") {
@@ -7687,6 +7931,9 @@ function m2mCreateChip(editor, item, kind) {
     button.dataset.chipAction = action.name;
     button.setAttribute("aria-label", action.label);
     button.title = action.label;
+    if (describedBy) {
+      button.setAttribute("aria-describedby", describedBy);
+    }
     var glyph = document.createElement("span");
     glyph.setAttribute("aria-hidden", "true");
     glyph.textContent = action.text;
@@ -7732,6 +7979,9 @@ function m2mEditorRender(editor, focus) {
     editor.filterWrap.hidden = !editor.showFilter;
   }
   editor.summary.textContent = m2mEditorSummaryText(editor);
+  if (editor.newLinksNote) {
+    editor.newLinksNote.hidden = !editor.added.size;
+  }
 
   if (focus) {
     var target = null;
@@ -7797,7 +8047,16 @@ function m2mEditorHandleChipAction(editor, button) {
       return;
     }
     editor.removed.set(key, item);
-    m2mEditorSetMessage(editor, item.label + " will be removed when you save.");
+    m2mEditorSetMessage(
+      editor,
+      m2mSentence(
+        item.label +
+          " will be removed when you save" +
+          m2mRemovalDetail(editor, item),
+      ),
+      false,
+      !!m2mRemovalDetail(editor, item),
+    );
     m2mEditorRender(editor, { key: key });
   } else if (action === "undo") {
     var removedItem = editor.removed.get(key);
@@ -7849,6 +8108,8 @@ function m2mEditorAddRow(editor, row) {
       value: value,
       label: label,
       url: m2mOtherRowUrl(editor, value),
+      throughRows: [],
+      junctionRows: 1,
     });
     m2mEditorSetMessage(
       editor,
@@ -8038,13 +8299,7 @@ function m2mEditorReset(editor, entry) {
   editor.entryUrl = entry.url || editor.entryUrl || null;
   editor.total = entry.total || 0;
   editor.totalCapped = !!entry.total_capped;
-  editor.loaded = (entry.items || []).map(function (item) {
-    return {
-      value: item.value,
-      label: m2mDisplayLabel(item.label, item.value),
-      url: item.url || null,
-    };
-  });
+  editor.loaded = (entry.items || []).map(m2mItemFromEntry);
   editor.linkedKeys = new Set();
   m2mEditorRememberLinked(editor, editor.loaded);
   editor.hasMore = editor.loaded.length < editor.total || editor.totalCapped;
@@ -8077,6 +8332,13 @@ function createM2MLinkEditor(relation, entry, options) {
     relation: relation,
     entry: entry,
     insertMode: !!options.insertMode,
+    extraColumns: relation.extra_columns || [],
+    // Extra columns that must be set, which adding a link cannot do
+    requiredExtraColumns: (relation.extra_columns || []).filter(
+      function (column) {
+        return column.notnull && !column.has_default;
+      },
+    ),
     canAdd: !!(relation.can_add && relation.autocomplete_url),
     canRemove: !!relation.can_remove,
     otherTableUrl: m2mOtherTableUrl(relation, entry),
@@ -8085,7 +8347,11 @@ function createM2MLinkEditor(relation, entry, options) {
     input: null,
     filterInput: null,
     filterWrap: null,
+    newLinksNote: null,
   };
+  if (editor.requiredExtraColumns.length) {
+    editor.canAdd = false;
+  }
 
   var element = document.createElement("div");
   element.className = "m2m-editor";
@@ -8149,6 +8415,41 @@ function createM2MLinkEditor(relation, entry, options) {
     });
     element.appendChild(autocomplete);
     editor.input = input;
+    var newLinksNote = m2mNewLinksNote(editor);
+    if (newLinksNote) {
+      var addNote = document.createElement("p");
+      addNote.className = "m2m-editor-note m2m-editor-new-links-note";
+      addNote.textContent = newLinksNote;
+      addNote.hidden = true;
+      editor.newLinksNote = addNote;
+    }
+  } else if (relation.can_add && editor.requiredExtraColumns.length) {
+    // The write API cannot fill these in, so do not offer to add links
+    var requiredNote = document.createElement("p");
+    requiredNote.className = "m2m-editor-note m2m-editor-required-note";
+    var names = editor.requiredExtraColumns.map(function (column) {
+      return column.name;
+    });
+    requiredNote.appendChild(
+      document.createTextNode(
+        "Links cannot be added here, because each " +
+          relation.junction +
+          " row needs " +
+          m2mJoinNames(names) +
+          ". Add rows to ",
+      ),
+    );
+    var junctionUrl = m2mJunctionTableUrl(editor);
+    var junctionName = document.createElement(junctionUrl ? "a" : "span");
+    if (junctionUrl) {
+      junctionName.href = junctionUrl;
+      junctionName.target = "_blank";
+      junctionName.rel = "noopener noreferrer";
+    }
+    junctionName.textContent = "the " + relation.junction + " table";
+    requiredNote.appendChild(junctionName);
+    requiredNote.appendChild(document.createTextNode(" instead."));
+    element.appendChild(requiredNote);
   } else if (relation.can_add && !relation.autocomplete_url) {
     var note = document.createElement("p");
     note.className = "m2m-editor-note";
@@ -8229,6 +8530,10 @@ function createM2MLinkEditor(relation, entry, options) {
   });
   element.appendChild(more);
   editor.moreButton = more;
+
+  if (editor.newLinksNote) {
+    element.appendChild(editor.newLinksNote);
+  }
 
   var message = document.createElement("p");
   message.className = "m2m-editor-message";

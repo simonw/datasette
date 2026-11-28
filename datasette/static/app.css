@@ -7443,6 +7443,7 @@ a.m2m-total:is(:link, :visited) {
     display: none;
 }
 .m2m-chip {
+    position: relative;
     display: inline-flex;
     align-items: center;
     min-width: 0;
@@ -7464,6 +7465,25 @@ a.m2m-total:is(:link, :visited) {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+/* The junction table's extra columns, after the label: "Ada · Lead" */
+.m2m-chip-extra {
+    color: #1e4f8f;
+    opacity: 0.8;
+}
+.m2m-chip-removed .m2m-chip-extra {
+    color: inherit;
+}
+.m2m-visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
 }
 a.m2m-chip-label:is(:link, :visited) {
     color: inherit;
@@ -7552,11 +7572,17 @@ button.m2m-editor-more[hidden] {
     color: var(--muted);
     font-size: 0.8rem;
 }
-.m2m-editor-message[hidden] {
+.m2m-editor-message[hidden],
+.m2m-editor-note[hidden] {
     display: none;
 }
 .m2m-editor-message-error {
     color: #b42318;
+}
+.m2m-editor-message-deletes {
+    padding-left: 8px;
+    border-left: 3px solid #e2bcbc;
+    color: var(--ink);
 }
 .row-edit-m2m-heading {
     margin: 4px 0 0;

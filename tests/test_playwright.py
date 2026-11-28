@@ -5071,7 +5071,25 @@ def m2m_server(tmp_path):
         create table movie_actors (
             movie_id integer not null references movies(id),
             person_id integer not null references people(id),
+            role text,
             primary key (movie_id, person_id)
+        );
+        -- Junction tables with extra columns: one required, and one that
+        -- can link the same pair more than once
+        create table users (id integer primary key, name text);
+        create table movie_crew (
+            movie_id integer not null references movies(id),
+            person_id integer not null references people(id),
+            job text not null,
+            department text,
+            primary key (movie_id, person_id)
+        );
+        create table reviews (
+            id integer primary key,
+            movie_id integer references movies(id),
+            user_id integer references users(id),
+            stars integer,
+            body text
         );
         insert into movies values (1, 'Alien'), (2, 'Brazil');
         insert into genres values ('horror', 'Horror'), ('comedy', 'Comedy'),
@@ -5080,7 +5098,15 @@ def m2m_server(tmp_path):
         with recursive n(i) as (select 1 union all select i + 1 from n where i < 300)
         insert into people select i, 'Person ' || i from n;
         with recursive n(i) as (select 1 union all select i + 1 from n where i < 300)
-        insert into movie_actors select 2, i from n;
+        insert into movie_actors (movie_id, person_id) select 2, i from n;
+        insert into movie_actors values (1, 1, 'Lead'), (1, 2, null);
+        insert into movie_crew values (1, 3, 'Editor', 'Editorial');
+        insert into users values (1, 'ursula'), (2, 'victor');
+        insert into reviews values
+            (1, 1, 1, 2, 'First impression: not for me.'),
+            (2, 1, 1, 5, 'Second viewing: I was wrong.'),
+            (3, 1, 2, 4, 'A long review that goes on and on about the '
+                || 'lighting, the sound design and the ending.');
         """)
         conn.commit()
     finally:
@@ -5095,7 +5121,17 @@ def m2m_server(tmp_path):
                             "insert-row": True,
                             "update-row": True,
                             "delete-row": True,
-                        }
+                        },
+                        "tables": {
+                            "movies": {
+                                "m2m": [
+                                    "movie_genres",
+                                    "movie_actors",
+                                    "movie_crew",
+                                    "reviews",
+                                ]
+                            }
+                        },
                     }
                 }
             }
@@ -5215,6 +5251,91 @@ def test_m2m_row_edit_dialog_saves_row_and_links(page, m2m_server):
     ]
     # Only the changed relationship was sent
     assert posted == ["/m2m/movies/2/-/update", "/m2m/movies/2/-/m2m/movie_genres"]
+
+
+@pytest.mark.playwright
+def test_m2m_edit_dialog_extra_columns(page, m2m_server):
+    page.goto(f"{m2m_server}m2m/movies/1")
+    page.locator(".row-page-actions summary").first.click()
+    page.locator('button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    actors.locator(".m2m-chip").first.wait_for()
+    # Chips show the junction table's extra columns, all of them in the title
+    assert actors.locator(".m2m-chip-label").all_inner_texts() == [
+        "Person 2",
+        "Person 1 · Lead",
+    ]
+    lead = actors.locator(".m2m-chip[data-key='1']")
+    assert lead.locator(".m2m-chip-label").get_attribute("title") == (
+        "Person 1\nrole: Lead"
+    )
+    assert lead.locator(".m2m-visually-hidden").inner_text() == "role: Lead"
+    crew = dialog.locator('.row-edit-m2m-field[data-m2m="movie_crew"]')
+    assert crew.locator(".m2m-chip-label").all_inner_texts() == [
+        "Person 3 · Editor · Editorial"
+    ]
+    # job is required, so links cannot be added here
+    assert crew.locator(".m2m-editor-input").count() == 0
+    note = crew.locator(".m2m-editor-required-note")
+    assert "each movie_crew row needs job" in note.inner_text()
+    assert note.locator("a").get_attribute("href") == "/m2m/movie_crew"
+    # A pair linked by two junction rows is one chip with a count, and long
+    # text is truncated in the chip but not in the title
+    reviews = dialog.locator('.row-edit-m2m-field[data-m2m="reviews"]')
+    labels = reviews.locator(".m2m-chip-label").all_inner_texts()
+    assert labels[0].startswith("victor · stars: 4 · A long review")
+    assert labels[0].endswith("…")
+    assert labels[1] == "ursula · 2 rows"
+    title = reviews.locator(".m2m-chip[data-key='1'] .m2m-chip-label").get_attribute(
+        "title"
+    )
+    assert title == (
+        "ursula\n2 rows in reviews:\n"
+        "1. stars: 2, body: First impression: not for me.\n"
+        "2. stars: 5, body: Second viewing: I was wrong."
+    )
+    # Removing says what goes with it
+    reviews.locator(".m2m-chip[data-key='1'] .m2m-chip-remove").click()
+    assert reviews.locator(".m2m-editor-message").inner_text() == (
+        "ursula will be removed when you save, deleting 2 rows from reviews: "
+        "(1) stars: 2, body: First impression: not for me. "
+        "(2) stars: 5, body: Second viewing: I was wrong."
+    )
+    reviews.locator(".m2m-chip[data-key='1'] .m2m-chip-undo").click()
+    assert reviews.locator(".m2m-chip-removed").count() == 0
+    assert reviews.locator(".m2m-editor-message").inner_text() == (
+        "ursula will stay linked."
+    )
+    lead.locator(".m2m-chip-remove").click()
+    assert actors.locator(".m2m-editor-message").inner_text() == (
+        "Person 1 will be removed when you save, deleting role: Lead."
+    )
+    assert "Lead" in actors.locator(".m2m-chip-removed").inner_text()
+    # A link with no extra values says nothing more
+    actors.locator(".m2m-chip[data-key='2'] .m2m-chip-remove").click()
+    assert actors.locator(".m2m-editor-message").inner_text() == (
+        "Person 2 will be removed when you save."
+    )
+    actors.locator(".m2m-chip[data-key='2'] .m2m-chip-undo").click()
+    # Adding: new links are saved with the extra columns empty
+    actors.locator(".m2m-editor-input").click()
+    page.keyboard.type("Person 5")
+    actors.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Enter")
+    actors.locator(".m2m-chip-new").wait_for()
+    assert actors.locator(".m2m-editor-new-links-note").inner_text() == (
+        "New links are saved with role empty."
+    )
+    with page.expect_navigation():
+        dialog.locator(".row-edit-save").click()
+    data = httpx2.get(f"{m2m_server}m2m/movies/1.json?_extra=m2m").json()["m2m"]
+    items = data["movie_actors"]["rows"]["1"]["items"]
+    # Person 1 and its role are gone, the new link has no role
+    assert len(items) == 2
+    assert 1 not in [i["value"] for i in items]
+    assert [i["through"] for i in items] == [{"role": None}, {"role": None}]
+    assert data["reviews"]["rows"]["1"]["total"] == 2
 
 
 def m2m_filter_query(page):

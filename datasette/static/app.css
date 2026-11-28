@@ -4405,10 +4405,16 @@ datasette-autocomplete input[type="text"],
     left: 0;
     max-height: 16rem;
     overflow-y: auto;
-    position: fixed;
-    right: auto;
-    top: auto;
+    /* Attached to the input: see positionListbox() in autocomplete.js */
+    position: absolute;
+    right: 0;
+    top: calc(100% + 3px);
     z-index: 10000;
+}
+
+.datasette-autocomplete-list-above {
+    top: auto;
+    bottom: calc(100% + 3px);
 }
 
 .datasette-autocomplete-list[hidden] {
@@ -7270,6 +7276,14 @@ a.m2m-item:is(:link, :visited) {
     overflow: hidden;
     text-overflow: ellipsis;
     vertical-align: top;
+}
+/* Pills look the same whether or not the linked row has been visited: these
+   out-rank the visited link colours for table cells and row fields */
+table.rows-and-columns td a.m2m-item:is(:link, :visited),
+.row-field-value a.m2m-item:is(:link, :visited),
+.row-m2m a.m2m-item:is(:link, :visited) {
+    color: #1e4f8f;
+    text-decoration: none;
 }
 a.m2m-item:hover {
     border-color: #7fa8dc;

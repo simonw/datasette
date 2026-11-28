@@ -6849,9 +6849,15 @@ async function saveRowEditDialog(state) {
       return;
     }
 
+    var linkSummary = "";
     if (m2mChanges.length) {
       try {
-        await saveRowEditM2MChanges(state, state.currentRowId, m2mChanges);
+        linkSummary =
+          " " +
+          (
+            await saveRowEditM2MChanges(state, state.currentRowId, m2mChanges)
+          ).join(". ") +
+          ".";
       } catch (error) {
         // Whatever was saved should show up on the page behind the dialog
         await refreshRowEditRowQuietly(state);
@@ -6874,9 +6880,9 @@ async function saveRowEditDialog(state) {
       state.currentRow.replaceWith(importedRow);
       showRowMutationStatus(
         state.manager,
-        state.currentPkPath
+        (state.currentPkPath
           ? "Updated row " + state.currentPkPath + "."
-          : "Updated row.",
+          : "Updated row.") + linkSummary,
         false,
       );
       focusTarget =

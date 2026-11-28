@@ -99,6 +99,7 @@
       if (!this.input) {
         return;
       }
+      this.close();
       this.input.removeEventListener("input", this.boundInput);
       this.input.removeEventListener("keydown", this.boundKeydown);
       this.input.removeEventListener("blur", this.boundBlur);
@@ -259,6 +260,12 @@
       this.setActiveIndex(0);
     }
 
+    // The list is absolutely positioned inside this element, so it stays
+    // attached to the input however the page, a dialog body or the iOS
+    // visual viewport scrolls. This only decides whether it opens below or
+    // above the input, and how tall it can be. It used to be position:
+    // fixed with coordinates from getBoundingClientRect(), which detached
+    // it from the input in iOS Safari with the on-screen keyboard open.
     positionListbox() {
       if (!this.input || !this.listbox || this.listbox.hidden) {
         return;
@@ -266,36 +273,66 @@
 
       var gap = 3;
       var margin = 8;
-      var inputRect = this.input.getBoundingClientRect();
+      var minHeight = 120;
       this.listbox.style.maxHeight = "";
+      this.listbox.classList.remove("datasette-autocomplete-list-above");
       var defaultMaxHeight = parseFloat(
         window.getComputedStyle(this.listbox).maxHeight,
       );
       if (!Number.isFinite(defaultMaxHeight)) {
         defaultMaxHeight = 256;
       }
-      var scrollHeight = Math.ceil(this.listbox.scrollHeight);
-      var desiredHeight = Math.min(scrollHeight, defaultMaxHeight);
-      var availableBelow = Math.max(
-        0,
-        (window.innerHeight || document.documentElement.clientHeight) -
-          inputRect.bottom -
-          gap -
-          margin,
+      var desiredHeight = Math.min(
+        Math.ceil(this.listbox.scrollHeight),
+        defaultMaxHeight,
       );
 
-      this.listbox.style.left = inputRect.left + "px";
-      this.listbox.style.top = inputRect.bottom + gap + "px";
-      this.listbox.style.width = inputRect.width + "px";
-      if (scrollHeight <= defaultMaxHeight && scrollHeight <= availableBelow) {
-        this.listbox.style.maxHeight = "none";
-      } else {
-        this.listbox.style.maxHeight =
-          Math.min(defaultMaxHeight, desiredHeight, availableBelow || defaultMaxHeight) +
-          "px";
+      // The visible area: the visual viewport (smaller than the window
+      // while an on-screen keyboard is open), cut down to every scrolling
+      // or clipping ancestor, such as a dialog body
+      var viewport = window.visualViewport;
+      var visibleTop = viewport ? viewport.offsetTop : 0;
+      var visibleBottom = viewport
+        ? viewport.offsetTop + viewport.height
+        : window.innerHeight || document.documentElement.clientHeight;
+      var ancestor = this.parentElement;
+      while (ancestor && ancestor !== document.body) {
+        var overflowY = window.getComputedStyle(ancestor).overflowY;
+        if (overflowY !== "visible") {
+          var rect = ancestor.getBoundingClientRect();
+          visibleTop = Math.max(visibleTop, rect.top);
+          visibleBottom = Math.min(visibleBottom, rect.bottom);
+        }
+        ancestor = ancestor.parentElement;
       }
-      window.addEventListener("resize", this.boundPositionListbox);
-      document.addEventListener("scroll", this.boundPositionListbox, true);
+
+      var inputRect = this.input.getBoundingClientRect();
+      var below = visibleBottom - inputRect.bottom - gap - margin;
+      var above = inputRect.top - visibleTop - gap - margin;
+      var openAbove =
+        below < Math.min(desiredHeight, minHeight) && above > below;
+      var room = Math.max(openAbove ? above : below, 0);
+      this.listbox.classList.toggle(
+        "datasette-autocomplete-list-above",
+        openAbove,
+      );
+      this.listbox.style.maxHeight =
+        Math.max(
+          Math.min(desiredHeight, room),
+          Math.min(desiredHeight, minHeight),
+        ) + "px";
+      if (room < Math.min(desiredHeight, minHeight)) {
+        // Not enough room either way: scroll the list into view, which
+        // a scrolling dialog body allows
+        this.listbox.scrollIntoView({ block: "nearest" });
+      }
+      if (!this.listening) {
+        this.listening = true;
+        window.addEventListener("resize", this.boundPositionListbox);
+        if (viewport) {
+          viewport.addEventListener("resize", this.boundPositionListbox);
+        }
+      }
     }
 
     setActiveIndex(index) {
@@ -359,17 +396,23 @@
       if (this.listbox) {
         this.listbox.hidden = true;
         this.listbox.textContent = "";
-        this.listbox.style.left = "";
         this.listbox.style.maxHeight = "";
-        this.listbox.style.top = "";
-        this.listbox.style.width = "";
+        this.listbox.classList.remove("datasette-autocomplete-list-above");
       }
       if (this.input) {
         this.input.setAttribute("aria-expanded", "false");
         this.input.removeAttribute("aria-activedescendant");
       }
-      window.removeEventListener("resize", this.boundPositionListbox);
-      document.removeEventListener("scroll", this.boundPositionListbox, true);
+      if (this.listening) {
+        this.listening = false;
+        window.removeEventListener("resize", this.boundPositionListbox);
+        if (window.visualViewport) {
+          window.visualViewport.removeEventListener(
+            "resize",
+            this.boundPositionListbox,
+          );
+        }
+      }
       this.activeIndex = -1;
     }
   }

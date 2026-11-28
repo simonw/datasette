@@ -107,7 +107,7 @@ class RowContext(Context):
     )
     m2m_sections: list = field(
         metadata={
-            "help": "Many-to-many relationships to show for this row, one dictionary per relationship with ``name``, ``label``, ``junction``, ``table``, ``can_add``, ``can_remove``, ``write_path_template``, ``row_path``, ``entry`` (the row's entry from the ``m2m`` extra), ``total_text`` and rendered ``html`` keys."
+            "help": "Many-to-many relationships to show for this row, one dictionary per relationship with ``name``, ``label``, ``junction``, ``table``, ``can_add``, ``can_remove``, ``can_update``, ``write_path_template``, ``row_path``, ``entry`` (the row's entry from the ``m2m`` extra), ``total_text`` and rendered ``html`` keys."
         }
     )
     row_actions: list = field(

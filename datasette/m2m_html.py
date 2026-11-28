@@ -58,6 +58,7 @@ def m2m_column_header(name, info, table_url):
         "table": info["table"],
         "can_add": info["can_add"],
         "can_remove": info["can_remove"],
+        "can_update": info.get("can_update", False),
         "other_column_is_pk": info.get("other_column_is_pk", False),
         "autocomplete_url": info.get("autocomplete_url"),
         "extra_columns": info.get("extra_columns", []),

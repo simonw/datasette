@@ -324,6 +324,8 @@ class DisplayedM2M:
     other_column_typed: bool
     can_add: bool = False
     can_remove: bool = False
+    # update-row on the junction table, to change extra column values
+    can_update: bool = False
     # The junction's extra columns, see junction_extra_columns()
     extra_columns: list = field(default_factory=list)
     # True if each pair of rows can be linked by at least one junction row,
@@ -504,15 +506,16 @@ async def _displayed_from_relation(datasette, request, db, relation, label=None)
     actor = request.actor if request is not None else None
     extra_columns = await junction_extra_columns(db, relation)
     unique_pair = await junction_pair_is_unique(db, relation)
-    can_add = can_remove = False
+    can_add = can_remove = can_update = False
     if db.is_mutable:
         permissions = await datasette.allowed_many(
-            actions=["insert-row", "delete-row"],
+            actions=["insert-row", "delete-row", "update-row"],
             resource=TableResource(database=db.name, table=relation.junction),
             actor=actor,
         )
         can_add = bool(permissions.get("insert-row"))
         can_remove = bool(permissions.get("delete-row"))
+        can_update = bool(permissions.get("update-row"))
     return DisplayedM2M(
         relation=relation,
         label=label or relation.other_table,
@@ -522,6 +525,7 @@ async def _displayed_from_relation(datasette, request, db, relation, label=None)
         other_column_typed=(other_column_type or "").strip().upper() in ("", "BLOB"),
         can_add=can_add,
         can_remove=can_remove,
+        can_update=can_update,
         extra_columns=extra_columns,
         unique_pair=unique_pair,
         junction_order=(
@@ -815,6 +819,7 @@ def m2m_relation_info(displayed):
         "label_column": displayed.label_column,
         "can_add": displayed.can_add,
         "can_remove": displayed.can_remove,
+        "can_update": displayed.can_update,
         "extra_columns": [extra_column_info(c) for c in displayed.extra_columns],
         "unique_pair": displayed.unique_pair,
     }

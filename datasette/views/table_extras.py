@@ -1280,7 +1280,7 @@ class M2MExtra(Extra):
         "Many-to-many relationships for the rows on this page, through "
         "junction tables. Maps each relationship name to its ``junction``, "
         "other ``table``, ``column``, ``label_column``, ``can_add``, "
-        "``can_remove``, ``extra_columns``, ``unique_pair`` and ``timed_out`` "
+        "``can_remove``, ``can_update``, ``extra_columns``, ``unique_pair`` and ``timed_out`` "
         "keys, plus ``rows`` mapping each row path to ``total``, "
         "``total_capped``, ``truncated``, ``url`` and up to ``?_m2m_size=`` "
         "related ``items``. If the junction table has extra columns each item "

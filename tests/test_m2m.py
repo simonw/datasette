@@ -879,6 +879,7 @@ async def test_m2m_extra_table_json(movies_ds):
         "label_column": "name",
         "can_add": False,
         "can_remove": False,
+        "can_update": False,
         "other_column_is_pk": True,
         "autocomplete_url": "/data/actors/-/autocomplete",
         "extra_columns": [
@@ -1113,7 +1114,7 @@ async def test_m2m_write_add_remove(movies_ds):
             "/data/movies/1/-/m2m/movie_genres",
             {"add": "1"},
             400,
-            "add must be a list of strings or numbers",
+            "add must be a list",
         ),
         (
             "/data/movies/1/-/m2m/movie_genres",
@@ -1138,8 +1139,8 @@ async def test_m2m_write_add_remove(movies_ds):
             {"add": [1]},
             400,
             (
-                "Cannot add links through movie_awards: column year must be "
-                "set, so insert rows into the movie_awards table directly"
+                "Cannot add 1 through movie_awards: column year must be set, "
+                'for example {"value": 1, "through": {"year": ...}}'
             ),
         ),
     ),
@@ -1528,18 +1529,6 @@ async def test_m2m_extra_columns_editor_paging(extra_ds):
 
 async def test_m2m_extra_columns_write_api(extra_ds):
     token = _write_token(extra_ds)
-    # Required extra column: adding is refused
-    response = await extra_ds.client.post(
-        "/data/films/2/-/m2m/film_crew",
-        json={"add": [1]},
-        headers=_headers(token),
-    )
-    assert response.status_code == 400
-    message = (
-        "Cannot add links through film_crew: column job must be set, so insert "
-        "rows into the film_crew table directly"
-    )
-    assert response.json()["errors"] == [message]
     # Removing a link that is not unique deletes every junction row, and the
     # response has the remaining items with their extra columns
     response = await extra_ds.client.post(
@@ -1558,3 +1547,251 @@ async def test_m2m_extra_columns_write_api(extra_ds):
             "junction_rows": 1,
         }
     ]
+
+
+async def _junction_rows(ds, sql):
+    return [dict(row) for row in (await ds.get_database("data").execute(sql)).rows]
+
+
+async def test_m2m_write_add_with_extra_columns(extra_ds):
+    # A bare value with a required extra column is refused, naming it
+    response = await _post_m2m(extra_ds, "/data/films/2/-/m2m/film_crew", {"add": [1]})
+    assert response.status_code == 400
+    assert response.json()["errors"] == [
+        "Cannot add 1 through film_crew: column job must be set, for example "
+        '{"value": 1, "through": {"job": ...}}'
+    ]
+    # So is null
+    response = await _post_m2m(
+        extra_ds,
+        "/data/films/2/-/m2m/film_crew",
+        {"add": [{"value": 1, "through": {"job": None}}]},
+    )
+    assert response.status_code == 400
+    # With the required column it works; columns that are not given keep
+    # their defaults (credited) or are null (department)
+    response = await _post_m2m(
+        extra_ds,
+        "/data/films/2/-/m2m/film_crew",
+        {
+            "add": [
+                {"value": 1, "through": {"job": "Writer"}},
+                {"value": "2", "through": {"job": "Grip", "credited": 0}},
+            ]
+        },
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["added"] == 2
+    assert [(i["value"], i["through"]) for i in data["items"]] == [
+        (2, {"job": "Grip", "department": None, "credited": 0}),
+        (1, {"job": "Writer", "department": None, "credited": 1}),
+    ]
+    # Adding a value that is already linked does nothing, even with values
+    response = await _post_m2m(
+        extra_ds,
+        "/data/films/2/-/m2m/film_crew",
+        {"add": [{"value": 1, "through": {"job": "Director"}}]},
+    )
+    assert response.json()["added"] == 0
+    assert await _junction_rows(
+        extra_ds, "select job from film_crew where film_id = 2 and person_id = 1"
+    ) == [{"job": "Writer"}]
+    # Optional extra column
+    response = await _post_m2m(
+        extra_ds,
+        "/data/films/2/-/m2m/film_actors",
+        {"add": [{"value": 2, "through": {"role": "Lead"}}, 3]},
+    )
+    assert [(i["value"], i["through"]) for i in response.json()["items"]] == [
+        (3, {"role": None}),
+        (2, {"role": "Lead"}),
+        (1, {"role": "Cameo"}),
+    ]
+
+
+@pytest.mark.parametrize(
+    "path,body,error",
+    (
+        (
+            "/data/films/1/-/m2m/film_actors",
+            {"add": [{"value": 3, "through": {"rol": "Lead"}}]},
+            "Unknown column for film_actors: rol. Its extra columns are: role",
+        ),
+        (
+            "/data/films/1/-/m2m/film_actors",
+            {"update": [{"value": 1, "through": {"film_id": 2}}]},
+            "Unknown column for film_actors: film_id. Its extra columns are: role",
+        ),
+        (
+            "/data/films/1/-/m2m/film_actors",
+            {"add": [{"value": 3, "extra": 1}]},
+            "Invalid keys in add item: extra",
+        ),
+        (
+            "/data/films/1/-/m2m/film_actors",
+            {"add": [{"value": 3, "through": {"role": [1]}}]},
+            "Invalid value for role: must be a string, number or null",
+        ),
+        (
+            "/data/films/1/-/m2m/film_actors",
+            {"update": [1]},
+            'update items must be objects like {"value": 1, "through": '
+            '{"column": "value"}}',
+        ),
+        (
+            "/data/films/1/-/m2m/film_actors",
+            {"update": [{"value": 1}]},
+            "update item 1 needs a through object with at least one column",
+        ),
+        (
+            "/data/films/1/-/m2m/film_actors",
+            {"update": [{"value": 3, "through": {"role": "Lead"}}]},
+            "Cannot update 3: it is not linked to this row",
+        ),
+        (
+            "/data/films/1/-/m2m/reviews",
+            {"update": [{"value": 1, "through": {"stars": 3}}]},
+            "Cannot update links through reviews: it can link the same pair of "
+            "rows more than once, so a value does not identify one row. Update "
+            "rows in the reviews table directly",
+        ),
+    ),
+)
+async def test_m2m_write_extra_column_errors(extra_ds, path, body, error):
+    response = await _post_m2m(extra_ds, path, body)
+    assert response.status_code == 400, response.text
+    assert response.json()["errors"] == [error]
+
+
+async def test_m2m_write_update(extra_ds):
+    response = await _post_m2m(
+        extra_ds,
+        "/data/films/1/-/m2m/film_crew",
+        {"update": [{"value": 2, "through": {"job": "Colorist", "department": None}}]},
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["updated"] == 1
+    assert data["can_update"] is True
+    assert await _junction_rows(
+        extra_ds, "select * from film_crew where film_id = 1 order by person_id"
+    ) == [
+        {
+            "film_id": 1,
+            "person_id": 2,
+            "job": "Colorist",
+            "department": None,
+            "credited": 1,
+        },
+        {
+            "film_id": 1,
+            "person_id": 3,
+            "job": "Gaffer",
+            "department": None,
+            "credited": 0,
+        },
+    ]
+    # A required column cannot be set to null
+    response = await _post_m2m(
+        extra_ds,
+        "/data/films/1/-/m2m/film_crew",
+        {"update": [{"value": 2, "through": {"job": None}}]},
+    )
+    assert response.status_code == 400
+    assert "NOT NULL" in response.json()["errors"][0]
+    # A unique index on the pair, rather than the primary key, also works
+    response = await _post_m2m(
+        extra_ds,
+        "/data/films/1/-/m2m/film_fans",
+        {"update": [{"value": 2, "through": {"since": "2019"}}]},
+    )
+    assert response.json()["updated"] == 1
+
+
+async def test_m2m_write_update_event(extra_ds):
+    from datasette.events import UpdateRowEvent
+
+    events = []
+
+    async def track(event):
+        events.append(event)
+
+    extra_ds.track_event = track
+    await _post_m2m(
+        extra_ds,
+        "/data/films/1/-/m2m/film_actors",
+        {"update": [{"value": 1, "through": {"role": "Narrator"}}]},
+    )
+    assert [(type(e), e.table, e.pks) for e in events] == [
+        (UpdateRowEvent, "film_actors", [1, 1])
+    ]
+
+
+async def test_m2m_write_is_one_transaction(extra_ds):
+    # remove, then update, then add: an update of a value that the same
+    # request removed fails, and nothing is written
+    before = await _junction_rows(extra_ds, "select * from film_actors order by 1, 2")
+    response = await _post_m2m(
+        extra_ds,
+        "/data/films/1/-/m2m/film_actors",
+        {
+            "remove": [2],
+            "update": [{"value": 2, "through": {"role": "Lead"}}],
+            "add": [3],
+        },
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == [
+        "Cannot update 2: it is not linked to this row"
+    ]
+    assert (
+        await _junction_rows(extra_ds, "select * from film_actors order by 1, 2")
+        == before
+    )
+    # All three together
+    response = await _post_m2m(
+        extra_ds,
+        "/data/films/1/-/m2m/film_actors",
+        {
+            "remove": [2],
+            "update": [{"value": 1, "through": {"role": "Narrator"}}],
+            "add": [{"value": 3, "through": {"role": "Cameo"}}],
+        },
+    )
+    data = response.json()
+    assert (data["removed"], data["updated"], data["added"]) == (1, 1, 1)
+    assert [(i["value"], i["through"]) for i in data["items"]] == [
+        (3, {"role": "Cameo"}),
+        (1, {"role": "Narrator"}),
+    ]
+
+
+async def test_m2m_write_update_permission(extra_ds):
+    path = "/data/films/1/-/m2m/film_actors"
+    body = {"update": [{"value": 1, "through": {"role": "Narrator"}}]}
+    # Can insert and delete, but not update
+    token = _write_token(extra_ds, permissions=["vt", "ir", "dr"])
+    response = await _post_m2m(extra_ds, path, body, token=token)
+    assert response.status_code == 403
+    assert response.json()["errors"] == [
+        "Permission denied: need update-row on film_actors"
+    ]
+    response = await _post_m2m(extra_ds, path, {"add": [3]}, token=token)
+    assert response.json()["can_update"] is False
+    # can_update is in the m2m extra and on the table and row pages
+    cookies = {"ds_actor": extra_ds.client.actor_cookie({"id": "root"})}
+    response = await extra_ds.client.get(
+        "/data/films/1.json?_extra=m2m", cookies=cookies
+    )
+    assert response.json()["m2m"]["film_actors"]["can_update"] is True
+    response = await extra_ds.client.get("/data/films/1.json?_extra=m2m")
+    assert response.json()["m2m"]["film_actors"]["can_update"] is False
+    response = await extra_ds.client.get("/data/films", cookies=cookies)
+    assert 'data-m2m-can-update="1"' in response.text
+    columns = json.loads(
+        response.text.split('class="datasette-m2m-columns">')[1].split("</script>")[0]
+    )
+    assert columns[0]["can_update"] is True
+    response = await extra_ds.client.get("/data/films/1", cookies=cookies)
+    assert 'data-m2m-can-update="1"' in response.text

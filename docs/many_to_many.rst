@@ -57,11 +57,11 @@ Extra columns
 
 A junction table can have columns of its own that describe each link, such as the ``role`` column in ``movie_actors``, which records the part each actor played in each movie. These are called extra columns: all of the junction table's columns apart from its two foreign keys, an ``INTEGER`` primary key and generated columns.
 
-The values of extra columns are shown in the :ref:`row edit dialog <many_to_many_editing>`, and are available from the JSON API, in the ``through`` key of each item of the :ref:`m2m extra <json_api_m2m_extra>` and from the :ref:`m2m_through extra <json_api_m2m_through>`. They are not shown on the table page or in the "Related rows" section of the row page.
+The values of extra columns are shown, and can be edited, in the :ref:`row edit dialog <many_to_many_editing>`. They are available from the JSON API, in the ``through`` key of each item of the :ref:`m2m extra <json_api_m2m_extra>` and from the :ref:`m2m_through extra <json_api_m2m_through>`. They are not shown on the table page or in the "Related rows" section of the row page.
 
-Removing a link deletes its junction table row, so it also deletes the values of its extra columns. Extra columns cannot yet be edited, or set when a link is added: new links are saved with their extra columns empty, or set to their default values. A junction table with an extra column that is ``NOT NULL`` and has no default, such as ``job text not null``, can only have links added by inserting rows into the junction table directly.
+Values for extra columns can be set when a link is added. Columns that are not given a value are left empty, or set to their default values. A column that is ``NOT NULL`` and has no default, such as ``job text not null``, must be given a value. Removing a link deletes its junction table row, so it also deletes the values of its extra columns.
 
-Some junction tables can link the same pair of rows more than once. ``reviews (id, movie_id, user_id, stars, body)``, :ref:`configured <table_configuration_m2m>` as a relationship, has one row for each review, and a user can review a movie twice. The relationship shows that user once, and removing them removes every one of their reviews of that movie. A pair of rows can only be linked once if the junction table's primary key, or a unique index, is exactly its two foreign key columns.
+Some junction tables can link the same pair of rows more than once. ``reviews (id, movie_id, user_id, stars, body)``, :ref:`configured <table_configuration_m2m>` as a relationship, has one row for each review, and a user can review a movie twice. The relationship shows that user once, and removing them removes every one of their reviews of that movie. A pair of rows can only be linked once if the junction table's primary key, or a unique index, is exactly its two foreign key columns. The extra columns of a junction table that can link a pair more than once cannot be edited through the relationship, since a link does not identify a single junction row: edit them in the junction table itself.
 
 .. _many_to_many_names:
 
@@ -193,7 +193,7 @@ Permissions
 
 A relationship is only shown if the actor has the :ref:`actions_view_table` permission for both the junction table and the related table.
 
-Adding links requires the :ref:`actions_insert_row` permission on the junction table, and removing them requires :ref:`actions_delete_row` on the junction table. Links cannot be edited in a database that is :ref:`immutable <performance_immutable_mode>`.
+Adding links requires the :ref:`actions_insert_row` permission on the junction table, removing them requires :ref:`actions_delete_row` on the junction table, and changing their :ref:`extra columns <many_to_many_extra_columns>` requires :ref:`actions_update_row` on the junction table. Links cannot be edited in a database that is :ref:`immutable <performance_immutable_mode>`.
 
 .. _many_to_many_performance:
 
@@ -230,12 +230,14 @@ Actors who can edit a row can edit its relationships in the row edit dialog, ava
 
 - The rows that are currently linked are shown as chips. Use the × button on a chip to remove that link.
 - If the junction table has :ref:`extra columns <many_to_many_extra_columns>`, each chip shows their values after the label, such as "Ada Lovelace · Lead", with long values shortened. Hover over the chip to see every column and its full value. A row that is linked more than once shows the number of junction rows, such as "user1 · 2 rows", and hovering lists each one.
-- When you remove a link that has extra column values, the dialog says what will be deleted, for example "Ada Lovelace will be removed when you save, deleting role: Lead." Removing a row that is linked more than once says how many junction rows will be deleted. Use the ↺ button to keep the link.
-- Type in the search box above the chips to search the related table, then choose a row from the suggestions to link it. Rows that are already linked are marked as such in the suggestions. If the junction table has extra columns, a note says that new links are saved with them empty. The search box is not shown if the junction table has an extra column that must be set, such as a ``NOT NULL`` column with no default; instead there is a link to the junction table, where you can insert rows.
+- To change the extra columns of a link, use the ✎ button on its chip, or click the values. A form opens under the chip with a field for each extra column, the same fields that the dialog uses for the row's own columns. "Done" shows the new values on the chip, marked "edited", and the ↺ button undoes the change. Changing values requires the :ref:`actions_update_row` permission on the junction table.
+- When you remove a link that has extra column values, the dialog says what will be deleted, for example "Ada Lovelace will be removed when you save, deleting role: Lead." This always describes the values in the database, even if they were edited in the dialog. Removing a row that is linked more than once says how many junction rows will be deleted. Use the ↺ button to keep the link, along with any edits to it.
+- Type in the search box above the chips to search the related table, then choose a row from the suggestions to link it. Rows that are already linked are marked as such in the suggestions. If the junction table has extra columns, the form opens for the new link. Columns left blank are saved empty, or with their default value. A ``NOT NULL`` column with no default, such as ``job``, must be filled in before the form can be closed with "Done", or the row saved.
+- If the junction table can link the same pair of rows more than once, its extra columns are shown but cannot be edited, and new links are saved with them empty. A note links to the junction table, where they can be edited.
 - Changes are shown in the dialog and are only saved when the row is saved.
 
 The insert row dialog has the same fields for choosing rows to link the new row to.
 
-The row edit dialog requires the :ref:`actions_update_row` permission on the table, and the insert row dialog requires :ref:`actions_insert_row` on the table. Adding links through either dialog also requires the :ref:`actions_insert_row` permission on the junction table, and removing them requires :ref:`actions_delete_row` on the junction table. The search box is only available when the junction table's foreign key points at the related table's primary key.
+The row edit dialog requires the :ref:`actions_update_row` permission on the table, and the insert row dialog requires :ref:`actions_insert_row` on the table. Adding links through either dialog also requires the :ref:`actions_insert_row` permission on the junction table, removing them requires :ref:`actions_delete_row` on the junction table, and changing the extra columns of existing links requires :ref:`actions_update_row` on the junction table. The search box is only available when the junction table's foreign key points at the related table's primary key.
 
 The dialogs save these changes using the :ref:`many-to-many write API <M2MWriteView>`, which can also be used directly.

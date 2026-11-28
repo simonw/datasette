@@ -258,7 +258,7 @@ Code: the "Many-to-many link editor" section near the end of `datasette/static/e
 
 - Editing links needs `update-row` on the table (to open the row edit dialog) or `insert-row` (insert dialog), as well as `insert-row`/`delete-row` on the junction. An actor who can only write the junction table has no UI for it now that the quick-edit button is gone.
 - Saves are not atomic across the row update and each relationship: they are separate requests. A failure part way leaves the earlier parts saved (and says so).
-- Junction extra columns (`movie_actors.role`) are shown but cannot be set or edited from the editor yet (step 2). See "Extra columns" below.
+- Junction extra columns (`movie_actors.role`) are shown, set when adding and edited from the editor, except for junctions that can link a pair more than once. See "Extra columns" below.
 - "Filter linked" with a server query matches `LABEL__contains`, which is case-insensitive only for ASCII (SQLite `like`). Far key columns whose names start with `_` would need `__exact`-style escaping in the paging URLs; not handled.
 - Item links in chips use `encode_key_value`-style paths without type prefixes for loaded pages, so a far key in an untyped (no declared type) column may link to the wrong row page. The first page from the server has correct URLs.
 - Staged changes are kept only while the dialog is open.
@@ -297,9 +297,42 @@ The shape is decided per relationship by `unique_pair`, so a client branches onc
 - Non-unique pairs (decision): one chip per related row, `user1 · 2 rows`, with every junction row listed in the title (`1. stars: 2, body: ...`). One chip because the write API's `remove` takes the far value and deletes every matching junction row, so separate chips could not be removed separately.
 - Removal: `Ada Lovelace will be removed when you save, deleting role: Lead.`; for a non-unique pair `user1 will be removed when you save, deleting 2 rows from reviews: (1) stars: 2, body: ... (2) stars: 5, body: ...` (values up to 80 characters; `including` when more rows than were fetched). The message gets a muted red left border (`.m2m-editor-message-deletes`) when it describes deleted data. The struck-through chip keeps its extra values (struck) and its title adds the same sentence, so the information survives a later message. Undo unchanged.
 - Adding: `.m2m-editor-new-links-note` under the chips while something is staged: `New links are saved with role empty.` / `... with stars and body empty.` / `... with department empty and credited set to its default.` The new chip's title says the same.
-- Required extra column (notnull, no default; `movie_crew.job`): no add box in the edit or insert dialog; instead `.m2m-editor-required-note`: "Links cannot be added here, because each movie_crew row needs job. Add rows to the movie_crew table instead." with a link to the junction table. Before this the add box was offered and Save failed with the write API's 400.
+- Required extra column (notnull, no default; `movie_crew.job`): step 1 hid the add box behind `.m2m-editor-required-note`. Since step 2 that note only appears for non-unique junctions with a required column (which cannot get the form); unique ones get the add box and the form.
 - Tests: `test_m2m_extra_columns_*` in `tests/test_m2m.py`; `test_m2m_edit_dialog_extra_columns` in `tests/test_playwright.py` (chromium and webkit; the `m2m_server` fixture gained `movie_actors.role`, `movie_crew`, `users` and `reviews`, configured with `m2m:`). Screenshots: `demos/m2m/screenshots/extra-step1-*.png`.
-- Not done (step 2): setting or editing extra column values.
+- Step 2 (below) made the values settable and editable.
+
+## Extra columns (step 2: editing and adding)
+
+### Write API
+
+`POST .../-/m2m/NAME` takes `add`, `remove` and `update` (each optional, at most 1,000 items):
+
+```json
+{"add": [5, {"value": 7, "through": {"role": "Lead"}}],
+ "update": [{"value": 3, "through": {"role": "Narrator"}}],
+ "remove": [9]}
+```
+
+- Key name `through`, matching the read side (`m2m` items, `_m2m.J.through`). Items have only `value` and `through` (400 `Invalid keys in add item: ...`). `through` may only name extra columns (400 `Unknown column for movie_actors: rol. Its extra columns are: role`, or `X has no extra columns to set`). Values: string, number, null, `{"$base64": true, "encoded": ...}` (via `decode_write_json_row`, as the insert/update APIs); booleans become 1/0; other types 400. Column types on the junction are checked with `_validate_column_types` (shared with the row update API). Parsing is `_parse_item()` in `m2m_write.py`.
+- Add: a required extra column (notnull, no default) missing or null is 400 `Cannot add 7 through movie_crew: column job must be set, for example {"value": 7, "through": {"job": ...}}`. This replaced the step-1 blanket refusal. Columns left out of `through` are left out of the insert, so database defaults apply. Adding an already-linked value is still a no-op (decision: its `through` values are ignored and it is not counted in `added`; use `update`). For non-unique pairs the same rule holds, so no duplicates are created.
+- Update: needs `update-row` on the junction (403 `Permission denied: need update-row on J`), `through` must be non-empty, refused for `unique_pair: false` (400 `Cannot update links through reviews: it can link the same pair of rows more than once, ...`), and a value that is not linked is 400 `Cannot update 3: it is not linked to this row`. SQLite errors (NOT NULL) are 400.
+- Order remove → update → add in one `execute_write_fn` (transaction): any failure, including "not linked" (raised as `_NotLinked` inside the write), rolls everything back. Tested by removing and updating the same value in one request.
+- Events: one `UpdateRowEvent(table=junction, pks=<junction row pk values, or [rowid]>)` per updated link, read inside the write before the update.
+- Response adds `updated` and `can_update`. `can_update` (update-row on the junction) is also in the `m2m` extra, the `datasette-m2m-columns` JSON, `data-m2m-can-update` on the table `th` and row page sections, and `m2m_sections`.
+- `extra_columns` entries gained `default` (SQL expression), `sqlite_type`, `column_type` (`{"type", "config"}` or null, from `get_column_types` on the junction) and `autocomplete_url` (extra column that is a foreign key to a single-pk table the actor can view), so the editor can build the same fields as the row edit dialog (`_extra_column_infos()`).
+
+### Editor
+
+- A relationship is inline-editable (`m2mExtraEditable`) when it has extra columns and `unique_pair`. Linked chips get a ✎ button (`.m2m-chip-edit`, aria-label "Edit role for Ada Lovelace" / "Edit job, department and credited for X", `aria-expanded`) only with `can_update`; clicking the values after the name (`.m2m-chip-extra-editable`) does the same. The name is now `a.m2m-chip-name` inside `span.m2m-chip-label`, so it stays a link to the related row.
+- The form (`li.m2m-chip-form`, `role=group` labelled by its heading) goes directly after the chip in the list, full width; the list's 15rem max-height is lifted while a form is open. Fields come from `createRowEditField()` (same controls, value kinds, null handling, column types/plugins via the dialog's manager, textarea for long values, "default 1 · Set value" blocks, foreign key autocomplete). `collectRowFormValues` and `markRowEditFieldsSaved` skip controls inside `.m2m-editor`. Enter (in an input) = Done, Escape = Cancel without closing the dialog. One form at a time; opening another applies the open one first.
+- Done stages: for a linked chip only the columns that differ from the database go into `editor.edited` (key → `{column: value}`); no difference clears the edit. The chip shows the merged values, an EDITED badge, ✎, ↺ (undo changes) and ×. Summary: "9 linked · 1 to add, 1 to change". Save sends `update`.
+- Removal wins over an edit (`update` excludes removed keys, the chip shows REMOVED); the removal message and title use the original database values (`item.throughRows`), not the staged ones; undoing the removal shows the edit again.
+- Adding: choosing a suggestion adds the NEW chip and opens its form with focus in the first field. Fields start blank (no "Current value: NULL"); blank optional columns are left out (`omitIfBlank`), columns with a default start as "default X · Set value" and are left out unless set, so the database default applies. A required column left blank → "job is required" on the field (`setValidity`, same as other dialog validation) and in the field's message, the form stays open. Cancel on a never-confirmed new chip un-adds it; on a confirmed one it keeps the earlier values. Save first applies any open form (`applyRowEditM2MForms`); if one is invalid the save stops (native validation bubble on the field, or the dialog error box) and nothing is POSTed.
+- Insert dialog: works the same (shared code), including required columns.
+- Non-unique (reviews): unchanged from step 1 (visible, removable with the warning, add saves empty values) plus `.m2m-editor-pair-note`: "stars and body cannot be edited here, because reviews can link the same rows more than once. Edit them in the reviews table." with a link.
+- No column-count cap: movie_crew's three fields fit at iPhone width (labels stack above inputs under 577px).
+- Tests: `test_m2m_write_add_with_extra_columns`, `test_m2m_write_extra_column_errors`, `test_m2m_write_update`, `test_m2m_write_update_event`, `test_m2m_write_is_one_transaction`, `test_m2m_write_update_permission` (tests/test_m2m.py); `test_m2m_edit_dialog_sets_extra_columns`, `test_m2m_edit_dialog_edits_paged_in_link`, `test_m2m_insert_dialog_sets_extra_columns`, `test_m2m_edit_dialog_extra_columns_permissions` (tests/test_playwright.py, chromium + webkit). Screenshots `demos/m2m/screenshots/extra-step2-*.png`.
+- Gaps: column-type plugins get `context.table` = the main table, not the junction. "Filter linked" matches labels only, not extra values.
 
 ## Filters in the table page filter form
 

@@ -935,7 +935,7 @@ The available table extras are listed below.
         ]
 
 ``m2m``
-    Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to its ``junction``, other ``table``, ``column``, ``label_column``, ``can_add``, ``can_remove``, ``extra_columns``, ``unique_pair`` and ``timed_out`` keys, plus ``rows`` mapping each row path to ``total``, ``total_capped``, ``truncated``, ``url`` and up to ``?_m2m_size=`` related ``items``. If the junction table has extra columns each item has their values as ``through``. (May execute additional queries.)
+    Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to its ``junction``, other ``table``, ``column``, ``label_column``, ``can_add``, ``can_remove``, ``can_update``, ``extra_columns``, ``unique_pair`` and ``timed_out`` keys, plus ``rows`` mapping each row path to ``total``, ``total_capped``, ``truncated``, ``url`` and up to ``?_m2m_size=`` related ``items``. If the junction table has extra columns each item has their values as ``through``. (May execute additional queries.)
 
     ``GET /fixtures/roadside_attractions.json?_extra=m2m&_size=1``
 
@@ -953,6 +953,7 @@ The available table extras are listed below.
             "label_column": "name",
             "can_add": false,
             "can_remove": false,
+            "can_update": false,
             "extra_columns": [],
             "unique_pair": false,
             "other_column_is_pk": true,
@@ -1287,7 +1288,7 @@ The following extras are available for row JSON responses.
         ]
 
 ``m2m``
-    Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to its ``junction``, other ``table``, ``column``, ``label_column``, ``can_add``, ``can_remove``, ``extra_columns``, ``unique_pair`` and ``timed_out`` keys, plus ``rows`` mapping each row path to ``total``, ``total_capped``, ``truncated``, ``url`` and up to ``?_m2m_size=`` related ``items``. If the junction table has extra columns each item has their values as ``through``. (May execute additional queries.)
+    Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to its ``junction``, other ``table``, ``column``, ``label_column``, ``can_add``, ``can_remove``, ``can_update``, ``extra_columns``, ``unique_pair`` and ``timed_out`` keys, plus ``rows`` mapping each row path to ``total``, ``total_capped``, ``truncated``, ``url`` and up to ``?_m2m_size=`` related ``items``. If the junction table has extra columns each item has their values as ``through``. (May execute additional queries.)
 
     ``GET /fixtures/roadside_attractions/4.json?_extra=m2m``
 
@@ -1305,6 +1306,7 @@ The following extras are available for row JSON responses.
             "label_column": "name",
             "can_add": false,
             "can_remove": false,
+            "can_update": false,
             "extra_columns": [],
             "unique_pair": false,
             "other_column_is_pk": true,
@@ -1573,6 +1575,7 @@ The m2m extra
           "label_column": "tag",
           "can_add": true,
           "can_remove": true,
+          "can_update": true,
           "extra_columns": [],
           "unique_pair": false,
           "other_column_is_pk": true,
@@ -1630,10 +1633,10 @@ Each relationship is keyed by its :ref:`name <many_to_many_names>` and has the f
     The :ref:`label column <table_configuration_label_column>` of the related table, or ``null`` if it does not have one.
 ``autocomplete_url``
     The :ref:`autocomplete endpoint <TableAutocompleteView>` for searching the related table for rows to link, or ``null`` if ``other_column`` is not its primary key.
-``can_add`` and ``can_remove``
-    Whether the current actor can add or remove links, which requires the :ref:`actions_insert_row` or :ref:`actions_delete_row` permission on the junction table.
+``can_add``, ``can_remove`` and ``can_update``
+    Whether the current actor can add or remove links, or change their extra columns, which requires the :ref:`actions_insert_row`, :ref:`actions_delete_row` or :ref:`actions_update_row` permission on the junction table.
 ``extra_columns``
-    The junction table's :ref:`extra columns <many_to_many_extra_columns>`, such as a ``role``: every column apart from the two foreign keys, an ``INTEGER`` primary key and generated columns. Each one is an object with the column's ``name``, its declared ``type`` (an empty string if it has none), ``notnull`` (``true`` if the column is ``NOT NULL``) and ``has_default`` (``true`` if it has a default value). A column that is ``notnull`` without a default must be set in every junction row, so the :ref:`write API <M2MWriteView>` cannot add links. An empty list for a junction table with no extra columns.
+    The junction table's :ref:`extra columns <many_to_many_extra_columns>`, such as a ``role``: every column apart from the two foreign keys, an ``INTEGER`` primary key and generated columns. Each one is an object with the column's ``name``, its declared ``type`` (an empty string if it has none), ``notnull`` (``true`` if the column is ``NOT NULL``), ``has_default`` (``true`` if it has a default value), ``default`` (the default as a SQL expression, or ``null``), ``sqlite_type`` (the type affinity, such as ``TEXT``), ``column_type`` (an assigned :ref:`column type <table_configuration_column_types>` as ``{"type", "config"}``, or ``null``) and ``autocomplete_url`` (an :ref:`autocomplete endpoint <TableAutocompleteView>` if the column is a foreign key to a table with a single primary key, otherwise ``null``). A column that is ``notnull`` without a default must be given a value when adding a link using the :ref:`write API <M2MWriteView>`. An empty list for a junction table with no extra columns.
 ``unique_pair``
     ``true`` if the junction table can link a pair of rows only once: its primary key, or a unique index without a ``where`` clause, is exactly the two foreign key columns, in either order. If it is ``false`` the same pair can be linked by more than one junction row, and removing that link using the write API deletes all of them.
 ``timed_out`` and ``error``
@@ -2591,13 +2594,31 @@ To link a row to rows in another table through a :ref:`many-to-many relationship
 
 ``<row-pks>`` is the :ref:`tilde-encoded <internals_tilde_encoding>` primary key of the row. ``<relationship>`` is a :ref:`relationship name <many_to_many_names>`, such as ``movie_tags`` or ``related_movies.related_id``. This can be any relationship that can be used with the :ref:`?_m2m.NAME= filters <json_api_table_m2m>`, including ones that are not shown automatically.
 
-``add`` and ``remove`` are both optional lists of values for the junction table column that points at the related table - usually primary keys of rows in the related table. Values must be strings or numbers, and each list can contain up to 1,000 values.
+``add``, ``remove`` and ``update`` are all optional lists, each of up to 1,000 items. The values are for the junction table column that points at the related table - usually primary keys of rows in the related table - and must be strings or numbers.
 
-Adding requires the :ref:`actions_insert_row` permission on the junction table, and removing requires the :ref:`actions_delete_row` permission on the junction table. The actor also needs :ref:`actions_view_table` for the table, the junction table and the related table.
+- ``remove`` is a list of values.
+- ``add`` is a list of values, or of objects with a ``value`` and a ``through`` object that sets the junction table's :ref:`extra columns <many_to_many_extra_columns>` for the new link, the same ``through`` that the :ref:`m2m extra <json_api_m2m_extra>` returns. The two can be mixed.
+- ``update`` is a list of objects with a ``value`` and a ``through`` object, which set extra columns of links that already exist.
 
-Removals are applied first, then additions, in a single write. Adding a value that is already linked does nothing, and removing a value that is not linked does nothing. Removing a value deletes every junction row that links the two rows, including the values of any :ref:`extra columns <many_to_many_extra_columns>` such as a ``role``. Added junction rows have their extra columns set to ``null`` or to their default values. Each added value must exist in the related table, and is stored using the related table's own value, so ``"3"`` sent for an integer primary key is stored as the integer ``3``.
+.. code-block:: json
 
-If successful, this will return a ``200`` status code. The response includes the number of junction rows ``added`` and ``removed``, followed by the row's links after the change in the same format as an item in the ``rows`` of the :ref:`m2m extra <json_api_m2m_extra>`, including the ``through`` values of extra columns. For example, adding tags 3 and 5 to a movie with no tags:
+    {
+        "add": [5, {"value": 7, "through": {"role": "Lead"}}],
+        "update": [{"value": 3, "through": {"role": "Narrator"}}],
+        "remove": [9]
+    }
+
+``through`` can only name extra columns, not the junction table's foreign keys or its integer primary key. Its values are strings, numbers or ``null``, and binary values can be sent as ``{"$base64": true, "encoded": "..."}``, as for the :ref:`insert API <TableInsertView>`. Values are checked against any :ref:`column types <table_configuration_column_types>` assigned to the junction table's columns.
+
+Adding requires the :ref:`actions_insert_row` permission on the junction table, removing requires :ref:`actions_delete_row` on the junction table and updating requires :ref:`actions_update_row` on the junction table. The actor also needs :ref:`actions_view_table` for the table, the junction table and the related table.
+
+Removals are applied first, then updates, then additions, in a single write transaction: if any part fails, nothing is written. Removing a value that is not linked does nothing. Removing a value deletes every junction row that links the two rows, including the values of their extra columns such as a ``role``.
+
+Adding a value that is already linked does nothing, even if it has a ``through`` object: its extra columns are not changed, and it is not counted in ``added``. Use ``update`` to change them. Extra columns that are left out of ``through`` are set to their default values, or ``null``. An extra column that is ``NOT NULL`` and has no default must be given a value for every value added.
+
+Updating a value that is not linked to the row is an error. ``update`` cannot be used if the junction table can link the same pair of rows more than once (``unique_pair`` is ``false`` in the :ref:`m2m extra <json_api_m2m_extra>`), because a value does not identify one junction row. Each added value must exist in the related table, and is stored using the related table's own value, so ``"3"`` sent for an integer primary key is stored as the integer ``3``.
+
+If successful, this will return a ``200`` status code. The response includes the number of junction rows ``added``, ``removed`` and ``updated``, the actor's ``can_add``, ``can_remove`` and ``can_update`` permissions, followed by the row's links after the change in the same format as an item in the ``rows`` of the :ref:`m2m extra <json_api_m2m_extra>`, including the ``through`` values of extra columns. For example, adding tags 3 and 5 to a movie with no tags:
 
 ::
 
@@ -2617,10 +2638,12 @@ Returns:
         "ok": true,
         "added": 2,
         "removed": 0,
+        "updated": 0,
         "name": "movie_tags",
         "row_path": "1",
         "can_add": true,
         "can_remove": true,
+        "can_update": true,
         "timed_out": false,
         "total": 2,
         "total_capped": false,
@@ -2644,13 +2667,16 @@ Up to 20 items are returned. Add ``?_m2m_size=N`` to the URL to return a differe
 
 Any errors will use the :ref:`standard error format <json_api_errors>`. These checks are made before anything is written:
 
-- ``400`` if the body is not a JSON object, has keys other than ``add`` and ``remove``, or either list is not a list of strings and numbers or has more than 1,000 values.
+- ``400`` if the body is not a JSON object, has keys other than ``add``, ``remove`` and ``update``, or a list is not in the format described above or has more than 1,000 items.
+- ``400`` if ``through`` names a column that is not an extra column, for example ``Unknown column for movie_actors: rol. Its extra columns are: role``, or a value does not match the column's :ref:`column type <table_configuration_column_types>`.
 - ``400`` if any of the values to add do not exist in the related table, for example ``Values not found in tags.id: 99``.
-- ``400`` when adding, if the junction table has extra ``NOT NULL`` columns without a default value, which cannot be filled in by this API, for example ``Cannot add links through movie_crew: column job must be set, so insert rows into the movie_crew table directly``. Insert rows into the junction table directly using the :ref:`insert API <TableInsertView>` instead.
-- ``403`` if the actor does not have permission to add or remove links, for example ``Permission denied: need insert-row on movie_tags``, or if the database is immutable.
+- ``400`` when adding, if a ``NOT NULL`` extra column without a default value is not given a value, for example ``Cannot add 7 through movie_crew: column job must be set, for example {"value": 7, "through": {"job": ...}}``.
+- ``400`` when updating a value that is not linked, for example ``Cannot update 3: it is not linked to this row``, or a junction table that can link the same pair more than once. Nothing is written.
+- ``400`` if SQLite rejects the change, for example setting a ``NOT NULL`` column to ``null``. Nothing is written. Insert rows into the junction table directly using the :ref:`insert API <TableInsertView>` instead.
+- ``403`` if the actor does not have permission to add, remove or update links, for example ``Permission denied: need update-row on movie_tags``, or if the database is immutable.
 - ``404`` if the database, table or row does not exist, or if there is no relationship with that name that the actor can see.
 
-Adding links records an ``insert-rows`` :ref:`event <events>` for the junction table, and removing them records a ``delete-row`` event for the junction table with the primary key of the row whose links were removed, since junction table rows often have no primary key of their own.
+Adding links records an ``insert-rows`` :ref:`event <events>` for the junction table, and removing them records a ``delete-row`` event for the junction table with the primary key of the row whose links were removed, since junction table rows often have no primary key of their own. Each updated link records an ``update-row`` event for the junction table with the primary key of the junction row, or its ``rowid``.
 
 .. _TableCreateView:
 

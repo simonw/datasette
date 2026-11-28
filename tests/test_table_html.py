@@ -2774,9 +2774,13 @@ async def test_metadata_sort(
     assert response.status_code == 200
     table = Soup(response.text, "html.parser").find("table")
     assert table["class"] == ["rows-and-columns"]
-    ths = table.find_all("th")
+    # Many-to-many columns are not real columns and have no sort link
+    ths = [th for th in table.find_all("th") if "col-m2m" not in th["class"]]
     assert [th.find("a").string.strip() for th in ths] == expected_headers
-    rows = [[str(td) for td in tr.select("td")] for tr in table.select("tbody tr")]
+    rows = [
+        [str(td) for td in tr.select("td:not(.col-m2m)")]
+        for tr in table.select("tbody tr")
+    ]
     expected = [
         [
             f'<td class="col-{pk_col} type-pk"><a href="/fixtures/{table_name}/{pk}">{pk}</a></td>',
@@ -2789,7 +2793,10 @@ async def test_metadata_sort(
     response = await ds_client.get(f"/fixtures/{table_name}{reverse_querystring}")
     assert response.status_code == 200
     table = Soup(response.text, "html.parser").find("table")
-    rows = [[str(td) for td in tr.select("td")] for tr in table.select("tbody tr")]
+    rows = [
+        [str(td) for td in tr.select("td:not(.col-m2m)")]
+        for tr in table.select("tbody tr")
+    ]
     assert list(reversed(expected)) == rows
 
 

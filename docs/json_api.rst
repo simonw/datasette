@@ -934,6 +934,45 @@ The available table extras are listed below.
           ]
         ]
 
+``m2m``
+    Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to its ``junction``, other ``table``, ``column``, ``label_column``, ``can_add``, ``can_remove`` and ``timed_out`` keys, plus ``rows`` mapping each row path to ``total``, ``total_capped``, ``truncated``, ``url`` and up to ``?_m2m_size=`` related ``items``. (May execute additional queries.)
+
+    ``GET /fixtures/roadside_attractions.json?_extra=m2m&_size=1``
+
+    .. code-block:: json
+
+        {
+          "roadside_attraction_characteristics": {
+            "name": "roadside_attraction_characteristics",
+            "label": "attraction_characteristic",
+            "junction": "roadside_attraction_characteristics",
+            "table": "attraction_characteristic",
+            "column": "characteristic_id",
+            "other_column": "pk",
+            "near_column": "attraction_id",
+            "label_column": "name",
+            "can_add": false,
+            "can_remove": false,
+            "timed_out": false,
+            "error": null,
+            "rows": {
+              "1": {
+                "total": 1,
+                "total_capped": false,
+                "truncated": false,
+                "items": [
+                  {
+                    "value": 2,
+                    "label": "Paranormal",
+                    "url": "/fixtures/attraction_characteristic/2"
+                  }
+                ],
+                "url": "/fixtures/attraction_characteristic?_m2m.roadside_attraction_characteristics=1"
+              }
+            }
+          }
+        }
+
 Row JSON responses
 ~~~~~~~~~~~~~~~~~~
 
@@ -1193,6 +1232,50 @@ The following extras are available for row JSON responses.
             "link": "/fixtures/foreign_key_references?foreign_key_with_label=1"
           }
         ]
+
+``m2m``
+    Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to its ``junction``, other ``table``, ``column``, ``label_column``, ``can_add``, ``can_remove`` and ``timed_out`` keys, plus ``rows`` mapping each row path to ``total``, ``total_capped``, ``truncated``, ``url`` and up to ``?_m2m_size=`` related ``items``. (May execute additional queries.)
+
+    ``GET /fixtures/roadside_attractions/4.json?_extra=m2m``
+
+    .. code-block:: json
+
+        {
+          "roadside_attraction_characteristics": {
+            "name": "roadside_attraction_characteristics",
+            "label": "attraction_characteristic",
+            "junction": "roadside_attraction_characteristics",
+            "table": "attraction_characteristic",
+            "column": "characteristic_id",
+            "other_column": "pk",
+            "near_column": "attraction_id",
+            "label_column": "name",
+            "can_add": false,
+            "can_remove": false,
+            "timed_out": false,
+            "error": null,
+            "rows": {
+              "4": {
+                "total": 2,
+                "total_capped": false,
+                "truncated": false,
+                "items": [
+                  {
+                    "value": 2,
+                    "label": "Paranormal",
+                    "url": "/fixtures/attraction_characteristic/2"
+                  },
+                  {
+                    "value": 1,
+                    "label": "Museum",
+                    "url": "/fixtures/attraction_characteristic/1"
+                  }
+                ],
+                "url": "/fixtures/attraction_characteristic?_m2m.roadside_attraction_characteristics=4"
+              }
+            }
+          }
+        }
 
 Query JSON responses
 ~~~~~~~~~~~~~~~~~~~~
@@ -2167,6 +2250,28 @@ To delete a row, make a ``POST`` to ``/<database>/<table>/<row-pks>/-/delete``. 
 If successful, this will return a ``200`` status code and a ``{"ok": true}`` response body.
 
 Any errors will use the :ref:`standard error format <json_api_errors>`, with a ``400`` status code for a bad input or a ``403`` status code for an authentication or permission error.
+
+.. _M2MWriteView:
+
+Editing many-to-many links
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+To link a row to rows of another table through a junction table, or to unlink them, make a ``POST`` to ``/<database>/<table>/<row-pks>/-/m2m/<relationship>``, where ``<relationship>`` is a name from the ``m2m`` extra such as ``movie_actors`` or ``related_movies.related_id``. Adding requires the :ref:`actions_insert_row` permission on the junction table and removing requires :ref:`actions_delete_row` on it.
+
+::
+
+    POST /<database>/<table>/<row-pks>/-/m2m/<relationship>
+    Content-Type: application/json
+    Authorization: Bearer dstok_<rest-of-token>
+
+.. code-block:: json
+
+    {
+        "add": [3, 4],
+        "remove": [7]
+    }
+
+Values that are already linked are not added again, and values that do not exist in the other table return a ``400`` error. The response includes ``added`` and ``removed`` counts and the row's fresh ``total``, ``items`` and ``url``, in the same shape as an entry in the ``m2m`` extra.
 
 .. _TableCreateView:
 

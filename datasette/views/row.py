@@ -69,7 +69,6 @@ class RowContext(Context):
     database: str = from_extra()
     database_color: str = from_extra()
     foreign_key_tables: list = from_extra()
-    m2m: dict = from_extra()
     metadata: dict = from_extra()
     primary_keys: list = from_extra()
     private: bool = from_extra()
@@ -331,7 +330,6 @@ class RowView(BaseView):
                     database=context["database"],
                     database_color=context["database_color"],
                     foreign_key_tables=context["foreign_key_tables"],
-                    m2m=context["m2m"],
                     m2m_sections=context["m2m_sections"],
                     metadata=context["metadata"],
                     primary_keys=context["primary_keys"],

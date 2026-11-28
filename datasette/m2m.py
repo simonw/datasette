@@ -133,6 +133,27 @@ def _same_table(a, b):
     return a is not None and b is not None and a.lower() == b.lower()
 
 
+def _all_foreign_keys_fn(conn):
+    return tuple(tuple(row) for row in conn.execute("""
+        select m.name as junction, f.id as id, f."from" as column,
+          f."table" as other_table,
+          (select count(*) from pragma_foreign_key_list(m.name) f2
+           where f2.id = f.id) as size
+        from sqlite_master m, pragma_foreign_key_list(m.name) f
+        where m.type = 'table'
+        order by m.name, f.id, f.seq
+    """).fetchall())
+
+
+async def _all_foreign_keys(db):
+    """
+    ``(junction, fk_id, column, other_table, size)`` for every foreign key
+    column in the database, where ``size`` is the number of columns in that
+    foreign key. Cached until the schema changes.
+    """
+    return await db._cached_schema_lookup(("m2m_foreign_keys",), _all_foreign_keys_fn)
+
+
 async def resolve_m2m_relation(
     datasette, request, database, table, junction, far_column
 ):
@@ -241,23 +262,14 @@ async def m2m_relations_for_table(datasette, request, database, table):
     if not await db.table_exists(table):
         return []
     # One query for every single-column foreign key in the database, rather
-    # than a PRAGMA per table. Compound foreign keys share an id and are
-    # skipped, as they are by get_outbound_foreign_keys()
-    results = await db.execute("""
-        select m.name as junction, f."from" as column, f."table" as other_table
-        from sqlite_master m, pragma_foreign_key_list(m.name) f
-        where m.type = 'table'
-        and (
-            select count(*) from pragma_foreign_key_list(m.name) f2
-            where f2.id = f.id
-        ) = 1
-        order by m.name, f.id
-    """)
+    # than a PRAGMA per table, cached until the schema changes. Compound
+    # foreign keys are skipped, as they are by get_outbound_foreign_keys()
     foreign_keys_by_junction = {}
-    for row in results.rows:
-        foreign_keys_by_junction.setdefault(row["junction"], []).append(
-            (row["column"], row["other_table"])
-        )
+    for junction, _fk_id, column, other_table, size in await _all_foreign_keys(db):
+        if size == 1:
+            foreign_keys_by_junction.setdefault(junction, []).append(
+                (column, other_table)
+            )
     relations = []
     for junction, foreign_keys in foreign_keys_by_junction.items():
         if not any(_same_table(other, table) for _, other in foreign_keys):
@@ -346,20 +358,11 @@ async def _junction_candidates(db, table):
     table shaped like a junction table with at least one foreign key to
     ``table``.
     """
-    results = await db.execute("""
-        select m.name as junction, f.id as id, f."from" as column,
-          f."table" as other_table,
-          (select count(*) from pragma_foreign_key_list(m.name) f2
-           where f2.id = f.id) as size
-        from sqlite_master m, pragma_foreign_key_list(m.name) f
-        where m.type = 'table'
-        order by m.name, f.id, f.seq
-    """)
+
+    rows = await _all_foreign_keys(db)
     by_junction = {}
-    for row in results.rows:
-        by_junction.setdefault(row["junction"], []).append(
-            (row["id"], row["size"], row["column"], row["other_table"])
-        )
+    for junction, fk_id, column, other_table, size in rows:
+        by_junction.setdefault(junction, []).append((fk_id, size, column, other_table))
     candidates = []
     for junction, fks in by_junction.items():
         if _same_table(junction, table):

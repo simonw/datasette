@@ -7249,6 +7249,8 @@ table.rows-and-columns td.col-m2m {
     flex-wrap: wrap;
     gap: 0.25rem;
     vertical-align: top;
+    max-width: 100%;
+    min-width: 0;
 }
 a.m2m-item:is(:link, :visited) {
     display: inline-block;
@@ -7261,9 +7263,11 @@ a.m2m-item:is(:link, :visited) {
     line-height: 1.5;
     text-decoration: none;
     white-space: nowrap;
-    max-width: 16rem;
+    /* Each name is truncated on its own, so the list is always all visible */
+    max-width: min(16rem, 100%);
     overflow: hidden;
     text-overflow: ellipsis;
+    vertical-align: top;
 }
 a.m2m-item:hover {
     border-color: #8fb67f;

@@ -12,3 +12,6 @@ databases:
       insert-row: true
       update-row: true
       delete-row: true
+    tables:
+      blog_tag:
+        label_column: tag

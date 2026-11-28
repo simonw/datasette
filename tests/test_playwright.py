@@ -5215,3 +5215,107 @@ def test_m2m_row_edit_dialog_saves_row_and_links(page, m2m_server):
     ]
     # Only the changed relationship was sent
     assert posted == ["/m2m/movies/2/-/update", "/m2m/movies/2/-/m2m/movie_genres"]
+
+
+def m2m_filter_query(page):
+    # The filter form also submits the sort order, ?_sort=id
+    parsed = urllib.parse.urlparse(page.url)
+    assert parsed.path == "/m2m/movies"
+    return [
+        (key, value)
+        for key, value in urllib.parse.parse_qsl(parsed.query)
+        if key != "_sort"
+    ]
+
+
+@pytest.mark.playwright
+def test_m2m_filter_form_add_change_remove(page, m2m_server):
+    page.goto(f"{m2m_server}m2m/movies")
+    blank = page.locator(".filter-row").filter(
+        has=page.locator("select[name=_filter_column]")
+    )
+    column = blank.locator("select[name=_filter_column]")
+    column.focus()
+    column.select_option("_m2m.movie_genres")
+    # The row switched to the many-to-many operators and a search of genres,
+    # leaving focus on the column select
+    assert blank.locator(".filter-op option").all_inner_texts() == [
+        "has",
+        "does not have",
+        "has any of",
+        "has none of",
+    ]
+    assert page.evaluate("document.activeElement.name") == "_filter_column"
+    search = blank.locator("datasette-autocomplete input.filter-value")
+    assert search.get_attribute("aria-label") == "Filter value: search genres"
+    search.click()
+    page.keyboard.type("dram")
+    blank.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Enter")
+    # genres has no label column, so its label is the key
+    assert search.input_value() == "drama"
+    assert blank.locator("input.filter-value-key").input_value() == "drama"
+    with page.expect_navigation():
+        page.locator(".filters input[type=submit]").click()
+    assert m2m_filter_query(page) == [("_m2m.movie_genres", "drama")]
+    assert "where has genres" in page.locator("h3.table-summary").inner_text()
+
+    # The filter is now a row showing the label, submitting the key
+    row = page.locator(".filter-row-m2m")
+    assert row.count() == 1
+    assert row.locator("select").first.input_value() == "_m2m.movie_genres"
+    assert row.locator(".filter-op select").input_value() == "exact"
+    assert row.locator("input.filter-value").input_value() == "drama"
+    assert row.locator("input.filter-value-key").get_attribute("name") == (
+        "_filter_value_1"
+    )
+
+    # Change it to "does not have" horror, typed without choosing a
+    # suggestion: an exact label or key match is looked up on submit
+    row.locator(".filter-op select").select_option("not")
+    row.locator("input.filter-value").fill("horror")
+    row.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Escape")
+    with page.expect_navigation():
+        page.locator(".filters input[type=submit]").click()
+    assert m2m_filter_query(page) == [("_m2m.movie_genres__not", "horror")]
+
+    # Text that matches nothing is not submitted
+    row = page.locator(".filter-row-m2m")
+    row.locator("input.filter-value").fill("nothing like this")
+    page.locator(".filters input[type=submit]").click()
+    error = row.locator(".filter-value-error")
+    error.wait_for()
+    assert "No genres matches" in error.inner_text()
+    assert m2m_filter_query(page) == [("_m2m.movie_genres__not", "horror")]
+
+    # Add a second relationship from the blank row, then remove it again
+    page.goto(f"{m2m_server}m2m/movies?_m2m.movie_genres=drama&_m2m.movie_actors=7")
+    rows = page.locator(".filter-row-m2m")
+    assert rows.count() == 2
+    assert rows.nth(1).locator("input.filter-value").input_value() == "Person 7"
+    # A typed label, ignoring case
+    rows.nth(1).locator("input.filter-value").fill("person 12")
+    rows.nth(1).locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Escape")
+    with page.expect_navigation():
+        page.locator(".filters input[type=submit]").click()
+    assert m2m_filter_query(page) == [
+        ("_m2m.movie_genres", "drama"),
+        ("_m2m.movie_actors", "12"),
+    ]
+    rows = page.locator(".filter-row-m2m")
+    assert rows.nth(1).locator("input.filter-value").input_value() == "Person 12"
+    rows.nth(1).locator(".filter-row-remove").click()
+    with page.expect_navigation():
+        page.locator(".filters input[type=submit]").click()
+    assert m2m_filter_query(page) == [("_m2m.movie_genres", "drama")]
+
+    # Switching the row back to a column restores the column operators
+    row = page.locator(".filters .filter-controls-row").first
+    row.locator("select").first.select_option("title")
+    assert "contains" in row.locator(".filter-op option").all_inner_texts()
+    assert row.locator("datasette-autocomplete").count() == 0
+    assert row.locator("input.filter-value").get_attribute("name") == (
+        "_filter_value_1"
+    )

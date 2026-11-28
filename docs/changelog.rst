@@ -16,6 +16,7 @@ Unreleased
   - New ``?_extra=m2m``, ``?_extra=m2m_rows`` and ``?_extra=m2m_through`` extras for table and row JSON. ``m2m_rows`` adds the related rows to each row as an extra key and works with every ``?_shape=``, while ``m2m_through`` returns the junction table's other columns, such as a ``role``, for a table filtered with ``?_m2m.TABLE=value``. See :ref:`json_api_m2m`.
   - New ``POST /<database>/<table>/<row-pks>/-/m2m/<relationship>`` write API for adding and removing links, which requires ``insert-row`` or ``delete-row`` on the junction table. See :ref:`M2MWriteView`.
   - The row edit and insert row dialogs can now add and remove many-to-many links, using a search of the related table. See :ref:`many_to_many_editing`.
+  - Junction tables can have :ref:`extra columns <many_to_many_extra_columns>`, such as a ``role``. The row edit dialog shows their values on each link and says what will be deleted when a link is removed. The ``m2m`` extra describes them in a new ``extra_columns`` key, says whether each pair of rows can only be linked once in ``unique_pair``, and returns their values for each link as ``through``.
   - ``?_m2m.`` filters are shown as rows in the table page filter form, which can also add them: choose a relationship from the "Related tables" group in the column list, then search the related table by label. See :ref:`many_to_many_filter_form`.
 - Arbitrary SQL queries can now use ``explain`` and ``explain query plan`` with ``insert``, ``update``, ``delete`` and ``replace`` statements.
 

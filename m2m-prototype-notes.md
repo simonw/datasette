@@ -258,11 +258,48 @@ Code: the "Many-to-many link editor" section near the end of `datasette/static/e
 
 - Editing links needs `update-row` on the table (to open the row edit dialog) or `insert-row` (insert dialog), as well as `insert-row`/`delete-row` on the junction. An actor who can only write the junction table has no UI for it now that the quick-edit button is gone.
 - Saves are not atomic across the row update and each relationship: they are separate requests. A failure part way leaves the earlier parts saved (and says so).
-- Junction payload columns (`movie_actors.role`) cannot be set from the editor, and junctions with required payload columns can only show the write API's error when adding.
+- Junction extra columns (`movie_actors.role`) are shown but cannot be set or edited from the editor yet (step 2). See "Extra columns" below.
 - "Filter linked" with a server query matches `LABEL__contains`, which is case-insensitive only for ASCII (SQLite `like`). Far key columns whose names start with `_` would need `__exact`-style escaping in the paging URLs; not handled.
 - Item links in chips use `encode_key_value`-style paths without type prefixes for loaded pages, so a far key in an untyped (no declared type) column may link to the wrong row page. The first page from the server has correct URLs.
 - Staged changes are kept only while the dialog is open.
 - The iOS keyboard fix was checked in WebKit with the iPhone 13 profile by shrinking the viewport, which does not reproduce the keyboard's visual viewport offset exactly; it needs a check on a real phone.
+
+## Extra columns (step 1: visible, and removal says what it deletes)
+
+"Extra columns" is the user-facing name (UI text and docs) for a junction table's columns other than its two foreign keys, an `INTEGER` primary key (rowid) and generated columns. Code that predates this keeps `through` (`m2m_through`, `_m2m.J.through`); internal helpers in `datasette/m2m.py`:
+
+- `junction_extra_columns(db, relation)` returns the `Column` objects; shared by `_displayed_from_relation`, `inline_m2m_through` and the write view's "required column" check (`extra_column_required()`). Generated columns are now excluded from `m2m_through` too.
+- `junction_pair_is_unique(db, relation)`: the junction's primary key is exactly the two foreign key columns, or a non-partial unique index is exactly those two, in either order. The index lookup is one `pragma_index_list`/`pragma_index_info` query, cached with `_cached_schema_lookup(("m2m_unique_indexes", junction))`.
+- `DisplayedM2M` gained `extra_columns`, `unique_pair` and `junction_order` (the junction's pks, or `rowid`, used to order a non-unique pair's rows).
+
+### JSON
+
+Relationship metadata, in the `m2m` extra and the `datasette-m2m-columns` JSON (so the insert dialog has it too):
+
+```json
+"extra_columns": [{"name": "job", "type": "TEXT", "notnull": true, "has_default": false}, ...],
+"unique_pair": true
+```
+
+Always present (`[]` for plain junctions). Per item, only when `extra_columns` is non-empty:
+
+- unique pair: `"through": {"role": "Lead"}` (the object, values can be null)
+- non-unique pair: `"through": [{...}, {...}]` (one object per junction row, primary key order, at most `M2M_THROUGH_ROWS_LIMIT` = 10) plus `"junction_rows": 2` (the uncapped count)
+
+The shape is decided per relationship by `unique_pair`, so a client branches once. Plain junctions are unchanged. The values come from the same single prefetch query: the `items` subquery now selects the shown far keys first (`limit :m2m_size`), then for each one a correlated `json_group_array(json_object(...))` over the junction rows for (near, far), plus `count(*)` for non-unique pairs. That is one indexed lookup per shown item, no extra queries. Blob values become `'<Binary: N bytes>'` strings (JSON cannot hold blobs). Table-page HTML pills, `m2m_rows` inline values and the row page "Related rows" section ignore `through`. The write API response includes it (it reuses `m2m_data_for_rows`).
+
+`?_extra=m2m_through` follows the same rule: an object for unique pairs, a list of objects (all junction rows, primary key order) for non-unique pairs. Previously "first one wins". It still ignores `?_nom2m=1`, which the editor relies on.
+
+### Editor
+
+- "Show more" / "Filter linked" add `_extra=m2m_through` to the `/db/OTHER.json?_m2m.REVERSE=KEY` URL when the relationship has extra columns, and read the `_m2m.*.through` key from each row (`m2mItemFromTableRow`). Items from either source are normalised to `{value, label, url, throughRows: [...], junctionRows}` (`m2mItemFromEntry`, `m2mNormalizeThrough`).
+- Chips: `Ada Lovelace · Lead`, `Grace Hopper · Editor · Editorial · credited: 1` (numbers get their column name, `stars: 4`; text values alone), null/empty values skipped, each value truncated to 28 characters with `…`, and the whole label still ellipsised by CSS at phone width. `title` has the name and every `column: value` in full; a visually hidden span with the same text is the `aria-describedby` of the chip link and its button. All-null extras: just the name.
+- Non-unique pairs (decision): one chip per related row, `user1 · 2 rows`, with every junction row listed in the title (`1. stars: 2, body: ...`). One chip because the write API's `remove` takes the far value and deletes every matching junction row, so separate chips could not be removed separately.
+- Removal: `Ada Lovelace will be removed when you save, deleting role: Lead.`; for a non-unique pair `user1 will be removed when you save, deleting 2 rows from reviews: (1) stars: 2, body: ... (2) stars: 5, body: ...` (values up to 80 characters; `including` when more rows than were fetched). The message gets a muted red left border (`.m2m-editor-message-deletes`) when it describes deleted data. The struck-through chip keeps its extra values (struck) and its title adds the same sentence, so the information survives a later message. Undo unchanged.
+- Adding: `.m2m-editor-new-links-note` under the chips while something is staged: `New links are saved with role empty.` / `... with stars and body empty.` / `... with department empty and credited set to its default.` The new chip's title says the same.
+- Required extra column (notnull, no default; `movie_crew.job`): no add box in the edit or insert dialog; instead `.m2m-editor-required-note`: "Links cannot be added here, because each movie_crew row needs job. Add rows to the movie_crew table instead." with a link to the junction table. Before this the add box was offered and Save failed with the write API's 400.
+- Tests: `test_m2m_extra_columns_*` in `tests/test_m2m.py`; `test_m2m_edit_dialog_extra_columns` in `tests/test_playwright.py` (chromium and webkit; the `m2m_server` fixture gained `movie_actors.role`, `movie_crew`, `users` and `reviews`, configured with `m2m:`). Screenshots: `demos/m2m/screenshots/extra-step1-*.png`.
+- Not done (step 2): setting or editing extra column values.
 
 ## Filters in the table page filter form
 

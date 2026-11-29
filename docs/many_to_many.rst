@@ -145,6 +145,13 @@ On the row page
 
 The row page shows a "Related rows" section, before the "Referenced by" section, with a heading for each relationship. Each heading is followed by up to 20 of the related rows, or "None" if there are no related rows. If there are any, the heading includes an "N total" link to the full list of related rows. ``?_m2m_size=`` and ``?_nom2m=1`` work on the row page too.
 
+.. _many_to_many_csv:
+
+CSV and TSV export
+------------------
+
+Many-to-many relationships are never included in :ref:`CSV and TSV exports <csv_export>`. An export has the table's own columns only, with or without ``?_extra=m2m``, ``?_extra=m2m_rows`` or ``?_extra=m2m_through`` in the URL, and whether or not it streams every row. Use the :ref:`JSON API <json_api_m2m>` to export related rows, or export the junction table itself.
+
 .. _many_to_many_labels:
 
 Labels

@@ -203,6 +203,10 @@ This is one `rows` entry from the `m2m` extra plus the status keys. It returns u
 
 Permission flags: `can_add` and `can_remove` appear in the `m2m` extra, in the `datasette-m2m-columns` JSON, and in `data-m2m-can-add` and `data-m2m-can-remove` on the `th` and the row page section.
 
+## CSV and TSV
+
+Decision: m2m data is never included in CSV or TSV export, streaming or not, whatever `?_extra=` says (`m2m_rows` and `m2m_through` are ignored by those renderers). Documented in `docs/many_to_many.rst` ("CSV and TSV export") and `docs/csv_export.rst`. Tested by `test_m2m_never_in_csv_or_tsv`.
+
 ## Decisions taken where the brief left latitude
 
 - Relationships are named exactly as the filters name them. Self-referential junctions get both directions.
@@ -215,8 +219,7 @@ Permission flags: `can_add` and `can_remove` appear in the `m2m` extra, in the `
 
 ## Known gaps
 
-- CSV/TSV ignore `m2m_rows` and `m2m_through`, so exports are unchanged.
-- `?_stream=1` and the m2m extras: the JSON renderer does not stream, so `?_stream=1` is ignored for `.json` and every row of the page has its m2m data. CSV and TSV do stream but leave the m2m extras out. The gap only affects a plugin output format that streams and reads the extras: pages after the first are fetched without extras, so it would get m2m data for the first page only.
+- `?_stream=1` and the m2m extras: the JSON renderer does not stream, so `?_stream=1` is ignored for `.json` and every row of the page has its m2m data. The gap only affects a plugin output format that streams and reads the extras: pages after the first are fetched without extras, so it would get m2m data for the first page only.
 - Display only works when T has a single-column primary key (and the near foreign key references a column present in the row).
 - A junction without an index on the near column scans the junction once per row on the page. The time limit protects the page, but large junctions without indexes will show "timed out".
 - The delete event is approximate: junction rows often have no single pk, so the event carries the near value.

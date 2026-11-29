@@ -1200,6 +1200,37 @@ async def test_m2m_table_html(movies_ds):
     assert response.text.splitlines()[0] == "id,title"
 
 
+@pytest.mark.parametrize(
+    "path",
+    (
+        "/data/movies.csv",
+        "/data/movies.tsv",
+        "/data/movies.csv?_extra=m2m,m2m_rows",
+        "/data/movies.csv?_extra=m2m_rows&_stream=on",
+        "/data/movies.tsv?_extra=m2m_rows&_stream=on",
+        "/data/movies.csv?_m2m.movie_actors=1&_extra=m2m_through,m2m_rows",
+        "/data/movies.csv?_labels=on&_extra=m2m_rows",
+    ),
+)
+async def test_m2m_never_in_csv_or_tsv(movies_ds, path):
+    # Many-to-many data is never included in CSV or TSV exports
+    response = await movies_ds.client.get(path)
+    assert response.status_code == 200, response.text
+    lines = response.text.splitlines()
+    assert lines[0].replace("\t", ",") == "id,title"
+    for line in lines[1:]:
+        assert len(line.replace("\t", ",").split(",")) == 2
+    for name in (
+        "movie_actors",
+        "movie_genres",
+        "related_movies",
+        "_m2m",
+        "Ann",
+        "Horror",
+    ):
+        assert name not in response.text
+
+
 async def test_m2m_row_html(movies_ds):
     response = await movies_ds.client.get("/data/movies/1")
     assert response.status_code == 200

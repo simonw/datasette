@@ -24,6 +24,7 @@ from datasette.resources import DatabaseResource, TableResource
 from datasette.utils import (
     await_me_maybe,
     call_with_supported_arguments,
+    get_incoming_foreign_key_details,
     table_xinfo_hidden,
     to_css_class,
     untyped_columns,
@@ -1277,8 +1278,15 @@ class ReferencedByExtra(Extra):
         "Like ``foreign_key_tables``, but each ``count`` stops at 10,000, "
         "with ``count_capped`` set to ``true`` if there are more, and the "
         "counts are subject to the ``facet_time_limit_ms`` time limit. If "
-        "that is exceeded every ``count`` is ``null``. Used by the row "
-        "delete dialog to say what refers to the row."
+        "that is exceeded every ``count`` is ``null``. Each item also has "
+        "the ``reference`` name to pass to the row delete API's "
+        "``clear_references``, such as ``reviews.user_id``, the foreign "
+        "key's ``on_delete`` action from the schema (``NO ACTION`` unless "
+        "one is declared), ``can_clear`` and ``cannot_clear_reason``: "
+        "``not nullable``, ``part of primary key``, ``permission`` (no "
+        "``update-row`` on that table) or ``immutable``, or ``null`` if it "
+        "can be cleared. Used by the row delete dialog to say what refers "
+        "to the row."
     )
     example = ExtraExample(
         "/fixtures/simple_primary_key/1.json?_extra=referenced_by",
@@ -1287,7 +1295,7 @@ class ReferencedByExtra(Extra):
     expensive = True
 
     async def resolve(self, context):
-        return await context.foreign_key_tables(
+        references = await context.foreign_key_tables(
             context.database_name,
             context.table_name,
             context.pk_values,
@@ -1295,6 +1303,63 @@ class ReferencedByExtra(Extra):
             count_cap=M2M_COUNT_CAP,
             time_limit_ms=context.datasette.setting("facet_time_limit_ms"),
         )
+        if not references:
+            return references
+        details = await reference_clear_details(
+            context.datasette, context.db, context.table_name, context.request.actor
+        )
+        return [
+            {**item, **details.get((item["other_table"], item["other_column"]), {})}
+            for item in references
+        ]
+
+
+# Why a referencing column cannot be set to null, for clear_references
+CANNOT_CLEAR_PRIMARY_KEY = "part of primary key"
+CANNOT_CLEAR_NOT_NULL = "not nullable"
+CANNOT_CLEAR_PERMISSION = "permission"
+CANNOT_CLEAR_IMMUTABLE = "immutable"
+
+
+async def reference_clear_details(datasette, db, table, actor):
+    """
+    For each single-column foreign key that references ``table``, keyed by
+    ``(other_table, other_column)``: its ``reference`` name ("reviews.user_id",
+    as the row delete API's ``clear_references`` takes it), the referenced
+    ``column`` of ``table``, its ``on_delete`` action, and whether ``actor`` could clear
+    it, setting it to null, when the row is deleted: ``can_clear``, with
+    ``cannot_clear_reason`` saying why not.
+    """
+    fk_details = await db.execute_fn(
+        lambda conn: get_incoming_foreign_key_details(conn, table)
+    )
+    can_update = {}
+    details = {}
+    for (other_table, other_column), fk in fk_details.items():
+        reason = None
+        if fk["primary_key"]:
+            reason = CANNOT_CLEAR_PRIMARY_KEY
+        elif fk["notnull"]:
+            reason = CANNOT_CLEAR_NOT_NULL
+        elif not db.is_mutable:
+            reason = CANNOT_CLEAR_IMMUTABLE
+        else:
+            if other_table not in can_update:
+                can_update[other_table] = await datasette.allowed(
+                    action="update-row",
+                    resource=TableResource(database=db.name, table=other_table),
+                    actor=actor,
+                )
+            if not can_update[other_table]:
+                reason = CANNOT_CLEAR_PERMISSION
+        details[(other_table, other_column)] = {
+            "reference": f"{other_table}.{other_column}",
+            "column": fk["column"],
+            "on_delete": fk["on_delete"],
+            "can_clear": reason is None,
+            "cannot_clear_reason": reason,
+        }
+    return details
 
 
 def m2m_disabled(request):

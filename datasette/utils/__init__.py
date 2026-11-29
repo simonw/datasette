@@ -986,6 +986,46 @@ def get_outbound_foreign_keys(conn, table):
     ]
 
 
+def get_incoming_foreign_key_details(conn, table):
+    """
+    The single-column foreign keys in any table that reference ``table``,
+    as ``{(other_table, other_column): details}``. Each ``details`` has the
+    referenced ``column`` of ``table``, the foreign key's ``on_delete``
+    action ("NO ACTION" unless the schema declares one), and whether the
+    referencing column is ``notnull`` or part of its table's
+    ``primary_key``.
+    """
+    refresh_schema(conn)
+    tables = [
+        r[0] for r in conn.execute("select name from sqlite_master where type='table'")
+    ]
+    details = {}
+    for other_table in tables:
+        infos = conn.execute(
+            f"PRAGMA foreign_key_list({escape_sqlite(other_table)})"
+        ).fetchall()
+        id_counts = Counter(info[0] for info in infos)
+        columns = None
+        for id, _seq, table_name, from_, to_, _on_update, on_delete, _match in infos:
+            if table_name != table or id_counts[id] != 1:
+                continue
+            if columns is None:
+                columns = {
+                    row[1]: row
+                    for row in conn.execute(
+                        f"PRAGMA table_info({escape_sqlite(other_table)})"
+                    ).fetchall()
+                }
+            column_info = columns.get(from_)
+            details[(other_table, from_)] = {
+                "column": to_,
+                "on_delete": (on_delete or "NO ACTION").upper(),
+                "notnull": bool(column_info and column_info[3]),
+                "primary_key": bool(column_info and column_info[5]),
+            }
+    return dict(sorted(details.items()))
+
+
 def get_all_foreign_keys(conn):
     tables = [
         r[0]

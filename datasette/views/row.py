@@ -59,8 +59,11 @@ from .table import (
     row_label_from_label_column,
 )
 from .table_extras import (
+    CANNOT_CLEAR_NOT_NULL,
+    CANNOT_CLEAR_PRIMARY_KEY,
     RowExtraContext,
     m2m_disabled,
+    reference_clear_details,
     resolve_row_extras,
     table_extra_registry,
 )
@@ -840,7 +843,8 @@ class RowDeleteView(BaseView):
         if not ok:
             return resolved
 
-        # An optional JSON body: {"delete_links": [names] | true}
+        # An optional JSON body:
+        # {"delete_links": [names] | true, "clear_references": [names] | true}
         try:
             data = await _optional_json_body(request)
         except _BodyError as e:
@@ -848,7 +852,7 @@ class RowDeleteView(BaseView):
         if data is not None:
             if not isinstance(data, dict):
                 return Response.error(["JSON must be a dictionary"])
-            invalid_keys = set(data.keys()) - {"delete_links"}
+            invalid_keys = set(data.keys()) - {"delete_links", "clear_references"}
             if invalid_keys:
                 return Response.error(
                     ["Invalid keys: {}".format(", ".join(sorted(invalid_keys)))]
@@ -856,21 +860,31 @@ class RowDeleteView(BaseView):
         delete_links = None
         links = []
         links_skipped = None
-        if data is not None and "delete_links" in data:
-            delete_links = data["delete_links"]
-            try:
+        clear_references = None
+        references = []
+        references_skipped = None
+        try:
+            if data is not None and "delete_links" in data:
+                delete_links = data["delete_links"]
                 links, links_skipped = await _links_to_delete(
                     self.ds, request, resolved, delete_links
                 )
-            except _BodyError as e:
-                return Response.error([e.message], e.status)
+            if data is not None and "clear_references" in data:
+                clear_references = data["clear_references"]
+                references, references_skipped = await _references_to_clear(
+                    self.ds, request, resolved, clear_references, links
+                )
+        except _BodyError as e:
+            return Response.error([e.message], e.status)
 
         def delete_row(conn):
             check_structured_write_table(conn, resolved.table)
-            # The links first, in the same transaction, so a failure to
-            # delete the row leaves them in place
+            # The links and references first, in the same transaction, so a
+            # failure to delete the row leaves them in place
             for _, relation, near_value in links:
                 check_structured_write_table(conn, relation.junction)
+            for reference in references:
+                check_structured_write_table(conn, reference.table)
             links_deleted = {}
             for name, relation, near_value in links:
                 junction = escape_sqlite(relation.junction)
@@ -880,13 +894,40 @@ class RowDeleteView(BaseView):
                     {"near": near_value},
                 )
                 links_deleted[name] = cursor.rowcount
+            references_cleared = {}
+            updated_pks = {}
+            for reference in references:
+                other_table = escape_sqlite(reference.table)
+                column = escape_sqlite(reference.column)
+                # The primary keys of the rows that change, for their
+                # update-row events
+                pks = sqlite_utils.Database(conn)[reference.table].pks
+                updated_pks[reference.name] = [
+                    list(row)
+                    for row in conn.execute(
+                        "select {} from {} where {} = :value".format(
+                            ", ".join(escape_sqlite(pk) for pk in pks),
+                            other_table,
+                            column,
+                        ),
+                        {"value": reference.value},
+                    )
+                ]
+                cursor = conn.execute(
+                    f"update {other_table} set {column} = null "
+                    f"where {column} = :value",
+                    {"value": reference.value},
+                )
+                references_cleared[reference.name] = cursor.rowcount
             sqlite_utils.Database(conn)[resolved.table].delete(resolved.pk_values)
-            return links_deleted
+            return links_deleted, references_cleared, updated_pks
 
         try:
-            links_deleted = await resolved.db.execute_write_fn(
-                delete_row, request=request
-            )
+            (
+                links_deleted,
+                references_cleared,
+                updated_pks,
+            ) = await resolved.db.execute_write_fn(delete_row, request=request)
         except Exception as e:  # noqa: BLE001
             # TODO: narrow to expected write errors so Datasette bugs surface as 500s
             return Response.error([str(e)], 400)
@@ -904,6 +945,18 @@ class RowDeleteView(BaseView):
                     )
                 )
 
+        # One update-row event for each row whose reference was cleared
+        for reference in references:
+            for pks in updated_pks.get(reference.name, []):
+                await self.ds.track_event(
+                    UpdateRowEvent(
+                        actor=request.actor,
+                        database=resolved.db.name,
+                        table=reference.table,
+                        pks=pks,
+                    )
+                )
+
         await self.ds.track_event(
             DeleteRowEvent(
                 actor=request.actor,
@@ -918,6 +971,10 @@ class RowDeleteView(BaseView):
             result["links_deleted"] = links_deleted
             if links_skipped is not None:
                 result["links_skipped"] = links_skipped
+        if clear_references is not None:
+            result["references_cleared"] = references_cleared
+            if references_skipped is not None:
+                result["references_skipped"] = references_skipped
 
         if request.args.get("_redirect_to_table"):
             table_url = self.ds.urls.table(resolved.db.name, resolved.table)
@@ -926,6 +983,11 @@ class RowDeleteView(BaseView):
             if num_links:
                 message += " and {:,} link{}".format(
                     num_links, "" if num_links == 1 else "s"
+                )
+            num_cleared = sum(references_cleared.values())
+            if num_cleared:
+                message += ", cleared {:,} reference{}".format(
+                    num_cleared, "" if num_cleared == 1 else "s"
                 )
             self.ds.add_message(request, message, self.ds.INFO)
             result["redirect"] = str(table_url)
@@ -1033,6 +1095,127 @@ async def _links_to_delete(datasette, request, resolved, delete_links):
             raise _BodyError(f"Row has no {relation.table_column} column to link with")
         links.append((item.name, relation, near_value))
     return links, skipped
+
+
+@dataclass
+class _ReferenceToClear:
+    name: str
+    table: str
+    column: str
+    value: object
+
+
+async def _references_to_clear(datasette, request, resolved, clear_references, links):
+    """
+    The foreign key columns to set to null along with deleting a row, for
+    ``clear_references``: a list of ``table.column`` names, or ``true`` for
+    every reference the actor can clear. ``links`` are the links that
+    ``delete_links`` deletes: their junction rows cannot also be cleared.
+
+    Returns ``([_ReferenceToClear], skipped)``, where ``skipped`` lists the
+    references ``true`` left out, with a reason, or is None for a list.
+    """
+    db = resolved.db
+    table = resolved.table
+    if clear_references is False:
+        return [], None
+    if clear_references is not True and not (
+        isinstance(clear_references, list)
+        and all(isinstance(name, str) for name in clear_references)
+    ):
+        raise _BodyError(
+            "clear_references must be true or a list of table.column names"
+        )
+    if not db.is_mutable:
+        raise _BodyError("Database is immutable", 403)
+    # The same references as the referenced_by extra: single-column foreign
+    # keys from tables the actor can view
+    details = await reference_clear_details(datasette, db, table, request.actor)
+    can_view = {}
+    available = {}
+    for (other_table, other_column), detail in details.items():
+        if other_table not in can_view:
+            can_view[other_table] = await datasette.allowed(
+                action="view-table",
+                resource=TableResource(database=db.name, table=other_table),
+                actor=request.actor,
+            )
+        if can_view[other_table]:
+            available[detail["reference"]] = (other_table, other_column, detail)
+    deleted = {
+        (relation.junction, relation.near_column): name for name, relation, _ in links
+    }
+    pk_value = resolved.pk_values[0] if len(resolved.pk_values) == 1 else None
+
+    skipped = None
+    if clear_references is True:
+        skipped = []
+        names = []
+        for name, (other_table, other_column, detail) in available.items():
+            if (other_table, other_column) in deleted:
+                skipped.append({"reference": name, "reason": "deleted by delete_links"})
+            elif not detail["can_clear"]:
+                skipped.append(
+                    {"reference": name, "reason": detail["cannot_clear_reason"]}
+                )
+            else:
+                names.append(name)
+    else:
+        names = list(dict.fromkeys(clear_references))
+        unknown = [name for name in names if name not in available]
+        if unknown:
+            raise _BodyError(
+                "Not a foreign key that references {}: {}. Use one of: {}".format(
+                    table,
+                    ", ".join(unknown),
+                    ", ".join(available) or "(none)",
+                )
+            )
+        both = [name for name in names if available[name][:2] in deleted]
+        if both:
+            raise _BodyError(
+                "Cannot both delete and clear {}: delete_links deletes {}".format(
+                    ", ".join(both),
+                    ", ".join(
+                        dict.fromkeys(deleted[available[name][:2]] for name in both)
+                    ),
+                )
+            )
+        # "Cannot clear reviews.movie_id: it is NOT NULL"
+        blocked = []
+        for name in names:
+            other_table, other_column, detail = available[name]
+            reason = detail["cannot_clear_reason"]
+            if reason == CANNOT_CLEAR_PRIMARY_KEY:
+                blocked.append(
+                    f"Cannot clear {name}: it is part of the primary key of "
+                    f"{other_table}"
+                )
+            elif reason == CANNOT_CLEAR_NOT_NULL:
+                blocked.append(f"Cannot clear {name}: it is NOT NULL")
+        if blocked:
+            raise _BodyError("; ".join(blocked))
+        denied = [name for name in names if not available[name][2]["can_clear"]]
+        if denied:
+            raise _BodyError(
+                "Permission denied: need update-row on {}".format(
+                    ", ".join(dict.fromkeys(available[name][0] for name in denied))
+                ),
+                403,
+            )
+    references = []
+    for name in names:
+        other_table, other_column, _ = available[name]
+        referenced_column = details[(other_table, other_column)]["column"]
+        if referenced_column is None:
+            value = pk_value
+        else:
+            try:
+                value = resolved.row[referenced_column]
+            except (KeyError, IndexError):
+                raise _BodyError(f"Row has no {referenced_column} column")
+        references.append(_ReferenceToClear(name, other_table, other_column, value))
+    return references, skipped
 
 
 class RowUpdateView(BaseView):

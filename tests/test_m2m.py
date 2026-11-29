@@ -2442,3 +2442,430 @@ async def test_referenced_by_extra_cap_and_timeout(movies_ds, monkeypatch):
     assert items and all(
         item["count"] is None and item["count_capped"] is False for item in items
     )
+
+
+# clear_references: set the foreign key columns that point at a deleted row
+# to null, instead of leaving them pointing at its old id
+
+REFERENCES_SCHEMA = """
+    create table users (id integer primary key, name text);
+    -- Two nullable references from one table
+    create table posts (
+        id integer primary key,
+        author_id integer references users(id),
+        editor_id integer references users(id),
+        body text
+    );
+    create table badges (
+        id integer primary key,
+        user_id integer not null references users(id),
+        name text
+    );
+    create table memberships (
+        user_id integer references users(id),
+        team text,
+        primary key (user_id, team)
+    );
+    create table notes (
+        id integer primary key,
+        user_id integer references users(id) on delete set null,
+        body text
+    );
+    insert into users values (1, 'ada'), (2, 'grace');
+    insert into posts values (1, 1, 2, 'a'), (2, 1, 1, 'b'), (3, 2, 2, 'c'),
+        (4, 1, null, 'd'), (5, 1, 2, 'e');
+    insert into badges values (1, 1, 'early'), (2, 2, 'early');
+    insert into memberships values (1, 'red'), (2, 'blue');
+    insert into notes values (1, 1, 'x'), (2, 2, 'y');
+"""
+
+
+@pytest_asyncio.fixture
+async def refs_ds():
+    ds = Datasette(memory=True)
+    ds.root_enabled = True
+    db = ds.add_memory_database("test_m2m_clear_references", name="data")
+    await db.execute_write_script(REFERENCES_SCHEMA)
+    await ds.invoke_startup()
+    return ds
+
+
+async def _references(ds, user_id=1):
+    db = ds.get_database("data")
+    sql = """
+    select
+      (select count(*) from users where id = :id) as users,
+      (select count(*) from posts where author_id = :id) as author_id,
+      (select count(*) from posts where editor_id = :id) as editor_id,
+      (select count(*) from badges where user_id = :id) as badges,
+      (select count(*) from memberships where user_id = :id) as memberships,
+      (select count(*) from notes where user_id = :id) as notes
+    """
+    return dict((await db.execute(sql, {"id": user_id})).dicts()[0])
+
+
+USER_1 = {
+    "users": 1,
+    "author_id": 4,
+    "editor_id": 1,
+    "badges": 1,
+    "memberships": 1,
+    "notes": 1,
+}
+
+USER_REFERENCES = (
+    "badges.user_id, memberships.user_id, notes.user_id, posts.author_id, "
+    "posts.editor_id"
+)
+
+
+async def test_referenced_by_extra_says_what_can_be_cleared(refs_ds):
+    response = await refs_ds.client.get(
+        "/data/users/1.json?_extra=referenced_by",
+        cookies={"ds_actor": refs_ds.client.actor_cookie({"id": "root"})},
+    )
+    items = {
+        item["reference"]: {
+            key: item[key]
+            for key in (
+                "other_table",
+                "other_column",
+                "column",
+                "count",
+                "on_delete",
+                "can_clear",
+                "cannot_clear_reason",
+            )
+        }
+        for item in response.json()["referenced_by"]
+    }
+    assert items == {
+        "badges.user_id": {
+            "other_table": "badges",
+            "other_column": "user_id",
+            "column": "id",
+            "count": 1,
+            "on_delete": "NO ACTION",
+            "can_clear": False,
+            "cannot_clear_reason": "not nullable",
+        },
+        "memberships.user_id": {
+            "other_table": "memberships",
+            "other_column": "user_id",
+            "column": "id",
+            "count": 1,
+            "on_delete": "NO ACTION",
+            "can_clear": False,
+            "cannot_clear_reason": "part of primary key",
+        },
+        "notes.user_id": {
+            "other_table": "notes",
+            "other_column": "user_id",
+            "column": "id",
+            "count": 1,
+            "on_delete": "SET NULL",
+            "can_clear": True,
+            "cannot_clear_reason": None,
+        },
+        "posts.author_id": {
+            "other_table": "posts",
+            "other_column": "author_id",
+            "column": "id",
+            "count": 4,
+            "on_delete": "NO ACTION",
+            "can_clear": True,
+            "cannot_clear_reason": None,
+        },
+        "posts.editor_id": {
+            "other_table": "posts",
+            "other_column": "editor_id",
+            "column": "id",
+            "count": 1,
+            "on_delete": "NO ACTION",
+            "can_clear": True,
+            "cannot_clear_reason": None,
+        },
+    }
+
+
+async def test_referenced_by_extra_permission_to_clear(refs_ds):
+    # Without update-row on posts, its references cannot be cleared
+    refs_ds.config = {
+        "databases": {
+            "data": {
+                "permissions": {"update-row": {"id": "root"}},
+                "tables": {"posts": {"permissions": {"update-row": False}}},
+            }
+        }
+    }
+    response = await refs_ds.client.get(
+        "/data/users/1.json?_extra=referenced_by",
+        cookies={"ds_actor": refs_ds.client.actor_cookie({"id": "root"})},
+    )
+    reasons = {
+        item["reference"]: item["cannot_clear_reason"]
+        for item in response.json()["referenced_by"]
+    }
+    assert reasons["notes.user_id"] is None
+    assert reasons["posts.author_id"] == "permission"
+
+
+async def test_row_delete_clear_references_list(refs_ds):
+    response = await _delete(
+        refs_ds,
+        "/data/users/1/-/delete",
+        {"clear_references": ["posts.author_id", "posts.editor_id"]},
+    )
+    assert response.status_code == 200, response.text
+    # Two columns of one table, each cleared and counted on its own
+    assert response.json() == {
+        "ok": True,
+        "references_cleared": {"posts.author_id": 4, "posts.editor_id": 1},
+    }
+    assert await _references(refs_ds) == {
+        **USER_1,
+        "users": 0,
+        "author_id": 0,
+        "editor_id": 0,
+    }
+    db = refs_ds.get_database("data")
+    rows = [
+        tuple(r) for r in await db.execute("select id, author_id, editor_id from posts")
+    ]
+    # The rows are kept, and other users' references are untouched
+    assert rows == [
+        (1, None, 2),
+        (2, None, None),
+        (3, 2, 2),
+        (4, None, None),
+        (5, None, 2),
+    ]
+
+
+async def test_row_delete_clear_references_true(refs_ds):
+    response = await _delete(
+        refs_ds, "/data/users/1/-/delete", {"clear_references": True}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "ok": True,
+        "references_cleared": {
+            "notes.user_id": 1,
+            "posts.author_id": 4,
+            "posts.editor_id": 1,
+        },
+        "references_skipped": [
+            {"reference": "badges.user_id", "reason": "not nullable"},
+            {"reference": "memberships.user_id", "reason": "part of primary key"},
+        ],
+    }
+    assert await _references(refs_ds) == {
+        "users": 0,
+        "author_id": 0,
+        "editor_id": 0,
+        "badges": 1,
+        "memberships": 1,
+        "notes": 0,
+    }
+
+
+async def test_row_delete_clear_references_false_and_no_key(refs_ds):
+    response = await _delete(
+        refs_ds, "/data/users/2/-/delete", {"clear_references": False}
+    )
+    assert response.json() == {"ok": True, "references_cleared": {}}
+    # Without the key: exactly the previous behaviour
+    response = await _delete(refs_ds, "/data/users/1/-/delete")
+    assert response.json() == {"ok": True}
+    assert await _references(refs_ds) == {**USER_1, "users": 0}
+
+
+@pytest.mark.parametrize(
+    "body,error",
+    (
+        (
+            {"clear_references": ["posts.author_id", "badges.user_id"]},
+            "Cannot clear badges.user_id: it is NOT NULL",
+        ),
+        (
+            {"clear_references": ["memberships.user_id"]},
+            (
+                "Cannot clear memberships.user_id: it is part of the primary "
+                "key of memberships"
+            ),
+        ),
+        (
+            {"clear_references": ["posts.nope", "users.id"]},
+            "Not a foreign key that references users: posts.nope, users.id. "
+            "Use one of: " + USER_REFERENCES,
+        ),
+        (
+            {"clear_references": "posts.author_id"},
+            "clear_references must be true or a list of table.column names",
+        ),
+        (
+            {"clear_references": [1]},
+            "clear_references must be true or a list of table.column names",
+        ),
+    ),
+)
+async def test_row_delete_clear_references_errors(refs_ds, body, error):
+    response = await _delete(refs_ds, "/data/users/1/-/delete", body)
+    assert response.status_code == 400
+    assert response.json()["errors"] == [error]
+    # Nothing was changed or deleted, not even the references that could be
+    # cleared
+    assert await _references(refs_ds) == USER_1
+
+
+async def test_row_delete_clear_references_permission_denied(refs_ds):
+    token = _restricted_token(refs_ds, ["vt"], {"users": ["dr"], "notes": ["ur"]})
+    response = await _delete(
+        refs_ds,
+        "/data/users/1/-/delete",
+        {"clear_references": ["notes.user_id", "posts.author_id"]},
+        token=token,
+    )
+    assert response.status_code == 403
+    assert response.json()["errors"] == ["Permission denied: need update-row on posts"]
+    assert await _references(refs_ds) == USER_1
+    # true clears what it can and says why it skipped the rest
+    response = await _delete(
+        refs_ds, "/data/users/1/-/delete", {"clear_references": True}, token=token
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["references_cleared"] == {"notes.user_id": 1}
+    assert {"reference": "posts.author_id", "reason": "permission"} in data[
+        "references_skipped"
+    ]
+
+
+async def test_row_delete_clear_references_is_one_transaction(refs_ds):
+    db = refs_ds.get_database("data")
+    await db.execute_write("""
+        create trigger keep_ada before delete on users when old.id = 1
+        begin select raise(abort, 'Ada stays'); end
+    """)
+    response = await _delete(
+        refs_ds, "/data/users/1/-/delete", {"clear_references": True}
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == ["Ada stays"]
+    # The references were cleared first, and rolled back
+    assert await _references(refs_ds) == USER_1
+
+
+async def test_row_delete_clear_references_past_the_count_cap(refs_ds, monkeypatch):
+    import datasette.views.table_extras
+
+    # Counts stop at the cap; clearing does not
+    monkeypatch.setattr(datasette.views.table_extras, "M2M_COUNT_CAP", 2)
+    response = await refs_ds.client.get(
+        "/data/users/1.json?_extra=referenced_by",
+        cookies={"ds_actor": refs_ds.client.actor_cookie({"id": "root"})},
+    )
+    author = next(
+        item
+        for item in response.json()["referenced_by"]
+        if item["reference"] == "posts.author_id"
+    )
+    assert (author["count"], author["count_capped"]) == (2, True)
+    response = await _delete(
+        refs_ds, "/data/users/1/-/delete", {"clear_references": ["posts.author_id"]}
+    )
+    assert response.json()["references_cleared"] == {"posts.author_id": 4}
+
+
+async def test_row_delete_clear_references_events_and_redirect(refs_ds):
+    from datasette.events import DeleteRowEvent, UpdateRowEvent
+
+    events = []
+
+    async def track(event):
+        events.append(event)
+
+    refs_ds.track_event = track
+    response = await _delete(
+        refs_ds,
+        "/data/users/1/-/delete?_redirect_to_table=1",
+        {"clear_references": ["posts.editor_id", "notes.user_id"]},
+    )
+    assert response.json() == {
+        "ok": True,
+        "references_cleared": {"posts.editor_id": 1, "notes.user_id": 1},
+        "redirect": "/data/users",
+    }
+    # One update-row event per row that changed, then the delete
+    assert [(type(e), e.table, e.pks) for e in events] == [
+        (UpdateRowEvent, "posts", [2]),
+        (UpdateRowEvent, "notes", [1]),
+        (DeleteRowEvent, "users", ["1"]),
+    ]
+    messages = refs_ds.unsign(response.cookies["ds_messages"], "messages")
+    assert messages == [["Deleted row 1 (ada), cleared 2 references", 1]]
+
+
+async def test_row_delete_clear_references_immutable(refs_ds):
+    db = refs_ds.get_database("data")
+    db.is_mutable = False
+    try:
+        response = await _delete(
+            refs_ds, "/data/users/1/-/delete", {"clear_references": True}
+        )
+    finally:
+        db.is_mutable = True
+    assert response.status_code == 403
+    assert response.json()["errors"] == ["Database is immutable"]
+
+
+async def test_row_delete_cannot_both_delete_and_clear(extra_ds):
+    # reviews is a configured relationship of films whose film_id is
+    # nullable: its rows can be deleted with the film, or kept and cleared
+    db = extra_ds.get_database("data")
+    before = (
+        await db.execute("select count(*) from reviews where film_id = 1")
+    ).first()[0]
+    assert before
+    response = await _delete(
+        extra_ds,
+        "/data/films/1/-/delete",
+        {"delete_links": ["reviews"], "clear_references": ["reviews.film_id"]},
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == [
+        "Cannot both delete and clear reviews.film_id: delete_links deletes reviews"
+    ]
+    assert (await db.execute("select count(*) from films where id = 1")).first()[0]
+    # true leaves out the references that delete_links deletes
+    response = await _delete(
+        extra_ds,
+        "/data/films/1/-/delete",
+        {"delete_links": ["reviews"], "clear_references": True},
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["links_deleted"] == {"reviews": before}
+    assert "reviews.film_id" not in data["references_cleared"]
+    assert {
+        "reference": "reviews.film_id",
+        "reason": "deleted by delete_links",
+    } in data["references_skipped"]
+
+
+async def test_row_delete_clear_instead_of_delete(extra_ds):
+    db = extra_ds.get_database("data")
+    before = (
+        await db.execute("select count(*) from reviews where film_id = 1")
+    ).first()[0]
+    response = await _delete(
+        extra_ds,
+        "/data/films/1/-/delete",
+        {"delete_links": ["film_crew"], "clear_references": ["reviews.film_id"]},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["references_cleared"] == {"reviews.film_id": before}
+    # The reviews are kept, with no film
+    assert (
+        await db.execute("select count(*) from reviews where film_id is null")
+    ).first()[0] == before

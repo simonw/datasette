@@ -343,7 +343,7 @@ The insert row dialog has the same fields for choosing rows to link the new row 
 
 The row edit dialog requires the :ref:`actions_update_row` permission on the table, and the insert row dialog requires :ref:`actions_insert_row` on the table. Adding links through either dialog also requires the :ref:`actions_insert_row` permission on the junction table, removing them requires :ref:`actions_delete_row` on the junction table, and changing the extra columns of existing links requires :ref:`actions_update_row` on the junction table. The search box is only available when the junction table's foreign key points at the related table's primary key.
 
-The dialogs save these changes using the :ref:`many-to-many write API <M2MWriteView>`, which can also be used directly. New related rows are created by the same request that links them, using its :ref:`create items <M2MWriteView_create>`; in the insert row dialog that happens after the new row has been inserted, with its other links.
+Saving is atomic: the row and all of its link changes, including new related rows, are saved by one request, in one transaction. If any part of it fails, such as a missing permission or a value that SQLite rejects, nothing is saved, and the dialog stays open with everything still staged, showing the error, and also under the relationship it is about. The dialogs use the ``m2m`` key of the :ref:`row update <RowUpdateView_m2m>` and :ref:`row insert <TableInsertView_m2m>` APIs, which take the same changes as the :ref:`many-to-many write API <M2MWriteView>`, including its :ref:`create items <M2MWriteView_create>`. Up to 1,000 link changes can be saved at once.
 
 .. _many_to_many_creating:
 

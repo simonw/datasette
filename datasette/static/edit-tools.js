@@ -7776,23 +7776,6 @@ function rowPathFromRowData(row, primaryKeys, columns) {
   return bits.join(",");
 }
 
-async function refreshRowEditRowQuietly(state) {
-  if (isRowPage()) {
-    state.shouldReloadOnClose = true;
-    return;
-  }
-  try {
-    var updatedRow = await fetchUpdatedRowElement(state);
-    if (updatedRow && state.currentRow && document.contains(state.currentRow)) {
-      var importedRow = document.importNode(updatedRow, true);
-      state.currentRow.replaceWith(importedRow);
-      state.currentRow = importedRow;
-    }
-  } catch (_error) {
-    // The dialog already shows an error
-  }
-}
-
 function addInsertedRowToPage(rowElement) {
   var importedRow = document.importNode(rowElement, true);
   var firstRow = document.querySelector("[data-row]");
@@ -7863,32 +7846,54 @@ async function saveRowEditDialog(state) {
       state.modal.close();
       return;
     }
-    var data = null;
-    if (state.mode === "insert" || hasRowChanges) {
-      var payload =
-        state.mode === "insert"
-          ? { row: formValues, return: true }
-          : { update: formValues, return: true };
-      var response = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify(payload),
-      });
-      try {
-        data = await response.json();
-      } catch (_error) {
-        data = null;
-      }
-      if (!response.ok || (data && data.ok === false)) {
-        throw rowMutationRequestError(response, data);
-      }
-      if (state.mode === "edit") {
-        markRowEditFieldsSaved(state);
-      }
+    // The row and its links are saved by one request, in one transaction:
+    // if any part fails nothing is saved, and the dialog stays open with
+    // everything still staged
+    var payload =
+      state.mode === "insert"
+        ? { row: formValues, return: true }
+        : { return: true };
+    if (state.mode === "edit" && hasRowChanges) {
+      payload.update = formValues;
     }
+    if (m2mChanges.length) {
+      var m2mPayload = rowEditM2MPayload(m2mChanges);
+      if (m2mPayload.count > M2M_MAX_REQUEST_ITEMS) {
+        throw new Error(
+          "Too many changes to related rows to save at once: " +
+            m2mNumberText(m2mPayload.count) +
+            ", and at most " +
+            m2mNumberText(M2M_MAX_REQUEST_ITEMS) +
+            " can be saved together. Save some of them, then the rest.",
+        );
+      }
+      payload.m2m = m2mPayload.m2m;
+    }
+    if (state.mode === "edit" && !hasRowChanges) {
+      // Only links changed, so the row page does not say "Updated row"
+      var linksOnlyUrl = new URL(url, location.href);
+      linksOnlyUrl.searchParams.delete("_message");
+      url = linksOnlyUrl.toString();
+    }
+    clearRowEditM2MErrors(m2mChanges);
+    var response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+    var data = null;
+    try {
+      data = await response.json();
+    } catch (_error) {
+      data = null;
+    }
+    if (!response.ok || !data || data.ok === false) {
+      throw rowEditM2MRequestError(m2mChanges, response, data);
+    }
+    var linkResults = rowEditM2MResults(m2mChanges, data);
 
     if (state.mode === "insert") {
       var insertData = tableInsertData() || {};
@@ -7903,21 +7908,11 @@ async function saveRowEditDialog(state) {
         state.modal.close({ restoreFocus: false });
         var missingIdStatus = showRowMutationStatus(
           state.manager,
-          "Inserted row. Refresh the page to see it." +
-            (m2mChanges.length ? " Its links were not added." : ""),
-          !!m2mChanges.length,
+          "Inserted row. Refresh the page to see it.",
+          false,
         );
         missingIdStatus.focus();
         return;
-      }
-      // Links can only be added once the row exists
-      var linkErrorText = "";
-      if (m2mChanges.length) {
-        try {
-          await saveRowEditM2MChanges(state, insertedRowId, m2mChanges);
-        } catch (error) {
-          linkErrorText = " " + error.message;
-        }
       }
 
       state.currentRowId = insertedRowId;
@@ -7929,8 +7924,7 @@ async function saveRowEditDialog(state) {
         state.modal.close({ restoreFocus: false });
         var refreshFailedStatus = showRowMutationStatus(
           state.manager,
-          "Inserted row, but could not refresh the table row. Refresh the page to see it." +
-            linkErrorText,
+          "Inserted row, but could not refresh the table row. Refresh the page to see it.",
           true,
         );
         refreshFailedStatus.focus();
@@ -7943,11 +7937,7 @@ async function saveRowEditDialog(state) {
         );
         var addedRow = addInsertedRowToPage(insertedRow);
         state.modal.close({ restoreFocus: false });
-        showRowMutationStatus(
-          state.manager,
-          insertedStatusMessage + linkErrorText,
-          !!linkErrorText,
-        );
+        showRowMutationStatus(state.manager, insertedStatusMessage, false);
         if (addedRow) {
           var insertedFocusTarget =
             addedRow.querySelector('button[data-row-action="edit"]') ||
@@ -7958,32 +7948,18 @@ async function saveRowEditDialog(state) {
         state.modal.close({ restoreFocus: false });
         var filteredStatus = showRowMutationStatus(
           state.manager,
-          "Inserted row. It does not match the current filters." +
-            linkErrorText,
-          !!linkErrorText,
+          "Inserted row. It does not match the current filters.",
+          false,
         );
         filteredStatus.focus();
       }
       return;
     }
 
-    var linkSummary = "";
-    if (m2mChanges.length) {
-      try {
-        linkSummary =
-          " " +
-          (
-            await saveRowEditM2MChanges(state, state.currentRowId, m2mChanges)
-          ).join(". ") +
-          ".";
-      } catch (error) {
-        // Whatever was saved should show up on the page behind the dialog
-        await refreshRowEditRowQuietly(state);
-        setRowEditDialogSaving(state, false);
-        showRowEditDialogError(state, error.message);
-        return;
-      }
-    }
+    markRowEditFieldsSaved(state);
+    var linkSummary = linkResults.length
+      ? " " + linkResults.join(". ") + "."
+      : "";
 
     if (isRowPage()) {
       state.modal.close({ restoreFocus: false });
@@ -8585,11 +8561,13 @@ function openRowInsertDialog(button, manager) {
 // Used for each editable many-to-many relationship in the row edit and
 // insert dialogs. It only ever works in deltas: the
 // current links are shown a page at a time, and Save sends the staged
-// additions and removals to POST <row>/-/m2m/<name> as {"add", "remove"}.
+// changes with the row, as the m2m key of the row update or insert request,
+// {"<name>": {"add", "update", "remove"}}, so they are saved together.
 
 var M2M_EDITOR_PAGE_SIZE = 50;
-// The write API accepts at most this many values in each list
-var M2M_WRITE_CHUNK_SIZE = 1000;
+// The row update and insert APIs accept at most this many add, update and
+// remove items in all, across every relationship, in one request
+var M2M_MAX_REQUEST_ITEMS = 1000;
 var m2mEditorCount = 0;
 
 function m2mValueKey(value) {
@@ -10402,63 +10380,6 @@ function createM2MLinkEditor(relation, entry, options) {
   return editor;
 }
 
-// Sends the staged changes, in chunks if there are a lot of them. Returns
-// the last response, which describes the links after the change.
-async function saveM2MEditorChanges(editor, writeUrl) {
-  var delta = m2mEditorDelta(editor);
-  var requested = delta.add.length;
-  var added = 0;
-  var removed = 0;
-  var updated = 0;
-  var created = 0;
-  var data = null;
-  while (
-    delta.add.length ||
-    delta.remove.length ||
-    delta.update.length ||
-    !data
-  ) {
-    var body = {};
-    if (delta.remove.length) {
-      body.remove = delta.remove.splice(0, M2M_WRITE_CHUNK_SIZE);
-    }
-    if (delta.update.length) {
-      body.update = delta.update.splice(0, M2M_WRITE_CHUNK_SIZE);
-    }
-    if (delta.add.length) {
-      body.add = delta.add.splice(0, M2M_WRITE_CHUNK_SIZE);
-    }
-    var response = await fetch(writeUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify(body),
-    });
-    try {
-      data = await response.json();
-    } catch (_error) {
-      data = null;
-    }
-    if (!response.ok || !data || data.ok === false) {
-      throw rowMutationRequestError(response, data);
-    }
-    added += data.added || 0;
-    removed += data.removed || 0;
-    updated += data.updated || 0;
-    created += (data.created || []).length;
-  }
-  return {
-    data: data,
-    added: added,
-    removed: removed,
-    updated: updated,
-    created: created,
-    alreadyLinked: requested - added,
-  };
-}
-
 function m2mSaveResultText(relation, result) {
   var bits = [];
   if (result.created) {
@@ -10483,13 +10404,6 @@ function m2mSaveResultText(relation, result) {
 }
 
 // Many-to-many relationships for the row edit dialog
-
-function m2mRowWriteUrl(rowPath, name) {
-  var url = tableBaseUrl();
-  url.pathname =
-    url.pathname.replace(/\/$/, "") + "/" + rowPath + "/-/m2m/" + name;
-  return url.toString();
-}
 
 function createRowEditM2MField(state, relation, entry, options) {
   options = options || {};
@@ -10655,34 +10569,85 @@ function rowEditM2MChanges(state) {
   });
 }
 
-// Saves each changed relationship. Stops at the first error, which is
-// shown next to that relationship and thrown again.
-async function saveRowEditM2MChanges(state, rowPath, changes) {
-  var results = [];
-  for (var i = 0; i < changes.length; i += 1) {
-    var item = changes[i];
-    try {
-      var result = await saveM2MEditorChanges(
-        item.editor,
-        m2mRowWriteUrl(rowPath, item.relation.name),
-      );
-    } catch (error) {
-      m2mEditorSetMessage(item.editor, error.message, true);
-      throw new Error(
-        "Could not save " +
-          item.relation.label +
-          " via " +
-          item.relation.junction +
-          ": " +
-          error.message,
-      );
+// The m2m key of a row update or insert request: for each changed
+// relationship, the add, update and remove lists that the link API takes.
+// count is the number of items in all.
+function rowEditM2MPayload(changes) {
+  var m2m = {};
+  var count = 0;
+  changes.forEach(function (item) {
+    var delta = m2mEditorDelta(item.editor);
+    var body = {};
+    ["remove", "update", "add"].forEach(function (key) {
+      if (delta[key].length) {
+        body[key] = delta[key];
+        count += delta[key].length;
+      }
+    });
+    m2m[item.relation.name] = body;
+  });
+  return { m2m: m2m, count: count };
+}
+
+function clearRowEditM2MErrors(changes) {
+  changes.forEach(function (item) {
+    if (item.editor.message.classList.contains("m2m-editor-message-error")) {
+      m2mEditorSetMessage(item.editor, "");
     }
-    if (!item.editor.insertMode) {
-      m2mEditorReset(item.editor, result.data);
-    }
-    results.push(m2mSaveResultText(item.relation, result));
+  });
+}
+
+// The error for a failed save. Errors about one relationship start with
+// "m2m.<name>: ": they are also shown under that relationship's field, and
+// named after it in the dialog's error.
+function rowEditM2MRequestError(changes, response, data) {
+  if (!data || !Array.isArray(data.errors)) {
+    return rowMutationRequestError(response, data);
   }
-  return results;
+  var messages = new Map();
+  var texts = data.errors.map(function (error) {
+    var item = changes.find(function (change) {
+      return String(error).indexOf("m2m." + change.relation.name + ": ") === 0;
+    });
+    if (!item) {
+      return error;
+    }
+    var message = error.slice(("m2m." + item.relation.name + ": ").length);
+    messages.set(item, (messages.get(item) || []).concat([message]));
+    return (
+      "Could not save " +
+      item.relation.label +
+      " via " +
+      item.relation.junction +
+      ": " +
+      message
+    );
+  });
+  messages.forEach(function (itemMessages, item) {
+    m2mEditorSetMessage(item.editor, itemMessages.join(" "), true);
+  });
+  return new Error(texts.join(" "));
+}
+
+// After a successful save: what changed for each relationship, for the
+// status line. The edit dialog's fields show the saved links.
+function rowEditM2MResults(changes, data) {
+  var m2m = (data && data.m2m) || {};
+  return changes.map(function (item) {
+    var requested = m2mEditorDelta(item.editor).add.length;
+    var entry = m2m[item.relation.name] || {};
+    var result = {
+      added: entry.added || 0,
+      removed: entry.removed || 0,
+      updated: entry.updated || 0,
+      created: (entry.created || []).length,
+    };
+    result.alreadyLinked = requested - result.added;
+    if (!item.editor.insertMode && m2m[item.relation.name]) {
+      m2mEditorReset(item.editor, entry);
+    }
+    return m2mSaveResultText(item.relation, result);
+  });
 }
 
 // After the row itself has been saved, treat its current values as the

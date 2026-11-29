@@ -5274,7 +5274,9 @@ def test_m2m_row_edit_dialog_saves_row_and_links(page, m2m_server):
     page.on(
         "request",
         lambda request: request.method == "POST"
-        and posted.append(urllib.parse.urlparse(request.url).path),
+        and posted.append(
+            (urllib.parse.urlparse(request.url).path, json.loads(request.post_data))
+        ),
     )
     dialog.locator(".row-edit-save").click()
     dialog.wait_for(state="hidden")
@@ -5284,8 +5286,86 @@ def test_m2m_row_edit_dialog_saves_row_and_links(page, m2m_server):
     assert row.locator('td[data-m2m="movie_genres"] .m2m-item').all_inner_texts() == [
         "drama"
     ]
-    # Only the changed relationship was sent
-    assert posted == ["/m2m/movies/2/-/update", "/m2m/movies/2/-/m2m/movie_genres"]
+    # One request for the row and its links, with only the changed
+    # relationship
+    assert posted == [
+        (
+            "/m2m/movies/2/-/update",
+            {
+                "return": True,
+                "update": {"title": "Brazil (1985)"},
+                "m2m": {"movie_genres": {"add": ["drama"]}},
+            },
+        )
+    ]
+    assert page.locator(".row-mutation-status").inner_text() == (
+        "Updated row 2. genres: added 1."
+    )
+
+
+@pytest.mark.playwright
+def test_m2m_row_edit_dialog_failure_saves_nothing(page, m2m_server):
+    page.goto(f"{m2m_server}m2m/movies")
+    page.locator('tr[data-row="1"] button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    genres = dialog.locator('.row-edit-m2m-field[data-m2m="movie_genres"]')
+    genres.locator(".m2m-chip").first.wait_for()
+    dialog.locator('input[name="title"]').fill("Alien (1979)")
+    genres.locator(".m2m-editor-input").click()
+    page.keyboard.type("dram")
+    genres.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Enter")
+    genres.locator(".m2m-chip-new").wait_for()
+    genres.locator(".m2m-chip[data-key='\"horror\"'] .m2m-chip-remove").click()
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    actors.locator(".m2m-chip[data-key='1'] .m2m-chip-edit").click()
+    actors.locator(".m2m-chip-form input[name=role]").fill("Star")
+    page.keyboard.press("Enter")
+
+    # The server refuses the request: one of the values it is sent does not
+    # exist, so the valid changes are not saved either
+    def add_missing_genre(route):
+        body = json.loads(route.request.post_data)
+        body["m2m"]["movie_genres"]["add"].append("missing")
+        route.continue_(post_data=json.dumps(body))
+
+    page.route("**/movies/1/-/update*", add_missing_genre)
+    posted = m2m_posts(page)
+    dialog.locator(".row-edit-save").click()
+    error = dialog.locator(".row-edit-error")
+    error.wait_for()
+    assert posted == ["/m2m/movies/1/-/update"]
+    assert error.inner_text() == (
+        "Could not save genres via movie_genres: Values not found in "
+        'genres.slug: "missing"'
+    )
+    # Next to the relationship too
+    assert genres.locator(".m2m-editor-message").inner_text() == (
+        'Values not found in genres.slug: "missing"'
+    )
+    # Nothing was written
+    assert m2m_sql(m2m_server, "select title from movies where id = 1") == [["Alien"]]
+    assert m2m_linked(m2m_server, "1") == ["horror"]
+    assert m2m_through(m2m_server, 1, "movie_actors")[1] == {"role": "Lead"}
+    # Everything is still staged
+    assert dialog.is_visible()
+    assert dialog.locator('input[name="title"]').input_value() == "Alien (1979)"
+    assert genres.locator(".m2m-chip-new").inner_text().startswith("drama")
+    assert genres.locator(".m2m-chip[data-key='\"horror\"'] .m2m-chip-undo").count()
+    assert (
+        actors.locator(".m2m-chip[data-key='1'] .m2m-chip-label").inner_text()
+        == "Person 1 · Star"
+    )
+    # Saving again, without the bad value, saves everything in one request
+    page.unroute("**/movies/1/-/update*")
+    dialog.locator(".row-edit-save").click()
+    dialog.wait_for(state="hidden")
+    assert posted == ["/m2m/movies/1/-/update", "/m2m/movies/1/-/update"]
+    assert m2m_sql(m2m_server, "select title from movies where id = 1") == [
+        ["Alien (1979)"]
+    ]
+    assert m2m_linked(m2m_server, "1") == ["drama"]
+    assert m2m_through(m2m_server, 1, "movie_actors")[1] == {"role": "Star"}
 
 
 @pytest.mark.playwright
@@ -5521,8 +5601,11 @@ def test_m2m_insert_dialog_sets_extra_columns(page, m2m_server):
     key = crew.locator(".m2m-chip-new").get_attribute("data-key")
     page.keyboard.type("Grip")
     page.keyboard.press("Enter")
+    posted = m2m_posts(page)
     dialog.locator(".row-edit-save").click()
     dialog.wait_for(state="hidden")
+    # The row and its links are inserted by one request
+    assert posted == ["/m2m/movies/-/insert"]
     assert m2m_through(m2m_server, 3, "movie_crew") == {
         int(key): {"job": "Grip", "department": None, "credited": 1}
     }
@@ -5736,7 +5819,7 @@ def test_m2m_leftover_search_text_blocks_edit_dialog_save(page, m2m_create_serve
     assert posted == []
     dialog.locator(".row-edit-save").click()
     dialog.wait_for(state="hidden")
-    assert posted == ["/m2m/movies/1/-/m2m/movie_topics"]
+    assert posted == ["/m2m/movies/1/-/update"]
     assert m2m_sql(m2m_create_server, "select * from movie_topics") == [[1, 1]]
     assert m2m_sql(m2m_create_server, "select count(*) from tags") == [[2]]
 

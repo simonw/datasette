@@ -219,10 +219,20 @@ def single_primary_key(conn, table, role="table"):
     return pks[0][0], normalize_declared_type((pks[0][1] or "").strip())
 
 
+# A type name that can be put into a CREATE TABLE as it is: words, with an
+# optional size such as (255) or (10, 2)
+_SAFE_TYPE_RE = re.compile(
+    r"^[A-Za-z][A-Za-z0-9_ ]*(\(\s*[+-]?\d+\s*(,\s*[+-]?\d+\s*)?\))?$"
+)
+
+
 def _column_sql(column, declared_type, table, table_column):
     parts = [escape_sqlite(column)]
-    if declared_type:
-        parts.append(declared_type)
+    # The declared type of a column comes from the schema, and a quoted
+    # type name such as "int, evil text" could say anything: anything that
+    # is not a plain type name is left out, so the column has no type
+    if declared_type and _SAFE_TYPE_RE.match(declared_type.strip()):
+        parts.append(declared_type.strip())
     parts.append("NOT NULL")
     parts.append(f"REFERENCES {escape_sqlite(table)}({escape_sqlite(table_column)})")
     return " ".join(parts)

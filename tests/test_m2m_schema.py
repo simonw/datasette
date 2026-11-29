@@ -1423,3 +1423,41 @@ async def test_visible_schema_names_uses_one_bulk_permission_check(
     names = await visible_schema_names(hidden_ds, actor, db)
     assert "brand_new" in names
     assert [r.child for r in calls] == ["brand_new"]
+
+
+@pytest.mark.parametrize(
+    "declared,expected",
+    (
+        ('"int, evil text"', None),
+        ('"int) check (0"', None),
+        ("VARCHAR(255)", "VARCHAR(255)"),
+        ("DECIMAL(10, 2)", "DECIMAL(10, 2)"),
+        ("unsigned big int", "unsigned big int"),
+        ("text", "TEXT"),
+        ("", None),
+    ),
+)
+async def test_junction_column_types_from_odd_declared_types(ds, declared, expected):
+    db = ds.get_database("data")
+    await db.execute_write(f"create table weird (id {declared} primary key, name text)")
+    response = await _post(ds, "/data/weird/-/m2m/-/create", {"other_table": "tags"})
+    assert response.status_code == 201, response.text
+    data = response.json()
+    junction = data["junction"]
+    columns = await db.execute_fn(
+        lambda conn: [
+            (row[1], row[2]) for row in conn.execute(f'PRAGMA table_info("{junction}")')
+        ]
+    )
+    near = [c for c in columns if c[0] == "weird_id"]
+    # Exactly the two foreign key columns, the near one with the type
+    # declared, or none
+    assert len(columns) == 2, data["schema"]
+    assert near == [("weird_id", expected or "")]
+    fks = await db.execute_fn(
+        lambda conn: [
+            (row[3], row[2])
+            for row in conn.execute(f'PRAGMA foreign_key_list("{junction}")')
+        ]
+    )
+    assert ("weird_id", "weird") in fks

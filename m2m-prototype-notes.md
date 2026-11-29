@@ -641,3 +641,7 @@ Fixes for R1 to R6 of the independent code review, plus the `?_through=` redirec
 ## m2m_through limits (guide 7.2 item 3)
 
 - `inline_m2m_through()` runs with `custom_time_limit=facet_time_limit_ms`, like the prefetch. On `QueryInterrupted` or `sqlite3.Error` it returns `M2MThroughUnavailable` (an empty dict with `.error`): rows get no through column and `_with_m2m_error()` adds a top-level `m2m_through_error`. Non-unique pairs read at most `M2M_LINKS_LIMIT + 1` junction rows per row (a `row_number() over (partition by near ...)` window, SQLite 3.25+), return 10 and add a `_m2m.J.through_truncated` boolean column (only for non-unique relationships, so unique ones keep their shape). The editor's paging and server filter (`m2mFetchLinkedRows()`) treat `m2m_through_error` as an error shown in the field, and `through_truncated` sets the chip's "10+ rows". Tests: `test_m2m_through_caps_junction_rows_per_row`, `test_m2m_through_timeout_or_error`, `test_m2m_editor_shows_m2m_through_error`.
+
+## Declared types in junction DDL (review R8)
+
+- `_column_sql()` only writes the referenced primary key's declared type (after `normalize_declared_type()`) into the junction `CREATE TABLE` if it matches `_SAFE_TYPE_RE`: letters, digits, underscores and spaces, starting with a letter, with an optional `(n)` or `(n, m)`. Anything else, such as a quoted type `"int, evil text"` that used to add a column and move the foreign key onto it, is left out, so the column has no type. Test: `test_junction_column_types_from_odd_declared_types`.

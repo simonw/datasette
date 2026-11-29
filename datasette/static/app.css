@@ -4643,6 +4643,23 @@ datasette-autocomplete input[type="text"],
     font-weight: 600;
 }
 
+/* Shown when a search finds nothing, with the empty-message attribute */
+.datasette-autocomplete-empty {
+    color: var(--muted);
+    cursor: default;
+    font-style: italic;
+    padding: 7px 9px;
+}
+
+/* Actions such as "+ Create tags row", after the rows */
+.datasette-autocomplete-action {
+    border-top: 1px solid var(--rule);
+    color: #1a3f9e;
+}
+.datasette-autocomplete-empty + .datasette-autocomplete-action {
+    border-top: 0;
+}
+
 .datasette-autocomplete-status {
     border: 0;
     clip: rect(0 0 0 0);

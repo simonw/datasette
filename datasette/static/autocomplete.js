@@ -1,3 +1,23 @@
+// <datasette-autocomplete src="/db/table/-/autocomplete"><input></datasette-autocomplete>
+//
+// Suggests rows from a table's /-/autocomplete endpoint as the input is
+// typed in. Options, all optional:
+//
+// - suggest-on-focus attribute: suggest rows when the empty input is focused
+// - empty-message attribute: text for a line that is shown, and cannot be
+//   chosen, when a search finds no rows, such as "No matching tags rows".
+//   Without it the list stays closed when nothing matches.
+// - element.prepareResults = async (rows) => rows: a hook that can change
+//   the rows before they are shown. A row with _disabled: true is shown
+//   greyed out and choosing it fires datasette-autocomplete-unavailable; a
+//   _note is shown after its label. A row with _action set (any string) and
+//   _actionLabel is an action, such as "+ Create tags row", shown after the
+//   rows: choosing it fires datasette-autocomplete-action with the row in
+//   event.detail.row and leaves the input as it is. Actions do not count as
+//   matches, and are never highlighted until the arrow keys reach them.
+//
+// Choosing a row sets the input to its key and fires
+// datasette-autocomplete-select.
 (function () {
   function autocompleteValueFromRow(row) {
     var pks = (row && row.pks) || {};
@@ -177,6 +197,7 @@
       }
       var fetchId = this.fetchId + 1;
       this.fetchId = fetchId;
+      this.query = query;
       this.status.textContent = "Searching...";
 
       try {
@@ -220,10 +241,25 @@
     render() {
       this.listbox.textContent = "";
       this.activeIndex = -1;
-      if (!this.results.length) {
+      var matches = this.results.filter((row) => !row._action).length;
+      var emptyMessage = this.query ? this.getAttribute("empty-message") : null;
+      if (!this.results.length && !emptyMessage) {
         this.close();
         this.status.textContent = "No matches";
         return;
+      }
+
+      if (!matches && emptyMessage) {
+        // Says so, rather than not opening at all; it cannot be chosen
+        var empty = document.createElement("div");
+        empty.className = "datasette-autocomplete-empty";
+        empty.setAttribute("role", "presentation");
+        empty.textContent = emptyMessage;
+        empty.addEventListener("mousedown", (ev) => {
+          // Keep focus in the input
+          ev.preventDefault();
+        });
+        this.listbox.appendChild(empty);
       }
 
       this.results.forEach((row, index) => {
@@ -233,8 +269,14 @@
         option.setAttribute("role", "option");
         option.setAttribute("aria-selected", "false");
         option.dataset.index = String(index);
-        option.dataset.value = autocompleteValueFromRow(row);
-        option.textContent = autocompleteLabelFromRow(row);
+        if (row._action) {
+          option.classList.add("datasette-autocomplete-action");
+          option.dataset.action = String(row._action);
+          option.textContent = row._actionLabel || String(row._action);
+        } else {
+          option.dataset.value = autocompleteValueFromRow(row);
+          option.textContent = autocompleteLabelFromRow(row);
+        }
         if (row._disabled) {
           option.setAttribute("aria-disabled", "true");
           option.classList.add("datasette-autocomplete-option-disabled");
@@ -254,10 +296,17 @@
 
       this.listbox.hidden = false;
       this.input.setAttribute("aria-expanded", "true");
-      this.status.textContent =
-        this.results.length + (this.results.length === 1 ? " match" : " matches");
+      this.status.textContent = matches
+        ? matches + (matches === 1 ? " match" : " matches")
+        : emptyMessage || "No matches";
       this.positionListbox();
-      this.setActiveIndex(0);
+      // Enter picks the first row, never an action
+      var first = this.results.findIndex((row) => !row._action);
+      if (first >= 0) {
+        this.setActiveIndex(first);
+      } else {
+        this.input.removeAttribute("aria-activedescendant");
+      }
     }
 
     // The list is absolutely positioned inside this element, so it stays
@@ -367,6 +416,17 @@
     chooseIndex(index) {
       var row = this.results[index];
       if (!row) {
+        return;
+      }
+      if (row._action && !row._disabled) {
+        this.close();
+        this.status.textContent = row._actionLabel || String(row._action);
+        this.dispatchEvent(
+          new CustomEvent("datasette-autocomplete-action", {
+            bubbles: true,
+            detail: { row: row, action: row._action },
+          }),
+        );
         return;
       }
       if (row._disabled) {

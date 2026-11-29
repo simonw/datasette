@@ -1225,29 +1225,68 @@ class RowUpdateView(BaseView):
         self.ds = datasette
 
     async def post(self, request):
+        from datasette.views.m2m_write import (
+            M2MWriteError,
+            check_row_m2m_update,
+            prepare_row_m2m,
+            row_m2m_events_and_response,
+            write_row_m2m,
+        )
+
+        data = None
         ok, resolved = await _resolve_row_and_check_permission(
             self.ds, request, "update-row"
         )
         if not ok:
-            return resolved
+            if resolved.status != 403:
+                return resolved
+            # A request that only changes links, with m2m and no column
+            # changes, needs view-table and the junction table permissions,
+            # as the link API does - not update-row
+            denied = resolved
+            try:
+                data = await request.json()
+            except (json.JSONDecodeError, PayloadTooLarge):
+                return denied
+            if not (
+                isinstance(data, dict)
+                and "m2m" in data
+                and not data.get("update")
+                and isinstance(data.get("update", {}), dict)
+            ):
+                return denied
+            ok, resolved = await _resolve_row_and_check_permission(
+                self.ds, request, "view-table"
+            )
+            if not ok:
+                return resolved
 
-        try:
-            data = await request.json()
-        except json.JSONDecodeError as e:
-            return Response.error([f"Invalid JSON: {e}"])
-        except PayloadTooLarge as e:
-            return Response.error([str(e)], 413)
+        if data is None:
+            try:
+                data = await request.json()
+            except json.JSONDecodeError as e:
+                return Response.error([f"Invalid JSON: {e}"])
+            except PayloadTooLarge as e:
+                return Response.error([str(e)], 413)
 
         if not isinstance(data, dict):
             return Response.error(["JSON must be a dictionary"])
-        if "update" not in data or not isinstance(data["update"], dict):
+        has_m2m = "m2m" in data
+        # update can be left out of a request that only changes links
+        if not has_m2m and (
+            "update" not in data or not isinstance(data["update"], dict)
+        ):
             return Response.error(["JSON must contain an update dictionary"])
+        if has_m2m and not isinstance(data.get("update", {}), dict):
+            return Response.error(["update must be a dictionary"])
 
-        invalid_keys = set(data.keys()) - {"update", "return", "alter"}
+        invalid_keys = set(data.keys()) - {"update", "return", "alter", "m2m"}
         if invalid_keys:
             return Response.error(["Invalid keys: {}".format(", ".join(invalid_keys))])
 
-        update = data["update"]
+        update = data.get("update") or {}
+        # With m2m, an empty or missing update changes no columns
+        update_columns = bool(update) or not has_m2m
         try:
             update = decode_write_json_row(update)
         except WriteJsonValueError as e:
@@ -1270,14 +1309,29 @@ class RowUpdateView(BaseView):
         ):
             return Response.error(["Permission denied for alter-table"], 403)
 
+        plans = []
+        if has_m2m:
+            try:
+                plans = await prepare_row_m2m(
+                    self.ds, request, resolved.db, resolved.table, data["m2m"]
+                )
+                check_row_m2m_update(plans, update, resolved.row)
+            except M2MWriteError as e:
+                return Response.error(e.errors, e.status)
+
         def update_row(conn):
             check_structured_write_table(conn, resolved.table)
-            sqlite_utils.Database(conn)[resolved.table].update(
-                resolved.pk_values, update, alter=alter
-            )
+            if update_columns:
+                sqlite_utils.Database(conn)[resolved.table].update(
+                    resolved.pk_values, update, alter=alter
+                )
+            # In the same transaction, so a failure here undoes the update
+            return write_row_m2m(conn, plans, resolved.row)
 
         try:
-            await resolved.db.execute_write_fn(update_row, request=request)
+            m2m_done = await resolved.db.execute_write_fn(update_row, request=request)
+        except M2MWriteError as e:
+            return Response.error(e.errors, e.status)
         except Exception as e:  # noqa: BLE001
             # TODO: narrow to expected write errors so Datasette bugs surface as 500s
             return Response.error([str(e)], 400)
@@ -1298,14 +1352,19 @@ class RowUpdateView(BaseView):
             returned_row = results.dicts()[0]
             result["rows"] = [returned_row]
 
-        await self.ds.track_event(
-            UpdateRowEvent(
-                actor=request.actor,
-                database=resolved.db.name,
-                table=resolved.table,
-                pks=resolved.pk_values,
+        if update_columns:
+            await self.ds.track_event(
+                UpdateRowEvent(
+                    actor=request.actor,
+                    database=resolved.db.name,
+                    table=resolved.table,
+                    pks=resolved.pk_values,
+                )
             )
-        )
+        if has_m2m:
+            result["m2m"] = await row_m2m_events_and_response(
+                self.ds, request, m2m_done, resolved.row, resolved.pks
+            )
 
         if request.args.get("_message"):
             self.ds.add_message(

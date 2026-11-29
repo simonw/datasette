@@ -2,6 +2,12 @@
 POST /<database>/<table>/<row-pks>/-/m2m/<relationship> - add and remove
 links between a row and rows of another table, by inserting and deleting
 rows in the junction table.
+
+The checks and the write are also used by the ``m2m`` key of the row update
+and row insert APIs, which change a row and its links in one transaction:
+``find_editable_relation()``, ``M2MWritePlan.prepare()``, then
+``M2MWritePlan.write()`` inside the write and ``events()`` and
+``response()`` after it.
 """
 
 import json
@@ -20,6 +26,7 @@ from datasette.m2m import (
     parse_m2m_name,
     resolve_m2m_relation,
 )
+from datasette.resources import TableResource
 from datasette.utils import (
     WriteJsonValueError,
     decode_write_json_row,
@@ -34,8 +41,25 @@ from .base import BaseView
 from .row import _resolve_row_and_check_permission
 from .table import _validate_column_types
 
-# Most values that can be added or removed in one request
+# Most values that can be added, updated or removed in one list of a request
 M2M_MAX_WRITE_VALUES = 1000
+# Most add, update and remove items in all, across every relationship, in
+# the m2m key of one row update or row insert request
+M2M_MAX_REQUEST_VALUES = 1000
+
+
+class M2MWriteError(Exception):
+    """
+    A request to change links that cannot be carried out. Raised before
+    anything is written, or inside the write, which rolls it back.
+    """
+
+    def __init__(self, errors, status=400):
+        if isinstance(errors, str):
+            errors = [errors]
+        super().__init__(" ".join(errors))
+        self.errors = errors
+        self.status = status
 
 
 def _valid_value(value):
@@ -186,54 +210,88 @@ async def _find_relation(datasette, request, db, table, name):
     return displayed
 
 
-class M2MWriteView(BaseView):
-    name = "row-m2m"
+async def find_editable_relation(datasette, request, db, table, name):
+    """
+    The ``DisplayedM2M`` for relationship ``name`` of ``table``, raising
+    ``M2MWriteError`` (404) if there is no such relationship, or (400) if
+    links cannot be edited through it.
+    """
+    try:
+        displayed = await _find_relation(datasette, request, db, table, name)
+    except BadRequest as e:
+        raise M2MWriteError(str(e), 404)
+    if not displayed.editable:
+        raise M2MWriteError(_not_editable_message(displayed, table), 400)
+    return displayed
 
-    def __init__(self, datasette):
-        self.ds = datasette
 
-    async def post(self, request):
-        ok, resolved = await _resolve_row_and_check_permission(
-            self.ds, request, "view-table"
-        )
-        if not ok:
-            return resolved
-        db = resolved.db
-        table = resolved.table
-        name = request.url_vars["m2m"]
-        try:
-            displayed = await _find_relation(self.ds, request, db, table, name)
-        except BadRequest as e:
-            return Response.error([str(e)], 404)
+def _check_lists(data):
+    "``(add, remove, update)`` from a request body, checking its shape"
+    if not isinstance(data, dict):
+        raise M2MWriteError("JSON must be a dictionary")
+    invalid_keys = set(data.keys()) - {"add", "remove", "update"}
+    if invalid_keys:
+        raise M2MWriteError("Invalid keys: {}".format(", ".join(sorted(invalid_keys))))
+    add = data.get("add") or []
+    remove = data.get("remove") or []
+    update = data.get("update") or []
+    for key, values in (("add", add), ("remove", remove), ("update", update)):
+        if not isinstance(values, list):
+            raise M2MWriteError(f"{key} must be a list")
+        if len(values) > M2M_MAX_WRITE_VALUES:
+            raise M2MWriteError(f"{key} can have at most {M2M_MAX_WRITE_VALUES} values")
+    if not all(_valid_value(v) for v in remove):
+        raise M2MWriteError("remove must be a list of strings or numbers")
+    return add, remove, update
+
+
+def count_m2m_items(data):
+    """
+    The number of add, update and remove items in a request body, or 0 if
+    it is not the right shape (which ``M2MWritePlan.prepare()`` reports)
+    """
+    if not isinstance(data, dict):
+        return 0
+    return sum(
+        len(data[key])
+        for key in ("add", "remove", "update")
+        if isinstance(data.get(key), list)
+    )
+
+
+class M2MWriteResult:
+    def __init__(self, added=0, removed=0, updated_pks=None, created=None):
+        self.added = added
+        self.removed = removed
+        self.updated_pks = updated_pks or []
+        self.created = created or []
+
+
+class M2MWritePlan:
+    """
+    A checked request to change the links of one row through one
+    relationship. ``prepare()`` does every check that can be made before
+    writing, ``write()`` makes the changes using a connection that is already
+    in a transaction, and ``events()`` and ``response()`` describe them.
+    """
+
+    @classmethod
+    async def prepare(cls, datasette, request, db, table, displayed, data):
+        """
+        Check the body ``data`` of a request to change links through the
+        relationship ``displayed`` of ``table``. Raises ``M2MWriteError``.
+        Does not need the row: the row insert API prepares the links before
+        the row exists.
+        """
+        plan = cls()
+        plan.datasette = datasette
+        plan.db = db
+        plan.table = table
+        plan.displayed = displayed
         relation = displayed.relation
-        if not displayed.editable:
-            return Response.error([_not_editable_message(displayed, table)], 400)
-
-        try:
-            data = await request.json()
-        except json.JSONDecodeError as e:
-            return Response.error([f"Invalid JSON: {e}"])
-        except PayloadTooLarge as e:
-            return Response.error([str(e)], 413)
-        if not isinstance(data, dict):
-            return Response.error(["JSON must be a dictionary"])
-        invalid_keys = set(data.keys()) - {"add", "remove", "update"}
-        if invalid_keys:
-            return Response.error(
-                ["Invalid keys: {}".format(", ".join(sorted(invalid_keys)))]
-            )
-        add = data.get("add") or []
-        remove = data.get("remove") or []
-        update = data.get("update") or []
-        for key, values in (("add", add), ("remove", remove), ("update", update)):
-            if not isinstance(values, list):
-                return Response.error([f"{key} must be a list"], 400)
-            if len(values) > M2M_MAX_WRITE_VALUES:
-                return Response.error(
-                    [f"{key} can have at most {M2M_MAX_WRITE_VALUES} values"], 400
-                )
-        if not all(_valid_value(v) for v in remove):
-            return Response.error(["remove must be a list of strings or numbers"], 400)
+        plan.relation = relation
+        add, remove, update = _check_lists(data)
+        plan.remove = remove
 
         extra_columns = {c.name: c for c in displayed.extra_columns}
 
@@ -244,84 +302,69 @@ class M2MWriteView(BaseView):
             add_items = [
                 _parse_item(item, "add", relation, extra_columns) for item in add
             ]
-            update_items = [
+            plan.update_items = [
                 _parse_item(item, "update", relation, extra_columns) for item in update
             ]
         except _ItemError as e:
-            return Response.error([str(e)], 400)
+            raise M2MWriteError(str(e))
         ct_errors = await _validate_column_types(
-            self.ds,
+            datasette,
             db.name,
             relation.junction,
-            [through for _, through, _ in add_items + update_items if through],
+            [through for _, through, _ in add_items + plan.update_items if through],
         )
         if ct_errors:
-            return Response.error(ct_errors, 400)
+            raise M2MWriteError(ct_errors)
 
         if not db.is_mutable:
-            return Response.error(["Database is immutable"], 403)
+            raise M2MWriteError("Database is immutable", 403)
         if add and not displayed.can_add:
-            return Response.error(
-                [f"Permission denied: need insert-row on {relation.junction}"], 403
+            raise M2MWriteError(
+                f"Permission denied: need insert-row on {relation.junction}", 403
             )
         if remove and not displayed.can_remove:
-            return Response.error(
-                [f"Permission denied: need delete-row on {relation.junction}"], 403
+            raise M2MWriteError(
+                f"Permission denied: need delete-row on {relation.junction}", 403
             )
         if update and not displayed.can_update:
-            return Response.error(
-                [f"Permission denied: need update-row on {relation.junction}"], 403
+            raise M2MWriteError(
+                f"Permission denied: need update-row on {relation.junction}", 403
             )
         creates = [create for _, _, create in add_items if create is not None]
         if creates:
             if not displayed.create_label_column:
-                return Response.error(
-                    [
-                        f"Cannot create {relation.other_table} rows through {relation.junction}: {displayed.create_reason}"
-                    ],
-                    400,
+                raise M2MWriteError(
+                    f"Cannot create {relation.other_table} rows through {relation.junction}: {displayed.create_reason}"
                 )
             if not displayed.can_create:
-                return Response.error(
-                    [f"Permission denied: need insert-row on {relation.other_table}"],
+                raise M2MWriteError(
+                    f"Permission denied: need insert-row on {relation.other_table}",
                     403,
                 )
             try:
                 labels = [_parse_create(create, displayed) for create in creates]
             except _ItemError as e:
-                return Response.error([str(e)], 400)
+                raise M2MWriteError(str(e))
             ct_errors = await _validate_column_types(
-                self.ds,
+                datasette,
                 db.name,
                 relation.other_table,
                 [{displayed.create_label_column: label} for label in labels],
             )
             if ct_errors:
-                return Response.error(ct_errors, 400)
+                raise M2MWriteError(ct_errors)
         if update and not displayed.unique_pair:
-            return Response.error(
-                [
-                    (
-                        f"Cannot update links through {relation.junction}: it can "
-                        "link the same pair of rows more than once, so a value "
-                        "does not identify one row. Update rows in the "
-                        f"{relation.junction} table directly"
-                    )
-                ],
-                400,
-            )
-
-        try:
-            near_value = resolved.row[relation.table_column]
-        except (KeyError, IndexError):
-            return Response.error(
-                [f"Row has no {relation.table_column} column to link with"], 400
+            raise M2MWriteError(
+                f"Cannot update links through {relation.junction}: it can "
+                "link the same pair of rows more than once, so a value "
+                "does not identify one row. Update rows in the "
+                f"{relation.junction} table directly"
             )
 
         # Values to add must exist in the other table. The value stored in the
         # junction table is the other table's own value, so "3" sent for an
         # integer key is stored as 3.
-        to_add = []
+        plan.to_add = []
         if add_items:
             # Extra NOT NULL columns without defaults must be given a value
             required = [
@@ -338,28 +381,25 @@ class M2MWriteView(BaseView):
                     else:
                         described = json.dumps(create)
                         example = '"create": ' + json.dumps(create)
-                    return Response.error(
-                        [
-                            "Cannot add {} through {}: column{} {} must be set, "
-                            "for example {{{}, {}}}".format(
-                                described,
-                                relation.junction,
-                                "s" if len(unset) > 1 else "",
-                                ", ".join(unset),
-                                example,
-                                '"through": {{{}}}'.format(
-                                    ", ".join(f'"{c}": ...' for c in unset)
-                                ),
-                            )
-                        ],
-                        400,
+                    raise M2MWriteError(
+                        "Cannot add {} through {}: column{} {} must be set, "
+                        "for example {{{}, {}}}".format(
+                            described,
+                            relation.junction,
+                            "s" if len(unset) > 1 else "",
+                            ", ".join(unset),
+                            example,
+                            '"through": {{{}}}'.format(
+                                ", ".join(f'"{c}": ...' for c in unset)
+                            ),
+                        )
                     )
             missing = []
             seen = set()
             for value, through, create in add_items:
                 if create is not None:
                     # Created, or found by its label, inside the write
-                    to_add.append(
+                    plan.to_add.append(
                         (None, through, create[displayed.create_label_column])
                     )
                     continue
@@ -377,23 +417,38 @@ class M2MWriteView(BaseView):
                 if row is None:
                     missing.append(value)
                 else:
-                    to_add.append((row[0], through, None))
+                    plan.to_add.append((row[0], through, None))
             if missing:
-                return Response.error(
-                    [
-                        "Values not found in {}.{}: {}".format(
-                            relation.other_table,
-                            relation.other_column,
-                            ", ".join(json.dumps(v) for v in missing),
-                        )
-                    ],
-                    400,
+                raise M2MWriteError(
+                    "Values not found in {}.{}: {}".format(
+                        relation.other_table,
+                        relation.other_column,
+                        ", ".join(json.dumps(v) for v in missing),
+                    )
                 )
 
+        plan.junction_pks = await db.primary_keys(relation.junction) or ["rowid"]
+        # A new row is only created if no row has that label already, when
+        # labels are unique: otherwise that row is linked instead
+        plan.label_unique = bool(creates) and await column_is_unique(
+            db, relation.other_table, displayed.create_label_column
+        )
+        return plan
+
+    def write(self, conn, near_value):
+        """
+        Make the changes for the row whose linking column holds
+        ``near_value``, using ``conn``, which must already be in a
+        transaction: an error leaves it to the caller to roll back. Removes,
+        then updates, then adds. Returns ``M2MWriteResult``.
+        """
+        relation = self.relation
+        displayed = self.displayed
         junction_sql = escape_sqlite(relation.junction)
         near_sql = escape_sqlite(relation.near_column)
         far_sql = escape_sqlite(relation.far_column)
-        junction_pks = await db.primary_keys(relation.junction) or ["rowid"]
+        junction_pks = self.junction_pks
+        label_unique = self.label_unique
 
         def far_matches(value, param):
             if (
@@ -414,192 +469,191 @@ class M2MWriteView(BaseView):
         )
         other_pk_sql = escape_sqlite(relation.other_column)
         label_is_pk = displayed.create_label_column == relation.other_column
-        # A new row is only created if no row has that label already, when
-        # labels are unique: otherwise that row is linked instead
-        label_unique = bool(creates) and await column_is_unique(
-            db, relation.other_table, displayed.create_label_column
-        )
 
-        def write(conn):
-            check_structured_write_table(conn, relation.junction)
-            removed = added = 0
-            updated_pks = []
-            created = []
-            # Rows created by this request, by label, so that the same label
-            # twice creates one row
-            created_by_label = {}
+        check_structured_write_table(conn, relation.junction)
+        result = M2MWriteResult()
+        created = result.created
+        # Rows created by this request, by label, so that the same label
+        # twice creates one row
+        created_by_label = {}
 
-            def value_for_label(label):
-                if label in created_by_label:
-                    return created_by_label[label]
-                if label_unique:
-                    row = conn.execute(
-                        f"select {other_pk_sql} from {other_sql} "
-                        f"where {label_sql} = :label limit 1",
-                        {"label": label},
-                    ).fetchone()
-                    if row is not None:
-                        created_by_label[label] = row[0]
-                        return row[0]
-                if not created:
-                    check_structured_write_table(conn, relation.other_table)
-                cursor = conn.execute(
-                    f"insert into {other_sql} ({label_sql}) values (:label)",
+        def value_for_label(label):
+            if label in created_by_label:
+                return created_by_label[label]
+            if label_unique:
+                row = conn.execute(
+                    f"select {other_pk_sql} from {other_sql} "
+                    f"where {label_sql} = :label limit 1",
                     {"label": label},
-                )
-                value = label if label_is_pk else cursor.lastrowid
-                created.append({"value": value, "label": label})
-                created_by_label[label] = value
-                return value
-
-            for value in remove:
-                cursor = conn.execute(
-                    f"delete from {junction_sql} where {near_sql} = :near and "
-                    + far_matches(value, "far"),
-                    {"near": near_value, "far": value},
-                )
-                removed += cursor.rowcount
-            for value, through, _ in update_items:
-                where = f"{near_sql} = :near and " + far_matches(value, "far")
-                params = {"near": near_value, "far": value}
-                pks = conn.execute(
-                    "select {} from {} where {}".format(
-                        ", ".join(escape_sqlite(pk) for pk in junction_pks),
-                        junction_sql,
-                        where,
-                    ),
-                    params,
-                ).fetchall()
-                if not pks:
-                    raise _NotLinked(value)
-                columns = list(through)
-                for i, column in enumerate(columns):
-                    params[f"u{i}"] = through[column]
-                conn.execute(
-                    "update {} set {} where {}".format(
-                        junction_sql,
-                        ", ".join(
-                            f"{escape_sqlite(column)} = :u{i}"
-                            for i, column in enumerate(columns)
-                        ),
-                        where,
-                    ),
-                    params,
-                )
-                updated_pks.extend(list(row) for row in pks)
-            for value, through, create_label in to_add:
-                if create_label is not None:
-                    value = value_for_label(create_label)
-                # Extra columns that are not given keep their defaults
-                columns = list(through)
-                params = {"near": near_value, "far": value}
-                for i, column in enumerate(columns):
-                    params[f"a{i}"] = through[column]
-                cursor = conn.execute(
-                    "insert into {j} ({cols}) select {values} where not exists ("
-                    "select 1 from {j} where {near} = :near and {far} = :far)".format(
-                        j=junction_sql,
-                        cols=", ".join(
-                            [near_sql, far_sql] + [escape_sqlite(c) for c in columns]
-                        ),
-                        values=", ".join(
-                            [":near", ":far"] + [f":a{i}" for i in range(len(columns))]
-                        ),
-                        near=near_sql,
-                        far=far_sql,
-                    ),
-                    params,
-                )
-                added += cursor.rowcount
-            return added, removed, updated_pks, created
-
-        try:
-            added, removed, updated_pks, created = await db.execute_write_fn(
-                write, request=request
+                ).fetchone()
+                if row is not None:
+                    created_by_label[label] = row[0]
+                    return row[0]
+            if not created:
+                check_structured_write_table(conn, relation.other_table)
+            cursor = conn.execute(
+                f"insert into {other_sql} ({label_sql}) values (:label)",
+                {"label": label},
             )
-        except _NotLinked as e:
-            # Nothing was written: the whole request is one transaction
-            return Response.error(
-                [f"Cannot update {json.dumps(e.value)}: it is not linked to this row"],
-                400,
-            )
-        except Exception as e:  # noqa: BLE001
-            # Mirrors the other write endpoints
-            return Response.error([str(e)], 400)
+            value = label if label_is_pk else cursor.lastrowid
+            created.append({"value": value, "label": label})
+            created_by_label[label] = value
+            return value
 
-        for pks in updated_pks:
-            await self.ds.track_event(
-                UpdateRowEvent(
-                    actor=request.actor,
-                    database=db.name,
-                    table=relation.junction,
-                    pks=pks,
-                )
+        for value in self.remove:
+            cursor = conn.execute(
+                f"delete from {junction_sql} where {near_sql} = :near and "
+                + far_matches(value, "far"),
+                {"near": near_value, "far": value},
             )
-        if created:
+            result.removed += cursor.rowcount
+        for value, through, _ in self.update_items:
+            where = f"{near_sql} = :near and " + far_matches(value, "far")
+            params = {"near": near_value, "far": value}
+            pks = conn.execute(
+                "select {} from {} where {}".format(
+                    ", ".join(escape_sqlite(pk) for pk in junction_pks),
+                    junction_sql,
+                    where,
+                ),
+                params,
+            ).fetchall()
+            if not pks:
+                # The caller rolls back whatever was written before this
+                raise M2MWriteError(
+                    f"Cannot update {json.dumps(value)}: it is not linked to this row"
+                )
+            columns = list(through)
+            for i, column in enumerate(columns):
+                params[f"u{i}"] = through[column]
+            conn.execute(
+                "update {} set {} where {}".format(
+                    junction_sql,
+                    ", ".join(
+                        f"{escape_sqlite(column)} = :u{i}"
+                        for i, column in enumerate(columns)
+                    ),
+                    where,
+                ),
+                params,
+            )
+            result.updated_pks.extend(list(row) for row in pks)
+        for value, through, create_label in self.to_add:
+            if create_label is not None:
+                value = value_for_label(create_label)
+            # Extra columns that are not given keep their defaults
+            columns = list(through)
+            params = {"near": near_value, "far": value}
+            for i, column in enumerate(columns):
+                params[f"a{i}"] = through[column]
+            cursor = conn.execute(
+                "insert into {j} ({cols}) select {values} where not exists ("
+                "select 1 from {j} where {near} = :near and {far} = :far)".format(
+                    j=junction_sql,
+                    cols=", ".join(
+                        [near_sql, far_sql] + [escape_sqlite(c) for c in columns]
+                    ),
+                    values=", ".join(
+                        [":near", ":far"] + [f":a{i}" for i in range(len(columns))]
+                    ),
+                    near=near_sql,
+                    far=far_sql,
+                ),
+                params,
+            )
+            result.added += cursor.rowcount
+        return result
+
+    def events(self, actor, near_value, result):
+        """
+        The events for a write that has been committed: an update event for
+        each changed link, then the rows created in the other table, then
+        the links added and removed
+        """
+        relation = self.relation
+        database = self.db.name
+        events = [
+            UpdateRowEvent(
+                actor=actor,
+                database=database,
+                table=relation.junction,
+                pks=pks,
+            )
+            for pks in result.updated_pks
+        ]
+        if result.created:
             # As for rows inserted with the insert API
-            await self.ds.track_event(
+            events.append(
                 InsertRowsEvent(
-                    actor=request.actor,
-                    database=db.name,
+                    actor=actor,
+                    database=database,
                     table=relation.other_table,
-                    num_rows=len(created),
+                    num_rows=len(result.created),
                     ignore=False,
                     replace=False,
                 )
             )
-        if added:
-            await self.ds.track_event(
+        if result.added:
+            events.append(
                 InsertRowsEvent(
-                    actor=request.actor,
-                    database=db.name,
+                    actor=actor,
+                    database=database,
                     table=relation.junction,
-                    num_rows=added,
+                    num_rows=result.added,
                     ignore=True,
                     replace=False,
                 )
             )
-        if removed:
+        if result.removed:
             # The junction rows have no single primary key to report, so the
             # event names the row whose links were removed
-            await self.ds.track_event(
+            events.append(
                 DeleteRowEvent(
-                    actor=request.actor,
-                    database=db.name,
+                    actor=actor,
+                    database=database,
                     table=relation.junction,
                     pks=[near_value],
                 )
             )
+        return events
 
+    async def response(self, request, row, pks, result):
+        """
+        The JSON response for the change to the links of ``row``: the status
+        keys and the row's entry in the ``m2m`` extra for this relationship
+        """
+        datasette = self.datasette
+        db = self.db
+        displayed = self.displayed
         try:
             size = m2m_size_from_request(request, M2M_ROW_DEFAULT_SIZE)
         except BadRequest:
             size = M2M_ROW_DEFAULT_SIZE
         size = min(size, M2M_MAX_SIZE)
         row_path = path_from_row_pks(
-            resolved.row,
-            resolved.pks,
-            not resolved.pks,
-            typed_columns=untyped_columns(await db.table_column_details(table)),
+            row,
+            pks,
+            not pks,
+            typed_columns=untyped_columns(await db.table_column_details(self.table)),
         )
         m2m = await m2m_data_for_rows(
-            self.ds,
+            datasette,
             request,
             db,
-            table,
-            [resolved.row],
-            resolved.pks,
+            self.table,
+            [row],
+            pks,
             size,
             row_paths=[row_path],
             displayed_relations=[displayed],
         )
         info = m2m.get(displayed.name) or {}
-        result = {
+        data = {
             "ok": True,
-            "added": added,
-            "removed": removed,
-            "updated": len(updated_pks),
-            "created": created,
+            "added": result.added,
+            "removed": result.removed,
+            "updated": len(result.updated_pks),
+            "created": result.created,
             "name": displayed.name,
             "row_path": row_path,
             "can_add": displayed.can_add,
@@ -608,5 +662,182 @@ class M2MWriteView(BaseView):
             "can_create": displayed.can_create,
             "timed_out": info.get("timed_out", False),
         }
-        result.update(info.get("rows", {}).get(row_path) or {})
-        return Response.json(result)
+        data.update(info.get("rows", {}).get(row_path) or {})
+        return data
+
+
+class M2MWriteView(BaseView):
+    name = "row-m2m"
+
+    def __init__(self, datasette):
+        self.ds = datasette
+
+    async def post(self, request):
+        ok, resolved = await _resolve_row_and_check_permission(
+            self.ds, request, "view-table"
+        )
+        if not ok:
+            return resolved
+        db = resolved.db
+        table = resolved.table
+        try:
+            displayed = await find_editable_relation(
+                self.ds, request, db, table, request.url_vars["m2m"]
+            )
+        except M2MWriteError as e:
+            return Response.error(e.errors, e.status)
+        relation = displayed.relation
+
+        try:
+            data = await request.json()
+        except json.JSONDecodeError as e:
+            return Response.error([f"Invalid JSON: {e}"])
+        except PayloadTooLarge as e:
+            return Response.error([str(e)], 413)
+        try:
+            plan = await M2MWritePlan.prepare(
+                self.ds, request, db, table, displayed, data
+            )
+        except M2MWriteError as e:
+            return Response.error(e.errors, e.status)
+
+        try:
+            near_value = resolved.row[relation.table_column]
+        except (KeyError, IndexError):
+            return Response.error(
+                [f"Row has no {relation.table_column} column to link with"], 400
+            )
+
+        try:
+            result = await db.execute_write_fn(
+                lambda conn: plan.write(conn, near_value), request=request
+            )
+        except M2MWriteError as e:
+            # Nothing was written: the whole request is one transaction
+            return Response.error(e.errors, e.status)
+        except Exception as e:  # noqa: BLE001
+            # Mirrors the other write endpoints
+            return Response.error([str(e)], 400)
+
+        for event in plan.events(request.actor, near_value, result):
+            await self.ds.track_event(event)
+        return Response.json(
+            await plan.response(request, resolved.row, resolved.pks, result)
+        )
+
+
+# The m2m key of the row update and row insert APIs, which change a row and
+# its links in one transaction
+
+
+def _prefixed(name, error):
+    "``error`` with its errors prefixed by ``m2m.<name>: ``"
+    return M2MWriteError(
+        [f"m2m.{name}: {message}" for message in error.errors],
+        # A relationship that does not exist is a bad request body here,
+        # not a URL that was not found
+        400 if error.status == 404 else error.status,
+    )
+
+
+async def prepare_row_m2m(datasette, request, db, table, m2m):
+    """
+    Check the ``m2m`` key of a row update or row insert request, an object
+    mapping relationship names to the body that the link API takes for that
+    relationship. Returns a list of ``M2MWritePlan``, in the order they were
+    given. Raises ``M2MWriteError`` with every error that was found, each
+    prefixed with ``m2m.<name>: `` if it is about one relationship.
+    """
+    if not isinstance(m2m, dict):
+        raise M2MWriteError(
+            "m2m must be an object mapping relationship names to objects "
+            'with "add", "update" and "remove" lists'
+        )
+    total = sum(count_m2m_items(body) for body in m2m.values())
+    if total > M2M_MAX_REQUEST_VALUES:
+        raise M2MWriteError(
+            f"m2m can have at most {M2M_MAX_REQUEST_VALUES} add, update and "
+            f"remove items in all, got {total}"
+        )
+    # As for the link API, which needs view-table on the table
+    if m2m and not await datasette.allowed(
+        action="view-table",
+        resource=TableResource(database=db.name, table=table),
+        actor=request.actor,
+    ):
+        raise M2MWriteError(f"Permission denied: need view-table on {table}", 403)
+    plans = []
+    errors = []
+    for name, body in m2m.items():
+        try:
+            displayed = await find_editable_relation(
+                datasette, request, db, table, name
+            )
+            plan = await M2MWritePlan.prepare(
+                datasette, request, db, table, displayed, body
+            )
+        except M2MWriteError as e:
+            errors.append(_prefixed(name, e))
+            continue
+        plan.name = name
+        plans.append(plan)
+    if errors:
+        raise M2MWriteError(
+            [message for error in errors for message in error.errors],
+            403 if any(error.status == 403 for error in errors) else 400,
+        )
+    return plans
+
+
+def check_row_m2m_update(plans, update, row):
+    """
+    Refuse a row update that changes the column a relationship links with,
+    as well as changing that relationship's links
+    """
+    for plan in plans:
+        column = plan.relation.table_column
+        if column in update and update[column] != row[column]:
+            raise M2MWriteError(
+                f"m2m.{plan.name}: Cannot change {column} and the links that "
+                "use it in one request"
+            )
+
+
+def write_row_m2m(conn, plans, row):
+    """
+    Carry out ``plans`` for ``row``, inside the transaction that ``conn`` is
+    in. Returns ``[(plan, near_value, result)]``. Any error is raised as an
+    ``M2MWriteError`` naming the relationship, for the caller to roll back.
+    """
+    done = []
+    for plan in plans:
+        column = plan.relation.table_column
+        try:
+            near_value = row[column]
+        except (KeyError, IndexError):
+            raise M2MWriteError(
+                f"m2m.{plan.name}: Row has no {column} column to link with"
+            )
+        try:
+            result = plan.write(conn, near_value)
+        except M2MWriteError as e:
+            raise _prefixed(plan.name, e)
+        except Exception as e:  # noqa: BLE001
+            # Mirrors the other write endpoints
+            raise M2MWriteError(f"m2m.{plan.name}: {e}")
+        done.append((plan, near_value, result))
+    return done
+
+
+async def row_m2m_events_and_response(datasette, request, done, row, pks):
+    """
+    After the write has been committed: track the events for each
+    relationship, in order, and return the ``m2m`` key of the response
+    """
+    for plan, near_value, result in done:
+        for event in plan.events(request.actor, near_value, result):
+            await datasette.track_event(event)
+    response = {}
+    for plan, _, result in done:
+        response[plan.name] = await plan.response(request, row, pks, result)
+    return response

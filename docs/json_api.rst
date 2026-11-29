@@ -2470,6 +2470,44 @@ Or you can pass ``"replace": true`` to replace any rows with conflicting primary
 
 Pass ``"alter: true`` to automatically add any missing columns to the table. This requires the :ref:`actions_alter_table` permission.
 
+.. _TableInsertView_m2m:
+
+Linking a new row to other rows
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A row can be inserted along with its :ref:`many-to-many links <many_to_many>`, in one transaction, using the ``m2m`` key. It maps :ref:`relationship names <many_to_many_names>` to the same ``add`` list that the :ref:`link API <M2MWriteView>` takes, including values with ``through`` objects for :ref:`extra columns <many_to_many_extra_columns>` and :ref:`create items <M2MWriteView_create>`:
+
+.. code-block:: json
+
+    {
+        "row": {"title": "Alien"},
+        "m2m": {
+            "movie_tags": {"add": [5, {"create": {"tag": "noir"}}]},
+            "movie_actors": {"add": [{"value": 3, "through": {"role": "Lead"}}]}
+        }
+    }
+
+The row is inserted, then each relationship's links are written, in the order given, in the same write transaction. If anything fails, nothing is inserted: not the row, and none of its links. ``update`` and ``remove`` lists are accepted too, as for the link API, though a new row has no links to change.
+
+``m2m`` can only be used when inserting exactly one row, with ``row`` or a ``rows`` list of one row: more rows is a ``400`` error. So is using it with ``"ignore": true`` or ``"replace": true``, or with the :ref:`upsert API <TableUpsertView>`, since then the row might not be the one that was sent. ``"alter": true`` can be used with it.
+
+Besides :ref:`actions_insert_row` on the table, ``m2m`` needs :ref:`actions_view_table` on the table, as the link API does, and the same permissions for each relationship as the link API: :ref:`actions_insert_row` on its junction table, and on the related table for ``create`` items. The values to link must exist, required extra columns must be given values and so on, as described for the :ref:`link API <M2MWriteView>`. Everything that can be checked is checked before anything is written, and every error that is found is returned. Errors about a relationship start with ``m2m.<name>:``:
+
+.. code-block:: json
+
+    {
+        "ok": false,
+        "errors": [
+            "m2m.movie_tags: Values not found in tags.id: 99",
+            "m2m.nope: Invalid _m2m: nope is not a many-to-many table for movies"
+        ],
+        "status": 400
+    }
+
+The status is ``403`` if any of them is a permission error, otherwise ``400``. All of the relationships together can have at most 1,000 ``add``, ``update`` and ``remove`` items.
+
+The response is the usual response, with the new row in ``rows`` if it was asked for, plus an ``m2m`` object that has, for each relationship, what the :ref:`link API <M2MWriteView>` returns for it: the numbers ``added`` and so on, ``created``, and the new row's links. The row's ``insert-rows`` :ref:`event <events>` is recorded first, then the events the link API records for each relationship, in the order they were given, once the transaction has been committed.
+
 .. _TableUpsertView:
 
 Upserting rows
@@ -2646,6 +2684,68 @@ The returned JSON will look like this:
 Any errors will use the :ref:`standard error format <json_api_errors>`, with a ``400`` status code for a bad input or a ``403`` status code for an authentication or permission error.
 
 Pass ``"alter: true`` to automatically add any missing columns to the table. This requires the :ref:`actions_alter_table` permission.
+
+.. _RowUpdateView_m2m:
+
+Changing a row and its links together
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The row's :ref:`many-to-many links <many_to_many>` can be changed along with its columns, in one transaction, using the ``m2m`` key. It maps :ref:`relationship names <many_to_many_names>` to the body that the :ref:`link API <M2MWriteView>` takes for that relationship, with ``add``, ``update`` and ``remove`` lists:
+
+.. code-block:: json
+
+    {
+        "update": {"title": "New title"},
+        "m2m": {
+            "movie_tags": {"add": [5, {"create": {"tag": "noir"}}], "remove": [9]},
+            "movie_actors": {"update": [{"value": 3, "through": {"role": "Lead"}}]}
+        }
+    }
+
+The columns are updated first, then each relationship's links are changed, in the order given, in the same write transaction. If anything fails, nothing is changed: not the columns, and none of the links.
+
+``update`` can be left out, or be ``{}``, to change only links. Without ``m2m``, ``update`` is required as before. A request that only changes links does not need the :ref:`actions_update_row` permission on the table, and does not record an ``update-row`` event for it: like the link API, it needs :ref:`actions_view_table` on the table and the permissions for each relationship. A request that changes columns as well needs :ref:`actions_update_row` on the table, and :ref:`actions_view_table` on the table for ``m2m``.
+
+Each relationship needs the same permissions as it does for the link API: :ref:`actions_insert_row` on its junction table to add links, :ref:`actions_update_row` to change their extra columns, :ref:`actions_delete_row` to remove them, and :ref:`actions_insert_row` on the related table for ``create`` items. Everything that can be checked is checked before anything is written, and every error that is found is returned, with errors about a relationship starting with ``m2m.<name>:``, for example ``m2m.movie_tags: Permission denied: need delete-row on movie_tags``. The status is ``403`` if any of them is a permission error, otherwise ``400``. Errors found while writing, such as updating a link that does not exist (``m2m.movie_actors: Cannot update 3: it is not linked to this row``) or a constraint that SQLite enforces, roll back everything and are reported in the same way. A request cannot change the column that a relationship links with, usually the primary key, and that relationship's links: that is a ``400`` error. All of the relationships together can have at most 1,000 ``add``, ``update`` and ``remove`` items.
+
+``"return": true`` and ``"alter": true`` work as they do without ``m2m``. A column added by ``alter`` is removed again if a link cannot be written.
+
+The response has an ``m2m`` object with, for each relationship, what the :ref:`link API <M2MWriteView>` returns for it. For the example above, without ``movie_actors``:
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "m2m": {
+            "movie_tags": {
+                "ok": true,
+                "added": 2,
+                "removed": 1,
+                "updated": 0,
+                "created": [{"value": 31, "label": "noir"}],
+                "name": "movie_tags",
+                "row_path": "1",
+                "can_add": true,
+                "can_remove": true,
+                "can_update": true,
+                "can_create": true,
+                "timed_out": false,
+                "total": 3,
+                "total_capped": false,
+                "truncated": false,
+                "items": [
+                    {"value": 31, "label": "noir", "url": "/m2m/tags/31"},
+                    {"value": 5, "label": "time-travel", "url": "/m2m/tags/5"},
+                    {"value": 2, "label": "heist", "url": "/m2m/tags/2"}
+                ],
+                "url": "/m2m/tags?_m2m.movie_tags=1"
+            }
+        }
+    }
+
+Once the transaction has been committed, the row's ``update-row`` :ref:`event <events>` is recorded, if any columns changed, then the events that the link API records for each relationship, in the order they were given.
+
+The row edit dialog saves a row and its links with a single request like this.
 
 .. _RowDeleteView:
 
@@ -2851,6 +2951,8 @@ Any errors will use the :ref:`standard error format <json_api_errors>`. These ch
 - ``400`` if SQLite rejects the change, for example setting a ``NOT NULL`` column to ``null``. Nothing is written. Insert rows into the junction table directly using the :ref:`insert API <TableInsertView>` instead.
 - ``403`` if the actor does not have permission to add, remove or update links, for example ``Permission denied: need update-row on movie_tags``, or if the database is immutable.
 - ``404`` if the database, table or row does not exist, or if there is no relationship with that name that the actor can see.
+
+To change links along with a row's columns, or to insert a row with its links, in one transaction, use the ``m2m`` key of the :ref:`row update <RowUpdateView_m2m>` or :ref:`row insert <TableInsertView_m2m>` API instead.
 
 Adding links records an ``insert-rows`` :ref:`event <events>` for the junction table, and removing them records a ``delete-row`` event for the junction table with the primary key of the row whose links were removed, since junction table rows often have no primary key of their own. Each updated link records an ``update-row`` event for the junction table with the primary key of the junction row, or its ``rowid``.
 

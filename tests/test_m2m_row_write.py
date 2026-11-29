@@ -1,0 +1,532 @@
+"""
+Tests for the ``m2m`` key of the row update and row insert APIs, which
+change a row and its many-to-many links in one transaction.
+"""
+
+import time
+
+import pytest
+import pytest_asyncio
+
+from datasette.app import Datasette
+
+SCHEMA = """
+create table posts (
+    id integer primary key,
+    title text check (title is null or title != 'fail')
+);
+create table tags (id integer primary key, name text);
+create table people (id integer primary key, name text);
+create table post_tags (
+    post_id integer not null references posts(id),
+    tag_id integer not null references tags(id),
+    primary key (post_id, tag_id)
+);
+-- role is required, and cannot be 'bad'
+create table post_people (
+    post_id integer not null references posts(id),
+    person_id integer not null references people(id),
+    role text not null check (role != 'bad'),
+    primary key (post_id, person_id)
+);
+insert into posts values (1, 'One'), (2, 'Two');
+insert into tags values (1, 'red'), (2, 'green'), (3, 'blue');
+insert into people values (1, 'Ann'), (2, 'Bo');
+insert into post_tags values (1, 1), (1, 2);
+insert into post_people values (1, 1, 'Author');
+"""
+
+
+@pytest_asyncio.fixture
+async def ds():
+    ds = Datasette(memory=True)
+    ds.root_enabled = True
+    db = ds.add_memory_database("test_m2m_row_write", name="data")
+    await db.execute_write_script(SCHEMA)
+    await ds.invoke_startup()
+    return ds
+
+
+def _token(ds, everywhere=None, tables=None):
+    to_sign = {"a": "root", "token": "dstok", "t": int(time.time())}
+    if everywhere is not None or tables is not None:
+        to_sign["_r"] = {"a": everywhere or [], "r": {"data": tables or {}}}
+    return "dstok_{}".format(ds.sign(to_sign, namespace="token"))
+
+
+async def _post(ds, path, body, token=None):
+    return await ds.client.post(
+        path,
+        json=body,
+        headers={
+            "Authorization": f"Bearer {token or _token(ds)}",
+            "Content-Type": "application/json",
+        },
+    )
+
+
+async def _state(ds):
+    "Everything the tests write to, to check that a failure changed nothing"
+    db = ds.get_database("data")
+
+    async def rows(sql):
+        return [tuple(r) for r in (await db.execute(sql)).rows]
+
+    return {
+        "posts": await rows("select * from posts order by id"),
+        "tags": await rows("select * from tags order by id"),
+        "post_tags": await rows("select * from post_tags order by 1, 2"),
+        "post_people": await rows("select * from post_people order by 1, 2"),
+    }
+
+
+def _track(ds):
+    events = []
+
+    async def track_event(event):
+        events.append(event)
+
+    ds.track_event = track_event
+    return events
+
+
+async def test_update_row_and_links(ds):
+    events = _track(ds)
+    response = await _post(
+        ds,
+        "/data/posts/1/-/update",
+        {
+            "update": {"title": "New title"},
+            "return": True,
+            "m2m": {
+                "post_tags": {"add": [3, {"create": {"name": "noir"}}], "remove": [1]},
+                "post_people": {"update": [{"value": 1, "through": {"role": "Lead"}}]},
+            },
+        },
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["ok"] is True
+    assert data["rows"] == [{"id": 1, "title": "New title"}]
+    assert list(data["m2m"]) == ["post_tags", "post_people"]
+    tags = data["m2m"]["post_tags"]
+    # What the link API returns for the same change
+    assert {
+        key: tags[key]
+        for key in ("ok", "added", "removed", "updated", "created", "name")
+    } == {
+        "ok": True,
+        "added": 2,
+        "removed": 1,
+        "updated": 0,
+        "created": [{"value": 4, "label": "noir"}],
+        "name": "post_tags",
+    }
+    assert [i["label"] for i in tags["items"]] == ["noir", "blue", "green"]
+    assert tags["total"] == 3
+    assert tags["row_path"] == "1"
+    assert data["m2m"]["post_people"]["updated"] == 1
+    state = await _state(ds)
+    assert state["posts"][0] == (1, "New title")
+    assert state["post_tags"] == [(1, 2), (1, 3), (1, 4)]
+    assert state["post_people"] == [(1, 1, "Lead")]
+    # The row's event, then each relationship's, in the order given
+    assert [(e.name, e.table) for e in events] == [
+        ("update-row", "posts"),
+        ("insert-rows", "tags"),
+        ("insert-rows", "post_tags"),
+        ("delete-row", "post_tags"),
+        ("update-row", "post_people"),
+    ]
+
+
+async def test_response_matches_link_api(ds):
+    body = {"add": [3], "remove": [1]}
+    response = await _post(ds, "/data/posts/1/-/update", {"m2m": {"post_tags": body}})
+    combined = response.json()["m2m"]["post_tags"]
+    # Undo it, then make the same change with the link API
+    await _post(ds, "/data/posts/1/-/m2m/post_tags", {"add": [1], "remove": [3]})
+    response = await _post(ds, "/data/posts/1/-/m2m/post_tags", body)
+    assert combined == response.json()
+
+
+@pytest.mark.parametrize("update", (None, {}))
+async def test_links_only(ds, update):
+    events = _track(ds)
+    body = {"m2m": {"post_tags": {"add": [3]}}}
+    if update is not None:
+        body["update"] = update
+    response = await _post(ds, "/data/posts/1/-/update", body)
+    assert response.status_code == 200, response.text
+    assert response.json()["m2m"]["post_tags"]["added"] == 1
+    assert (await _state(ds))["post_tags"] == [(1, 1), (1, 2), (1, 3)]
+    # No column changes, so no update-row event for the row
+    assert [(e.name, e.table) for e in events] == [("insert-rows", "post_tags")]
+
+
+async def test_links_only_does_not_need_update_row(ds):
+    # view-table on posts and insert-row on the junction table, as for the
+    # link API
+    token = _token(ds, ["vt"], {"post_tags": ["ir"]})
+    response = await _post(
+        ds, "/data/posts/1/-/update", {"m2m": {"post_tags": {"add": [3]}}}, token
+    )
+    assert response.status_code == 200, response.text
+    assert (await _state(ds))["post_tags"] == [(1, 1), (1, 2), (1, 3)]
+    # Changing a column as well needs update-row
+    before = await _state(ds)
+    response = await _post(
+        ds,
+        "/data/posts/1/-/update",
+        {"update": {"title": "x"}, "m2m": {"post_tags": {"remove": [3]}}},
+        token,
+    )
+    assert response.status_code == 403
+    assert response.json()["errors"] == ["Permission denied"]
+    assert await _state(ds) == before
+    # Without view-table on the table
+    token = _token(ds, [], {"post_tags": ["ir", "vt"], "tags": ["vt"]})
+    response = await _post(
+        ds, "/data/posts/1/-/update", {"m2m": {"post_tags": {"add": [3]}}}, token
+    )
+    assert response.status_code == 403
+    assert response.json()["errors"] == ["Permission denied"]
+
+
+async def test_update_row_without_view_table_and_m2m(ds):
+    # update-row is enough to change columns, but changing links through
+    # the update API needs view-table too
+    token = _token(ds, [], {"posts": ["ur"], "post_tags": ["ir", "vt"], "tags": ["vt"]})
+    before = await _state(ds)
+    response = await _post(
+        ds,
+        "/data/posts/1/-/update",
+        {"update": {"title": "x"}, "m2m": {"post_tags": {"add": [3]}}},
+        token,
+    )
+    assert response.status_code == 403
+    assert response.json()["errors"] == ["Permission denied: need view-table on posts"]
+    assert await _state(ds) == before
+
+
+async def test_insert_row_and_links(ds):
+    events = _track(ds)
+    response = await _post(
+        ds,
+        "/data/posts/-/insert",
+        {
+            "row": {"title": "Three"},
+            "m2m": {
+                "post_tags": {"add": [1, {"create": {"name": "noir"}}]},
+                "post_people": {"add": [{"value": 2, "through": {"role": "Editor"}}]},
+            },
+        },
+    )
+    assert response.status_code == 201, response.text
+    data = response.json()
+    assert data["rows"] == [{"id": 3, "title": "Three"}]
+    assert data["m2m"]["post_tags"]["added"] == 2
+    assert data["m2m"]["post_tags"]["created"] == [{"value": 4, "label": "noir"}]
+    assert data["m2m"]["post_tags"]["row_path"] == "3"
+    assert data["m2m"]["post_people"]["items"][0]["through"] == {"role": "Editor"}
+    state = await _state(ds)
+    assert state["posts"][-1] == (3, "Three")
+    assert [r for r in state["post_tags"] if r[0] == 3] == [(3, 1), (3, 4)]
+    assert [r for r in state["post_people"] if r[0] == 3] == [(3, 2, "Editor")]
+    assert [(e.name, e.table) for e in events] == [
+        ("insert-rows", "posts"),
+        ("insert-rows", "tags"),
+        ("insert-rows", "post_tags"),
+        ("insert-rows", "post_people"),
+    ]
+
+
+async def test_insert_one_item_rows_and_links(ds):
+    response = await _post(
+        ds,
+        "/data/posts/-/insert",
+        {"rows": [{"title": "Three"}], "m2m": {"post_tags": {"add": [2]}}},
+    )
+    assert response.status_code == 201, response.text
+    data = response.json()
+    # The row is read back to link it, but not returned without return
+    assert "rows" not in data
+    assert data["m2m"]["post_tags"]["added"] == 1
+    assert [r for r in (await _state(ds))["post_tags"] if r[0] == 3] == [(3, 2)]
+
+
+@pytest.mark.parametrize(
+    "path,body,error",
+    (
+        (
+            "/data/posts/-/insert",
+            {"rows": [{"title": "a"}, {"title": "b"}], "m2m": {}},
+            "m2m can only be used when inserting one row",
+        ),
+        (
+            "/data/posts/-/insert",
+            {"row": {"title": "a"}, "ignore": True, "m2m": {}},
+            'm2m cannot be used with "ignore" or "replace"',
+        ),
+        (
+            "/data/posts/-/insert",
+            {"row": {"id": 1, "title": "a"}, "replace": True, "m2m": {}},
+            'm2m cannot be used with "ignore" or "replace"',
+        ),
+        (
+            "/data/posts/-/upsert",
+            {"rows": [{"id": 1, "title": "a"}], "m2m": {}},
+            "m2m cannot be used with upsert",
+        ),
+    ),
+)
+async def test_insert_m2m_refused(ds, path, body, error):
+    before = await _state(ds)
+    response = await _post(ds, path, body)
+    assert response.status_code == 400
+    assert response.json()["errors"] == [error]
+    assert await _state(ds) == before
+
+
+UPDATE = "/data/posts/1/-/update"
+INSERT = "/data/posts/-/insert"
+
+
+@pytest.mark.parametrize("path", (UPDATE, INSERT))
+@pytest.mark.parametrize(
+    "m2m,token_args,status,errors",
+    (
+        # Bad relationship name
+        (
+            {"nope": {"add": [1]}},
+            None,
+            400,
+            ["m2m.nope: Invalid _m2m: nope is not a many-to-many table for posts"],
+        ),
+        # Junction permission denied, and other errors in the same request
+        # are reported too
+        (
+            {"post_tags": {"add": [3]}, "post_people": {"add": [2]}},
+            (
+                ["vt", "ur"],
+                {"posts": ["ir"], "tags": ["ir"], "post_people": ["ir"]},
+            ),
+            403,
+            [
+                "m2m.post_tags: Permission denied: need insert-row on post_tags",
+                (
+                    "m2m.post_people: Cannot add 2 through post_people: column "
+                    'role must be set, for example {"value": 2, "through": '
+                    '{"role": ...}}'
+                ),
+            ],
+        ),
+        # Other table permission denied for create
+        (
+            {"post_tags": {"add": [{"create": {"name": "noir"}}]}},
+            (["vt", "ur"], {"posts": ["ir"], "post_tags": ["ir"]}),
+            403,
+            ["m2m.post_tags: Permission denied: need insert-row on tags"],
+        ),
+        # Missing required through column
+        (
+            {"post_people": {"add": [2]}},
+            None,
+            400,
+            [
+                (
+                    "m2m.post_people: Cannot add 2 through post_people: column role "
+                    'must be set, for example {"value": 2, "through": {"role": ...}}'
+                )
+            ],
+        ),
+        # A value that does not exist
+        (
+            {"post_tags": {"add": [99]}},
+            None,
+            400,
+            ["m2m.post_tags: Values not found in tags.id: 99"],
+        ),
+        # Not an object
+        (
+            {"post_tags": [1]},
+            None,
+            400,
+            ["m2m.post_tags: JSON must be a dictionary"],
+        ),
+        (
+            [1],
+            None,
+            400,
+            [
+                (
+                    "m2m must be an object mapping relationship names to objects "
+                    'with "add", "update" and "remove" lists'
+                )
+            ],
+        ),
+    ),
+)
+async def test_errors_change_nothing(ds, path, m2m, token_args, status, errors):
+    token = _token(ds, *token_args) if token_args else None
+    before = await _state(ds)
+    body = {"m2m": m2m}
+    if path == UPDATE:
+        body["update"] = {"title": "Changed"}
+    else:
+        body["row"] = {"title": "New"}
+    response = await _post(ds, path, body, token)
+    assert response.status_code == status, response.text
+    assert response.json()["errors"] == errors
+    assert await _state(ds) == before
+
+
+@pytest.mark.parametrize("path", (UPDATE, INSERT))
+async def test_failing_column_change_with_valid_links(ds, path):
+    before = await _state(ds)
+    body = {"m2m": {"post_tags": {"add": [3]}}}
+    if path == UPDATE:
+        body["update"] = {"title": "fail"}
+    else:
+        body["row"] = {"title": "fail"}
+    response = await _post(ds, path, body)
+    assert response.status_code == 400
+    # The rest of the message depends on the version of SQLite
+    assert [e.split(":")[0] for e in response.json()["errors"]] == [
+        "CHECK constraint failed"
+    ]
+    assert await _state(ds) == before
+
+
+@pytest.mark.parametrize("path", (UPDATE, INSERT))
+async def test_failing_link_with_valid_column_change(ds, path):
+    events = _track(ds)
+    before = await _state(ds)
+    body = {
+        "m2m": {
+            # Fine, and written before the failure
+            "post_tags": {"add": [3, {"create": {"name": "noir"}}], "remove": [1]},
+            # Fails inside the write
+            "post_people": {"add": [{"value": 2, "through": {"role": "bad"}}]},
+        }
+    }
+    if path == UPDATE:
+        body["update"] = {"title": "Changed"}
+    else:
+        body["row"] = {"title": "New"}
+    response = await _post(ds, path, body)
+    assert response.status_code == 400
+    errors = response.json()["errors"]
+    assert len(errors) == 1
+    assert errors[0].startswith("m2m.post_people: CHECK constraint failed")
+    assert await _state(ds) == before
+    assert events == []
+
+
+async def test_update_not_linked_rolls_back(ds):
+    before = await _state(ds)
+    response = await _post(
+        ds,
+        UPDATE,
+        {
+            "update": {"title": "Changed"},
+            "m2m": {
+                "post_people": {"update": [{"value": 2, "through": {"role": "x"}}]}
+            },
+        },
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == [
+        "m2m.post_people: Cannot update 2: it is not linked to this row"
+    ]
+    assert await _state(ds) == before
+
+
+async def test_cannot_change_linking_column_and_links(ds):
+    before = await _state(ds)
+    response = await _post(
+        ds, UPDATE, {"update": {"id": 9}, "m2m": {"post_tags": {"add": [3]}}}
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == [
+        "m2m.post_tags: Cannot change id and the links that use it in one request"
+    ]
+    assert await _state(ds) == before
+
+
+async def test_update_validation(ds):
+    response = await _post(ds, UPDATE, {"m2m": {}, "update": 1})
+    assert response.status_code == 400
+    assert response.json()["errors"] == ["update must be a dictionary"]
+    # Without m2m, update is still required
+    response = await _post(ds, UPDATE, {})
+    assert response.json()["errors"] == ["JSON must contain an update dictionary"]
+    # An empty m2m changes nothing
+    before = await _state(ds)
+    response = await _post(ds, UPDATE, {"m2m": {}})
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "m2m": {}}
+    assert await _state(ds) == before
+
+
+async def test_size_cap(ds):
+    from datasette.views.m2m_write import M2M_MAX_REQUEST_VALUES
+
+    assert M2M_MAX_REQUEST_VALUES == 1000
+    # Removing values that are not linked is allowed, so this is the limit
+    # across relationships and lists
+    m2m = {
+        "post_tags": {"remove": list(range(100, 700))},
+        "post_people": {"remove": list(range(100, 500))},
+    }
+    response = await _post(ds, UPDATE, {"m2m": m2m})
+    assert response.status_code == 200, response.text
+    m2m["post_people"]["remove"].append(500)
+    response = await _post(ds, UPDATE, {"m2m": m2m})
+    assert response.status_code == 400
+    assert response.json()["errors"] == [
+        "m2m can have at most 1000 add, update and remove items in all, got 1001"
+    ]
+
+
+async def test_alter_with_m2m(ds):
+    response = await _post(
+        ds,
+        INSERT,
+        {
+            "row": {"title": "Three", "subtitle": "New column"},
+            "alter": True,
+            "m2m": {"post_tags": {"add": [1]}},
+        },
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["rows"] == [
+        {"id": 3, "title": "Three", "subtitle": "New column"}
+    ]
+    assert [r for r in (await _state(ds))["post_tags"] if r[0] == 3] == [(3, 1)]
+    # A link failure rolls the new column back too
+    response = await _post(
+        ds,
+        UPDATE,
+        {
+            "update": {"rating": 5},
+            "alter": True,
+            "m2m": {"post_people": {"add": [{"value": 2, "through": {"role": "bad"}}]}},
+        },
+    )
+    assert response.status_code == 400
+    columns = await ds.get_database("data").table_columns("posts")
+    assert columns == ["id", "title", "subtitle"]
+
+
+async def test_link_api_unchanged(ds):
+    response = await _post(ds, "/data/posts/1/-/m2m/post_people", {"add": [2]})
+    assert response.status_code == 400
+    assert response.json()["errors"] == [
+        (
+            "Cannot add 2 through post_people: column role must be set, for example "
+            '{"value": 2, "through": {"role": ...}}'
+        )
+    ]
+    response = await _post(ds, "/data/posts/1/-/m2m/nope", {"add": [2]})
+    assert response.status_code == 404

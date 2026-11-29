@@ -1137,7 +1137,7 @@ class TableInsertView(BaseView):
         extras = {
             key: value for key, value in data.items() if key not in ("row", "rows")
         }
-        valid_extras = {"return", "ignore", "replace", "alter"}
+        valid_extras = {"return", "ignore", "replace", "alter", "m2m"}
         invalid_extras = extras.keys() - valid_extras
         if invalid_extras:
             return _errors(
@@ -1178,6 +1178,13 @@ class TableInsertView(BaseView):
         return rows, errors, extras
 
     async def post(self, request, upsert=False):
+        from datasette.views.m2m_write import (
+            M2MWriteError,
+            prepare_row_m2m,
+            row_m2m_events_and_response,
+            write_row_m2m,
+        )
+
         try:
             resolved = await self.ds.resolve_table(request)
         except NotFound as e:
@@ -1279,7 +1286,30 @@ class TableInsertView(BaseView):
                 lambda conn: sqlite_utils.Database(conn)[table_name].schema
             )
 
+        # Links for the new row, written in the same transaction
+        has_m2m = "m2m" in extras
+        plans = []
+        if has_m2m:
+            if upsert:
+                return Response.error(["m2m cannot be used with upsert"], 400)
+            if num_rows != 1:
+                return Response.error(
+                    ["m2m can only be used when inserting one row"], 400
+                )
+            if ignore or replace:
+                return Response.error(
+                    ['m2m cannot be used with "ignore" or "replace"'], 400
+                )
+            try:
+                plans = await prepare_row_m2m(
+                    self.ds, request, db, table_name, extras["m2m"]
+                )
+            except M2MWriteError as e:
+                return Response.error(e.errors, e.status)
+
         should_return = bool(extras.get("return", False))
+        # The new row is read back to link it, even if it is not returned
+        fetch_rows = should_return or has_m2m
         row_pk_values_for_later = []
         if should_return and upsert:
             row_pk_values_for_later = [tuple(row[pk] for pk in pks) for row in rows]
@@ -1296,7 +1326,7 @@ class TableInsertView(BaseView):
             else:
                 # Insert
                 kwargs = {"ignore": ignore, "replace": replace, "alter": alter}
-            if should_return and not upsert:
+            if fetch_rows and not upsert:
                 try:
                     conn.execute(
                         f"select rowid from {escape_sqlite(table_name)} limit 0"
@@ -1316,11 +1346,13 @@ class TableInsertView(BaseView):
                     returned = []
                     for values in pk_values:
                         returned.extend(table.rows_where(where, values))
-                    return returned
+                    return returned, (
+                        write_row_m2m(conn, plans, returned[0]) if plans else []
+                    )
                 rowids = []
                 for row in rows:
                     rowids.append(table.insert(row, **kwargs).last_rowid)
-                return list(
+                returned = list(
                     table.rows_where(
                         "rowid in ({})".format(",".join("?" for _ in rowids)),
                         rowids,
@@ -1328,15 +1360,22 @@ class TableInsertView(BaseView):
                         select="rowid, *" if pks == ["rowid"] else "*",
                     )
                 )
+                # In the same transaction, so a failure here undoes the insert
+                return returned, (
+                    write_row_m2m(conn, plans, returned[0]) if plans else []
+                )
             else:
                 method_all = table.upsert_all if upsert else table.insert_all
                 method_all(rows, **kwargs)
 
         try:
-            rows = await db.execute_write_fn(insert_or_upsert_rows, request=request)
+            written = await db.execute_write_fn(insert_or_upsert_rows, request=request)
+        except M2MWriteError as e:
+            return Response.error(e.errors, e.status)
         except Exception as e:  # noqa: BLE001
             # TODO: narrow to expected write errors so Datasette bugs surface as 500s
             return Response.error([str(e)])
+        rows, m2m_done = written if written is not None else (None, [])
         result = {"ok": True}
         # Only read back and disclose stored rows if the actor is also
         # allowed to view this table - insert-row/update-row alone must
@@ -1407,6 +1446,11 @@ class TableInsertView(BaseView):
                         after_schema=after_schema,
                     )
                 )
+
+        if has_m2m:
+            result["m2m"] = await row_m2m_events_and_response(
+                self.ds, request, m2m_done, rows[0], pks
+            )
 
         return Response.json(
             result,

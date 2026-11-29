@@ -33,7 +33,7 @@ from datasette.m2m_schema import (
 )
 from datasette.resources import DatabaseResource, TableResource
 from datasette.utils import escape_sqlite
-from datasette.utils.asgi import NotFound, PayloadTooLarge, Response
+from datasette.utils.asgi import BadRequest, NotFound, PayloadTooLarge, Response
 from datasette.utils.sqlite import check_structured_write_table
 
 from .base import BaseView
@@ -87,9 +87,16 @@ async def relationship_metadata(datasette, request, db, table, created):
     )
     metadata = {}
     for far_column in far_columns:
-        relation = await resolve_m2m_relation(
-            datasette, request, db.name, table, created.junction, far_column
-        )
+        try:
+            relation = await resolve_m2m_relation(
+                datasette, request, db.name, table, created.junction, far_column
+            )
+        except BadRequest:
+            # The actor can create tables but cannot view the new junction
+            # table. The write has been committed, so this is still a
+            # success, as it is for the create table API: the response
+            # just leaves out what needs view-table on the junction.
+            continue
         label = (
             f"{relation.other_table} ({relation.far_column})"
             if created.self_referential

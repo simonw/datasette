@@ -1225,3 +1225,83 @@ async def test_create_table_and_alter_with_hidden_name(hidden_ds):
     assert response.json()["errors"] == [
         "operations.0: Cannot create junction table salaries: that name is not available"
     ]
+
+
+def _restricted_token(ds, tables):
+    # create-table on the database, view-table only on the listed tables
+    to_sign = {
+        "a": "root",
+        "token": "dstok",
+        "t": int(time.time()),
+        "_r": {
+            "d": {"data": ["ct"]},
+            "r": {"data": {table: ["vt"] for table in tables}},
+        },
+    }
+    return "dstok_{}".format(ds.sign(to_sign, namespace="token"))
+
+
+async def test_create_relationship_actor_cannot_view_new_junction(ds):
+    # The create table API lets an actor who can create tables but not view
+    # them create one, and returns its name and schema. Creating a
+    # relationship does the same: the junction table is created and the
+    # response leaves out only what needs view-table on it.
+    token = _restricted_token(ds, ["movies", "tags", "books"])
+    response = await _post(
+        ds,
+        "/data/movies/-/m2m/-/create",
+        {"other_table": "tags", "name": "movie_tag_links"},
+        token,
+    )
+    assert response.status_code == 201, response.text
+    data = response.json()
+    assert data["ok"] is True
+    assert data["junction"] == "movie_tag_links"
+    assert data["created_tables"] == ["movie_tag_links"]
+    assert data["m2m"] == {}
+    assert "movie_tag_links" in await _names(ds)
+    # They cannot view it
+    response = await _get(ds, "/data/movie_tag_links.json", token)
+    assert response.status_code == 403
+
+    # The create table API with m2m
+    response = await _post(
+        ds,
+        "/data/-/create",
+        {
+            "table": "books",
+            "columns": [{"name": "id", "type": "integer"}],
+            "pk": "id",
+            "m2m": [{"other_table": "tags", "name": "book_tag_links"}],
+        },
+        token,
+    )
+    assert response.status_code == 201, response.text
+    data = response.json()
+    assert data["ok"] is True
+    assert data["created_tables"] == ["books", "book_tag_links"]
+    assert data["m2m"] == {}
+    assert {"books", "book_tag_links"} <= await _names(ds)
+
+    # The alter table API with add_m2m
+    response = await _alter(
+        ds,
+        "movies",
+        [{"op": "add_m2m", "args": {"other_table": "tags", "name": "mt_more"}}],
+        token,
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["ok"] is True
+    assert data["created_tables"] == ["mt_more"]
+    assert data["m2m"] == {}
+    assert "mt_more" in await _names(ds)
+
+    # Root, who can view them, gets the full response
+    response = await _post(
+        ds,
+        "/data/movies/-/m2m/-/create",
+        {"other_table": "genres", "name": "movie_genre_links"},
+    )
+    assert response.status_code == 201
+    assert list(response.json()["m2m"]) == ["movie_genre_links"]

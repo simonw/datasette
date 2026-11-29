@@ -3283,6 +3283,8 @@ Everything is created in a single write transaction. If successful this returns 
 
 The new relationship is shown on the table and row pages straight away, unless the table's :ref:`m2m table configuration <table_configuration_m2m>` lists its relationships or turns them off. Then ``m2m_config`` is ``"list"`` or ``"off"`` and ``displayed`` is ``false``: add the relationship's name to the list to show it. ``created_tables`` lists the tables that were created, the new other table first, and ``schema`` is the schema of the junction table.
 
+As with the :ref:`create table API <TableCreateView>`, an actor who can create tables does not need to be able to view the new junction table. The relationship is still created and the response is still a ``201``, but ``m2m`` leaves out relationships the actor cannot view, and is ``{}`` if they cannot view the junction table. The create table and alter table APIs do the same with their ``m2m`` key.
+
 Any errors will use the :ref:`standard error format <json_api_errors>`, and nothing is created:
 
 - ``400`` if the body has keys other than ``other_table``, ``new_table`` and ``name``, or does not have exactly one of ``other_table`` and ``new_table``.

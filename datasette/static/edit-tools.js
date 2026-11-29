@@ -4423,6 +4423,8 @@ function ensureRowDeleteDialog(manager) {
         <div class="row-delete-references" aria-live="polite" hidden></div>
         <p>This can't be undone.</p>
       </div>
+    </div>
+    <div class="row-delete-options">
       <div class="row-delete-links-option" hidden>
         <label class="row-delete-links-choice">
           <input type="checkbox" class="row-delete-links-checkbox" checked aria-describedby="row-delete-links-note">
@@ -4667,6 +4669,7 @@ async function loadRowDeleteReferences(state, row) {
       throw new Error("HTTP " + response.status);
     }
     references = rowDeleteReferencesFromJson(await response.json());
+    references.selfLinks = await rowDeleteSelfLinkCounts(references.links);
   } catch (_error) {
     references = { failed: true };
   }
@@ -4675,6 +4678,64 @@ async function loadRowDeleteReferences(state, row) {
   }
   state.references = references;
   renderRowDeleteReferences(state, references);
+}
+
+// A junction row that links a row to itself, such as related_movies
+// (40, 40), is counted in both directions of a self-referential
+// relationship. For each junction with links in both directions, count
+// those rows with one more request, so the total counts them once.
+// Returns {junction: count}, with null for a count that failed.
+async function rowDeleteSelfLinkCounts(links) {
+  var byJunction = {};
+  links.forEach(function (link) {
+    if (link.referenceUrl && link.rows) {
+      (byJunction[link.junction] = byJunction[link.junction] || []).push(link);
+    }
+  });
+  var counts = {};
+  var junctions = Object.keys(byJunction).filter(function (junction) {
+    return byJunction[junction].length > 1;
+  });
+  await Promise.all(
+    junctions.map(async function (junction) {
+      counts[junction] = null;
+      var controller = window.AbortController ? new AbortController() : null;
+      var timer = setTimeout(function () {
+        if (controller) {
+          controller.abort();
+        }
+      }, ROW_DELETE_REFERENCES_TIMEOUT_MS);
+      try {
+        // /db/related_movies?movie_id=40 and ?related_id=40 combined
+        var url = new URL(byJunction[junction][0].referenceUrl, location.href);
+        byJunction[junction].slice(1).forEach(function (link) {
+          new URL(link.referenceUrl, location.href).searchParams.forEach(
+            function (value, key) {
+              url.searchParams.append(key, value);
+            },
+          );
+        });
+        url.pathname = url.pathname + ".json";
+        url.searchParams.set("_size", "0");
+        url.searchParams.set("_extra", "count");
+        var response = await fetch(url.toString(), {
+          headers: { Accept: "application/json" },
+          signal: controller ? controller.signal : undefined,
+        });
+        if (response.ok) {
+          var data = await response.json();
+          if (typeof data.count === "number" && !data.count_truncated) {
+            counts[junction] = data.count;
+          }
+        }
+      } catch (_error) {
+        counts[junction] = null;
+      } finally {
+        clearTimeout(timer);
+      }
+    }),
+  );
+  return counts;
 }
 
 // {links: [...], removable: [...], leftBehind: [...], warnings: [...]}
@@ -4705,6 +4766,8 @@ function rowDeleteReferencesFromJson(data) {
     var link = {
       name: name,
       label: relation.label,
+      table: relation.table,
+      column: relation.column,
       junction: relation.junction,
       canRemove: !!relation.can_remove,
       simple: simple,
@@ -4717,6 +4780,8 @@ function rowDeleteReferencesFromJson(data) {
       // Junction rows, which is what deleting the links deletes
       rows: reference && reference.count !== null ? reference.count : null,
       rowsCapped: !!(reference && reference.count_capped),
+      // /db/junction?near_column=value, the rows that point at this row
+      referenceUrl: reference ? reference.link : null,
     };
     var hasLinks = counted ? link.total > 0 || link.rows > 0 : link.rows !== 0;
     if (hasLinks) {
@@ -4775,16 +4840,39 @@ function rowDeleteExtraColumnsText(columns) {
   );
 }
 
-// "9 people via movie_actors, including role"
-function rowDeleteLinkText(link) {
+// "3 reviews rows", "1 movies row": the count, then the table name, which
+// is never inflected, then "row" or "rows"
+function rowDeleteRowsText(count, capped, table) {
+  return (
+    rowDeleteCountText(count, capped) +
+    " " +
+    table +
+    (count === 1 && !capped ? " row" : " rows")
+  );
+}
+
+// "9 people rows via movie_actors, including role". The far column is
+// added when another listed relationship has the same table and junction,
+// as the two directions of a self-referential junction do.
+function rowDeleteLinkText(link, links) {
+  var via = link.junction;
+  if (
+    (links || []).some(function (other) {
+      return (
+        other !== link &&
+        other.junction === link.junction &&
+        other.table === link.table
+      );
+    })
+  ) {
+    via += " (" + link.column + ")";
+  }
   var text;
   if (link.counted) {
     text =
-      rowDeleteCountText(link.total, link.totalCapped) +
-      " " +
-      link.label +
+      rowDeleteRowsText(link.total, link.totalCapped, link.table) +
       " via " +
-      link.junction;
+      via;
     // Junction tables that can link a pair more than once
     if (
       link.rows !== null &&
@@ -4793,14 +4881,10 @@ function rowDeleteLinkText(link) {
       link.rows > 0
     ) {
       text +=
-        " (" +
-        rowDeleteCountText(link.rows, link.rowsCapped) +
-        " " +
-        m2mPluralize(link.rows, "row", "rows") +
-        ")";
+        " (" + rowDeleteRowsText(link.rows, link.rowsCapped, link.junction) + ")";
     }
   } else {
-    text = link.label + " via " + link.junction + " (could not be counted)";
+    text = link.table + " rows via " + via + " (could not be counted)";
   }
   if (link.extraColumns.length) {
     text += ", including " + rowDeleteExtraColumnsText(link.extraColumns);
@@ -4808,32 +4892,77 @@ function rowDeleteLinkText(link) {
   return text;
 }
 
-// The number of links that deleting them would delete, or null when that
-// is not known exactly (a capped or failed count)
-function rowDeleteLinksCount(links) {
-  var total = 0;
-  for (var i = 0; i < links.length; i++) {
-    var link = links[i];
+// [{junction, count}] for the junction rows that deleting these links
+// would delete, one per junction table in order, with count null when it
+// is not known exactly (a capped or failed count). A row linked to itself
+// through a self-referential junction is counted once, using selfLinks
+// from rowDeleteSelfLinkCounts().
+function rowDeleteJunctionCounts(links, selfLinks) {
+  var counts = [];
+  var byJunction = {};
+  links.forEach(function (link) {
+    var entry = byJunction[link.junction];
+    if (!entry) {
+      entry = byJunction[link.junction] = {
+        junction: link.junction,
+        count: 0,
+        links: 0,
+      };
+      counts.push(entry);
+    }
+    entry.links += 1;
+    if (entry.count === null) {
+      return;
+    }
     if (link.rows !== null) {
-      if (link.rowsCapped) {
-        return null;
-      }
-      total += link.rows;
+      entry.count = link.rowsCapped ? null : entry.count + link.rows;
     } else if (link.counted && !link.totalCapped) {
-      total += link.total;
+      entry.count += link.total;
     } else {
+      entry.count = null;
+    }
+  });
+  counts.forEach(function (entry) {
+    if (entry.links > 1 && entry.count !== null) {
+      var self = (selfLinks || {})[entry.junction];
+      entry.count = typeof self === "number" ? entry.count - self : null;
+    }
+  });
+  return counts;
+}
+
+// The number of links that deleting them would delete, or null when that
+// is not known exactly
+function rowDeleteLinksCount(links, selfLinks) {
+  var total = 0;
+  var counts = rowDeleteJunctionCounts(links, selfLinks);
+  for (var i = 0; i < counts.length; i++) {
+    if (counts[i].count === null) {
       return null;
     }
+    total += counts[i].count;
   }
   return total;
 }
 
-function rowDeleteLinksPhrase(links) {
-  var count = rowDeleteLinksCount(links);
+function rowDeleteLinksPhrase(links, selfLinks) {
+  var count = rowDeleteLinksCount(links, selfLinks);
   if (count === null) {
     return "all its links";
   }
   return "its " + (count === 1 ? "link" : m2mNumberText(count) + " links");
+}
+
+// "9 movie_actors rows, 2 movie_crew rows and 1 related_movies row", with
+// "all its movie_actors rows" for a count that is not known exactly
+function rowDeleteJunctionRowsText(links, selfLinks) {
+  return rowDeleteExtraColumnsText(
+    rowDeleteJunctionCounts(links, selfLinks).map(function (entry) {
+      return entry.count === null
+        ? "all its " + entry.junction + " rows"
+        : rowDeleteRowsText(entry.count, false, entry.junction);
+    }),
+  );
 }
 
 function rowDeleteJunctionNames(links) {
@@ -4912,7 +5041,9 @@ function renderRowDeleteReferences(state, references) {
     appendRowDeleteList(
       box,
       "row-delete-links",
-      removable.map(rowDeleteLinkText),
+      removable.map(function (link) {
+        return rowDeleteLinkText(link, removable);
+      }),
     );
   }
   if (references.leftBehind.length) {
@@ -4928,7 +5059,9 @@ function renderRowDeleteReferences(state, references) {
     appendRowDeleteList(
       box,
       "row-delete-links row-delete-links-left",
-      references.leftBehind.map(rowDeleteLinkText),
+      references.leftBehind.map(function (link) {
+        return rowDeleteLinkText(link, references.leftBehind);
+      }),
     );
   }
   if (references.warnings.length) {
@@ -4939,12 +5072,9 @@ function renderRowDeleteReferences(state, references) {
         var fragment = document.createDocumentFragment();
         var a = document.createElement("a");
         a.href = warning.url;
-        var where =
-          " in " +
-          warning.table +
-          (warning.showColumn ? " (" + warning.column + ")" : "");
+        var column = warning.showColumn ? " (" + warning.column + ")" : "";
         if (warning.count === null) {
-          a.textContent = "Rows" + where;
+          a.textContent = warning.table + " rows" + column;
           fragment.appendChild(a);
           fragment.appendChild(
             document.createTextNode(
@@ -4956,9 +5086,8 @@ function renderRowDeleteReferences(state, references) {
         }
         var one = warning.count === 1 && !warning.countCapped;
         a.textContent =
-          rowDeleteCountText(warning.count, warning.countCapped) +
-          (one ? " row" : " rows") +
-          where;
+          rowDeleteRowsText(warning.count, warning.countCapped, warning.table) +
+          column;
         fragment.appendChild(a);
         fragment.appendChild(
           document.createTextNode(
@@ -4974,45 +5103,21 @@ function renderRowDeleteReferences(state, references) {
   if (references.removable.length) {
     state.linksOption.hidden = false;
     state.linksCheckboxLabel.textContent =
-      "Also delete " + rowDeleteLinksPhrase(references.removable);
+      "Also delete " +
+      rowDeleteLinksPhrase(references.removable, references.selfLinks);
     updateRowDeleteLinksNote(state);
   }
   if (references.removableData.length) {
     state.dataOption.hidden = false;
     state.dataCheckboxLabel.textContent =
       "Also delete " +
-      rowDeleteDataRowsText(references.removableData) +
+      rowDeleteJunctionRowsText(
+        references.removableData,
+        references.selfLinks,
+      ) +
       ", which hold data of their own";
     updateRowDeleteDataNote(state);
   }
-}
-
-// "3 reviews rows", "3 reviews rows and 1 credits row", or "its reviews
-// rows" when a count is not known exactly
-function rowDeleteDataRowsText(links) {
-  var byJunction = {};
-  var order = [];
-  links.forEach(function (link) {
-    if (!byJunction[link.junction]) {
-      byJunction[link.junction] = [];
-      order.push(link.junction);
-    }
-    byJunction[link.junction].push(link);
-  });
-  return rowDeleteExtraColumnsText(
-    order.map(function (junction) {
-      var count = rowDeleteLinksCount(byJunction[junction]);
-      if (count === null) {
-        return "all its " + junction + " rows";
-      }
-      return (
-        m2mNumberText(count) +
-        " " +
-        junction +
-        (count === 1 ? " row" : " rows")
-      );
-    }),
-  );
 }
 
 function updateRowDeleteDataNote(state) {
@@ -5053,16 +5158,11 @@ function updateRowDeleteLinksNote(state) {
     return;
   }
   var removable = references.removable;
-  var count = rowDeleteLinksCount(removable);
-  var where = " from " + rowDeleteJunctionNames(removable);
+  var count = rowDeleteLinksCount(removable, references.selfLinks);
   if (state.linksCheckbox.checked) {
     state.linksNote.textContent =
-      (count === null
-        ? "Deletes all of them"
-        : count === 1
-          ? "Deletes 1 row"
-          : "Deletes " + m2mNumberText(count) + " rows") +
-      where +
+      "Deletes " +
+      rowDeleteJunctionRowsText(removable, references.selfLinks) +
       ", along with the row.";
   } else {
     state.linksNote.textContent =
@@ -8165,9 +8265,9 @@ function m2mExtraDescription(editor, item, max, kind) {
   if (item.junctionRows > 1) {
     var lines = [
       m2mNumberText(item.junctionRows) +
-        " rows in " +
+        " " +
         editor.relation.junction +
-        ":",
+        " rows:",
     ];
     rows.forEach(function (row, index) {
       var text = m2mExtraValuesText(m2mExtraValues(editor, row), max);
@@ -8190,8 +8290,9 @@ function m2mRemovalDetail(editor, item) {
     var text =
       ", deleting " +
       m2mNumberText(item.junctionRows) +
-      " rows from " +
-      editor.relation.junction;
+      " " +
+      editor.relation.junction +
+      " rows";
     var parts = rows.map(function (row, index) {
       return (
         "(" +

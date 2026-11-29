@@ -3836,7 +3836,6 @@ dialog.row-delete-dialog {
 
 .row-delete-dialog .modal-footer {
     padding: 18px 20px 14px;
-    margin-top: 18px;
 }
 
 .row-delete-dialog .modal-btn-danger {
@@ -3844,11 +3843,23 @@ dialog.row-delete-dialog {
     color: #fff;
 }
 
-/* The message, the links option and the error scroll together, so a long
-   list of links never pushes the buttons off a small screen */
+/* The message and the list of links scroll, so a long list never pushes
+   the checkboxes or the buttons off a small screen. The checkboxes, their
+   notes and the error stay in view below it, in .row-delete-options. The
+   space under the last line is padding, so it scrolls into view with the
+   content, and the backgrounds draw a shadow at an edge while there is
+   more to scroll to. */
 .row-delete-body {
-    min-height: 0;
+    flex: 1 1 auto;
+    min-height: 5rem;
     overflow: auto;
+    padding-bottom: 18px;
+    background:
+        linear-gradient(#fff 30%, rgba(255, 255, 255, 0)) top / 100% 24px no-repeat local,
+        linear-gradient(rgba(255, 255, 255, 0), #fff 70%) bottom / 100% 24px no-repeat local,
+        radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, 0.14), transparent) top / 100% 10px no-repeat scroll,
+        radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, 0.14), transparent) bottom / 100% 10px no-repeat scroll;
+    background-color: var(--card, #fff);
 }
 
 /* What links to the row, loaded when the dialog opens */
@@ -3898,6 +3909,18 @@ dialog.row-delete-dialog {
 
 .row-delete-message .row-delete-warnings li {
     margin: 0 0 0.25rem;
+}
+
+/* At most 45% of the screen's height: past that it scrolls too */
+.row-delete-options {
+    flex-shrink: 0;
+    max-height: 45vh;
+    overflow: auto;
+}
+
+.row-delete-options:has(> :not([hidden])) {
+    padding-bottom: 18px;
+    border-top: 1px solid var(--rule);
 }
 
 .row-delete-links-option {
@@ -5614,6 +5637,7 @@ dialog.table-alter-dialog {
 
     .row-delete-dialog .modal-header,
     .row-delete-message,
+    .row-delete-links-option,
     .row-delete-error {
         padding-left: 18px;
         padding-right: 18px;

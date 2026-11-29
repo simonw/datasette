@@ -5094,6 +5094,12 @@ def m2m_server(tmp_path):
         );
         -- So that reviews is detected on users, read-only
         create index reviews_user on reviews(user_id);
+        -- Self-referential, on people
+        create table follows (
+            follower_id integer references people(id),
+            followed_id integer references people(id),
+            primary key (follower_id, followed_id)
+        );
         -- Not a junction table: the delete dialog warns about it
         create table trailers (
             id integer primary key,
@@ -5113,6 +5119,8 @@ def m2m_server(tmp_path):
         insert into movie_actors values (1, 1, 'Lead'), (1, 2, null);
         insert into movie_crew (movie_id, person_id, job, department)
             values (1, 3, 'Editor', 'Editorial');
+        -- Person 5 follows themself, so (5, 5) is in both directions
+        insert into follows values (5, 5), (5, 6), (7, 5);
         insert into users values (1, 'ursula'), (2, 'victor');
         insert into reviews values
             (1, 1, 1, 2, 'First impression: not for me.'),
@@ -5301,14 +5309,14 @@ def test_m2m_edit_dialog_extra_columns(page, m2m_server):
         "title"
     )
     assert title == (
-        "ursula\n2 rows in reviews:\n"
+        "ursula\n2 reviews rows:\n"
         "1. stars: 2, body: First impression: not for me.\n"
         "2. stars: 5, body: Second viewing: I was wrong."
     )
     # Removing says what goes with it
     reviews.locator(".m2m-chip[data-key='1'] .m2m-chip-remove").click()
     assert reviews.locator(".m2m-editor-message").inner_text() == (
-        "ursula will be removed when you save, deleting 2 rows from reviews: "
+        "ursula will be removed when you save, deleting 2 reviews rows: "
         "(1) stars: 2, body: First impression: not for me. "
         "(2) stars: 5, body: Second viewing: I was wrong."
     )
@@ -5681,23 +5689,23 @@ def test_row_delete_dialog_lists_links_and_deletes_them(page, m2m_server):
     dialog = open_m2m_delete_dialog(page, m2m_server, 1)
     wait_for_delete_references(page)
     assert dialog.locator(".row-delete-links li").all_inner_texts() == [
-        "1 genres via movie_genres",
-        "2 people via movie_actors, including role",
-        "1 people via movie_crew, including job, department and credited",
-        "2 users via reviews (3 rows), including stars and body",
+        "1 genres row via movie_genres",
+        "2 people rows via movie_actors, including role",
+        "1 people row via movie_crew, including job, department and credited",
+        "2 users rows via reviews (3 reviews rows), including stars and body",
     ]
     # trailers is not a junction table: a warning, with a link
     warning = dialog.locator(".row-delete-warnings li")
     assert warning.inner_text() == (
-        "2 rows in trailers reference this row and will be left pointing at "
+        "2 trailers rows reference this row and will be left pointing at "
         "a row that no longer exists."
     )
     assert warning.locator("a").get_attribute("href") == "/m2m/trailers?movie_id=1"
     checkbox = dialog.get_by_role("checkbox", name="Also delete its 4 links")
     assert checkbox.is_checked()
     assert dialog.locator("#row-delete-links-note").inner_text() == (
-        "Deletes 4 rows from movie_genres, movie_actors and movie_crew, "
-        "along with the row."
+        "Deletes 1 movie_genres row, 2 movie_actors rows and 1 movie_crew "
+        "row, along with the row."
     )
     # reviews is configured, but its rows hold data of their own, so it has
     # its own checkbox, unchecked
@@ -5804,6 +5812,50 @@ def test_row_delete_dialog_row_page_deletes_links(page, m2m_server):
 
 
 @pytest.mark.playwright
+def test_row_delete_dialog_checkboxes_stay_in_view_on_a_phone(page, m2m_server):
+    page.set_viewport_size({"width": 390, "height": 500})
+    dialog = open_m2m_delete_dialog(page, m2m_server, 1)
+    wait_for_delete_references(page)
+    footer = dialog.locator(".modal-footer").bounding_box()
+    body = dialog.locator(".row-delete-body").bounding_box()
+    # The list scrolls; the checkboxes and their notes are below it, whole
+    for selector in ("#row-delete-links-note", "#row-delete-data-note"):
+        note = dialog.locator(selector).bounding_box()
+        assert note["y"] >= body["y"] + body["height"] - 1
+        assert note["y"] + note["height"] <= footer["y"] + 1
+    assert page.evaluate(
+        "(() => { const b = document.querySelector('.row-delete-body');"
+        " return b.scrollHeight > b.clientHeight; })()"
+    )
+
+
+@pytest.mark.playwright
+def test_row_delete_dialog_counts_a_self_link_once(page, m2m_server):
+    page.goto(f"{m2m_server}m2m/people?id=5")
+    page.locator('tr[data-row="5"] button[data-row-action="delete"]').click()
+    dialog = page.locator("#row-delete-dialog")
+    wait_for_delete_references(page)
+    assert dialog.locator(".row-delete-links li").all_inner_texts() == [
+        "2 people rows via follows (followed_id)",
+        "2 people rows via follows (follower_id)",
+        "1 movies row via movie_actors, including role",
+    ]
+    # (5, 5), (5, 6) and (7, 5): three follows rows, not four
+    checkbox = dialog.get_by_role("checkbox", name="Also delete its 4 links")
+    assert checkbox.is_checked()
+    assert dialog.locator("#row-delete-links-note").inner_text() == (
+        "Deletes 3 follows rows and 1 movie_actors row, along with the row."
+    )
+    with page.expect_response("**/5/-/delete") as response:
+        dialog.locator(".row-delete-confirm").click()
+    assert response.value.json()["links_deleted"] == {
+        "movie_actors": 1,
+        "follows.followed_id": 2,
+        "follows.follower_id": 1,
+    }
+
+
+@pytest.mark.playwright
 def test_m2m_relationship_that_is_not_simple_is_read_only(page, m2m_server):
     # reviews is detected on users, but it is not a simple junction table
     # and not configured there: shown, but not editable or deletable
@@ -5823,7 +5875,7 @@ def test_m2m_relationship_that_is_not_simple_is_read_only(page, m2m_server):
     assert dialog.locator(".row-delete-links li").count() == 0
     assert dialog.locator(".row-delete-warnings li").all_inner_texts() == [
         (
-            "2 rows in reviews reference this row and will be left pointing at "
+            "2 reviews rows reference this row and will be left pointing at "
             "a row that no longer exists."
         )
     ]

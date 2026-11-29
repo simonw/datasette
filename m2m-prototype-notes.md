@@ -139,12 +139,12 @@ This is prefetched with one query keyed on the page's keys. If there is more tha
 Table page (`_table.html`). The extra columns come after the real columns:
 
 ```html
-<th class="col-m2m col-m2m-movie_actors" scope="col" data-m2m="movie_actors"
+<th class="m2m-col m2m-col-movie_actors" scope="col" data-m2m="movie_actors"
     data-m2m-table="people" data-m2m-junction="movie_actors"
     data-m2m-can-add="1" data-m2m-can-remove="1" title="Related people rows, ...">
   <span class="m2m-header-label">people</span> <span class="m2m-via">via movie_actors</span></th>
 ...
-<td class="col-m2m col-m2m-movie_actors" data-m2m="movie_actors" data-row-path="17"
+<td class="m2m-col m2m-col-movie_actors" data-m2m="movie_actors" data-row-path="17"
     data-m2m-total="315" [data-m2m-total-capped="1"]>
   <span class="m2m-items"><a class="m2m-item" href="/m2m/people/7" data-value="7">Ada</a>...</span>
   <a class="m2m-total" href="/m2m/people?_m2m.movie_actors=17">315 total</a>  <!-- only if truncated -->
@@ -158,18 +158,19 @@ Table page (`_table.html`). The extra columns come after the real columns:
 - The `th` deliberately has no `data-column` and no `<a>`, so `table.js` adds no column cog and mobile column actions skip it.
 - `data-row-path` matches the `<tr data-row>` and the keys of `m2m.rows`.
 - Timed out cells contain `<span class="m2m-timed-out">timed out</span>`.
-- The narrow (card) layout gets a per-relationship `td.col-m2m-NAME:before` label in `table.html`.
+- The narrow (card) layout gets a per-relationship `td[data-m2m="NAME"]:before` label in `table.html`.
+- Decision (review R12): relationship cells and headers are `m2m-col m2m-col-NAME`, a prefix that cannot follow `col-`, since ordinary cells are `col-` + `to_css_class(column)` and real columns called `m2m` or `m2m-post_tags` got `col-m2m` / `col-m2m-post_tags`, picking up the relationship styling, skipping the clamp, and sharing the card label. CSS, `table-layout.js` and the card labels key off `[data-m2m]`. Old -> new: `col-m2m` -> `m2m-col`, `col-m2m-NAME` -> `m2m-col-NAME` (table cells, headers and the row page's `.row-m2m-items`). Tests: `tests/test_m2m_css_classes.py`, `test_m2m_classes_do_not_style_real_columns`.
 - The `/-/fragment` view renders `_table.html` with the same data, so re-rendering a row after an edit keeps its m2m cells.
 
 Row page (`row.html`): a "Related rows" section, placed before "Referenced by", which is kept.
 
 ```html
 <section class="row-m2m"><h2>Related rows</h2>
-  <div class="row-m2m-relationship col-m2m-movie_actors" data-m2m="movie_actors" data-row-path="1"
+  <div class="row-m2m-relationship m2m-col-movie_actors" data-m2m="movie_actors" data-row-path="1"
        data-m2m-table="people" data-m2m-junction="movie_actors" data-m2m-can-add="1"
        data-m2m-can-remove="1" data-m2m-write-path="/m2m/movies/1/-/m2m/movie_actors" data-m2m-total="3">
     <h3>people <span class="row-m2m-via">via movie_actors</span> <a class="row-m2m-total" href="...">3 total</a></h3>
-    <div class="row-m2m-items col-m2m" data-m2m="movie_actors" data-row-path="1">
+    <div class="row-m2m-items m2m-col" data-m2m="movie_actors" data-row-path="1">
       <span class="m2m-items"><a class="m2m-item" ...>...</a></span></div>
   </div>
 </section>

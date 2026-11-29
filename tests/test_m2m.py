@@ -1466,12 +1466,12 @@ async def test_m2m_table_html(movies_ds):
     assert response.status_code == 200
     html = response.text
     assert (
-        '<th class="col-m2m col-m2m-movie_actors" scope="col" data-m2m="movie_actors"'
+        '<th class="m2m-col m2m-col-movie_actors" scope="col" data-m2m="movie_actors"'
         in html
     )
     assert '<span class="m2m-via">via movie_actors</span>' in html
     assert (
-        '<td class="col-m2m col-m2m-movie_actors" data-m2m="movie_actors" '
+        '<td class="m2m-col m2m-col-movie_actors" data-m2m="movie_actors" '
         'data-row-path="1" data-m2m-total="7">'
     ) in html
     assert '<a class="m2m-item" href="/data/actors/7" data-value="7">Gus</a>' in html
@@ -1482,9 +1482,9 @@ async def test_m2m_table_html(movies_ds):
     assert 'class="datasette-m2m-columns"' in html
     # Not for views, or with ?_nom2m=1
     response = await movies_ds.client.get("/data/movies_view")
-    assert "col-m2m" not in response.text
+    assert "m2m-col" not in response.text
     response = await movies_ds.client.get("/data/movies?_nom2m=1")
-    assert "col-m2m" not in response.text
+    assert "m2m-col" not in response.text
     # CSV is unchanged
     response = await movies_ds.client.get("/data/movies.csv")
     assert response.text.splitlines()[0] == "id,title"
@@ -3789,7 +3789,7 @@ async def _pill_ds(entries=None):
 
 def _pill_cell(html, name):
     soup = Soup(html, "html.parser")
-    cell = soup.select_one(f'td.col-m2m[data-m2m="{name}"][data-row-path="1"]')
+    cell = soup.select_one(f'td.m2m-col[data-m2m="{name}"][data-row-path="1"]')
     if cell is None:
         cell = soup.select_one(f'.row-m2m-items[data-m2m="{name}"]')
     return cell

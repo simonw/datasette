@@ -7774,3 +7774,74 @@ def test_m2m_edit_dialog_keeps_long_values(page, m2m_server):
     assert (row["job"], row["department"]) == ("Best boy", department)
     title = httpx2.get(f"{m2m_server}m2m/movies/2.json?_shape=objects").json()
     assert title["rows"][0]["title"] == "Brazil (1985)"
+
+
+@pytest.fixture
+def m2m_class_server(tmp_path):
+    "Real columns called m2m and m2m-post_tags next to a post_tags relationship"
+    db_path = tmp_path / "classes.db"
+    conn = sqlite3.connect(db_path)
+    long_value = "\n".join(f"Line {i} of a long value" for i in range(12))
+    try:
+        conn.executescript("""
+        create table posts (
+            id integer primary key, m2m text, [m2m-post_tags] text
+        );
+        create table tags (id integer primary key, name text);
+        create table post_tags (
+            post_id integer references posts(id),
+            tag_id integer references tags(id),
+            primary key (post_id, tag_id)
+        );
+        insert into tags values (1, 'red');
+        insert into post_tags values (1, 1);
+        """)
+        conn.execute("insert into posts values (1, ?, ?)", [long_value, long_value])
+        conn.commit()
+    finally:
+        conn.close()
+    port = find_free_port()
+    process = subprocess.Popen(
+        [sys.executable, "-m", "datasette", str(db_path), "--port", str(port)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        wait_for_server(process, url)
+        yield url
+    finally:
+        process.terminate()
+        process.wait()
+
+
+@pytest.mark.playwright
+def test_m2m_classes_do_not_style_real_columns(page, m2m_class_server):
+    page.goto(f"{m2m_class_server}classes/posts")
+
+    def border(selector):
+        return page.locator(selector).first.evaluate(
+            "node => getComputedStyle(node).borderLeftStyle"
+        )
+
+    relationship = 'td[data-m2m="post_tags"]'
+    assert border(relationship) == "dashed"
+    assert border('th[data-m2m="post_tags"]') == "dashed"
+    for column in ("m2m", "m2m-post_tags"):
+        assert border(f'td[data-column="{column}"], td.col-{column}') != "dashed"
+        assert border(f'th[data-column="{column}"]') != "dashed"
+    # Both real columns are clamped like any long value, the relationship
+    # is not
+    expect(page.locator("table.rows-and-columns .long-value")).to_have_count(2)
+    assert page.locator(f"{relationship} .long-value").count() == 0
+    # Phone-sized cards: each cell is labelled with its own name
+    page.set_viewport_size({"width": 390, "height": 800})
+    labels = page.evaluate(
+        """() => [...document.querySelectorAll('tr[data-row="1"] td')].map(
+            td => getComputedStyle(td, '::before').content)"""
+    )
+    assert '"m2m"' in labels
+    assert '"m2m-post_tags"' in labels
+    assert '"tags (via post_tags)"' in labels
+    assert page.locator(f"{relationship} .m2m-item").inner_text() == "red"

@@ -353,7 +353,7 @@ the default template are available as ``m2m_columns``, a list with one
 dictionary per relationship including ``name``, ``label``, ``junction`` and
 ``table`` keys. Each row in ``display_rows`` has a matching ``row.m2m_cells``
 list, in the same order, where each cell has the rendered HTML links as
-``value`` and the number of related rows as ``total``:
+``value`` and the number of related rows as ``total``. The default template gives relationship headers and cells the classes ``m2m-col`` and ``m2m-col-NAME`` and a ``data-m2m="NAME"`` attribute; ordinary columns use ``col-NAME``, so a real column called ``m2m`` is never mistaken for one:
 
 .. code-block:: jinja
 

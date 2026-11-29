@@ -2777,10 +2777,10 @@ async def test_metadata_sort(
     table = Soup(response.text, "html.parser").find("table")
     assert table["class"] == ["rows-and-columns"]
     # Many-to-many columns are not real columns and have no sort link
-    ths = [th for th in table.find_all("th") if "col-m2m" not in th["class"]]
+    ths = [th for th in table.find_all("th") if not th.has_attr("data-m2m")]
     assert [th.find("a").string.strip() for th in ths] == expected_headers
     rows = [
-        [str(td) for td in tr.select("td:not(.col-m2m)")]
+        [str(td) for td in tr.select("td:not([data-m2m])")]
         for tr in table.select("tbody tr")
     ]
     expected = [
@@ -2796,7 +2796,7 @@ async def test_metadata_sort(
     assert response.status_code == 200
     table = Soup(response.text, "html.parser").find("table")
     rows = [
-        [str(td) for td in tr.select("td:not(.col-m2m)")]
+        [str(td) for td in tr.select("td:not([data-m2m])")]
         for tr in table.select("tbody tr")
     ]
     assert list(reversed(expected)) == rows

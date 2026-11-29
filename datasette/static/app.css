@@ -7494,17 +7494,17 @@ ul.query-list {
 
 /* Many-to-many relationships: extra columns at the end of the table, and a
    section on the row page. These are not real columns of the table. */
-table.rows-and-columns th.col-m2m {
+table.rows-and-columns th[data-m2m] {
     background: #d3e3f6;
     border-left: 1px dashed var(--rule);
     font-weight: 600;
 }
-table.rows-and-columns th.col-m2m .m2m-via {
+table.rows-and-columns th[data-m2m] .m2m-via {
     color: var(--muted);
     font-size: 0.75rem;
     font-weight: 400;
 }
-table.rows-and-columns td.col-m2m {
+table.rows-and-columns td[data-m2m] {
     border-left: 1px dashed var(--rule);
     white-space: normal;
     min-width: 8rem;
@@ -7525,10 +7525,10 @@ table.rows-and-columns td.col-m2m {
 }
 @media (max-width: 576px) {
     /* Stacked cards: line up with the other fields of the card */
-    table.rows-and-columns td.col-m2m {
+    table.rows-and-columns td[data-m2m] {
         border-left: 0;
     }
-    table.rows-and-columns td.col-m2m .m2m-items {
+    table.rows-and-columns td[data-m2m] .m2m-items {
         margin-top: 0.2rem;
     }
 }

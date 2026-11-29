@@ -271,7 +271,7 @@
       .filter(
         (td) =>
           // Many-to-many cells are a short, capped list of links: never clamp
-          !td.classList.contains("col-m2m") &&
+          !td.hasAttribute("data-m2m") &&
           !td.querySelector(":scope > .long-value") &&
           mightBeTall(td),
       )

@@ -150,7 +150,7 @@ The HTML interface is worth spending some time exploring. As with other pages, y
 
 The query string arguments are described in more detail here: :ref:`table_arguments`
 
-If other tables are connected to this table through a junction table, the related rows are shown in extra columns at the end of the table. See :ref:`many_to_many`.
+If other tables are connected to this table through a junction table, the related rows are shown in a column for each relationship at the end of the table. See :ref:`many_to_many`.
 
 The filter form can also filter by :ref:`many-to-many relationships <many_to_many_filter_form>`, by choosing a related table from the column list.
 

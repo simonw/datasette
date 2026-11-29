@@ -292,13 +292,13 @@ Example here: `latest.datasette.io/fixtures/facetable?_facet_array=tags <https:/
 Facet by many-to-many relationship
 ----------------------------------
 
-A many-to-many relationship is modelled in SQLite using a junction table, which has a foreign key to each of the two tables it connects. ``?_facet_m2m=TABLE`` facets the current table by the rows in the other table, where ``TABLE`` is the junction table. Each facet value counts how many of the current rows are related to that row in the other table, and is labelled using the other table's :ref:`label column <table_configuration_label_column>`.
+A :ref:`many-to-many relationship <many_to_many>` is modelled in SQLite using a junction table, which has a foreign key to each of the two tables it connects. ``?_facet_m2m=TABLE`` facets the current table by the rows of the related table, where ``TABLE`` is the junction table. Each facet value counts how many of the current rows are related to that row of the related table, and is labelled using the related table's :ref:`label column <table_configuration_label_column>`.
 
 Selecting a facet value applies the matching :ref:`?_m2m.TABLE=value <json_api_table_m2m>` filter. Selecting a second value shows only the rows that are related to both.
 
 If the junction table has more than one foreign key to other tables, name the one to facet by: ``?_facet_m2m=TABLE.COLUMN``.
 
-Datasette suggests these facets for any table that has a junction table pointing at it, provided the actor can view the junction table. Any table with a foreign key to the current table and a foreign key to another table can be used here, including tables that do not match the stricter rules Datasette uses to decide which :ref:`many-to-many relationships <many_to_many>` to show on the table page, described in :ref:`many_to_many_detection`.
+Any table with a foreign key to the current table and a foreign key to another table can be used here, including tables that do not match the stricter rules Datasette uses to decide which relationships to show on the table page, described in :ref:`many_to_many_detection`. Datasette suggests a facet for each of these tables that the actor can view.
 
 In configuration, use ``m2m`` as the facet type:
 

@@ -3835,7 +3835,16 @@ dialog.row-delete-dialog {
 }
 
 .row-delete-dialog .modal-footer {
+    flex-wrap: wrap;
     padding: 18px 20px 14px;
+}
+
+/* The Delete button says what will be deleted, "Delete row and 17 linked
+   rows", so it can be long: it wraps, and on a phone the buttons share
+   the row or stack, each the full width */
+.row-delete-dialog .row-delete-confirm {
+    max-width: 100%;
+    white-space: normal;
 }
 
 .row-delete-dialog .modal-btn-danger {
@@ -5647,6 +5656,10 @@ dialog.table-alter-dialog {
     .row-delete-dialog .modal-footer {
         padding-left: 18px;
         padding-right: 18px;
+    }
+
+    .row-delete-dialog .modal-footer .modal-btn {
+        flex: 1 1 auto;
     }
 
     dialog.row-edit-dialog {

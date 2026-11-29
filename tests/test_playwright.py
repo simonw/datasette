@@ -5704,25 +5704,27 @@ def test_row_delete_dialog_lists_links_and_deletes_them(page, m2m_server):
     checkbox = dialog.get_by_role("checkbox", name="Also delete 4 linked rows")
     assert checkbox.is_checked()
     assert dialog.locator("#row-delete-links-note").inner_text() == (
-        "Deletes 1 movie_genres row, 2 movie_actors rows and 1 movie_crew "
-        "row, along with the row."
+        "1 movie_genres row, 2 movie_actors rows and 1 movie_crew row. Left "
+        "unticked, they stay behind, pointing at a row that no longer exists."
     )
     # reviews is configured, but its rows hold data of their own, so it has
     # its own checkbox, unchecked
-    data_checkbox = dialog.get_by_role(
-        "checkbox",
-        name="Also delete 3 reviews rows, which hold data of their own",
-    )
+    data_checkbox = dialog.get_by_role("checkbox", name="Also delete 3 reviews rows")
     assert not data_checkbox.is_checked()
     assert dialog.locator("#row-delete-data-note").inner_text() == (
-        "They will be kept, with their stars and body, pointing at a row that "
-        "no longer exists."
+        "These have their own stars and body. Left unticked, they stay "
+        "behind, pointing at a row that no longer exists."
     )
+    # The notes are not live regions: they never change
+    assert dialog.locator(".row-delete-links-note[aria-live]").count() == 0
     # The warning is part of the dialog's description, and focus stays on
-    # the Delete button while it loads
+    # the Delete button while it loads, which says what it will delete
     assert dialog.get_attribute("aria-describedby") == "row-delete-message"
     assert dialog.locator("#row-delete-message .row-delete-links").count() == 1
-    assert page.evaluate("document.activeElement.textContent") == "Delete"
+    assert (
+        page.evaluate("document.activeElement.textContent")
+        == "Delete row and 4 linked rows"
+    )
 
     with page.expect_request("**/1/-/delete") as request:
         dialog.locator(".row-delete-confirm").click()
@@ -5749,15 +5751,20 @@ def test_row_delete_dialog_lists_links_and_deletes_them(page, m2m_server):
 def test_row_delete_dialog_deletes_rows_with_their_own_data(page, m2m_server):
     dialog = open_m2m_delete_dialog(page, m2m_server, 1)
     wait_for_delete_references(page)
-    dialog.get_by_role("checkbox", name="Also delete 4 linked rows").uncheck()
-    data_checkbox = dialog.get_by_role(
-        "checkbox",
-        name="Also delete 3 reviews rows, which hold data of their own",
-    )
+    confirm = dialog.locator(".row-delete-confirm")
+    notes = dialog.locator(".row-delete-links-note")
+    notes_before = notes.all_inner_texts()
+    data_checkbox = dialog.get_by_role("checkbox", name="Also delete 3 reviews rows")
+    # Both ticked: the button adds them up
     data_checkbox.check()
-    assert dialog.locator("#row-delete-data-note").inner_text() == (
-        "Deletes them, including their stars and body, along with the row."
+    assert confirm.inner_text() == "Delete row and 7 linked rows"
+    assert dialog.locator(".row-delete-outcome").inner_text() == (
+        "Delete row and 7 linked rows."
     )
+    dialog.get_by_role("checkbox", name="Also delete 4 linked rows").uncheck()
+    assert confirm.inner_text() == "Delete row and 3 linked rows"
+    # The notes say the same whatever is ticked
+    assert notes.all_inner_texts() == notes_before
     with page.expect_request("**/1/-/delete") as request:
         dialog.locator(".row-delete-confirm").click()
     assert json.loads(request.value.post_data) == {"delete_links": ["reviews"]}
@@ -5781,11 +5788,13 @@ def test_row_delete_dialog_unchecked_leaves_links(page, m2m_server):
     dialog.wait_for()
     wait_for_delete_references(page)
     checkbox = dialog.get_by_role("checkbox", name="Also delete 4 linked rows")
+    note = dialog.locator("#row-delete-links-note")
+    note_before = note.inner_text()
+    confirm = dialog.locator(".row-delete-confirm")
+    assert confirm.inner_text() == "Delete row and 4 linked rows"
     checkbox.uncheck()
-    assert dialog.locator("#row-delete-links-note").inner_text() == (
-        "Its 4 links will be left behind in movie_genres, movie_actors and "
-        "movie_crew, pointing at a row that no longer exists."
-    )
+    assert note.inner_text() == note_before
+    assert confirm.inner_text() == "Delete row"
     with page.expect_request("**/1/-/delete?_redirect_to_table=1") as request:
         dialog.locator(".row-delete-confirm").click()
     # Exactly the request the dialog sent before
@@ -5827,6 +5836,18 @@ def test_row_delete_dialog_checkboxes_stay_in_view_on_a_phone(page, m2m_server):
         "(() => { const b = document.querySelector('.row-delete-body');"
         " return b.scrollHeight > b.clientHeight; })()"
     )
+    # The longer Delete label fits, with Cancel, inside the dialog
+    dialog.get_by_role("checkbox", name="Also delete 3 reviews rows").check()
+    box = dialog.bounding_box()
+    for selector in (".row-delete-cancel", ".row-delete-confirm"):
+        button = dialog.locator(selector)
+        button_box = button.bounding_box()
+        assert button_box["x"] >= box["x"]
+        assert button_box["x"] + button_box["width"] <= box["x"] + box["width"]
+        assert button_box["y"] + button_box["height"] <= box["y"] + box["height"]
+        assert page.evaluate(
+            "el => el.scrollWidth <= el.clientWidth", button.element_handle()
+        )
 
 
 @pytest.mark.playwright
@@ -5844,7 +5865,12 @@ def test_row_delete_dialog_counts_a_self_link_once(page, m2m_server):
     checkbox = dialog.get_by_role("checkbox", name="Also delete 4 linked rows")
     assert checkbox.is_checked()
     assert dialog.locator("#row-delete-links-note").inner_text() == (
-        "Deletes 3 follows rows and 1 movie_actors row, along with the row."
+        "3 follows rows and 1 movie_actors row. Left unticked, they stay "
+        "behind, pointing at a row that no longer exists."
+    )
+    assert (
+        dialog.locator(".row-delete-confirm").inner_text()
+        == "Delete row and 4 linked rows"
     )
     with page.expect_response("**/5/-/delete") as response:
         dialog.locator(".row-delete-confirm").click()
@@ -5899,6 +5925,7 @@ def test_row_delete_dialog_with_nothing_pointing_at_the_row(page, m2m_server):
     assert dialog.locator(".row-delete-message").inner_text() == (
         "Cube\n\nThis can't be undone."
     )
+    assert dialog.locator(".row-delete-confirm").inner_text() == "Delete row"
 
 
 @pytest.mark.playwright
@@ -5914,6 +5941,8 @@ def test_row_delete_dialog_lookup_failure_still_deletes(page, m2m_server):
     options = dialog.locator(".row-delete-links-option").all()
     assert len(options) == 2
     assert all(option.is_hidden() for option in options)
+    # Nothing to say about links it could not check
+    assert dialog.locator(".row-delete-confirm").inner_text() == "Delete"
     with page.expect_request("**/1/-/delete") as request:
         dialog.locator(".row-delete-confirm").click()
     assert request.value.post_data is None

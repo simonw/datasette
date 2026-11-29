@@ -2468,7 +2468,11 @@ function setRowDeleteDialogBusy(state, isBusy) {
   state.modal.busy = isBusy;
   state.confirmButton.disabled = isBusy;
   state.cancelButton.disabled = isBusy;
-  state.confirmButton.textContent = isBusy ? "Deleting..." : "Delete";
+  if (isBusy) {
+    state.confirmButton.textContent = "Deleting...";
+  } else {
+    updateRowDeleteConfirmLabel(state);
+  }
 }
 
 function clearRowDeleteDialogError(state) {
@@ -4559,20 +4563,21 @@ function ensureRowDeleteDialog(manager) {
           <input type="checkbox" class="row-delete-links-checkbox" checked aria-describedby="row-delete-links-note">
           <span class="row-delete-links-checkbox-label"></span>
         </label>
-        <p class="row-delete-links-note" id="row-delete-links-note" aria-live="polite"></p>
+        <p class="row-delete-links-note" id="row-delete-links-note"></p>
       </div>
       <div class="row-delete-links-option row-delete-data-option" hidden>
         <label class="row-delete-links-choice">
           <input type="checkbox" class="row-delete-data-checkbox" aria-describedby="row-delete-data-note">
           <span class="row-delete-data-checkbox-label"></span>
         </label>
-        <p class="row-delete-links-note row-delete-data-note" id="row-delete-data-note" aria-live="polite"></p>
+        <p class="row-delete-links-note row-delete-data-note" id="row-delete-data-note"></p>
       </div>
       <p class="row-delete-error" role="alert" hidden></p>
     </div>
     <div class="modal-footer">
       <button type="button" class="modal-btn modal-btn-ghost row-delete-cancel">Cancel</button>
       <button type="button" class="modal-btn modal-btn-danger row-delete-confirm">Delete</button>
+      <span class="row-delete-outcome m2m-visually-hidden" aria-live="polite"></span>
     </div>
   `;
   document.body.appendChild(modal);
@@ -4598,6 +4603,9 @@ function ensureRowDeleteDialog(manager) {
     dataCheckbox: dialog.querySelector(".row-delete-data-checkbox"),
     dataCheckboxLabel: dialog.querySelector(".row-delete-data-checkbox-label"),
     dataNote: dialog.querySelector("#row-delete-data-note"),
+    // Repeats the Delete button's label when a checkbox changes it, for
+    // screen readers
+    outcome: dialog.querySelector(".row-delete-outcome"),
     error: dialog.querySelector(".row-delete-error"),
     cancelButton: dialog.querySelector(".row-delete-cancel"),
     confirmButton: dialog.querySelector(".row-delete-confirm"),
@@ -4612,11 +4620,16 @@ function ensureRowDeleteDialog(manager) {
     referencesLookup: 0,
   };
 
-  rowDeleteDialogState.linksCheckbox.addEventListener("change", function () {
-    updateRowDeleteLinksNote(rowDeleteDialogState);
-  });
-  rowDeleteDialogState.dataCheckbox.addEventListener("change", function () {
-    updateRowDeleteDataNote(rowDeleteDialogState);
+  // The notes never change: the Delete button says what will be deleted
+  [
+    rowDeleteDialogState.linksCheckbox,
+    rowDeleteDialogState.dataCheckbox,
+  ].forEach(function (checkbox) {
+    checkbox.addEventListener("change", function () {
+      var state = rowDeleteDialogState;
+      updateRowDeleteConfirmLabel(state);
+      state.outcome.textContent = state.confirmButton.textContent + ".";
+    });
   });
 
   rowDeleteDialogState.cancelButton.addEventListener("click", function () {
@@ -4773,6 +4786,7 @@ async function loadRowDeleteReferences(state, row) {
   var lookup = ++state.referencesLookup;
   state.references = null;
   renderRowDeleteReferences(state, { loading: true });
+  updateRowDeleteConfirmLabel(state);
   var url = rowDeleteReferencesUrl(row);
   var references = null;
   try {
@@ -4807,6 +4821,7 @@ async function loadRowDeleteReferences(state, row) {
   }
   state.references = references;
   renderRowDeleteReferences(state, references);
+  updateRowDeleteConfirmLabel(state);
 }
 
 // A junction row that links a row to itself, such as related_movies
@@ -5096,18 +5111,6 @@ function rowDeleteJunctionRowsText(links, selfLinks) {
   );
 }
 
-function rowDeleteJunctionNames(links) {
-  return rowDeleteExtraColumnsText(
-    Array.from(
-      new Set(
-        links.map(function (link) {
-          return link.junction;
-        }),
-      ),
-    ),
-  );
-}
-
 function appendRowDeleteList(container, className, items) {
   var list = document.createElement("ul");
   list.className = "row-delete-list " + className;
@@ -5139,6 +5142,7 @@ function renderRowDeleteReferences(state, references) {
   state.linksCheckbox.checked = true;
   state.dataOption.hidden = true;
   state.dataCheckbox.checked = false;
+  state.outcome.textContent = "";
   box.classList.remove("row-delete-references-loading");
   if (references.loading) {
     box.hidden = false;
@@ -5236,28 +5240,44 @@ function renderRowDeleteReferences(state, references) {
     state.linksCheckboxLabel.textContent =
       "Also delete " +
       rowDeleteLinksPhrase(references.removable, references.selfLinks);
-    updateRowDeleteLinksNote(state);
+    state.linksNote.textContent = rowDeleteLinksNoteText(references);
   }
   if (references.removableData.length) {
     state.dataOption.hidden = false;
     state.dataCheckboxLabel.textContent =
       "Also delete " +
-      rowDeleteJunctionRowsText(
-        references.removableData,
-        references.selfLinks,
-      ) +
-      ", which hold data of their own";
-    updateRowDeleteDataNote(state);
+      rowDeleteJunctionRowsText(references.removableData, references.selfLinks);
+    state.dataNote.textContent = rowDeleteDataNoteText(references);
   }
 }
 
-function updateRowDeleteDataNote(state) {
-  var references = state.references;
-  if (!references || !references.removableData.length) {
-    state.dataNote.textContent = "";
-    return;
-  }
+// " Left unticked, they stay behind, ...", for count rows
+function rowDeleteLeftBehindText(count) {
+  return (
+    " Left unticked, " +
+    (count === 1 ? "it stays" : "they stay") +
+    " behind, pointing at a row that no longer exists."
+  );
+}
+
+// "9 movie_actors rows and 1 movie_crew row. Left unticked, they stay
+// behind, pointing at a row that no longer exists." The same whether or not
+// the checkbox is ticked.
+function rowDeleteLinksNoteText(references) {
+  var links = references.removable;
+  var text = rowDeleteJunctionRowsText(links, references.selfLinks);
+  return (
+    text.charAt(0).toUpperCase() +
+    text.slice(1) +
+    "." +
+    rowDeleteLeftBehindText(rowDeleteLinksCount(links, references.selfLinks))
+  );
+}
+
+// "These have their own stars and body. Left unticked, ..."
+function rowDeleteDataNoteText(references) {
   var links = references.removableData;
+  var count = rowDeleteLinksCount(links, references.selfLinks);
   var columns = [];
   links.forEach(function (link) {
     link.extraColumns.forEach(function (column) {
@@ -5266,44 +5286,65 @@ function updateRowDeleteDataNote(state) {
       }
     });
   });
-  var columnsText = columns.length
-    ? rowDeleteExtraColumnsText(columns)
-    : "their other columns";
-  if (state.dataCheckbox.checked) {
-    state.dataNote.textContent =
-      "Deletes them, including their " + columnsText + ", along with the row.";
+  var text;
+  if (columns.length) {
+    text =
+      (count === 1 ? "This has its own " : "These have their own ") +
+      rowDeleteExtraColumnsText(columns) +
+      ".";
   } else {
-    state.dataNote.textContent =
-      "They will be kept, with their " +
-      columnsText +
-      ", pointing at a row that no longer exists.";
+    text =
+      count === 1
+        ? "This holds data of its own."
+        : "These hold data of their own.";
   }
+  return text + rowDeleteLeftBehindText(count);
 }
 
-function updateRowDeleteLinksNote(state) {
+// The rows that the ticked checkboxes would delete with the row: a count,
+// null when that is not known exactly, or 0 for none
+function rowDeleteTickedLinksCount(state) {
   var references = state.references;
-  if (!references || !references.removable.length) {
-    state.linksNote.textContent = "";
+  var total = 0;
+  var groups = [
+    [state.linksOption, state.linksCheckbox, references.removable],
+    [state.dataOption, state.dataCheckbox, references.removableData],
+  ];
+  for (var i = 0; i < groups.length; i++) {
+    var option = groups[i][0];
+    var checkbox = groups[i][1];
+    if (option.hidden || !checkbox.checked) {
+      continue;
+    }
+    var count = rowDeleteLinksCount(groups[i][2], references.selfLinks);
+    if (count === null) {
+      return null;
+    }
+    total += count;
+  }
+  return total;
+}
+
+// "Delete" until the references have loaded, or if they could not be
+// checked, then "Delete row" or "Delete row and 17 linked rows"
+function updateRowDeleteConfirmLabel(state) {
+  if (state.isBusy) {
     return;
   }
-  var removable = references.removable;
-  var count = rowDeleteLinksCount(removable, references.selfLinks);
-  if (state.linksCheckbox.checked) {
-    state.linksNote.textContent =
-      "Deletes " +
-      rowDeleteJunctionRowsText(removable, references.selfLinks) +
-      ", along with the row.";
-  } else {
-    state.linksNote.textContent =
-      (count === null
-        ? "Its links"
-        : count === 1
-          ? "Its 1 link"
-          : "Its " + m2mNumberText(count) + " links") +
-      " will be left behind in " +
-      rowDeleteJunctionNames(removable) +
-      ", pointing at a row that no longer exists.";
+  var label = "Delete";
+  if (state.references && state.references.removable) {
+    var count = rowDeleteTickedLinksCount(state);
+    if (count === 0) {
+      label = "Delete row";
+    } else if (count === null) {
+      label = "Delete row and all linked rows";
+    } else {
+      label =
+        "Delete row and " +
+        (count === 1 ? "1 linked row" : m2mNumberText(count) + " linked rows");
+    }
   }
+  state.confirmButton.textContent = label;
 }
 
 // The delete_links list to send, or null to send no body

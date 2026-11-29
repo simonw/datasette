@@ -19,6 +19,12 @@ from sqlite_utils.utils import suggest_column_types
 from datasette.column_types import SQLiteType
 from datasette.database import QueryInterrupted
 from datasette.events import AlterTableEvent, CreateTableEvent, InsertRowsEvent
+from datasette.m2m_schema import (
+    MAX_M2M_PER_CREATE_TABLE,
+    M2MSchemaError,
+    create_m2m_in_conn,
+    parse_m2m_create_body,
+)
 from datasette.resources import DatabaseResource, TableResource
 from datasette.utils import (
     WriteJsonValueError,
@@ -39,6 +45,11 @@ from datasette.utils.sqlite import (
 )
 
 from .base import BaseView
+from .m2m_schema import (
+    check_m2m_create_permissions,
+    m2m_created_events,
+    relationship_metadata,
+)
 
 CREATE_TABLE_COLUMN_TYPES = ["text", "integer", "float", "blob"]
 CREATE_TABLE_SQLITE_TYPES = {
@@ -312,6 +323,16 @@ async def _create_table_ui_context(
             actor=request.actor,
         ),
     }
+    # So the Relationships section can suggest junction table names that
+    # are not taken
+    data["namesInUse"] = await db.execute_fn(
+        lambda conn: [
+            row[0]
+            for row in conn.execute(
+                "select name from sqlite_master order by name"
+            ).fetchall()
+        ]
+    )
     can_set_column_type = await datasette.allowed(
         action="set-column-type",
         resource=TableResource(database=database_name, table="__new_table__"),
@@ -519,6 +540,7 @@ class CreateTableRequest(_StrictPydanticModel):
     ignore: bool | None = None
     replace: bool | None = None
     alter: bool | None = None
+    m2m: Any = None
 
     @field_validator("columns", mode="before")
     @classmethod
@@ -581,6 +603,15 @@ class CreateTableRequest(_StrictPydanticModel):
             if not all(isinstance(pk, str) for pk in self.pks):
                 raise PydanticCustomError(
                     "create_table", "pks must be a list of strings"
+                )
+        if self.m2m is not None:
+            if not isinstance(self.m2m, list):
+                raise PydanticCustomError("create_table", "m2m must be a list")
+            if len(self.m2m) > MAX_M2M_PER_CREATE_TABLE:
+                raise PydanticCustomError(
+                    "create_table",
+                    "m2m can create at most {max} relationships",
+                    {"max": MAX_M2M_PER_CREATE_TABLE},
                 )
         if self.ignore and self.replace:
             raise PydanticCustomError(
@@ -881,6 +912,23 @@ class TableCreateView(BaseView):
 
         table_name = create_request.table
         table_exists = await db.table_exists(table_name)
+
+        # Many-to-many relationships to create along with the new table
+        m2m_creates = []
+        if create_request.m2m:
+            if table_exists:
+                return Response.error(
+                    ["m2m can only be used when creating a new table"]
+                )
+            for index, item in enumerate(create_request.m2m):
+                try:
+                    m2m_create = parse_m2m_create_body(item)
+                    await check_m2m_create_permissions(
+                        self.ds, request, db, table_name, m2m_create, new_table=True
+                    )
+                except M2MSchemaError as e:
+                    return Response.error([f"m2m.{index}: {e.message}"], e.status)
+                m2m_creates.append(m2m_create)
         table_resource = TableResource(database=database_name, table=table_name)
 
         # Replacing rows requires update-row permission
@@ -1005,10 +1053,21 @@ class TableCreateView(BaseView):
                     not_null=not_null or None,
                     defaults=defaults or None,
                 )
-            return table.schema
+            m2m_created = []
+            for index, m2m_create in enumerate(m2m_creates):
+                try:
+                    m2m_created.append(create_m2m_in_conn(conn, table.name, m2m_create))
+                except M2MSchemaError as e:
+                    # Rolls back the whole request, the new table included
+                    raise M2MSchemaError(f"m2m.{index}: {e.message}", e.status)
+            return table.schema, m2m_created
 
         try:
-            schema = await db.execute_write_fn(create_table, request=request)
+            schema, m2m_created = await db.execute_write_fn(
+                create_table, request=request
+            )
+        except M2MSchemaError as e:
+            return Response.error([e.message], e.status)
         except Exception as e:  # noqa: BLE001
             # TODO: narrow to expected write errors so Datasette bugs surface as 500s
             return Response.error([str(e)])
@@ -1059,6 +1118,19 @@ class TableCreateView(BaseView):
                     replace=replace,
                 )
             )
+        if m2m_creates:
+            await m2m_created_events(self.ds, request, db, m2m_created)
+            details["m2m"] = {}
+            details["created_tables"] = [table_name]
+            for created in m2m_created:
+                details["created_tables"].extend(
+                    name for name, _ in created.created_tables
+                )
+                details["m2m"].update(
+                    await relationship_metadata(
+                        self.ds, request, db, table_name, created
+                    )
+                )
         return Response.json(details, status=201)
 
 

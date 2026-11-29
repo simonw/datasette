@@ -255,7 +255,7 @@ class TableContext(Context):
     )
     table_alter_ui: dict = field(
         metadata={
-            "help": "Information needed to enable the alter table UI, or ``None`` if altering this table is not available to the current actor. When present it has ``path``, ``tableName``, ``columns``, ``primaryKeys``, ``columnTypes``, ``defaultExpressions`` and ``foreignKeyTargetsPath`` keys, plus optional ``customColumnTypes`` and ``dropPath`` keys."
+            "help": "Information needed to enable the alter table UI, or ``None`` if altering this table is not available to the current actor. When present it has ``path``, ``tableName``, ``columns``, ``primaryKeys``, ``columnTypes``, ``defaultExpressions`` and ``foreignKeyTargetsPath`` keys, plus ``m2mPath``, the :ref:`many-to-many relationships API <M2MRelationshipsView>` for the table, and optional ``customColumnTypes`` and ``dropPath`` keys."
         }
     )
 
@@ -731,6 +731,9 @@ async def _table_alter_ui(
     )
     if can_drop_table:
         data["dropPath"] = f"{datasette.urls.table(database_name, table_name)}/-/drop"
+    # Lists, creates and removes many-to-many relationships, see the
+    # Relationships section of the dialog
+    data["m2mPath"] = f"{datasette.urls.table(database_name, table_name)}/-/m2m"
     return data
 
 

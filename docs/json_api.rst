@@ -2774,6 +2774,226 @@ Any errors will use the :ref:`standard error format <json_api_errors>`. These ch
 
 Adding links records an ``insert-rows`` :ref:`event <events>` for the junction table, and removing them records a ``delete-row`` event for the junction table with the primary key of the row whose links were removed, since junction table rows often have no primary key of their own. Each updated link records an ``update-row`` event for the junction table with the primary key of the junction row, or its ``rowid``.
 
+.. _M2MRelationshipsView:
+
+Listing a table's many-to-many relationships
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``GET /<database>/<table>/-/m2m`` lists the junction tables that give a table its :ref:`many-to-many relationships <many_to_many>`, with the number of links in each. This is what the :ref:`Relationships section <many_to_many_creating_ui>` of the alter table dialog shows. It requires the :ref:`actions_view_table` permission on the table, and only lists junction tables and related tables the actor can view.
+
+::
+
+    GET /m2m/movies/-/m2m
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "database": "m2m",
+        "table": "movies",
+        "primary_keys": ["id"],
+        "m2m_config": null,
+        "can_create": true,
+        "create_path": "/m2m/movies/-/m2m/-/create",
+        "drop_path": "/m2m/movies/-/m2m/-/drop",
+        "junctions": [
+            {
+                "junction": "movie_tags",
+                "junction_url": "/m2m/movie_tags",
+                "other_table": "tags",
+                "self_referential": false,
+                "links": 93,
+                "links_capped": false,
+                "links_timed_out": false,
+                "simple_junction": true,
+                "extra_columns": [],
+                "displayed": true,
+                "can_remove": true,
+                "read_only_reason": null,
+                "relationships": [
+                    {
+                        "name": "movie_tags",
+                        "label": "tags",
+                        "junction": "movie_tags",
+                        "table": "tags",
+                        "column": "tag_id",
+                        "other_column": "id",
+                        "near_column": "movie_id",
+                        "label_column": "tag",
+                        "can_add": true,
+                        "can_remove": true,
+                        "can_update": true,
+                        "extra_columns": [],
+                        "unique_pair": true,
+                        "simple_junction": true,
+                        "other_column_is_pk": true,
+                        "autocomplete_url": "/m2m/tags/-/autocomplete",
+                        "displayed": true
+                    }
+                ]
+            }
+        ],
+        "names_in_use": ["genres", "movie_tags", "movies", "tags"]
+    }
+
+Each junction table is listed once, with the relationships through it in ``relationships``, in the format of the :ref:`m2m extra <json_api_m2m_extra>` without its ``rows``, plus ``displayed``. A :ref:`self-referential <many_to_many_self_referential>` junction table has two relationships, one for each direction.
+
+- ``links`` is the number of rows in the junction table, counted up to 10,000. ``links_capped`` is ``true`` if there are more than that. If counting takes longer than :ref:`setting_facet_time_limit_ms`, ``links`` is ``null`` and ``links_timed_out`` is ``true``.
+- ``displayed`` is ``false`` for relationships that the table's pages do not show, because the :ref:`m2m table configuration <table_configuration_m2m>` lists the table's relationships and does not include them. ``m2m_config`` is ``"list"`` for a table with a list like that, ``"off"`` for ``m2m: false`` and ``null`` otherwise.
+- ``can_remove`` is ``true`` if the actor can :ref:`remove the relationship <M2MDropView>`: the junction table must be a :ref:`simple junction table <many_to_many_detection>` and the actor needs :ref:`actions_drop_table` on it. ``read_only_reason`` explains why a junction table that is not simple cannot be removed this way.
+- ``can_create`` is ``true`` if the actor can :ref:`create relationships <M2MCreateView>`, which needs :ref:`actions_create_table`. Only then is ``names_in_use`` included: the name of every table, view, index and trigger in the database, so a client can suggest a junction table name that is free.
+
+.. _M2MCreateView:
+
+Creating a many-to-many relationship
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+To create a :ref:`many-to-many relationship <many_to_many>` between a table and another table, make a ``POST`` to ``/<database>/<table>/-/m2m/-/create``. This creates a junction table. It requires the :ref:`actions_create_table` permission on the database, and :ref:`actions_view_table` on both tables.
+
+::
+
+    POST /<database>/<table>/-/m2m/-/create
+    Content-Type: application/json
+    Authorization: Bearer dstok_<rest-of-token>
+
+.. code-block:: json
+
+    {
+        "other_table": "tags",
+        "name": "movies_tags"
+    }
+
+``name`` is optional. It defaults to the names of the two tables joined by ``_`` in alphabetical order, the name `sqlite-utils <https://sqlite-utils.datasette.io/>`__ gives junction tables, such as ``movies_tags``. If a table, view or index with that name exists already, ``_2``, ``_3`` and so on are added until the name is free. A ``name`` that is given must not exist already. Both tables must have a single-column primary key: a table with a compound primary key, or with no primary key that uses ``rowid``, cannot have many-to-many relationships created for it.
+
+For ``movies`` and ``tags`` this creates:
+
+.. code-block:: sql
+
+    CREATE TABLE movies_tags (
+       movies_id INTEGER NOT NULL REFERENCES movies(id),
+       tags_id INTEGER NOT NULL REFERENCES tags(id),
+       PRIMARY KEY (movies_id, tags_id)
+    );
+    CREATE INDEX idx_movies_tags_tags_id ON movies_tags (tags_id);
+
+The junction table has a column for each table, named ``<table>_id``, with the same declared type as the primary key it references, so a table with a ``text`` primary key gets a ``TEXT`` column. Its primary key is those two columns, which also indexes the first one, and the index on the second is for looking up links from the other table. It is a :ref:`simple junction table <many_to_many_detection>` with no :ref:`extra columns <many_to_many_extra_columns>`: add those later using the :ref:`alter table API <TableAlterView>`.
+
+``other_table`` can be the table itself, for a :ref:`self-referential relationship <many_to_many_self_referential>`. The junction table for ``movies`` and ``movies`` is called ``movies_movies``, and its columns are ``movies_id`` and ``related_movies_id``.
+
+To create the other table at the same time, use ``new_table`` instead of ``other_table``:
+
+.. code-block:: json
+
+    {
+        "new_table": {
+            "table": "awards",
+            "label_column": "name"
+        }
+    }
+
+This creates the table with an ``id`` integer primary key and a text column named ``label_column``, which defaults to ``name`` and is used as its :ref:`label column <many_to_many_labels>`:
+
+.. code-block:: sql
+
+    CREATE TABLE awards (
+       [id] INTEGER PRIMARY KEY,
+       name TEXT
+    );
+
+Everything is created in a single write transaction. If successful this returns a ``201`` status code and a description of the new relationship, in the format used by the :ref:`m2m extra <json_api_m2m_extra>`, keyed by relationship name. A self-referential junction table has two relationships, one in each direction.
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "database": "m2m",
+        "table": "movies",
+        "other_table": "tags",
+        "junction": "movies_tags",
+        "junction_url": "http://127.0.0.1:8001/m2m/movies_tags",
+        "created_tables": ["movies_tags"],
+        "schema": "CREATE TABLE movies_tags (...)",
+        "m2m_config": null,
+        "m2m": {
+            "movies_tags": {
+                "name": "movies_tags",
+                "label": "tags",
+                "junction": "movies_tags",
+                "table": "tags",
+                "column": "tags_id",
+                "other_column": "id",
+                "near_column": "movies_id",
+                "label_column": "tag",
+                "can_add": true,
+                "can_remove": true,
+                "can_update": true,
+                "extra_columns": [],
+                "unique_pair": true,
+                "simple_junction": true,
+                "other_column_is_pk": true,
+                "autocomplete_url": "/m2m/tags/-/autocomplete",
+                "displayed": true
+            }
+        }
+    }
+
+The new relationship is shown on the table and row pages straight away, unless the table's :ref:`m2m table configuration <table_configuration_m2m>` lists its relationships or turns them off. Then ``m2m_config`` is ``"list"`` or ``"off"`` and ``displayed`` is ``false``: add the relationship's name to the list to show it. ``created_tables`` lists the tables that were created, the new other table first, and ``schema`` is the schema of the junction table.
+
+Any errors will use the :ref:`standard error format <json_api_errors>`, and nothing is created:
+
+- ``400`` if the body has keys other than ``other_table``, ``new_table`` and ``name``, or does not have exactly one of ``other_table`` and ``new_table``.
+- ``400`` if a table has a compound primary key or no primary key, for example ``Cannot create a many-to-many relationship with pairs: it has a compound primary key (a, b). Junction tables need a table with a single-column primary key``, or if either table is a view.
+- ``400`` if the junction table ``name`` exists, for example ``Cannot create junction table movies_tags: a table named movies_tags already exists``, or the ``new_table`` exists.
+- ``403`` if the actor does not have :ref:`actions_create_table`, or the database is immutable.
+- ``404`` if either table does not exist, or the actor cannot view it.
+
+Creating a relationship records a ``create-table`` :ref:`event <events>` for the junction table, after one for the new other table if there is one.
+
+.. _M2MDropView:
+
+Removing a many-to-many relationship
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+To remove a :ref:`many-to-many relationship <many_to_many>`, make a ``POST`` to ``/<database>/<table>/-/m2m/-/drop`` naming its junction table. This drops the junction table, deleting every link in it, along with the values of any :ref:`extra columns <many_to_many_extra_columns>`. It requires the :ref:`actions_drop_table` permission on the junction table.
+
+::
+
+    POST /<database>/<table>/-/m2m/-/drop
+    Content-Type: application/json
+    Authorization: Bearer dstok_<rest-of-token>
+
+.. code-block:: json
+
+    {
+        "junction": "movie_actors",
+        "confirm": true
+    }
+
+Without ``"confirm": true`` nothing is dropped. The response says what would be deleted:
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "database": "m2m",
+        "table": "movies",
+        "junction": "movie_actors",
+        "row_count": 2400,
+        "extra_columns": ["role"],
+        "relationships": ["movie_actors"],
+        "message": "Pass \"confirm\": true to confirm"
+    }
+
+With it, the junction table is dropped and the response has the same keys apart from ``extra_columns`` and ``message``, with ``row_count`` the number of links that were deleted. ``relationships`` lists the names of the relationships that were removed, two for a :ref:`self-referential <many_to_many_self_referential>` junction table.
+
+Only :ref:`simple junction tables <many_to_many_detection>` can be removed this way, since the rows of other junction tables hold data of their own. Use the :ref:`drop table API <TableDropView>` to drop one of those. Errors:
+
+- ``400`` if the junction table is not a junction table for the table, for example ``tags is not a many-to-many junction table for movies``, or the actor cannot view it.
+- ``400`` if it is not a simple junction table, for example ``Cannot remove reviews: it is not a simple junction table, so its rows may hold data of their own. Drop the table itself if you want to delete it``.
+- ``403`` ``Permission denied: need drop-table on movie_actors``, or if the database is immutable.
+
+Removing a relationship records a ``drop-table`` :ref:`event <events>` for the junction table.
+
 .. _TableCreateView:
 
 Creating a table
@@ -2836,6 +3056,7 @@ The JSON here describes the table that will be created:
 * ``ignore`` can be set to ``true`` to ignore existing rows by primary key if the table already exists.
 * ``replace`` can be set to ``true`` to replace existing rows by primary key if the table already exists. This requires the :ref:`actions_update_row` permission.
 * ``alter`` can be set to ``true`` if you want to automatically add any missing columns to the table. This requires the :ref:`actions_alter_table` permission.
+* ``m2m`` can be a list of :ref:`many-to-many relationships <many_to_many>` to create along with the new table, up to 20 of them. Each item is an object in the format used by the :ref:`create relationship API <M2MCreateView>`, such as ``{"other_table": "tags"}`` or ``{"new_table": {"table": "authors"}}``. An item can name the new table itself as its ``other_table``, to link it to itself. The new table must have a single-column primary key. Everything is created in the same transaction as the table, so if any relationship cannot be created nothing is created, and the error says which item failed, for example ``m2m.1: Table not found: nope``. The response then has a ``created_tables`` list and an ``m2m`` object describing the new relationships, as returned by the create relationship API. ``m2m`` cannot be used if the table already exists.
 
 .. _json_api_default_expr_values:
 

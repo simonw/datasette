@@ -126,6 +126,7 @@ from .views.database import (
 )
 from .views.execute_write import ExecuteWriteAnalyzeView, ExecuteWriteView
 from .views.index import IndexView
+from .views.m2m_schema import M2MCreateView, M2MDropView, M2MRelationshipsView
 from .views.m2m_write import M2MWriteView
 from .views.row import RowDeleteView, RowUpdateView, RowView
 from .views.special import (
@@ -3229,6 +3230,18 @@ ORDER BY allowed.parent, allowed.child
         add_route(
             TableDropView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/drop$",
+        )
+        add_route(
+            M2MRelationshipsView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/m2m$",
+        )
+        add_route(
+            M2MCreateView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/m2m/-/create$",
+        )
+        add_route(
+            M2MDropView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/m2m/-/drop$",
         )
         add_route(
             TableSchemaView.as_view(self),

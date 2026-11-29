@@ -737,6 +737,20 @@ async def displayed_m2m_relations_for_table(datasette, request, database, table)
                 displayed.append(item)
         return displayed
 
+    return await detected_m2m_relations_for_table(datasette, request, database, table)
+
+
+async def detected_m2m_relations_for_table(datasette, request, database, table):
+    """
+    The relationships that ``displayed_m2m_relations_for_table()`` shows for
+    ``table`` when it has no ``m2m`` configuration: the heuristic alone.
+    """
+    db = datasette.get_database(database)
+    if not await db.table_exists(table):
+        return []
+    if len(await db.primary_keys(table)) != 1:
+        return []
+    displayed = []
     for junction, pairs in await _junction_candidates(db, table):
         self_referential = all(_same_table(other, table) for _, other in pairs)
         if self_referential:
@@ -985,6 +999,22 @@ def m2m_relation_info(displayed):
     }
 
 
+def m2m_relation_metadata(datasette, db, displayed):
+    """
+    ``m2m_relation_info()`` plus ``other_column_is_pk`` and
+    ``autocomplete_url``: what the ``m2m`` extra says about a relationship,
+    apart from its ``rows``.
+    """
+    info = m2m_relation_info(displayed)
+    other_table_url = datasette.urls.table(db.name, displayed.relation.other_table)
+    info["other_column_is_pk"] = displayed.other_column_is_pk
+    # Searches the other table for rows to link, see the editing UI
+    info["autocomplete_url"] = (
+        f"{other_table_url}/-/autocomplete" if displayed.other_column_is_pk else None
+    )
+    return info
+
+
 async def m2m_data_for_rows(
     datasette,
     request,
@@ -1017,15 +1047,7 @@ async def m2m_data_for_rows(
     data = {}
     for displayed in displayed_relations:
         relation = displayed.relation
-        info = m2m_relation_info(displayed)
-        other_table_url = datasette.urls.table(db.name, relation.other_table)
-        info["other_column_is_pk"] = displayed.other_column_is_pk
-        # Searches the other table for rows to link, see the editing UI
-        info["autocomplete_url"] = (
-            f"{other_table_url}/-/autocomplete"
-            if displayed.other_column_is_pk
-            else None
-        )
+        info = m2m_relation_metadata(datasette, db, displayed)
         info["timed_out"] = False
         info["error"] = None
         info["rows"] = {}

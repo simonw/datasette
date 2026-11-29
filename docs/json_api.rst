@@ -1289,7 +1289,7 @@ The following extras are available for row JSON responses.
         ]
 
 ``referenced_by``
-    Like ``foreign_key_tables``, but each ``count`` stops at 10,000, with ``count_capped`` set to ``true`` if there are more, and the counts are subject to the ``facet_time_limit_ms`` time limit. If that is exceeded every ``count`` is ``null``. Used by the row delete dialog to say what refers to the row. (May execute additional queries.)
+    Like ``foreign_key_tables``, but each ``count`` stops at 10,000, with ``count_capped`` set to ``true`` if there are more, and the counts are subject to the ``facet_time_limit_ms`` time limit. If that is exceeded every ``count`` is ``null``. Each item also has the ``reference`` name to pass to the row delete API's ``clear_references``, such as ``reviews.user_id``, the foreign key's ``on_delete`` action from the schema (``NO ACTION`` unless one is declared), ``can_clear`` and ``cannot_clear_reason``: ``not nullable``, ``part of primary key``, ``permission`` (no ``update-row`` on that table) or ``immutable``, or ``null`` if it can be cleared. Used by the row delete dialog to say what refers to the row. (May execute additional queries.)
 
     ``GET /fixtures/simple_primary_key/1.json?_extra=referenced_by``
 
@@ -1302,7 +1302,11 @@ The following extras are available for row JSON responses.
             "other_column": "f1",
             "count": 1,
             "count_capped": false,
-            "link": "/fixtures/complex_foreign_keys?f1=1"
+            "link": "/fixtures/complex_foreign_keys?f1=1",
+            "reference": "complex_foreign_keys.f1",
+            "on_delete": "NO ACTION",
+            "can_clear": false,
+            "cannot_clear_reason": "permission"
           },
           {
             "other_table": "complex_foreign_keys",
@@ -1310,7 +1314,11 @@ The following extras are available for row JSON responses.
             "other_column": "f2",
             "count": 0,
             "count_capped": false,
-            "link": "/fixtures/complex_foreign_keys?f2=1"
+            "link": "/fixtures/complex_foreign_keys?f2=1",
+            "reference": "complex_foreign_keys.f2",
+            "on_delete": "NO ACTION",
+            "can_clear": false,
+            "cannot_clear_reason": "permission"
           },
           {
             "other_table": "complex_foreign_keys",
@@ -1318,7 +1326,11 @@ The following extras are available for row JSON responses.
             "other_column": "f3",
             "count": 1,
             "count_capped": false,
-            "link": "/fixtures/complex_foreign_keys?f3=1"
+            "link": "/fixtures/complex_foreign_keys?f3=1",
+            "reference": "complex_foreign_keys.f3",
+            "on_delete": "NO ACTION",
+            "can_clear": false,
+            "cannot_clear_reason": "permission"
           },
           {
             "other_table": "foreign_key_references",
@@ -1326,7 +1338,11 @@ The following extras are available for row JSON responses.
             "other_column": "foreign_key_with_blank_label",
             "count": 0,
             "count_capped": false,
-            "link": "/fixtures/foreign_key_references?foreign_key_with_blank_label=1"
+            "link": "/fixtures/foreign_key_references?foreign_key_with_blank_label=1",
+            "reference": "foreign_key_references.foreign_key_with_blank_label",
+            "on_delete": "NO ACTION",
+            "can_clear": false,
+            "cannot_clear_reason": "permission"
           },
           {
             "other_table": "foreign_key_references",
@@ -1334,7 +1350,11 @@ The following extras are available for row JSON responses.
             "other_column": "foreign_key_with_label",
             "count": 1,
             "count_capped": false,
-            "link": "/fixtures/foreign_key_references?foreign_key_with_label=1"
+            "link": "/fixtures/foreign_key_references?foreign_key_with_label=1",
+            "reference": "foreign_key_references.foreign_key_with_label",
+            "on_delete": "NO ACTION",
+            "can_clear": false,
+            "cannot_clear_reason": "permission"
           }
         ]
 
@@ -2627,7 +2647,7 @@ If successful, this will return a ``200`` status code and a ``{"ok": true}`` res
 
 Any errors will use the :ref:`standard error format <json_api_errors>`, with a ``400`` status code for a bad input or a ``403`` status code for an authentication or permission error.
 
-Datasette does not turn on SQLite's foreign key enforcement, so deleting a row does not delete rows in other tables that reference it, even if their foreign keys use ``ON DELETE CASCADE``. Those rows are left pointing at a row that no longer exists.
+Datasette does not turn on SQLite's foreign key enforcement, so deleting a row does not delete rows in other tables that reference it, even if their foreign keys use ``ON DELETE CASCADE``. Those rows are left pointing at the deleted row's old ID, which SQLite can give to a row inserted later. The optional request body described below can also delete the row's :ref:`many-to-many links <RowDeleteView_delete_links>` and :ref:`clear the foreign keys <RowDeleteView_clear_references>` of other rows that reference it.
 
 .. _RowDeleteView_delete_links:
 
@@ -2665,7 +2685,45 @@ These counts are junction table rows, so a junction table that can link the same
 
 Without ``delete_links`` the request and its response are exactly as described above.
 
-To see what points at a row before deleting it, request the row JSON with ``?_extra=m2m,referenced_by&_m2m_size=0``. The ``m2m`` extra gives each relationship's count and whether the actor can delete its links (``can_remove``), and the ``referenced_by`` extra counts the rows in each table that reference the row through a foreign key, up to 10,000. This is what the row delete dialog uses.
+.. _RowDeleteView_clear_references:
+
+Clearing references to a row along with it
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Rows in other tables that reference the row through a foreign key can be kept, with that foreign key set to ``null``, rather than left pointing at the deleted row's old ID. Use the ``clear_references`` key, a list of ``table.column`` names of foreign key columns that reference the table:
+
+.. code-block:: json
+
+    {
+        "clear_references": ["reviews.user_id", "trailers.movie_id"]
+    }
+
+Each column is cleared with a single ``UPDATE`` statement, however many rows reference the row, in the same transaction as deleting the row and any ``delete_links``. If anything fails, nothing is changed or deleted.
+
+A column can only be cleared if it can be ``null``: a ``NOT NULL`` column, or one that is part of its table's primary key, is a ``400`` error. Each table needs the :ref:`actions_update_row` permission, or the response is a ``403`` error. Only single-column foreign keys from tables the actor can view can be named, and any other name is a ``400`` error. In each of these cases nothing is changed, and the row is not deleted. A column cannot be both cleared and deleted, so naming the junction table column of a relationship that ``delete_links`` deletes, such as ``reviews.movie_id`` with ``"delete_links": ["reviews"]``, is also a ``400`` error.
+
+``"clear_references": true`` clears every column that can be cleared and lists the rest in ``references_skipped``, with a reason: ``not nullable``, ``part of primary key``, ``permission``, or ``deleted by delete_links``. ``false`` clears nothing.
+
+The response includes the number of rows changed for each column:
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "references_cleared": {
+            "notes.user_id": 1,
+            "reviews.user_id": 4
+        },
+        "references_skipped": [
+            {"reference": "badges.user_id", "reason": "not nullable"}
+        ]
+    }
+
+Each changed row records an ``update-row`` :ref:`event <plugin_event_tracking>`, after the events for deleted links and before the event for the row itself. ``ON DELETE`` actions in the schema are not applied, as SQLite's foreign key enforcement is not turned on, but the ``referenced_by`` extra reports them.
+
+Without ``clear_references`` the request and its response are unchanged.
+
+To see what points at a row before deleting it, request the row JSON with ``?_extra=m2m,referenced_by&_m2m_size=0``. The ``m2m`` extra gives each relationship's count and whether the actor can delete its links (``can_remove``), and the ``referenced_by`` extra counts the rows in each table that reference the row through a foreign key, up to 10,000, and says whether each can be cleared (``can_clear``, with a ``cannot_clear_reason``), its name for ``clear_references`` (``reference``) and its ``ON DELETE`` action (``on_delete``). This is what the row delete dialog uses.
 
 .. _M2MWriteView:
 

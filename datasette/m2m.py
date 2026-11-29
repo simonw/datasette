@@ -596,6 +596,10 @@ class DisplayedM2M:
     # Names of the extra columns whose values are shown inside each related
     # row's pill, after its label, see pill_columns_for()
     pill_columns: list = field(default_factory=list)
+    # How many of the junction's extra columns (not counting primary key
+    # columns) are not in pill_columns, shown as "+N" at the end of each
+    # pill's values, see pill_columns_for()
+    pill_columns_more: int = 0
     # Why the pill_columns configuration for this relationship was not used
     pill_columns_error: str | None = None
 
@@ -635,8 +639,8 @@ async def junction_extra_columns(db, relation):
 
 # Most extra columns shown in pills, when they are chosen with pill_columns
 M2M_MAX_PILL_COLUMNS = 3
-# Without configuration, pills show the extra columns of junction tables with
-# at least one and at most this many of them
+# Without configuration, pills show the first this many extra columns that
+# hold text or numbers
 M2M_DEFAULT_PILL_COLUMNS = 2
 # Sentinel for "no pill_columns key in the configuration"
 _NOT_CONFIGURED = object()
@@ -657,57 +661,72 @@ def _can_show_in_pill(column):
 
 def pill_columns_for(relation, extra_columns, junction_pks, configured):
     """
-    The extra columns to show in each pill for a relationship, and an error
-    message if the ``pill_columns`` configuration could not be used.
+    The extra columns to show in each pill for a relationship, how many
+    others there are, and an error message if the ``pill_columns``
+    configuration could not be used.
 
-    ``configured`` is the value of ``pill_columns`` in the relationship's
-    ``m2m`` configuration entry, or ``_NOT_CONFIGURED``. Without it, pills
-    show the extra columns of junction tables that have one or two of them
-    (not counting primary key columns), as long as every one holds text or
-    numbers. ``false`` or ``[]`` shows none. A list shows those columns, which
-    must be extra columns that hold text or numbers, at most three.
+    Primary key columns of the junction table are never counted. Without
+    configuration (``configured`` is ``_NOT_CONFIGURED``), pills show the
+    first ``M2M_DEFAULT_PILL_COLUMNS`` extra columns, in table order, that
+    hold text or numbers. ``configured`` is the value of ``pill_columns``
+    in the relationship's ``m2m`` configuration entry: ``false`` or ``[]``
+    shows none, and no "+N" either. A list shows those columns, which must
+    be extra columns that hold text or numbers, at most three.
 
-    Returns ``(names, error)``. On an error no columns are shown.
+    Returns ``(names, more, error)``, where ``more`` is the number of the
+    other extra columns, which pills show as "+N". On an error no columns
+    are shown, and ``more`` is 0.
     """
     by_name = {column.name: column for column in extra_columns}
+    candidates = [c for c in extra_columns if c.name not in junction_pks]
+
+    def shown(names):
+        return names, len([c for c in candidates if c.name not in names]), None
+
     if configured is _NOT_CONFIGURED or configured is None:
-        candidates = [c for c in extra_columns if c.name not in junction_pks]
-        if 1 <= len(candidates) <= M2M_DEFAULT_PILL_COLUMNS and all(
-            _can_show_in_pill(c) for c in candidates
-        ):
-            return [c.name for c in candidates], None
-        return [], None
+        return shown(
+            [c.name for c in candidates if _can_show_in_pill(c)][
+                :M2M_DEFAULT_PILL_COLUMNS
+            ]
+        )
     where = f"pill_columns for {relation.name} on {relation.table}"
     if configured is False:
-        return [], None
+        return [], 0, None
     if not isinstance(configured, list) or not all(
         isinstance(name, str) for name in configured
     ):
-        return [], f"{where} must be a list of column names, or false"
+        return [], 0, f"{where} must be a list of column names, or false"
     names = list(dict.fromkeys(configured))
+    if not names:
+        return [], 0, None
     if len(names) > M2M_MAX_PILL_COLUMNS:
-        return [], f"{where} can list at most {M2M_MAX_PILL_COLUMNS} columns"
+        return [], 0, f"{where} can list at most {M2M_MAX_PILL_COLUMNS} columns"
     unknown = [name for name in names if name not in by_name]
     if unknown:
         if by_name:
             choices = "Its extra columns are: {}".format(", ".join(by_name))
         else:
             choices = f"{relation.junction} has no extra columns"
-        return [], "Unknown {} in {}: {}. {}".format(
-            "column" if len(unknown) == 1 else "columns",
-            where,
-            ", ".join(unknown),
-            choices,
+        return (
+            [],
+            0,
+            "Unknown {} in {}: {}. {}".format(
+                "column" if len(unknown) == 1 else "columns",
+                where,
+                ", ".join(unknown),
+                choices,
+            ),
         )
     blobs = [name for name in names if not _can_show_in_pill(by_name[name])]
     if blobs:
         return (
             [],
+            0,
             "{} cannot show {}: only text and number columns can be shown".format(
                 where, ", ".join(blobs)
             ),
         )
-    return names, None
+    return shown(names)
 
 
 def extra_column_info(column, column_type=None, autocomplete_url=None):
@@ -1114,7 +1133,7 @@ async def _displayed_from_relation(
         can_remove = bool(permissions.get("delete-row"))
         can_update = bool(permissions.get("update-row"))
     label_column = await db.label_column_for_table(relation.other_table)
-    pill_columns, pill_columns_error = pill_columns_for(
+    pill_columns, pill_columns_more, pill_columns_error = pill_columns_for(
         relation,
         extra_columns,
         await db.primary_keys(relation.junction) if extra_columns else [],
@@ -1151,6 +1170,7 @@ async def _displayed_from_relation(
         create_reason=create_reason,
         can_create=bool(can_create),
         pill_columns=pill_columns,
+        pill_columns_more=pill_columns_more,
         pill_columns_error=pill_columns_error,
         junction_order=await _junction_order(db, relation),
         junction_pks=await db.primary_keys(relation.junction),
@@ -1667,6 +1687,8 @@ def m2m_relation_info(datasette, db, displayed):
         # The extra columns whose values are shown in each related row's
         # pill, and in the through of the m2m_rows extra
         "pill_columns": displayed.pill_columns,
+        # How many other extra columns there are, shown as "+N" in pills
+        "pill_columns_more": displayed.pill_columns_more,
         "pill_columns_error": displayed.pill_columns_error,
     }
 

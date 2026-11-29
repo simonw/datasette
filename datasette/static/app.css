@@ -7630,9 +7630,40 @@ a.m2m-item:hover {
 .m2m-item-split > .m2m-item-extra {
     /* Shrinks long before the label does */
     flex: 0 1000 auto;
-    min-width: 2.2em;
     background: #f8fbff;
     border-left: 1px solid #c5d9f2;
+    /* The values, then "+N" for the extra columns that are not shown. The
+       values column can shrink to an ellipsis, so its minimum does not
+       count towards the min-content width, but "+N" never shrinks: that
+       min-content width is this half's minimum */
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-columns: minmax(1.2em, max-content);
+    grid-auto-columns: max-content;
+    align-items: baseline;
+    min-width: min-content;
+}
+.m2m-item-split > .m2m-item-extra > .m2m-item-values {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.m2m-item-split > .m2m-item-extra > .m2m-item-more {
+    font-weight: 300;
+}
+/* Separated from the values like they are from each other. Generated, so
+   copying the pill copies "Editor · Editing+1" without a stray dot */
+.m2m-item-split > .m2m-item-extra > .m2m-item-values + .m2m-item-more::before {
+    content: "·";
+    margin: 0 0.3em;
+    font-weight: 400;
+}
+/* Just "+N", for a link with no values to show: still a comfortable target */
+.m2m-item-split > .m2m-item-extra.m2m-item-extra-more {
+    grid-template-columns: max-content;
+    justify-content: center;
+    min-width: 2.75em;
+    box-sizing: border-box;
 }
 /* #1e4f8f is 7.4:1 on #eef5fd. #4a6585 is 5.8:1 on #f8fbff, and 4.9:1 on
    the #dbe9fb hover background. These out-rank the visited link colours

@@ -26,7 +26,7 @@ Here are two tables and a junction table that connects them:
 
 With no configuration, Datasette:
 
-- adds a column headed "people via movie_actors" to the end of the ``movies`` table page. Each cell lists the people linked to that movie, each as a **pill** - a small link to that person's row page - showing the person's ``name`` and the ``role`` from the junction table, such as ``Ada Lovelace | Lead``.
+- adds a column headed "people via movie_actors" to the end of the ``movies`` table page. Each cell lists the people linked to that movie, each as a **pill** - a small link to that person's row page - showing the person's ``name`` and, linking to the junction table row, the ``role`` from the junction table, such as ``Ada Lovelace | Lead``.
 - adds a "Related rows" section to each movie's row page, with up to 20 of its actors.
 - adds the same column, headed "movies via movie_actors", to the ``people`` table page, and a "Related rows" section to each person's row page.
 - lets you filter people to just the actors in movie 1 with ``/db/people?_m2m.movie_actors=1``, and facet movies by actor with ``?_facet_m2m=movie_actors``.
@@ -212,13 +212,24 @@ Pills
 
 Each related row is shown as a pill that links to its row page, on the table page, in the narrow card layout and in the "Related rows" section of the row page.
 
-If the junction table has one or two extra columns, not counting columns of its primary key, and every one of them holds text or numbers, each link is shown as a split pill: the related row's label on the left, linking to that row, and the link's values on the right, on a lighter background and separated by a middle dot, linking to the junction table row that holds them. For example ``The Electric Carnival | Editor``, or ``The Electric Carnival | Editor · Editing`` for two columns. A column holds text or numbers if its declared type has text, integer, real or numeric `affinity <https://www.sqlite.org/datatype3.html#type_affinity>`__, or it has no declared type. A junction table with a ``BLOB`` extra column, or with three or more extra columns, shows none of them unless ``pill_columns`` is configured.
+If the junction table has :ref:`extra columns <many_to_many_extra_columns>`, not counting columns of its primary key, each link is shown as a split pill: the related row's label on the left, linking to that row, and on the right, on a lighter background, the link's values, linking to the junction table row that holds them. The values shown are those of the first two extra columns, in table order, that hold text or numbers, separated by a middle dot. If the junction table has more extra columns than that, the values end with "+N", after another middle dot and in a lighter weight, where N is the number of extra columns not shown, including any ``BLOB`` columns. A column holds text or numbers if its declared type has text, integer, real or numeric `affinity <https://www.sqlite.org/datatype3.html#type_affinity>`__, or it has no declared type. ``BLOB`` columns are never shown, only counted.
 
-- Empty values, ``null`` or an empty string, are left out, along with their separator. Links with no values to show share one plain pill, the same as a relationship with no extra columns.
+For example, with ``movie_actors (movie_id, person_id, role)``, ``movie_crew (movie_id, person_id, job, department, credited)`` and ``reviews (id, movie_id, user_id, stars, body)``:
+
+- ``movie_actors``: ``Ada Lovelace | Lead``
+- ``movie_crew``: ``The Electric Carnival | Editor · Editing · +1``
+- ``reviews``: ``user1 | 2 · First impression: not for me.``
+- a junction table with only ``BLOB`` extra columns: ``Ada Lovelace | +2``
+- a junction table with no extra columns, such as ``movie_tags (id, movie_id, tag_id)``: a plain ``space`` pill, since its rows hold nothing but the link
+
+How each link is shown:
+
+- Empty values, ``null`` or an empty string, are left out, along with their separator. A link with no values to show has a right half of just "+N", such as ``The Velvet Garden | +1``, if the junction table has other extra columns, so the junction table row can still be reached. If it has none, links with no values to show share one plain pill.
 - If a pair of rows is linked more than once, there is a split pill for each link, with the same label and that link's values, such as ``user1 | 2 · First impression`` and ``user1 | 5 · Second viewing``. Up to 10 links are shown for each related row, followed by a "+ more" link to the junction table filtered to every link between that pair. The "N total" count still counts related rows, so user1 counts once.
-- Text values longer than 100 characters are cut to their first 100 characters, unless the URL has ``?_m2m_full=1``. The row edit dialog always gets them in full. Long values are shortened with an ellipsis before the label is, so the label stays readable. Hovering over each half of a pill shows its text in full, the right half with the junction table and column names, such as ``movie_crew row: job: Editor``.
+- Text values longer than 100 characters are cut to their first 100 characters, unless the URL has ``?_m2m_full=1``. The row edit dialog always gets them in full. Long values are shortened with an ellipsis before the label is, so the label stays readable, and "+N" stays visible after them.
+- Hovering over the left half shows the label in full. The right half's tooltip, which is also its accessible name, lists every extra column of the link and its value, including those that are not shown, such as ``movie_crew row: job: Editor, department: Editing, credited: 1``. ``null`` values are shown as ``null``, empty strings as ``(empty)``, binary values as ``<Binary: N bytes>``, and values cut to 100 characters end with an ellipsis.
 
-Use ``pill_columns`` in the :ref:`m2m table configuration <table_configuration_m2m>` to choose which extra columns are shown for a relationship, up to three of them, or to show none:
+Use ``pill_columns`` in the :ref:`m2m table configuration <table_configuration_m2m>` to choose which extra columns are shown for a relationship, up to three of them, or to show none and give the pills no right half:
 
 .. [[[cog
     from metadata_doc import config_example
@@ -285,7 +296,7 @@ Use ``pill_columns`` in the :ref:`m2m table configuration <table_configuration_m
         }
 .. [[[end]]]
 
-Here ``movie_actors`` shows its ``role`` column, as it would without configuration, ``movie_crew``, which has three extra columns, shows ``job``, and ``reviews`` shows nothing. ``pill_columns: []`` also shows nothing. A list can name any extra columns that hold text or numbers, however many extra columns the junction table has. If it is not a list of column names or ``false``, names more than three columns, a column that is not an extra column of the junction table, or a ``BLOB`` column, the pills for that relationship show no values. The error is shown in the tooltip of the relationship's column heading on the table page, and given as ``pill_columns_error`` in the :ref:`m2m extra <json_api_m2m_extra>`, for example "Unknown column in pill_columns for movie_crew on movies: jobb. Its extra columns are: job, department, credited".
+Here ``movie_actors`` shows its ``role`` column, as it would without configuration, ``movie_crew``, which has three extra columns, shows ``job`` followed by "+2", such as ``Ada Lovelace | Editor · +2``, and ``reviews`` shows plain pills, with no values and no right half. ``pill_columns: []`` is the same as ``false``. A list names exactly the columns to show, in that order, and can name any extra columns that hold text or numbers, however many extra columns the junction table has. "+N" counts the junction table's other extra columns. If it is not a list of column names or ``false``, names more than three columns, a column that is not an extra column of the junction table, or a ``BLOB`` column, the pills for that relationship show no values and no right half. The error is shown in the tooltip of the relationship's column heading on the table page, and given as ``pill_columns_error`` in the :ref:`m2m extra <json_api_m2m_extra>`, for example "Unknown column in pill_columns for movie_crew on movies: jobb. Its extra columns are: job, department, credited".
 
 Changing what is shown
 ----------------------

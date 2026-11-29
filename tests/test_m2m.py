@@ -1313,6 +1313,7 @@ async def test_m2m_extra_table_json(movies_ds):
         "unique_pair": True,
         "simple_junction": True,
         "pill_columns": ["role"],
+        "pill_columns_more": 0,
         "pill_columns_error": None,
         "timed_out": False,
         "error": None,
@@ -1532,7 +1533,8 @@ async def test_m2m_row_html(movies_ds):
         '<a class="m2m-item-label" href="/data/actors/1" title="Ann">Ann</a>'
         '<a class="m2m-item-extra" href="/data/movie_actors/1,1" '
         'title="movie_actors row: role: lead" '
-        'aria-label="movie_actors row: role: lead">lead</a></span>'
+        'aria-label="movie_actors row: role: lead">'
+        '<span class="m2m-item-values">lead</span></a></span>'
     ) in html
     # Actors with no role get a plain pill
     assert '<a class="m2m-item" href="/data/actors/2" data-value="2">Bo</a>' in html
@@ -3734,6 +3736,34 @@ PILL_SCHEMA = """
     );
     -- So that it is detected, read-only
     create index film_credits_film on film_credits(film_id);
+    -- Five, one of them a blob
+    create table film_notes (
+        film_id integer not null references films(id),
+        person_id integer not null references people(id),
+        note text,
+        scan blob,
+        pages integer,
+        rating real,
+        source text,
+        primary key (film_id, person_id)
+    );
+    -- Every extra column is a blob
+    create table film_scans (
+        film_id integer not null references films(id),
+        person_id integer not null references people(id),
+        front blob,
+        back blob,
+        primary key (film_id, person_id)
+    );
+    -- award is part of the primary key, so it is not counted. Detected,
+    -- read-only, through the primary key's index
+    create table film_awards (
+        film_id integer not null references films(id),
+        person_id integer not null references people(id),
+        award text,
+        year integer,
+        primary key (film_id, person_id, award)
+    );
     insert into films values (1, 'Alpha'), (2, 'Beta');
     insert into people values (1, 'Ann'), (2, 'Bo'), (3, 'Cy');
     insert into film_fans values (1, 1);
@@ -3745,6 +3775,12 @@ PILL_SCHEMA = """
     insert into film_credits (film_id, person_id, job) values
         (1, 1, 'Editor'), (1, 1, 'Producer'), (1, 1, 'Editor'), (1, 1, ''),
         (1, 2, null);
+    insert into film_notes values (1, 1, 'Long take', x'01', 12, 4.5, 'BBC');
+    insert into film_scans values (1, 1, x'ff', null);
+    insert into film_awards values (1, 1, 'Oscar', 2001);
+    -- Film 2: links whose shown values are all empty
+    insert into film_crew values (2, 2, '', null, 0);
+    insert into film_actors values (2, 2, '');
 """
 
 PILL_JUNCTIONS = [
@@ -3755,6 +3791,9 @@ PILL_JUNCTIONS = [
     "film_photos",
     "film_scores",
     "film_credits",
+    "film_notes",
+    "film_scans",
+    "film_awards",
 ]
 
 
@@ -3770,21 +3809,22 @@ async def _pill_ds(entries=None):
     return ds
 
 
-def _pill_cell(html, name):
+def _pill_cell(html, name, row="1"):
     soup = Soup(html, "html.parser")
-    cell = soup.select_one(f'td.m2m-col[data-m2m="{name}"][data-row-path="1"]')
+    cell = soup.select_one(f'td.m2m-col[data-m2m="{name}"][data-row-path="{row}"]')
     if cell is None:
         cell = soup.select_one(f'.row-m2m-items[data-m2m="{name}"]')
     return cell
 
 
-def _pills(html, name):
+def _pills(html, name, row="1"):
     """
-    ``(label, href)`` for each plain pill in the films row 1 cell for name,
-    and ``(label, href, values, junction row href)`` for each split pill
+    ``(label, href)`` for each plain pill in the films row cell for name,
+    and ``(label, href, values, junction row href)`` for each split pill.
+    The values are the right half's text, such as "Editor · Editing+1"
     """
     pills = []
-    for pill in _pill_cell(html, name).select(".m2m-item"):
+    for pill in _pill_cell(html, name, row).select(".m2m-item"):
         if "m2m-item-split" not in pill["class"]:
             pills.append((pill.get_text(), pill["href"]))
             continue
@@ -3799,20 +3839,30 @@ def _pills(html, name):
 async def test_m2m_pill_columns_default_rule():
     ds = await _pill_ds()
     m2m = await _m2m_extra(ds, "/data/films.json?_extra=m2m")
-    assert {name: m2m[name]["pill_columns"] for name in PILL_JUNCTIONS} == {
-        # 0 extra columns: nothing to show
-        "film_fans": [],
-        # 1 and 2 text or number columns: shown
-        "film_actors": ["role"],
-        "film_jobs": ["job", "hours"],
-        # 3: not shown without configuration
-        "film_crew": [],
-        # A blob column: not shown, nor the other column
-        "film_photos": [],
+    assert {
+        name: (m2m[name]["pill_columns"], m2m[name]["pill_columns_more"])
+        for name in PILL_JUNCTIONS
+    } == {
+        # 0 extra columns: nothing to show, and nothing to count
+        "film_fans": ([], 0),
+        # 1 and 2 text or number columns: all shown
+        "film_actors": (["role"], 0),
+        "film_jobs": (["job", "hours"], 0),
+        # 3: the first two, and one more
+        "film_crew": (["job", "department"], 1),
+        # A blob is never shown, but is counted
+        "film_photos": (["caption"], 1),
         # No declared type: shown
-        "film_scores": ["score"],
+        "film_scores": (["score"], 0),
         # The integer primary key does not count
-        "film_credits": ["job"],
+        "film_credits": (["job"], 0),
+        # 5: the first two text or number columns, in table order, skipping
+        # the blob; the other three, the blob among them, are counted
+        "film_notes": (["note", "pages"], 3),
+        # Only blobs: nothing shown, both counted
+        "film_scans": ([], 2),
+        # Primary key columns are neither shown nor counted
+        "film_awards": (["year"], 0),
     }
     assert all(m2m[name]["pill_columns_error"] is None for name in PILL_JUNCTIONS)
 
@@ -3821,7 +3871,7 @@ async def test_m2m_pill_html_table_page():
     ds = await _pill_ds()
     html = (await ds.client.get("/data/films")).text
     # Highest key first. An empty string or null adds nothing, so those
-    # links get a plain pill
+    # links get a plain pill, since there are no other columns to count
     assert _pills(html, "film_actors") == [
         ("Cy", "/data/people/3"),
         ("Bo", "/data/people/2"),
@@ -3832,10 +3882,26 @@ async def test_m2m_pill_html_table_page():
         ("Bo", "/data/people/2", "3.0", "/data/film_jobs/1,2"),
         ("Ann", "/data/people/1", "Editor · 12.5", "/data/film_jobs/1,1"),
     ]
-    assert _pills(html, "film_crew") == [("Ann", "/data/people/1")]
+    # Three extra columns: the first two, then "+1"
+    assert _pills(html, "film_crew") == [
+        ("Ann", "/data/people/1", "Editor · Editing+1", "/data/film_crew/1,1")
+    ]
     assert _pills(html, "film_fans") == [("Ann", "/data/people/1")]
     assert _pills(html, "film_scores") == [
         ("Ann", "/data/people/1", "7", "/data/film_scores/1,1")
+    ]
+    assert _pills(html, "film_photos") == [
+        ("Ann", "/data/people/1", "Smiling+1", "/data/film_photos/1,1")
+    ]
+    assert _pills(html, "film_notes") == [
+        ("Ann", "/data/people/1", "Long take · 12+3", "/data/film_notes/1,1")
+    ]
+    # Only blobs: just "+2"
+    assert _pills(html, "film_scans") == [
+        ("Ann", "/data/people/1", "+2", "/data/film_scans/1,1")
+    ]
+    assert _pills(html, "film_awards") == [
+        ("Ann", "/data/people/1", "2001", "/data/film_awards/1,1,Oscar")
     ]
     # A pair linked more than once: one split pill for each junction row
     # with a value, in primary key order, and one plain pill for those
@@ -3847,6 +3913,13 @@ async def test_m2m_pill_html_table_page():
         ("Ann", "/data/people/1", "Editor", "/data/film_credits/3"),
         ("Ann", "/data/people/1"),
     ]
+    # A link whose shown values are all empty: just "+1" when the junction
+    # has other columns, still linking to the junction row. Without other
+    # columns it is a plain pill
+    assert _pills(html, "film_crew", row="2") == [
+        ("Bo", "/data/people/2", "+1", "/data/film_crew/2,2")
+    ]
+    assert _pills(html, "film_actors", row="2") == [("Bo", "/data/people/2")]
     # Each half has its own title, and the right half its own accessible
     # name, which includes its visible text
     soup = Soup(html, "html.parser")
@@ -3866,10 +3939,52 @@ async def test_m2m_pill_html_table_page():
         "film_jobs row: job: Editor, hours: 12.5",
         "film_jobs row: job: Editor, hours: 12.5",
     )
-    # The pills of a relationship with pill columns are in an
+
+    def right_half(name, row="1"):
+        return soup.select_one(
+            f'td[data-m2m="{name}"][data-row-path="{row}"] .m2m-item-extra'
+        )
+
+    # The title lists every extra column, not only those shown, with null,
+    # empty and binary values described
+    assert right_half("film_jobs")["title"] == "film_jobs row: job: null, hours: 3.0"
+    assert right_half("film_crew")["title"] == (
+        "film_crew row: job: Editor, department: Editing, credited: 1"
+    )
+    assert right_half("film_notes")["title"] == (
+        "film_notes row: note: Long take, scan: <Binary: 1 bytes>, pages: 12, "
+        "rating: 4.5, source: BBC"
+    )
+    assert right_half("film_awards")["title"] == (
+        "film_awards row: award: Oscar, year: 2001"
+    )
+    crew_2 = right_half("film_crew", "2")
+    assert crew_2["title"] == (
+        "film_crew row: job: (empty), department: null, credited: 0"
+    )
+    assert crew_2["aria-label"] == crew_2["title"]
+    # The values and "+N" are separate spans, so "+N" can stay visible
+    # while the values are cut. A right half with only "+N" has its own
+    # class
+    crew = right_half("film_crew")
+    assert [(span["class"], span.get_text()) for span in crew.find_all("span")] == [
+        (["m2m-item-values"], "Editor · Editing"),
+        (["m2m-item-more"], "+1"),
+    ]
+    assert crew["class"] == ["m2m-item-extra"]
+    assert crew_2["class"] == ["m2m-item-extra", "m2m-item-extra-more"]
+    assert [span["class"] for span in crew_2.find_all("span")] == [["m2m-item-more"]]
+    scans = right_half("film_scans")
+    assert scans["class"] == ["m2m-item-extra", "m2m-item-extra-more"]
+    assert scans["title"] == "film_scans row: front: <Binary: 1 bytes>, back: null"
+    # The pills of a relationship with pill columns or "+N" are in an
     # m2m-items-split list, the others in a plain one
-    cell = _pill_cell(html, "film_jobs")
-    assert cell.select_one(".m2m-items")["class"] == ["m2m-items", "m2m-items-split"]
+    for name in ("film_jobs", "film_scans"):
+        cell = _pill_cell(html, name)
+        assert cell.select_one(".m2m-items")["class"] == [
+            "m2m-items",
+            "m2m-items-split",
+        ]
     cell = _pill_cell(html, "film_fans")
     assert cell.select_one(".m2m-items")["class"] == ["m2m-items"]
 
@@ -3906,13 +4021,34 @@ async def test_m2m_pill_values_are_escaped():
     assert (
         f'<a class="m2m-item-extra" href="/data/film_actors/1,1" '
         f'title="film_actors row: role: {escaped}" '
-        f'aria-label="film_actors row: role: {escaped}">{escaped}</a>'
+        f'aria-label="film_actors row: role: {escaped}">'
+        f'<span class="m2m-item-values">{escaped}</span></a>'
     ) in html
     assert _pills(html, "film_actors")[-1] == (
         "<b>Ann</b>",
         "/data/people/1",
         '<script>alert("x")</script> & "quotes"',
         "/data/film_actors/1,1",
+    )
+    # Values that are not shown, only listed in the title, are escaped too
+    await db.execute_write(
+        "update film_crew set credited = ? where person_id = 1",
+        ['<img src=x onerror="y"> & co'],
+    )
+    html = (await ds.client.get("/data/films")).text
+    assert "<img src=x" not in html
+    title = (
+        "film_crew row: job: Editor, department: Editing, credited: "
+        "&lt;img src=x onerror=&#34;y&#34;&gt; &amp; co"
+    )
+    assert (
+        f'<a class="m2m-item-extra" href="/data/film_crew/1,1" title="{title}" '
+        f'aria-label="{title}"><span class="m2m-item-values">Editor · Editing'
+        '</span><span class="m2m-item-more">+1</span></a>'
+    ) in html
+    extra = _pill_cell(html, "film_crew").select_one(".m2m-item-extra")
+    assert extra["title"] == (
+        'film_crew row: job: Editor, department: Editing, credited: <img src=x onerror="y"> & co'
     )
 
 
@@ -3937,48 +4073,128 @@ def test_m2m_pill_html_without_junction_url():
         '<a class="m2m-item-label" href="/data/people/1" '
         'title="Ann &amp; &lt;Bo&gt;">Ann &amp; &lt;Bo&gt;</a>'
         '<span class="m2m-item-extra" title="j row: role: &lt;Lead&gt;" '
-        'aria-label="j row: role: &lt;Lead&gt;">&lt;Lead&gt;</span></span></span>'
+        'aria-label="j row: role: &lt;Lead&gt;">'
+        '<span class="m2m-item-values">&lt;Lead&gt;</span></span></span></span>'
+    )
+
+
+def test_m2m_pill_html_more_only():
+    # A link with no values to show, of a junction table with other extra
+    # columns: the right half is just "+N", with every value in its title
+    entry = {
+        "items": [
+            {
+                "value": "a&b",
+                "label": "<Ann>",
+                "url": "/data/people/a~26b",
+                "links": [
+                    {
+                        "url": "/data/j/1",
+                        "through": {
+                            "role": "",
+                            "note": 'Says "hi" & <waves>',
+                            "long": "x" * 100,
+                        },
+                        "truncated": ["long"],
+                    }
+                ],
+            }
+        ],
+        "truncated": False,
+    }
+    info = {"pill_columns": ["role"], "pill_columns_more": 2, "junction": "j<1>"}
+    html = str(m2m_items_html(entry, info=info))
+    title = (
+        "j&lt;1&gt; row: role: (empty), note: Says &#34;hi&#34; &amp; "
+        "&lt;waves&gt;, long: " + "x" * 100 + "…"
+    )
+    assert html == (
+        '<span class="m2m-items m2m-items-split">'
+        '<span class="m2m-item m2m-item-split" data-value="&#34;a&amp;b&#34;">'
+        '<a class="m2m-item-label" href="/data/people/a~26b" '
+        'title="&lt;Ann&gt;">&lt;Ann&gt;</a>'
+        f'<a class="m2m-item-extra m2m-item-extra-more" href="/data/j/1" '
+        f'title="{title}" aria-label="{title}">'
+        '<span class="m2m-item-more">+2</span></a></span></span>'
+    )
+    # No pill columns and no "+N": plain pills
+    html = str(m2m_items_html(entry, info={"pill_columns": [], "junction": "j"}))
+    assert html == (
+        '<span class="m2m-items"><a class="m2m-item" href="/data/people/a~26b" '
+        'data-value="&#34;a&amp;b&#34;">&lt;Ann&gt;</a></span>'
     )
 
 
 async def test_m2m_pill_columns_config():
     ds = await _pill_ds(
         [
-            {"name": "film_crew", "pill_columns": ["job", "department"]},
+            {"name": "film_crew", "pill_columns": ["credited"]},
             {"name": "film_actors", "pill_columns": []},
             {"name": "film_jobs", "pill_columns": False},
-            # Three columns are allowed when chosen
             {
                 "name": "film_photos",
                 "pill_columns": ["caption"],
                 "label": "photos",
             },
+            {"name": "film_notes", "pill_columns": ["source", "note"]},
+            {"name": "film_scans", "pill_columns": []},
             "film_credits",
         ]
     )
     m2m = await _m2m_extra(ds, "/data/films.json?_extra=m2m")
-    assert {name: info["pill_columns"] for name, info in m2m.items()} == {
-        "film_crew": ["job", "department"],
-        "film_actors": [],
-        "film_jobs": [],
-        "film_photos": ["caption"],
+    assert {
+        name: (info["pill_columns"], info["pill_columns_more"])
+        for name, info in m2m.items()
+    } == {
+        # A list names exactly the columns to show, in its order, and "+N"
+        # counts the others
+        "film_crew": (["credited"], 2),
+        # [] and false: no values and no "+N"
+        "film_actors": ([], 0),
+        "film_jobs": ([], 0),
+        "film_photos": (["caption"], 1),
+        "film_notes": (["source", "note"], 3),
+        "film_scans": ([], 0),
         # Listed by name alone: the default rule
-        "film_credits": ["job"],
+        "film_credits": (["job"], 0),
     }
     html = (await ds.client.get("/data/films")).text
     assert _pills(html, "film_crew") == [
-        ("Ann", "/data/people/1", "Editor · Editing", "/data/film_crew/1,1")
+        ("Ann", "/data/people/1", "1+2", "/data/film_crew/1,1")
     ]
-    assert _pills(html, "film_actors")[-1] == ("Ann", "/data/people/1")
+    assert _pills(html, "film_notes") == [
+        ("Ann", "/data/people/1", "BBC · Long take+3", "/data/film_notes/1,1")
+    ]
     assert _pills(html, "film_photos") == [
-        ("Ann", "/data/people/1", "Smiling", "/data/film_photos/1,1")
+        ("Ann", "/data/people/1", "Smiling+1", "/data/film_photos/1,1")
     ]
-    # Up to three
+    # [] and false: plain pills, with no right half at all, even for a
+    # junction table whose columns would otherwise get "+N"
+    assert _pills(html, "film_actors")[-1] == ("Ann", "/data/people/1")
+    assert _pills(html, "film_jobs") == [
+        ("Bo", "/data/people/2"),
+        ("Ann", "/data/people/1"),
+    ]
+    assert _pills(html, "film_scans") == [("Ann", "/data/people/1")]
+    for name in ("film_actors", "film_jobs", "film_scans"):
+        assert not _pill_cell(html, name).select(".m2m-item-split, .m2m-items-split")
+    # Up to three, here every extra column, so no "+N"
     ds = await _pill_ds(
         [{"name": "film_crew", "pill_columns": ["job", "department", "credited"]}]
     )
+    m2m = await _m2m_extra(ds, "/data/films.json?_extra=m2m")
+    assert m2m["film_crew"]["pill_columns_more"] == 0
     html = (await ds.client.get("/data/films")).text
     assert _pills(html, "film_crew")[0][2] == "Editor · Editing · 1"
+    # A configured list whose values are all empty for a link: just "+N"
+    assert _pills(html, "film_crew", row="2") == [
+        ("Bo", "/data/people/2", "0", "/data/film_crew/2,2")
+    ]
+    ds = await _pill_ds([{"name": "film_crew", "pill_columns": ["department"]}])
+    html = (await ds.client.get("/data/films")).text
+    assert _pills(html, "film_crew", row="2") == [
+        ("Bo", "/data/people/2", "+2", "/data/film_crew/2,2")
+    ]
 
 
 @pytest.mark.parametrize(
@@ -4025,8 +4241,10 @@ async def test_m2m_pill_columns_config_errors(entry, error):
     ds = await _pill_ds([entry])
     name = entry["name"]
     m2m = await _m2m_extra(ds, "/data/films.json?_extra=m2m")
-    # The page still works, with no values in the pills, and says why
+    # The page still works, with no values or "+N" in the pills, and says
+    # why
     assert m2m[name]["pill_columns"] == []
+    assert m2m[name]["pill_columns_more"] == 0
     assert m2m[name]["pill_columns_error"] == error
     response = await ds.client.get("/data/films")
     assert response.status_code == 200

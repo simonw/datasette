@@ -7484,7 +7484,10 @@ def test_m2m_create_table_dialog_with_relationships(page, m2m_schema_server):
 
 @pytest.fixture
 def m2m_pill_server(tmp_path):
-    "movies with actors (role shown by default) and crew (job configured)"
+    """
+    movies with actors (role shown by default) and crew (job configured on
+    movies; on people, the default: job and department, then "+1")
+    """
     db_path = tmp_path / "pills.db"
     conn = sqlite3.connect(db_path)
     try:
@@ -7511,7 +7514,10 @@ def m2m_pill_server(tmp_path):
         insert into movie_actors values (1, 1, 'Lead'), (1, 2, null),
             (2, 3, 'The second assistant to the deputy director of '
                 || 'night-time photography, uncredited');
-        insert into movie_crew values (1, 1, 'Editor', 'Editing', 1);
+        insert into movie_crew values (1, 1, 'Editor', 'Editing', 1),
+            (2, 3, 'Second unit director of photography',
+                'Cinematography and lighting for the night-time exteriors', 0),
+            (2, 1, '', null, 1);
         """)
         conn.commit()
     finally:
@@ -7571,6 +7577,8 @@ def _pill_widths(pill):
     return pill.evaluate("""(pill) => {
         const label = pill.querySelector(".m2m-item-label");
         const extra = pill.querySelector(".m2m-item-extra");
+        // The values are cut inside their own span, before any "+N"
+        const values = extra.querySelector(".m2m-item-values") || extra;
         const cell = pill.closest("td, .row-m2m-items");
         const style = (el) => getComputedStyle(el);
         return {
@@ -7580,8 +7588,8 @@ def _pill_widths(pill):
             extra: extra.getBoundingClientRect().toJSON(),
             labelShown: label.clientWidth,
             labelFull: label.scrollWidth,
-            extraShown: extra.clientWidth,
-            extraFull: extra.scrollWidth,
+            extraShown: values.clientWidth,
+            extraFull: values.scrollWidth,
             extraColor: style(extra).color,
             extraBackground: style(extra).backgroundColor,
             divider: style(extra).borderLeftWidth + " " + style(extra).borderLeftColor,
@@ -7610,8 +7618,12 @@ def test_m2m_pills_show_extra_column_values(page, m2m_pill_server, width):
     assert label.get_attribute("title") == "Ada Lovelace"
     assert extra.get_attribute("title") == "movie_actors row: role: Lead"
     assert ada.is_visible()
+    # Configured to show just job: "+2" counts the other two columns
     crew = page.locator('td[data-m2m="movie_crew"][data-row-path="1"] .m2m-item')
-    assert crew.all_text_contents() == ["Ada LovelaceEditor"]
+    assert crew.all_text_contents() == ["Ada LovelaceEditor+2"]
+    assert crew.locator(".m2m-item-extra").get_attribute("title") == (
+        "movie_crew row: job: Editor, department: Editing, credited: 1"
+    )
     widths = _pill_widths(ada)
     assert widths["labelShown"] == widths["labelFull"]
     assert widths["labelColor"] == "rgb(30, 79, 143)"
@@ -7704,7 +7716,7 @@ def test_m2m_pill_long_extra_value_truncates_before_label(page, m2m_pill_server,
         assert page.evaluate("document.documentElement.scrollWidth") <= width
     # The row page shows the same pill
     page.goto(f"{m2m_pill_server}pills/movies/2")
-    pill = page.locator(".row-m2m-items .m2m-item-split")
+    pill = page.locator('.row-m2m-items[data-m2m="movie_actors"] .m2m-item-split')
     assert pill.locator(".m2m-item-label").text_content() == (
         "Margaret Hamilton-Smythe"
     )
@@ -7712,6 +7724,98 @@ def test_m2m_pill_long_extra_value_truncates_before_label(page, m2m_pill_server,
     assert widths["extraShown"] < widths["extraFull"]
     assert widths["pill"]["right"] <= widths["cell"]["right"] + 1
     if width == 390:
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+
+
+def _more_widths(pill):
+    "Boxes of the halves of a split pill, its values and its '+N'"
+    return pill.evaluate("""(pill) => {
+        const box = (s) => {
+            const el = pill.querySelector(s);
+            return el && {...el.getBoundingClientRect().toJSON(),
+                shown: el.clientWidth, full: el.scrollWidth,
+                weight: getComputedStyle(el).fontWeight};
+        };
+        return {
+            pill: pill.getBoundingClientRect().toJSON(),
+            cell: pill.closest("td, .row-m2m-items").getBoundingClientRect().toJSON(),
+            label: box(".m2m-item-label"),
+            extra: box(".m2m-item-extra"),
+            values: box(".m2m-item-values"),
+            more: box(".m2m-item-more"),
+        };
+    }""")
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("width", (1280, 390))
+def test_m2m_pill_more_for_a_three_column_junction(page, m2m_pill_server, width):
+    page.set_viewport_size({"width": width, "height": 900})
+    # people shows movie_crew with the default rule: job and department,
+    # then "+1" for credited
+    page.goto(f"{m2m_pill_server}pills/people")
+    cell = page.locator('td[data-m2m="movie_crew"][data-row-path="1"]')
+    pills = cell.locator(".m2m-item-split")
+    assert pills.all_text_contents() == ["Brazil+1", "AlienEditor · Editing+1"]
+    alien = pills.nth(1)
+    extra = alien.locator(".m2m-item-extra")
+    assert extra.get_attribute("title") == (
+        "movie_crew row: job: Editor, department: Editing, credited: 1"
+    )
+    widths = _more_widths(alien)
+    # "+N" in a lighter weight, after the values, inside the right half
+    assert widths["more"]["weight"] == "300"
+    assert widths["values"]["right"] <= widths["more"]["left"]
+    assert widths["more"]["right"] <= widths["extra"]["right"]
+    # A link with no values to show: just "+1", a comfortable target
+    brazil = pills.nth(0)
+    widths = _more_widths(brazil)
+    assert widths["values"] is None
+    assert widths["extra"]["width"] >= 30
+    assert brazil.locator(".m2m-item-extra").get_attribute("title") == (
+        "movie_crew row: job: (empty), department: null, credited: 1"
+    )
+    if width == 390:
+        assert widths["extra"]["height"] >= 32
+        assert _more_widths(alien)["extra"]["height"] >= 32
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+    # Long values are cut, but "+1" stays visible at the end
+    cell = page.locator('td[data-m2m="movie_crew"][data-row-path="3"]')
+    pill = cell.locator(".m2m-item-split")
+    widths = _more_widths(pill)
+    assert widths["values"]["shown"] < widths["values"]["full"]
+    assert widths["more"]["shown"] == widths["more"]["full"]
+    assert widths["more"]["width"] > 0
+    assert widths["more"]["right"] <= widths["extra"]["right"] + 0.5
+    assert widths["pill"]["right"] <= widths["cell"]["right"] + 1
+    assert widths["label"]["shown"] == widths["label"]["full"] or width == 390
+    if width == 390:
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+    # The right half goes to the junction row, "+1" only too
+    with page.expect_navigation():
+        alien.locator(".m2m-item-extra").click()
+    assert page.url == f"{m2m_pill_server}pills/movie_crew/1,1"
+    page.go_back()
+    with page.expect_navigation():
+        page.locator(
+            'td[data-m2m="movie_crew"][data-row-path="1"] .m2m-item-extra-more'
+        ).click()
+    assert page.url == f"{m2m_pill_server}pills/movie_crew/2,1"
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("width", (1280, 390))
+def test_m2m_pill_more_on_the_row_page(page, m2m_pill_server, width):
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(f"{m2m_pill_server}pills/people/3")
+    pill = page.locator('.row-m2m-items[data-m2m="movie_crew"] .m2m-item-split')
+    widths = _more_widths(pill)
+    assert widths["more"]["shown"] == widths["more"]["full"]
+    assert widths["more"]["right"] <= widths["extra"]["right"] + 0.5
+    assert widths["pill"]["right"] <= widths["cell"]["right"] + 1
+    if width == 390:
+        assert widths["values"]["shown"] < widths["values"]["full"]
+        assert widths["extra"]["height"] >= 32
         assert page.evaluate("document.documentElement.scrollWidth") <= width
 
 

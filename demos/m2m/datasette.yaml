@@ -20,8 +20,10 @@ databases:
         # is listed here to show a relationship whose links are not unique
         # and carry a lot of data. On users it is detected, read-only.
         # movie_actors has one extra column, role, so its pills show it by
-        # default. movie_crew has three (job, department, credited), so its
-        # pills show nothing unless pill_columns chooses some.
+        # default. movie_crew has three (job, department, credited): here
+        # pill_columns shows just job, then "+2" for the other two. On
+        # people, where it is not configured, movie_crew shows the default:
+        # job and department, then "+1".
         m2m:
         - movie_actors
         - name: movie_crew

@@ -59,46 +59,91 @@ def _plain_pill_html(item):
     )
 
 
-def _split_pill_html(item, link, extras, junction):
+def _title_value(value):
+    "One extra column value in the title of a pill's right half"
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        value = int(value)
+    if isinstance(value, (dict, list)):
+        return json.dumps(value)
+    text = str(value)
+    return text if text.strip() else "(empty)"
+
+
+def pill_title(link, junction):
+    """
+    The title of a pill's right half: every extra column of the link, with
+    its value, not only those shown, such as ``movie_crew row: job: Editor,
+    department: Editing, credited: 1``. Values that were cut end with an
+    ellipsis. ``through`` has every extra column, in table order.
+    """
+    through = link.get("through") or {}
+    truncated = set(link.get("truncated") or [])
+    bits = []
+    for column, value in through.items():
+        text = _title_value(value)
+        if column in truncated:
+            text = text.rstrip() + "…"
+        bits.append(f"{column}: {text}")
+    if not bits:
+        return f"{junction} row"
+    return "{} row: {}".format(junction, ", ".join(bits))
+
+
+def _split_pill_html(item, link, extras, more, junction):
     """
     One pill for one link, in two halves: the related row's label, linking
     to that row, then the link's extra column values, linking to the
-    junction row - or plain text if there is no URL for it. Labels and
+    junction row - or plain text if there is no URL for it. If the
+    junction table has extra columns that are not shown, the values end
+    with "+N", or are just "+N" if the link has none to show. Labels and
     values are user data, so everything is escaped.
     """
     escape = markupsafe.escape
     label = item["label"]
-    text = " · ".join(value for _, value in extras)
-    title = "{} row: {}".format(
-        junction, ", ".join(f"{column}: {value}" for column, value in extras)
-    )
+    title = pill_title(link, junction)
+    inner = ""
+    if extras:
+        inner += '<span class="m2m-item-values">{}</span>'.format(
+            escape(" · ".join(value for _, value in extras))
+        )
+    if more:
+        inner += f'<span class="m2m-item-more">+{more}</span>'
     url = link.get("url")
     extra_tag = "a" if url else "span"
     href = f' href="{escape(url)}"' if url else ""
+    classes = "m2m-item-extra" if extras else "m2m-item-extra m2m-item-extra-more"
     return (
         f'<span class="m2m-item m2m-item-split" data-value="{_json_attr(item["value"])}">'
         f'<a class="m2m-item-label" href="{escape(item["url"])}" '
         f'title="{escape(label)}">{escape(label)}</a>'
-        f'<{extra_tag} class="m2m-item-extra"{href} title="{escape(title)}" '
-        f'aria-label="{escape(title)}">{escape(text)}</{extra_tag}>'
+        f'<{extra_tag} class="{classes}"{href} title="{escape(title)}" '
+        f'aria-label="{escape(title)}">{inner}</{extra_tag}>'
         "</span>"
     )
 
 
-def _item_pills_html(item, pill_columns, junction):
+def _shows_split_pills(info):
+    "True if the pills of a relationship have a right half for each link"
+    return bool(info.get("pill_columns") or info.get("pill_columns_more"))
+
+
+def _item_pills_html(item, pill_columns, more, junction):
     """
-    The pills for one related row. Without pill columns that is one plain
-    pill. With them it is one split pill for each link (junction row) that
-    has values to show, and one plain pill if any of its links have none.
+    The pills for one related row. Without pill columns, or other extra
+    columns to count as "+N", that is one plain pill. With them it is one
+    split pill for each link (junction row) that has values to show or
+    "+N", and one plain pill if any of its links have neither.
     """
-    if not pill_columns:
+    if not pill_columns and not more:
         return _plain_pill_html(item)
     bits = []
     plain = False
     for link in item.get("links") or []:
         extras = pill_extra_values(link, pill_columns)
-        if extras:
-            bits.append(_split_pill_html(item, link, extras, junction))
+        if extras or more:
+            bits.append(_split_pill_html(item, link, extras, more, junction))
         elif not plain:
             plain = True
             bits.append(_plain_pill_html(item))
@@ -120,17 +165,21 @@ def m2m_items_html(entry, include_total=True, info=None):
     """
     Links to the related rows, followed by a 'N total' link when truncated.
     ``info`` is the relationship's entry in the ``m2m`` extra: the values of
-    its ``pill_columns`` are shown in a split pill for each link, after the
-    label. 'N total' counts related rows, not links.
+    its ``pill_columns``, then "+N" for its ``pill_columns_more``, are shown
+    in a split pill for each link, after the label. 'N total' counts
+    related rows, not links.
     """
     info = info or {}
     pill_columns = info.get("pill_columns") or []
+    more = info.get("pill_columns_more") or 0
     junction = info.get("junction") or ""
-    bits = [_item_pills_html(item, pill_columns, junction) for item in entry["items"]]
+    bits = [
+        _item_pills_html(item, pill_columns, more, junction) for item in entry["items"]
+    ]
     html = ""
     if bits:
         html = '<span class="{}">{}</span>'.format(
-            "m2m-items m2m-items-split" if pill_columns else "m2m-items",
+            "m2m-items m2m-items-split" if _shows_split_pills(info) else "m2m-items",
             "".join(bits),
         )
     if include_total and entry["truncated"]:
@@ -167,6 +216,7 @@ def m2m_column_header(name, info, table_url):
         "unique_pair": info.get("unique_pair", True),
         "simple_junction": info.get("simple_junction", True),
         "pill_columns": info.get("pill_columns", []),
+        "pill_columns_more": info.get("pill_columns_more", 0),
         "pill_columns_error": info.get("pill_columns_error"),
         "timed_out": info["timed_out"] or bool(info["error"]),
         "title": (

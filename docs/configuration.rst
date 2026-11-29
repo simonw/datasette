@@ -1149,7 +1149,7 @@ A list can include relationships through tables that are not detected as junctio
 
 Listing a relationship also makes it editable when its junction table is not a :ref:`simple junction table <many_to_many_detection>`, such as a ``reviews`` table with a foreign key to ``movies``, a foreign key to ``users`` and columns of its own. Relationships like that are read-only unless they are listed here, and are only shown without configuration if their foreign key is indexed.
 
-An object item can also have a ``pill_columns`` key, a list of up to three of the junction table's :ref:`extra columns <many_to_many_extra_columns>` whose values are shown in each related row's pill, such as ``The Electric Carnival | Editor``, or ``false`` (or an empty list) to show none. Without it, the pills show the extra columns of junction tables that have one or two of them. See :ref:`many_to_many_pill_columns`:
+An object item can also have a ``pill_columns`` key, a list of up to three of the junction table's :ref:`extra columns <many_to_many_extra_columns>` whose values are shown in each related row's pill, such as ``The Electric Carnival | Editor · +2``, where "+2" counts the extra columns that are not shown, or ``false`` (or an empty list) to show no values and no right half to the pills at all. Without it, the pills show the first two extra columns that hold text or numbers, followed by "+N" if the junction table has more. See :ref:`many_to_many_pill_columns`:
 
 .. [[[cog
     config_example(cog, textwrap.dedent(

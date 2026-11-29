@@ -157,6 +157,7 @@ async def test_create_relationship(ds):
         "unique_pair": True,
         "simple_junction": True,
         "pill_columns": [],
+        "pill_columns_more": 0,
         "pill_columns_error": None,
         "other_column_is_pk": True,
         "autocomplete_url": "/data/tags/-/autocomplete",

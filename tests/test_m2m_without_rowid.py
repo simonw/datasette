@@ -142,7 +142,8 @@ async def test_table_page_html(ds):
     assert (
         '<a class="m2m-item-extra" href="/data/movie_actors/1,1" '
         'title="movie_actors row: role: Lead" '
-        'aria-label="movie_actors row: role: Lead">Lead</a>'
+        'aria-label="movie_actors row: role: Lead">'
+        '<span class="m2m-item-values">Lead</span></a>'
     ) in response.text
 
 

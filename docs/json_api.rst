@@ -961,6 +961,7 @@ The available table extras are listed below.
             "unique_pair": false,
             "simple_junction": true,
             "pill_columns": [],
+            "pill_columns_more": 0,
             "pill_columns_error": null,
             "other_column_is_pk": true,
             "autocomplete_url": "/fixtures/attraction_characteristic/-/autocomplete",
@@ -1411,6 +1412,7 @@ The following extras are available for row JSON responses.
             "unique_pair": false,
             "simple_junction": true,
             "pill_columns": [],
+            "pill_columns_more": 0,
             "pill_columns_error": null,
             "other_column_is_pk": true,
             "autocomplete_url": "/fixtures/attraction_characteristic/-/autocomplete",
@@ -1721,6 +1723,7 @@ The m2m extra
           "unique_pair": false,
           "simple_junction": true,
           "pill_columns": [],
+          "pill_columns_more": 0,
           "pill_columns_error": null,
           "other_column_is_pk": true,
           "autocomplete_url": "/m2m/tags/-/autocomplete",
@@ -1806,8 +1809,8 @@ Each relationship is keyed by its :ref:`name <many_to_many_names>` and has the f
     ``true`` if the junction table is a :ref:`simple junction table <many_to_many_detection>`. Relationships through other junction tables are read-only unless they are configured.
 ``unique_pair``
     ``true`` if the junction table can link a pair of rows only once: its primary key, or a unique index without a ``where`` clause, is exactly the two foreign key columns, in either order. If it is ``false`` the same pair can be linked more than once, and removing the related row with the link API removes every link between them.
-``pill_columns`` and ``pill_columns_error``
-    ``pill_columns`` lists the extra columns whose values are shown in each related row's pill on the table and row pages, as described in :ref:`many_to_many_pill_columns`, or is an empty list if none are shown. These are also the columns included in ``through`` by the :ref:`m2m_rows extra <json_api_m2m_rows>`. ``pill_columns_error`` is a message saying why the ``pill_columns`` :ref:`configuration <table_configuration_m2m>` of the relationship could not be used, such as an unknown column name, in which case ``pill_columns`` is empty, otherwise ``null``.
+``pill_columns``, ``pill_columns_more`` and ``pill_columns_error``
+    ``pill_columns`` lists the extra columns whose values are shown in each related row's pill on the table and row pages, as described in :ref:`many_to_many_pill_columns`, or is an empty list if none are shown. These are also the columns included in ``through`` by the :ref:`m2m_rows extra <json_api_m2m_rows>`. ``pill_columns_more`` is the number of the junction table's other extra columns, not counting its primary key columns, which the pills show as "+N" after the values: ``2`` for ``movie_crew (movie_id, person_id, job, department, credited)`` configured to show just ``job``. It is ``0`` when ``pill_columns`` is configured as ``false`` or ``[]``, or could not be used. A link gets a right half in its pill if it has a non-empty value in one of the ``pill_columns``, or if ``pill_columns_more`` is not ``0``. The tooltip of that right half lists every value in the link's ``through``. ``pill_columns_error`` is a message saying why the ``pill_columns`` :ref:`configuration <table_configuration_m2m>` of the relationship could not be used, such as an unknown column name, in which case ``pill_columns`` is empty, otherwise ``null``.
 ``timed_out`` and ``error``
     ``timed_out`` is ``true`` if the query for this relationship took longer than :ref:`setting_facet_time_limit_ms`, and ``error`` is an error message if the query failed. In both cases ``rows`` is an empty object.
 ``rows``
@@ -1968,7 +1971,7 @@ The m2m_rows extra
 
 The value is always an object with ``junction`` (the junction table), ``table`` (the related table), ``total``, ``truncated`` and ``items`` keys, even for a row with no related rows. ``"total_capped": true`` is added if the count stopped at 10,000. The value is ``null`` for every row if the query for that relationship timed out or failed.
 
-The items do not include a ``url``, but each has the same :ref:`links <json_api_m2m_links>` as in the ``m2m`` extra, with ``links_truncated`` if there were more than 10. Each link's ``through`` has the values of the relationship's ``pill_columns`` (see the :ref:`m2m extra <json_api_m2m_extra>`), and only those, and ``truncated`` lists those of them that were cut to 100 characters. Above, ``movie_actors`` shows its one extra column, ``role``. Links of relationships with no ``pill_columns`` have no ``through``.
+The items do not include a ``url``, but each has the same :ref:`links <json_api_m2m_links>` as in the ``m2m`` extra, with ``links_truncated`` if there were more than 10. Each link's ``through`` has the values of the relationship's ``pill_columns`` (see the :ref:`m2m extra <json_api_m2m_extra>`), and only those, and ``truncated`` lists those of them that were cut to 100 characters. Above, ``movie_actors`` shows its one extra column, ``role``. Links of relationships with no ``pill_columns`` have no ``through``. The ``m2m`` extra's links have the values of every extra column, which the table and row pages use for the tooltips of the pills, while ``m2m_rows`` keeps to the values the pills show.
 
 If a relationship has the same name as a column in the table, its key is ``_m2m.NAME`` instead.
 
@@ -3227,6 +3230,7 @@ Listing a table's many-to-many relationships
                         "unique_pair": true,
                         "simple_junction": true,
                         "pill_columns": [],
+                        "pill_columns_more": 0,
                         "pill_columns_error": null,
                         "other_column_is_pk": true,
                         "autocomplete_url": "/m2m/tags/-/autocomplete",
@@ -3348,6 +3352,7 @@ Everything is created in a single write transaction. If successful this returns 
                 "unique_pair": true,
                 "simple_junction": true,
                 "pill_columns": [],
+                "pill_columns_more": 0,
                 "pill_columns_error": null,
                 "other_column_is_pk": true,
                 "autocomplete_url": "/m2m/tags/-/autocomplete",

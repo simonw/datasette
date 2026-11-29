@@ -733,6 +733,46 @@ async def test_m2m_configured_facet_through_junction_actor_cannot_view():
     )
 
 
+@pytest.mark.parametrize(
+    "config_facets,qs,expected_name",
+    (
+        ([{"m2m": "post_tags"}], "", "post_tags"),
+        ([{"m2m": {"table": "post_tags"}}], "", "post_tags"),
+        (
+            [{"m2m": {"table": "post_tags", "column": "tag_id"}}],
+            "",
+            "post_tags.tag_id",
+        ),
+        ([], "&_facet_m2m=post_tags", "post_tags"),
+        ([], "&_facet_m2m=post_tags.tag_id", "post_tags.tag_id"),
+        (
+            [],
+            "&_facet_m2m=" + urllib.parse.quote(json.dumps({"table": "post_tags"})),
+            "post_tags",
+        ),
+    ),
+)
+async def test_m2m_facet_config_forms(config_facets, qs, expected_name):
+    # suggest() and facet_results() accept the same forms
+    ds = await _restricted_junction_ds(config_facets)
+    root = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    response = await ds.client.get(
+        "/data/posts.json?_extra=facet_results,suggested_facets" + qs,
+        cookies=root,
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    facet = data["facet_results"]["results"][expected_name]
+    assert [(v["label"], v["count"]) for v in facet["results"]] == [
+        ("red", 2),
+        ("green", 1),
+    ]
+    # Not suggested, since it is already shown
+    assert [f for f in data["suggested_facets"] if f["type"] == "m2m"] == []
+    response = await ds.client.get("/data/posts?" + qs.lstrip("&"), cookies=root)
+    assert response.status_code == 200
+
+
 async def test_m2m_facet_suggested(ds_client):
     response = await ds_client.get(
         "/fixtures/roadside_attractions.json?_extra=suggested_facets"

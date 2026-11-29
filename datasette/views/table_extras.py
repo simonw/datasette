@@ -5,7 +5,7 @@ from typing import ClassVar
 from datasette.column_types import SQLiteType
 from datasette.database import QueryInterrupted
 from datasette.extras import Extra, ExtraExample, ExtraRegistry, ExtraScope, Provider
-from datasette.facets import start_suggest_deadline
+from datasette.facets import M2MFacet, start_suggest_deadline
 from datasette.m2m import (
     M2M_COUNT_CAP,
     M2M_PREFIX,
@@ -30,6 +30,7 @@ from datasette.utils import (
     to_css_class,
     untyped_columns,
 )
+from datasette.utils.asgi import BadRequest
 
 
 @dataclass(frozen=True)
@@ -1107,7 +1108,14 @@ class SortedFacetResultsExtra(Extra):
                 if isinstance(fc, str):
                     metadata_facet_names.append(fc)
                 elif isinstance(fc, dict):
-                    metadata_facet_names.append(next(iter(fc.values())))
+                    facet_type, value = next(iter(fc.items()))
+                    if facet_type == "m2m" and isinstance(value, dict):
+                        # {"m2m": {"table": ..., "column": ...}}
+                        try:
+                            value = M2MFacet._config_name(value)
+                        except BadRequest:
+                            continue
+                    metadata_facet_names.append(value)
             metadata_order = {name: i for i, name in enumerate(metadata_facet_names)}
             metadata_facets = []
             request_facets = []

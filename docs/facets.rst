@@ -311,6 +311,19 @@ In configuration, use ``m2m`` as the facet type:
             facets:
             - m2m: roadside_attraction_characteristics
 
+The junction table and, optionally, the column can also be given as an object, which avoids tilde-encoding names that contain a full stop:
+
+.. code-block:: yaml
+
+    databases:
+      fixtures:
+        tables:
+          roadside_attractions:
+            facets:
+            - m2m:
+                table: roadside_attraction_characteristics
+                column: characteristic_id
+
 A configured ``m2m`` facet is left out for actors who cannot view its junction table, and the rest of the page is shown as normal. Asking for it with ``?_facet_m2m=`` returns the same ``400`` error as naming a table that does not exist.
 
 Example here: `latest.datasette.io/fixtures/roadside_attractions?_facet_m2m=roadside_attraction_characteristics <https://latest.datasette.io/fixtures/roadside_attractions?_facet_m2m=roadside_attraction_characteristics>`__

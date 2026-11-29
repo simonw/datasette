@@ -640,6 +640,39 @@ class M2MFacet(Facet):
 
     type = "m2m"
 
+    @staticmethod
+    def _config_name(config):
+        """
+        The relationship name, ``junction`` or ``junction.column`` with each
+        part tilde-encoded, for a facet config in either form: the string
+        form, ``{"simple": name}``, or ``{"table": ..., "column": ...}``.
+        """
+        table = config.get("table")
+        column = config.get("column")
+        if isinstance(table, str) and table and isinstance(column, (str, type(None))):
+            name = tilde_encode(table)
+            if column:
+                name += "." + tilde_encode(column)
+            return name
+        if isinstance(config.get("simple"), str):
+            return config["simple"]
+        raise BadRequest(
+            'Invalid m2m facet: use "junction", "junction.column" or '
+            '{"table": "junction", "column": "column"}'
+        )
+
+    def _enabled(self):
+        "``(junction, far_column_or_None)`` for each facet already shown"
+        enabled = []
+        for source_and_config in self.get_configs():
+            try:
+                enabled.append(
+                    parse_m2m_name(self._config_name(source_and_config["config"]))
+                )
+            except BadRequest:
+                continue
+        return enabled
+
     async def _relation(self, name):
         junction, far_column = parse_m2m_name(name)
         return await resolve_m2m_relation(
@@ -667,7 +700,7 @@ class M2MFacet(Facet):
     async def suggest(self):
         if not self.table:
             return []
-        already_enabled = {c["config"]["simple"] for c in self.get_configs()}
+        enabled = self._enabled()
         suggested_facets = []
         relations = await m2m_relations_for_table(
             self.ds, self.request, self.database, self.table
@@ -675,7 +708,11 @@ class M2MFacet(Facet):
         for relation in relations:
             if self.suggest_time_exceeded():
                 break
-            if relation.name in already_enabled:
+            if any(
+                junction == relation.junction
+                and far_column in (None, relation.far_column)
+                for junction, far_column in enabled
+            ):
                 continue
             limited_sql = f"select * from ({self.sql}) limit {self.suggest_consider}"
             try:
@@ -715,14 +752,8 @@ class M2MFacet(Facet):
         for source_and_config in self.get_configs():
             config = source_and_config["config"]
             source = source_and_config["source"]
-            if "table" in config:
-                # {"table": "junction", "column": "far_column"} form
-                config_name = tilde_encode(config["table"])
-                if config.get("column"):
-                    config_name += "." + tilde_encode(config["column"])
-            else:
-                config_name = config["simple"]
             try:
+                config_name = self._config_name(config)
                 relation = await self._relation(config_name)
             except BadRequest:
                 if source == "metadata":

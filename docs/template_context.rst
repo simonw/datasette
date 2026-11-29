@@ -163,7 +163,7 @@ The page listing the tables, views and queries in a database, e.g. /fixtures. Re
     The color assigned to the database
 
 ``database_page_data`` - ``dict``
-    JSON data used by JavaScript on the database page. Currently ``{}`` or ``{"createTable": {...}}`` where ``createTable`` includes ``path``, ``foreignKeyTargetsPath``, ``databaseName``, ``columnTypes``, ``defaultExpressions``, ``canInsertRows``, ``namesInUse`` (the name of every table, view, index and trigger, for suggesting many-to-many junction table names) and optional ``customColumnTypes``.
+    JSON data used by JavaScript on the database page. Currently ``{}`` or ``{"createTable": {...}}`` where ``createTable`` includes ``path``, ``foreignKeyTargetsPath``, ``databaseName``, ``columnTypes``, ``defaultExpressions``, ``canInsertRows``, ``namesInUse`` (the names of the tables and views the actor can view and of their indexes and triggers, for suggesting many-to-many junction table names) and optional ``customColumnTypes``.
 
 ``hidden_count`` - ``int``
     Count of hidden tables

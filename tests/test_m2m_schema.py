@@ -433,7 +433,7 @@ async def test_create_relationship_other_table_not_visible():
         config={
             "databases": {
                 "data": {
-                    "permissions": {"create-table": {"id": "alice"}},
+                    "permissions": {"create-table": {"id": ["alice", "root"]}},
                     "tables": {"tags": {"allow": {"id": "root"}}},
                 }
             }
@@ -1078,3 +1078,150 @@ async def test_alter_drop_m2m_flash_message(ds):
     )
     assert response.status_code == 200
     assert "ds_messages" in response.cookies
+
+
+HIDDEN_SCHEMA = """
+create table movies (id integer primary key, title text);
+create table tags (id integer primary key, tag text);
+create index tags_tag on tags(tag);
+-- Tables alice cannot view, with an index and a trigger
+create table salaries (id integer primary key, ssn text, amount integer);
+create index idx_salaries_ssn on salaries(ssn);
+create trigger salaries_audit after update on salaries begin select 1; end;
+-- Takes the name a movies-tags junction table would get
+create table movies_tags (id integer primary key);
+"""
+
+
+@pytest_asyncio.fixture
+async def hidden_ds():
+    hidden = {"allow": {"id": "root"}}
+    ds = Datasette(
+        memory=True,
+        config={
+            "databases": {
+                "data": {
+                    "permissions": {"create-table": {"id": ["alice", "root"]}},
+                    # With execute-sql the SQL editor's autocomplete lists
+                    # every table, as anyone who can run SQL can read
+                    # sqlite_master
+                    "allow_sql": {"id": "root"},
+                    "tables": {"salaries": hidden, "movies_tags": hidden},
+                }
+            }
+        },
+    )
+    ds.root_enabled = True
+    db = ds.add_memory_database("test_m2m_schema_hidden", name="data")
+    await db.execute_write_script(HIDDEN_SCHEMA)
+    await ds.invoke_startup()
+    return ds
+
+
+HIDDEN_NAMES = ("salaries", "idx_salaries_ssn", "salaries_audit", "movies_tags")
+
+
+async def test_names_in_use_only_lists_visible_names(hidden_ds):
+    alice = _token(hidden_ds, actor_id="alice")
+    data = (await _get(hidden_ds, "/data/movies/-/m2m", alice)).json()
+    assert data["can_create"] is True
+    assert data["names_in_use"] == ["movies", "tags", "tags_tag"]
+    # The database page's create table data
+    cookies = {"ds_actor": hidden_ds.client.actor_cookie({"id": "alice"})}
+    html = (await hidden_ds.client.get("/data", cookies=cookies)).text
+    assert '"namesInUse": ["movies", "tags", "tags_tag"]' in html
+    for name in HIDDEN_NAMES:
+        assert name not in html
+    # root sees everything
+    data = (await _get(hidden_ds, "/data/movies/-/m2m")).json()
+    assert set(HIDDEN_NAMES) <= set(data["names_in_use"])
+
+
+async def test_create_relationship_with_hidden_name(hidden_ds):
+    alice = _token(hidden_ds, actor_id="alice")
+    path = "/data/movies/-/m2m/-/create"
+    # A name taken by a table alice cannot see is not available, without
+    # saying what has it
+    for name in ("movies_tags", "SALARIES", "idx_salaries_ssn", "salaries_audit"):
+        response = await _post(
+            hidden_ds, path, {"other_table": "tags", "name": name}, alice
+        )
+        assert response.status_code == 400
+        assert response.json()["errors"] == [
+            f"Cannot create junction table {name}: that name is not available"
+        ]
+    response = await _post(hidden_ds, path, {"new_table": {"table": "salaries"}}, alice)
+    assert response.json()["errors"] == [
+        "Cannot create table salaries: that name is not available"
+    ]
+    # A name alice can see says what has it
+    response = await _post(
+        hidden_ds, path, {"other_table": "tags", "name": "tags"}, alice
+    )
+    assert response.json()["errors"] == [
+        "Cannot create junction table tags: a table named tags already exists"
+    ]
+    # Without a name the server picks one that is free
+    response = await _post(hidden_ds, path, {"other_table": "tags"}, alice)
+    assert response.status_code == 201, response.text
+    assert response.json()["junction"] == "movies_tags_2"
+
+
+async def test_create_table_and_alter_with_hidden_name(hidden_ds):
+    alice = _token(hidden_ds, actor_id="alice")
+    response = await _post(
+        hidden_ds,
+        "/data/-/create",
+        {
+            "table": "films",
+            "columns": [{"name": "id", "type": "integer"}],
+            "pk": "id",
+            "m2m": [{"other_table": "tags", "name": "salaries"}],
+        },
+        alice,
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == [
+        "m2m.0: Cannot create junction table salaries: that name is not available"
+    ]
+    # A table name alice cannot see
+    response = await _post(
+        hidden_ds,
+        "/data/-/create",
+        {
+            "table": "salaries",
+            "columns": [{"name": "id", "type": "integer"}],
+            "pk": "id",
+            "m2m": [{"other_table": "tags"}],
+        },
+        alice,
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == [
+        "Cannot create table salaries: that name is not available"
+    ]
+    # The new table itself can be named
+    response = await _post(
+        hidden_ds,
+        "/data/-/create",
+        {
+            "table": "films",
+            "columns": [{"name": "id", "type": "integer"}],
+            "pk": "id",
+            "m2m": [{"other_table": "tags", "name": "films"}],
+        },
+        alice,
+    )
+    assert response.json()["errors"] == [
+        "m2m.0: Cannot create junction table films: a table named films already exists"
+    ]
+    response = await _alter(
+        hidden_ds,
+        "movies",
+        [{"op": "add_m2m", "args": {"other_table": "tags", "name": "salaries"}}],
+        alice,
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == [
+        "operations.0: Cannot create junction table salaries: that name is not available"
+    ]

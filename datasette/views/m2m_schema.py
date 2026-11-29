@@ -106,6 +106,37 @@ async def relationship_metadata(datasette, request, db, table, created):
     return metadata
 
 
+async def visible_schema_names(datasette, actor, db):
+    """
+    The names in the schema of ``db`` that ``actor`` can know about, sorted:
+    tables and views they have ``view-table`` on, and the indexes and
+    triggers of those tables. Used so clients can suggest names that are
+    free without listing tables the actor cannot see.
+    """
+    rows = await db.execute(
+        "select type, name, tbl_name from sqlite_master "
+        "where name is not null order by name"
+    )
+    can_view = {}
+    names = []
+    for type_, name, tbl_name in rows.rows:
+        table = name if type_ in ("table", "view") else tbl_name
+        if table not in can_view:
+            can_view[table] = await datasette.allowed(
+                action="view-table",
+                resource=TableResource(database=db.name, table=table),
+                actor=actor,
+            )
+        if can_view[table]:
+            names.append(name)
+    return names
+
+
+async def visible_schema_name_set(datasette, actor, db):
+    "``visible_schema_names()``, lower-cased, for ``create_m2m_in_conn()``"
+    return {name.lower() for name in await visible_schema_names(datasette, actor, db)}
+
+
 async def check_m2m_create_permissions(
     datasette, request, db, table, create, new_table=False
 ):
@@ -188,9 +219,11 @@ class M2MCreateView(BaseView):
         create = parse_m2m_create_body(data)
         await check_m2m_create_permissions(self.ds, request, db, table, create)
 
+        visible_names = await visible_schema_name_set(self.ds, request.actor, db)
+
         def write(conn):
             check_structured_write_table(conn, table)
-            return create_m2m_in_conn(conn, table, create)
+            return create_m2m_in_conn(conn, table, create, visible_names)
 
         try:
             created = await db.execute_write_fn(write, request=request)
@@ -488,12 +521,9 @@ class M2MRelationshipsView(BaseView):
         }
         if can_create:
             # So the UI can suggest a junction table name that is free
-            data["names_in_use"] = await db.execute_fn(
-                lambda conn: [
-                    row[0]
-                    for row in conn.execute(
-                        "select name from sqlite_master order by name"
-                    ).fetchall()
-                ]
+            # Only the names the actor can see: the API picks a free name
+            # when none is given, and says a hidden one is not available
+            data["names_in_use"] = await visible_schema_names(
+                self.ds, request.actor, db
             )
         return Response.json(data)

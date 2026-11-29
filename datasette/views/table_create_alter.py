@@ -328,15 +328,11 @@ async def _create_table_ui_context(
         ),
     }
     # So the Relationships section can suggest junction table names that
-    # are not taken
-    data["namesInUse"] = await db.execute_fn(
-        lambda conn: [
-            row[0]
-            for row in conn.execute(
-                "select name from sqlite_master order by name"
-            ).fetchall()
-        ]
-    )
+    # are not taken. Only the names the actor can see: the API picks a free
+    # name when none is given, and says a hidden one is not available
+    from datasette.views.m2m_schema import visible_schema_names
+
+    data["namesInUse"] = await visible_schema_names(datasette, request.actor, db)
     can_set_column_type = await datasette.allowed(
         action="set-column-type",
         resource=TableResource(database=database_name, table="__new_table__"),
@@ -943,6 +939,17 @@ class TableCreateView(BaseView):
         m2m_creates = []
         if create_request.m2m:
             if table_exists:
+                if not await self.ds.allowed(
+                    action="view-table",
+                    resource=TableResource(database=db.name, table=table_name),
+                    actor=request.actor,
+                ):
+                    # Without saying that a table the actor cannot see exists
+                    return Response.error(
+                        [
+                            f"Cannot create table {table_name}: that name is not available"
+                        ]
+                    )
                 return Response.error(
                     ["m2m can only be used when creating a new table"]
                 )
@@ -1026,6 +1033,13 @@ class TableCreateView(BaseView):
                 lambda conn: sqlite_utils.Database(conn)[table_name].schema
             )
 
+        from datasette.views.m2m_schema import visible_schema_name_set
+
+        # The new table is the actor's own, so a clash with it can be named
+        visible_names = await visible_schema_name_set(self.ds, request.actor, db) | {
+            table_name.lower()
+        }
+
         def create_table(conn):
             check_structured_write_table(conn, table_name, allow_missing=True)
             db_for_write = sqlite_utils.Database(conn)
@@ -1082,7 +1096,9 @@ class TableCreateView(BaseView):
             m2m_created = []
             for index, m2m_create in enumerate(m2m_creates):
                 try:
-                    m2m_created.append(create_m2m_in_conn(conn, table.name, m2m_create))
+                    m2m_created.append(
+                        create_m2m_in_conn(conn, table.name, m2m_create, visible_names)
+                    )
                 except M2MSchemaError as e:
                     # Rolls back the whole request, the new table included
                     raise M2MSchemaError(f"m2m.{index}: {e.message}", e.status)
@@ -1398,6 +1414,9 @@ class TableAlterView(BaseView):
             )
         except M2MSchemaError as e:
             return Response.error([e.message], e.status)
+        from datasette.views.m2m_schema import visible_schema_name_set
+
+        visible_names = await visible_schema_name_set(self.ds, request.actor, db)
 
         def alter_table(conn):
             before_schema = _table_schema_from_conn(conn, table_name)
@@ -1563,6 +1582,7 @@ class TableAlterView(BaseView):
                 )
 
             after_table_name, after_schema = apply_operations(conn)
+            visible_names.add(after_table_name.lower())
             # Then create relationships, for the table under its new name
             # and with its new primary key
             created = []
@@ -1570,7 +1590,9 @@ class TableAlterView(BaseView):
                 try:
                     check_structured_write_table(conn, after_table_name)
                     created.append(
-                        create_m2m_in_conn(conn, after_table_name, m2m_create)
+                        create_m2m_in_conn(
+                            conn, after_table_name, m2m_create, visible_names
+                        )
                     )
                 except M2MSchemaError as e:
                     # Rolls back the whole request

@@ -3061,7 +3061,7 @@ Each junction table is listed once, with the relationships through it in ``relat
 - ``links`` is the number of rows in the junction table, counted up to 10,000. ``links_capped`` is ``true`` if there are more than that. If counting takes longer than :ref:`setting_facet_time_limit_ms`, ``links`` is ``null`` and ``links_timed_out`` is ``true``.
 - ``displayed`` is ``false`` for relationships that the table's pages do not show, because the :ref:`m2m table configuration <table_configuration_m2m>` lists the table's relationships and does not include them. ``m2m_config`` is ``"list"`` for a table with a list like that, ``"off"`` for ``m2m: false`` and ``null`` otherwise.
 - ``can_remove`` is ``true`` if the actor can :ref:`remove the relationship <M2MDropView>`: the junction table must be a :ref:`simple junction table <many_to_many_detection>` and the actor needs :ref:`actions_drop_table` on it. ``read_only_reason`` explains why a junction table that is not simple cannot be removed this way.
-- ``can_create`` is ``true`` if the actor can :ref:`create relationships <M2MCreateView>`, which needs :ref:`actions_create_table`. Only then is ``names_in_use`` included: the name of every table, view, index and trigger in the database, so a client can suggest a junction table name that is free.
+- ``can_create`` is ``true`` if the actor can :ref:`create relationships <M2MCreateView>`, which needs :ref:`actions_create_table`. Only then is ``names_in_use`` included: the names of the tables and views in the database that the actor can view, and of the indexes and triggers on those tables, so a client can suggest a junction table name that is free. Names of tables the actor cannot view are left out, so a suggested name can still be taken: the create API then says that name is not available.
 
 .. _M2MCreateView:
 
@@ -3163,7 +3163,7 @@ Any errors will use the :ref:`standard error format <json_api_errors>`, and noth
 
 - ``400`` if the body has keys other than ``other_table``, ``new_table`` and ``name``, or does not have exactly one of ``other_table`` and ``new_table``.
 - ``400`` if a table has a compound primary key or no primary key, for example ``Cannot create a many-to-many relationship with pairs: it has a compound primary key (a, b). Junction tables need a table with a single-column primary key``, or if either table is a view.
-- ``400`` if the junction table ``name`` exists, for example ``Cannot create junction table movies_tags: a table named movies_tags already exists``, or the ``new_table`` exists.
+- ``400`` if the junction table ``name`` exists, for example ``Cannot create junction table movies_tags: a table named movies_tags already exists``, or the ``new_table`` exists. If the name belongs to a table the actor cannot view, or to an index or trigger of one, the error does not say what has it: ``Cannot create junction table salaries: that name is not available``. Leave ``name`` out to have Datasette choose a free name, which avoids every name in the database.
 - ``403`` if the actor does not have :ref:`actions_create_table`, or the database is immutable.
 - ``404`` if either table does not exist, or the actor cannot view it.
 

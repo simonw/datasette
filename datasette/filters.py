@@ -148,10 +148,12 @@ def m2m_filters(request, database, table, datasette):
         human_descriptions = []
 
         if "_through" in request.args:
-            # Removed in 1.0: without this it would be silently ignored and
-            # every row returned
+            # Removed in 1.0. The table page redirects it to ?_m2m. before
+            # filters run, but other views that use these filters, such as
+            # /-/count and /-/fragment, get here: without this it would be
+            # silently ignored and every row counted or returned
             raise BadRequest(
-                "?_through= has been removed, use ?_m2m.<table>=<value> instead"
+                "?_through= has been replaced by ?_m2m.<table>.<column>=<value>"
             )
 
         for key in request.args:

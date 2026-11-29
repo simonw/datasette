@@ -2225,7 +2225,7 @@ Special table arguments
 
     The names used by these filters are the same :ref:`relationship names <many_to_many_names>` that Datasette uses when it shows :ref:`many-to-many relationships <many_to_many>` on table and row pages, and the "N total" links on those pages use these filters.
 
-    This replaces the ``?_through={json}`` parameter from earlier releases, which now returns a ``400`` error. ``?_through={"table": "TABLE", "column": "COLUMN", "value": "value"}`` can usually be written as ``?_m2m.TABLE.COLUMN=value``.
+    This replaces the ``?_through={json}`` parameter from earlier releases. For now a table URL with ``?_through={"table": "TABLE", "column": "COLUMN", "value": "value"}`` redirects to the same URL with ``?_m2m.TABLE.COLUMN=value`` in its place, see the :ref:`upgrade guide <upgrade_guide_v1_through>`. This redirect will be removed in a later release.
 
 ``?_next=TOKEN``
     Pagination by continuation token - pass the token that was returned in the

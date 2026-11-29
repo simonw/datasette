@@ -131,13 +131,6 @@ async def test_m2m_filter_combined_with_column_filter(ds_client):
             ),
         ),
         (f"{M2M}__in=[", "Invalid _m2m: value is not a valid JSON list"),
-        (
-            (
-                '_through={"table":"roadside_attraction_characteristics",'
-                '"column":"characteristic_id","value":"1"}'
-            ),
-            "?_through= has been removed, use ?_m2m.<table>=<value> instead",
-        ),
     ),
 )
 async def test_m2m_filter_errors(ds_client, qs, expected_error):
@@ -555,6 +548,161 @@ async def test_m2m_self_referential_junction(m2m_ds):
     assert await _names(m2m_ds, "_m2m.follows.followed_id=2") == ["alice", "carol"]
     # People bob follows
     assert await _names(m2m_ds, "_m2m.follows.follower_id=2") == ["alice"]
+
+
+def _through_qs(**kwargs):
+    return "_through=" + urllib.parse.quote(json.dumps(kwargs))
+
+
+@pytest.mark.parametrize("format_", ("", ".json", ".csv"))
+async def test_through_redirects_to_m2m(ds_client, format_):
+    # ?_through= is rewritten to the ?_m2m. filter, keeping the other
+    # arguments in order
+    path = f"/fixtures/roadside_attractions{format_}"
+    response = await ds_client.get(
+        f"{path}?_sort=name&"
+        + _through_qs(
+            table="roadside_attraction_characteristics",
+            column="characteristic_id",
+            value="1",
+        )
+        + "&_size=1"
+    )
+    assert response.status_code == 302
+    assert response.headers["location"] == (
+        f"{path}?_sort=name"
+        "&_m2m.roadside_attraction_characteristics.characteristic_id=1&_size=1"
+    )
+    # Which gives the same rows as before
+    response = await ds_client.get(
+        response.headers["location"].replace("_size=1", "_size=10")
+    )
+    assert response.status_code == 200
+    if format_ == ".json":
+        # Sorted by name
+        assert [row["pk"] for row in response.json()["rows"]] == [4, 3]
+
+
+async def test_through_redirect_values_and_repeats(ds_client):
+    junction = "roadside_attraction_characteristics"
+    response = await ds_client.get(
+        "/fixtures/roadside_attractions.json?"
+        + _through_qs(table=junction, column="characteristic_id", value=1)
+        + "&"
+        + _through_qs(table=junction, column="characteristic_id", value=2.5)
+    )
+    assert response.status_code == 302
+    assert response.headers["location"] == (
+        "/fixtures/roadside_attractions.json"
+        f"?_m2m.{junction}.characteristic_id=1"
+        f"&_m2m.{junction}.characteristic_id=2.5"
+    )
+
+
+@pytest.mark.parametrize(
+    "value,reason",
+    (
+        ("{", "it is not valid JSON"),
+        ("[]", "it is not a JSON object"),
+        ('"x"', "it is not a JSON object"),
+        ('{"table": "t", "column": "c"}', "it needs table, column and value keys"),
+        ('{"table": "t", "value": "1"}', "it needs table, column and value keys"),
+        ('{"table": 1, "column": "c", "value": "1"}', "table must be a string"),
+        ('{"table": "t", "column": "", "value": "1"}', "column must be a string"),
+        (
+            '{"table": "t", "column": "c", "value": null}',
+            "value must be a string or a number",
+        ),
+        (
+            '{"table": "t", "column": "c", "value": true}',
+            "value must be a string or a number",
+        ),
+        (
+            '{"table": "t", "column": "c", "value": [1]}',
+            "value must be a string or a number",
+        ),
+    ),
+)
+async def test_through_redirect_errors(ds_client, value, reason):
+    for path in (
+        "/fixtures/roadside_attractions.json",
+        # Syntactic: the same for a table that does not exist
+        "/fixtures/no_such_table.json",
+    ):
+        response = await ds_client.get(path + "?_through=" + urllib.parse.quote(value))
+        assert response.status_code == 400
+        assert response.json()["error"] == (
+            f"Invalid ?_through={value}: {reason}. ?_through= has been "
+            "replaced by ?_m2m.<table>.<column>=<value>"
+        )
+
+
+async def test_through_redirect_awkward_names():
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database(f"through_{uuid.uuid4().hex}", name="data")
+    await db.execute_write_script("""
+        create table posts (id integer primary key, title text);
+        create table tags (id integer primary key, name text);
+        create table [post.tags] (
+            post_id integer references posts(id),
+            tag_id integer references tags(id)
+        );
+        create table [post tags/%] (
+            post_id integer references posts(id),
+            [tag.id] integer references tags(id)
+        );
+        create table post_tags (
+            post_id integer references posts(id),
+            tag__in integer references tags(id)
+        );
+        insert into posts values (1, 'One'), (2, 'Two');
+        insert into tags values (1, 'red'), (2, 'blue');
+        insert into [post.tags] values (1, 1), (2, 2);
+        insert into [post tags/%] values (1, 2), (2, 1);
+        insert into post_tags values (1, 1), (2, 2);
+    """)
+    await ds.invoke_startup()
+    for table, column, expected_key, expected_pks in (
+        # Full stops are tilde-encoded, as ?_m2m. expects
+        ("post.tags", "tag_id", "_m2m.post~2Etags.tag_id", [2]),
+        ("post tags/%", "tag.id", "_m2m.post+tags~2F~25.tag~2Eid", [1]),
+        # A column that ends in a lookup suffix gets an explicit __exact
+        ("post_tags", "tag__in", "_m2m.post_tags.tag__in__exact", [2]),
+    ):
+        response = await ds.client.get(
+            "/data/posts.json?" + _through_qs(table=table, column=column, value="2")
+        )
+        assert response.status_code == 302, response.text
+        location = response.headers["location"]
+        query = urllib.parse.parse_qsl(urllib.parse.urlsplit(location).query)
+        assert query == [(expected_key, "2")]
+        response = await ds.client.get(location)
+        assert response.status_code == 200, response.text
+        assert [row["id"] for row in response.json()["rows"]] == expected_pks
+
+
+async def test_through_redirect_reveals_nothing(m2m_ds):
+    # The rewrite does not look at the schema or permissions: a denied
+    # junction table, a missing one and a missing table all redirect, and
+    # the ?_m2m. filter then gives its usual errors
+    for table in ("secret_tags", "no_such_table"):
+        response = await m2m_ds.client.get(
+            "/data/people.json?" + _through_qs(table=table, column="tag_id", value="2")
+        )
+        assert response.status_code == 302
+        assert response.headers["location"] == (
+            f"/data/people.json?_m2m.{table}.tag_id=2"
+        )
+    denied = await m2m_ds.client.get("/data/people.json?_m2m.secret_tags.tag_id=2")
+    missing = await m2m_ds.client.get("/data/people.json?_m2m.no_such_table.tag_id=2")
+    assert denied.status_code == missing.status_code == 400
+    assert denied.json()["error"] == missing.json()["error"].replace(
+        "no_such_table", "secret_tags"
+    )
+    response = await m2m_ds.client.get(
+        "/data/no_such_table.json?" + _through_qs(table="t", column="c", value="1")
+    )
+    assert response.status_code == 302
 
 
 async def test_m2m_denied_junction_table_looks_like_missing_table(m2m_ds):
@@ -4087,3 +4235,34 @@ async def test_nom2m_scope(movies_ds, monkeypatch):
     assert counts(with_nom2m) == counts(without)
     assert counts(with_nom2m)
     assert prefetches == []
+
+
+async def test_through_still_refused_where_it_is_not_redirected(ds_client):
+    # /-/count uses the same filters but is not redirected: ?_through= is an
+    # error rather than being ignored, which would count every row
+    response = await ds_client.post(
+        "/fixtures/roadside_attractions/-/count?"
+        + _through_qs(
+            table="roadside_attraction_characteristics",
+            column="characteristic_id",
+            value="1",
+        )
+    )
+    assert response.status_code == 400
+    assert response.json()["error"] == (
+        "?_through= has been replaced by ?_m2m.<table>.<column>=<value>"
+    )
+
+
+async def test_through_redirect_base_url():
+    ds = Datasette(memory=True, settings={"base_url": "/prefix/"})
+    db = ds.add_memory_database(f"through_{uuid.uuid4().hex}", name="data")
+    await db.execute_write_script("create table t (id integer primary key)")
+    await ds.invoke_startup()
+    response = await ds.client.get(
+        # ds.client adds the base_url
+        "/data/t.json?"
+        + _through_qs(table="j", column="c", value="1")
+    )
+    assert response.status_code == 302
+    assert response.headers["location"] == "/prefix/data/t.json?_m2m.j.c=1"

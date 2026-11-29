@@ -15,6 +15,7 @@ at T, which also covers junction tables that connect a table to itself.
 """
 
 import json
+import math
 import re
 import sqlite3
 import urllib.parse
@@ -126,6 +127,71 @@ def parse_m2m_name(name):
     junction = tilde_decode(bits[0])
     far_column = tilde_decode(bits[1]) if len(bits) == 2 else None
     return junction, far_column
+
+
+THROUGH_REPLACEMENT = "?_through= has been replaced by ?_m2m.<table>.<column>=<value>"
+
+
+def _through_error(raw, reason):
+    return BadRequest(f"Invalid ?_through={raw}: {reason}. {THROUGH_REPLACEMENT}")
+
+
+def m2m_key_for_through(raw):
+    """
+    The ``(key, value)`` ``?_m2m.`` pair for one value of the removed
+    ``?_through={"table": ..., "column": ..., "value": ...}`` argument.
+
+    Purely syntactic: it never looks at the schema or permissions, so the
+    ``?_m2m.`` filter it redirects to makes the usual checks. Raises
+    ``BadRequest`` for a value that cannot be translated.
+    """
+    try:
+        through = json.loads(raw)
+    except ValueError:
+        raise _through_error(raw, "it is not valid JSON")
+    if not isinstance(through, dict):
+        raise _through_error(raw, "it is not a JSON object")
+    if not {"table", "column", "value"} <= set(through):
+        raise _through_error(raw, "it needs table, column and value keys")
+    for name in ("table", "column"):
+        if not isinstance(through[name], str) or not through[name]:
+            raise _through_error(raw, f"{name} must be a string")
+    value = through["value"]
+    # Numbers are written as they would be in a URL. ?_through= compared
+    # null and booleans as SQL values, which ?_m2m. cannot express.
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (str, int, float))
+        or (isinstance(value, float) and not math.isfinite(value))
+    ):
+        raise _through_error(raw, "value must be a string or a number")
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    table, column = through["table"], through["column"]
+    key = f"{M2M_PREFIX}{tilde_encode(table)}.{tilde_encode(column)}"
+    # Tilde-encoding leaves underscores alone, so a column such as tag__in
+    # would be read as the __in lookup: say __exact explicitly
+    if parse_m2m_key(key) != (table, column, "exact"):
+        key += "__exact"
+    if parse_m2m_key(key) != (table, column, "exact"):
+        raise _through_error(raw, "?_m2m. cannot name that table and column")
+    return key, str(value)
+
+
+def through_redirect_query_string(query_string):
+    """
+    ``query_string`` with each ``_through`` argument replaced, in place, by
+    the equivalent ``?_m2m.`` argument, or None if it has no ``_through``.
+    """
+    pairs = urllib.parse.parse_qsl(query_string, keep_blank_values=True)
+    if not any(key == "_through" for key, _ in pairs):
+        return None
+    return urllib.parse.urlencode(
+        [
+            m2m_key_for_through(value) if key == "_through" else (key, value)
+            for key, value in pairs
+        ]
+    )
 
 
 def _same_table(a, b):

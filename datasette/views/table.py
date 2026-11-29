@@ -21,7 +21,7 @@ from datasette.events import (
 )
 from datasette.extras import ExtraScope, extra_names_from_request
 from datasette.filters import Filters, column_type_has_no_affinity
-from datasette.m2m import M2M_PREFIX
+from datasette.m2m import M2M_PREFIX, through_redirect_query_string
 from datasette.plugins import pm
 from datasette.renderer import apply_column_type_transforms, row_as_dict
 from datasette.resources import DatabaseResource, TableResource
@@ -2069,6 +2069,17 @@ async def table_view(datasette, request):
 
 async def table_view_traced(datasette, request):
     from datasette.app import TableNotFound
+
+    if request.method in ("GET", "HEAD"):
+        # ?_through= was removed in 1.0: redirect to the ?_m2m. filter that
+        # replaced it, for every format. This only rewrites the query
+        # string, before the table is even looked up, so it cannot reveal
+        # anything; the ?_m2m. filter makes its usual checks.
+        query_string = through_redirect_query_string(request.query_string)
+        if query_string is not None:
+            return Response.redirect(
+                datasette.urls.path(request_route_path(request)) + "?" + query_string
+            )
 
     try:
         resolved = await datasette.resolve_table(request)

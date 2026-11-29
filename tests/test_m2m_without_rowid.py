@@ -1,0 +1,170 @@
+"""
+Many-to-many relationships through WITHOUT ROWID junction tables, which
+have no rowid to order or identify their rows by.
+"""
+
+import time
+
+import pytest_asyncio
+
+from datasette.app import Datasette
+
+SCHEMA = """
+create table movies (id integer primary key, title text);
+create table people (id integer primary key, name text);
+create table users (id integer primary key, name text);
+-- Unique on the pair, with an extra column
+create table movie_actors (
+    movie_id integer not null references movies(id),
+    person_id integer not null references people(id),
+    role text,
+    primary key (movie_id, person_id)
+) without rowid;
+-- Can link a pair more than once
+create table reviews (
+    code text primary key,
+    movie_id integer references movies(id),
+    user_id integer references users(id),
+    stars integer
+) without rowid;
+create index reviews_movie on reviews(movie_id);
+insert into movies values (1, 'Alien'), (2, 'Brazil');
+insert into people values (1, 'Ann'), (2, 'Bo'), (3, 'Cy');
+insert into users values (1, 'u1');
+insert into movie_actors values (1, 1, 'Lead'), (1, 2, null), (2, 1, 'Cameo');
+insert into reviews values ('b', 1, 1, 5), ('a', 1, 1, 2);
+"""
+
+
+@pytest_asyncio.fixture
+async def ds():
+    ds = Datasette(
+        memory=True,
+        config={
+            "databases": {
+                "data": {"tables": {"movies": {"m2m": ["movie_actors", "reviews"]}}}
+            }
+        },
+    )
+    ds.root_enabled = True
+    db = ds.add_memory_database("test_m2m_without_rowid", name="data")
+    await db.execute_write_script(SCHEMA)
+    await ds.invoke_startup()
+    return ds
+
+
+def _headers(ds):
+    token = "dstok_{}".format(
+        ds.sign({"a": "root", "token": "dstok", "t": int(time.time())}, "token")
+    )
+    return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+
+async def _links(ds, movie_id=1):
+    return [
+        tuple(r)
+        for r in (
+            await ds.get_database("data").execute(
+                "select person_id, role from movie_actors where movie_id = ? "
+                "order by person_id",
+                [movie_id],
+            )
+        ).rows
+    ]
+
+
+async def test_m2m_extra(ds):
+    data = (await ds.client.get("/data/movies.json?_extra=m2m")).json()["m2m"]
+    actors = data["movie_actors"]
+    assert actors["error"] is None
+    assert actors["timed_out"] is False
+    assert actors["unique_pair"] is True
+    assert [(i["label"], i["through"]) for i in actors["rows"]["1"]["items"]] == [
+        ("Bo", {"role": None}),
+        ("Ann", {"role": "Lead"}),
+    ]
+    reviews = data["reviews"]
+    assert reviews["error"] is None
+    assert reviews["unique_pair"] is False
+    item = reviews["rows"]["1"]["items"][0]
+    # Ordered by the junction's primary key
+    assert item["through"] == [{"code": "a", "stars": 2}, {"code": "b", "stars": 5}]
+    assert item["junction_rows"] == 2
+
+
+async def test_m2m_through_extra(ds):
+    response = await ds.client.get(
+        "/data/people.json?_m2m.movie_actors=1&_extra=m2m_through"
+    )
+    assert response.status_code == 200, response.text
+    rows = response.json()["rows"]
+    assert [r["_m2m.movie_actors.through"] for r in rows] == [
+        {"role": "Lead"},
+        {"role": None},
+    ]
+
+
+async def test_table_page_html(ds):
+    response = await ds.client.get("/data/movies")
+    assert response.status_code == 200
+    assert "timed out" not in response.text
+    assert '<span class="m2m-item-extra-value">Lead</span>' in response.text
+
+
+async def test_write_api(ds):
+    response = await ds.client.post(
+        "/data/movies/1/-/m2m/movie_actors",
+        json={
+            "add": [{"value": 3, "through": {"role": "Extra"}}],
+            "update": [{"value": 2, "through": {"role": "Narrator"}}],
+            "remove": [1],
+        },
+        headers=_headers(ds),
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert (data["added"], data["updated"], data["removed"]) == (1, 1, 1)
+    assert [(i["label"], i["through"]) for i in data["items"]] == [
+        ("Cy", {"role": "Extra"}),
+        ("Bo", {"role": "Narrator"}),
+    ]
+    assert await _links(ds) == [(2, "Narrator"), (3, "Extra")]
+
+
+async def test_row_update_with_m2m(ds):
+    response = await ds.client.post(
+        "/data/movies/1/-/update",
+        json={
+            "update": {"title": "Alien (1979)"},
+            "m2m": {"movie_actors": {"remove": [2]}},
+        },
+        headers=_headers(ds),
+    )
+    assert response.status_code == 200, response.text
+    assert await _links(ds) == [(1, "Lead")]
+
+
+async def test_row_delete_with_delete_links(ds):
+    response = await ds.client.post(
+        "/data/movies/1/-/delete",
+        json={"delete_links": ["movie_actors", "reviews"]},
+        headers=_headers(ds),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["links_deleted"] == {"movie_actors": 2, "reviews": 2}
+    assert await _links(ds) == []
+    assert await _links(ds, 2) == [(1, "Cameo")]
+
+
+async def test_relationships_list_and_drop_preview(ds):
+    response = await ds.client.get("/data/movies/-/m2m", headers=_headers(ds))
+    assert response.status_code == 200, response.text
+    links = {j["junction"]: j["links"] for j in response.json()["junctions"]}
+    assert links["movie_actors"] == 3
+    response = await ds.client.post(
+        "/data/movies/-/m2m/-/drop",
+        json={"junction": "movie_actors"},
+        headers=_headers(ds),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["row_count"] == 3

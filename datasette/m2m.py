@@ -1091,15 +1091,22 @@ async def fetch_m2m_items(datasette, db, displayed, keys, size, time_limit_ms=No
         # Still one query: the extra columns of the junction rows for each
         # of the (at most size) items shown, found through the junction's
         # primary key or the index on the pair
-        order = ", ".join(
-            f"J2.{escape_sqlite(c)}" for c in (displayed.junction_order or ["rowid"])
+        # A unique pair has at most one junction row, so it needs no order.
+        # The others are listed by the junction's primary key, or its rowid
+        # if it has none: a WITHOUT ROWID table has no rowid, but always
+        # has a primary key
+        order = (
+            ""
+            if displayed.unique_pair
+            else "order by "
+            + ", ".join(f"J2.{escape_sqlite(c)}" for c in displayed.junction_order)
         )
         limit = 1 if displayed.unique_pair else M2M_THROUGH_ROWS_LIMIT
         through_select = f"""(select json_group_array(json(obj)) from (
                 select {_through_object_sql("J2", extra_columns)} as obj
                 from {junction} J2
                 where J2.{near} = page.id and J2.{far} = shown.far
-                order by {order} limit {limit}
+                {order} limit {limit}
               ))"""
         if displayed.unique_pair:
             count_select = "1"

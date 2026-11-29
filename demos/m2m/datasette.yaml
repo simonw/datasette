@@ -19,9 +19,14 @@ databases:
         # keys and other columns), so it is read-only unless configured. It
         # is listed here to show a relationship whose links are not unique
         # and carry a lot of data. On users it is detected, read-only.
+        # movie_actors has one extra column, role, so its pills show it by
+        # default. movie_crew has three (job, department, credited), so its
+        # pills show nothing unless pill_columns chooses some.
         m2m:
         - movie_actors
-        - movie_crew
+        - name: movie_crew
+          pill_columns:
+          - job
         - movie_directors
         - movie_genres
         - movie_tags

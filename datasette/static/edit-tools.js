@@ -4565,13 +4565,8 @@ function ensureRowDeleteDialog(manager) {
         </label>
         <p class="row-delete-links-note" id="row-delete-links-note"></p>
       </div>
-      <div class="row-delete-links-option row-delete-data-option" hidden>
-        <label class="row-delete-links-choice">
-          <input type="checkbox" class="row-delete-data-checkbox" aria-describedby="row-delete-data-note">
-          <span class="row-delete-data-checkbox-label"></span>
-        </label>
-        <p class="row-delete-links-note row-delete-data-note" id="row-delete-data-note"></p>
-      </div>
+      <div class="row-delete-data-options" hidden></div>
+      <div class="row-delete-clear-options" hidden></div>
       <p class="row-delete-error" role="alert" hidden></p>
     </div>
     <div class="modal-footer">
@@ -4598,11 +4593,15 @@ function ensureRowDeleteDialog(manager) {
     ),
     linksNote: dialog.querySelector("#row-delete-links-note"),
     // Links through junction tables that are not simple, such as reviews:
-    // those rows hold data of their own, so this one starts unchecked
-    dataOption: dialog.querySelector(".row-delete-data-option"),
-    dataCheckbox: dialog.querySelector(".row-delete-data-checkbox"),
-    dataCheckboxLabel: dialog.querySelector(".row-delete-data-checkbox-label"),
-    dataNote: dialog.querySelector("#row-delete-data-note"),
+    // those rows hold data of their own, so each relationship gets a choice
+    // of keeping them (clearing their foreign key), deleting them or
+    // leaving them as they are. Filled by renderRowDeleteReferences().
+    dataOptions: dialog.querySelector(".row-delete-data-options"),
+    dataGroups: [],
+    // Rows in other tables that reference the row through a foreign key
+    // that can be set to null: a checkbox each, ticked by default
+    clearOptions: dialog.querySelector(".row-delete-clear-options"),
+    clearGroups: [],
     // Repeats the Delete button's label when a checkbox changes it, for
     // screen readers
     outcome: dialog.querySelector(".row-delete-outcome"),
@@ -4621,16 +4620,13 @@ function ensureRowDeleteDialog(manager) {
   };
 
   // The notes never change: the Delete button says what will be deleted
-  [
-    rowDeleteDialogState.linksCheckbox,
-    rowDeleteDialogState.dataCheckbox,
-  ].forEach(function (checkbox) {
-    checkbox.addEventListener("change", function () {
+  dialog
+    .querySelector(".row-delete-options")
+    .addEventListener("change", function () {
       var state = rowDeleteDialogState;
       updateRowDeleteConfirmLabel(state);
       state.outcome.textContent = state.confirmButton.textContent + ".";
     });
-  });
 
   rowDeleteDialogState.cancelButton.addEventListener("click", function () {
     modal.requestClose("cancel");
@@ -4662,16 +4658,16 @@ function ensureRowDeleteDialog(manager) {
       setRowDeleteDialogBusy(state, true);
 
       try {
-        var deleteLinks = rowDeleteLinksToSend(state);
+        var body = rowDeleteBodyToSend(state);
         var request = {
           method: "POST",
           headers: {
             Accept: "application/json",
           },
         };
-        if (deleteLinks) {
+        if (body) {
           request.headers["Content-Type"] = "application/json";
-          request.body = JSON.stringify({ delete_links: deleteLinks });
+          request.body = JSON.stringify(body);
         }
         var response = await fetch(state.currentDeleteUrl, request);
         var data = null;
@@ -4698,6 +4694,7 @@ function ensureRowDeleteDialog(manager) {
             ? "Deleted row " + state.currentPkPath
             : "Deleted row") +
           rowDeleteLinksDeletedText(data && data.links_deleted) +
+          rowDeleteReferencesClearedText(data && data.references_cleared) +
           ".";
         state.modal.close({ restoreFocus: false });
         state.currentRow.remove();
@@ -4882,7 +4879,7 @@ async function rowDeleteSelfLinkCounts(links) {
   return counts;
 }
 
-// {links: [...], removable: [...], leftBehind: [...], warnings: [...]}
+// {links, removable, removableData, leftBehind, clearable, warnings, table}
 // from the row JSON with ?_extra=m2m,referenced_by
 function rowDeleteReferencesFromJson(data) {
   var m2m = (data && data.m2m) || {};
@@ -4926,17 +4923,19 @@ function rowDeleteReferencesFromJson(data) {
       rowsCapped: !!(reference && reference.count_capped),
       // /db/junction?near_column=value, the rows that point at this row
       referenceUrl: reference ? reference.link : null,
+      nearColumn: relation.near_column,
+      // "reviews.movie_id": the clear_references name, to keep the junction
+      // rows and set their foreign key to null instead
+      reference: reference && reference.reference ? reference.reference : null,
+      canClear: !!(reference && reference.can_clear && reference.reference),
+      onDelete: reference ? reference.on_delete || null : null,
     };
     var hasLinks = counted ? link.total > 0 || link.rows > 0 : link.rows !== 0;
     if (hasLinks) {
       links.push(link);
     }
   });
-  var tableCounts = {};
-  referencedBy.forEach(function (item) {
-    tableCounts[item.other_table] = (tableCounts[item.other_table] || 0) + 1;
-  });
-  var warnings = referencedBy
+  var others = referencedBy
     .filter(function (item) {
       return (
         !junctionColumns[item.other_table + "\u0000" + item.other_column] &&
@@ -4947,7 +4946,9 @@ function rowDeleteReferencesFromJson(data) {
       return {
         table: item.other_table,
         column: item.other_column,
-        showColumn: tableCounts[item.other_table] > 1,
+        reference: item.reference || null,
+        canClear: !!(item.can_clear && item.reference),
+        cannotClearReason: item.cannot_clear_reason || null,
         count: item.count,
         countCapped: !!item.count_capped,
         url: item.link,
@@ -4967,7 +4968,16 @@ function rowDeleteReferencesFromJson(data) {
     leftBehind: links.filter(function (link) {
       return !link.canRemove;
     }),
-    warnings: warnings,
+    // Ordinary references whose column can be set to null: a checkbox each
+    clearable: others.filter(function (item) {
+      return item.canClear;
+    }),
+    // The rest are left pointing at the row's old ID: a warning each
+    warnings: others.filter(function (item) {
+      return !item.canClear;
+    }),
+    // The row's own table, "users" in "which users row they belonged to"
+    table: (data && data.table) || "",
   };
 }
 
@@ -5135,13 +5145,39 @@ function appendRowDeleteParagraph(container, className, text) {
   return p;
 }
 
+// The phrase for a reference left dangling, used everywhere in the dialog
+var ROW_DELETE_OLD_ID = "this deleted row's old ID";
+
+// Text with column names in <code>: ["Clear ", {code: "user_id"}, " in 4
+// reviews rows"]
+function rowDeleteAppendParts(element, parts) {
+  parts.forEach(function (part) {
+    if (typeof part === "string") {
+      element.appendChild(document.createTextNode(part));
+    } else if (part.code !== undefined) {
+      var code = document.createElement("code");
+      code.textContent = part.code;
+      element.appendChild(code);
+    } else if (part.strong !== undefined) {
+      var strong = document.createElement("strong");
+      strong.textContent = part.strong;
+      element.appendChild(strong);
+    }
+  });
+  return element;
+}
+
 function renderRowDeleteReferences(state, references) {
   var box = state.referencesBox;
   box.textContent = "";
   state.linksOption.hidden = true;
   state.linksCheckbox.checked = true;
-  state.dataOption.hidden = true;
-  state.dataCheckbox.checked = false;
+  state.dataOptions.textContent = "";
+  state.dataOptions.hidden = true;
+  state.dataGroups = [];
+  state.clearOptions.textContent = "";
+  state.clearOptions.hidden = true;
+  state.clearGroups = [];
   state.outcome.textContent = "";
   box.classList.remove("row-delete-references-loading");
   if (references.loading) {
@@ -5150,7 +5186,7 @@ function renderRowDeleteReferences(state, references) {
     appendRowDeleteParagraph(
       box,
       "row-delete-checking",
-      "Checking what links to this row\u2026",
+      "Checking what links to this row…",
     );
     return;
   }
@@ -5160,17 +5196,18 @@ function renderRowDeleteReferences(state, references) {
       box,
       "row-delete-warning",
       "Links and references to this row could not be checked. Deleting it " +
-        "may leave rows in other tables pointing at a row that no longer exists.",
+        "may leave rows in other tables pointing at " +
+        ROW_DELETE_OLD_ID +
+        ".",
     );
     return;
   }
-  var links = references.links;
-  if (!links.length && !references.warnings.length) {
-    box.hidden = true;
-    return;
-  }
-  box.hidden = false;
   var removable = references.removable.concat(references.removableData);
+  box.hidden = !(
+    removable.length ||
+    references.leftBehind.length ||
+    references.warnings.length
+  );
   if (removable.length) {
     appendRowDeleteParagraph(box, "row-delete-intro", "This row is linked to:");
     appendRowDeleteList(
@@ -5187,9 +5224,12 @@ function renderRowDeleteReferences(state, references) {
       "row-delete-intro row-delete-warning",
       removable.length
         ? "You cannot delete these links, so they will be left behind, " +
-            "pointing at a row that no longer exists:"
-        : "These links will be left behind, pointing at a row that no " +
-            "longer exists, because you cannot delete them:",
+            "pointing at " +
+            ROW_DELETE_OLD_ID +
+            ":"
+        : "These links will be left behind, pointing at " +
+            ROW_DELETE_OLD_ID +
+            ", because you cannot delete them:",
     );
     appendRowDeleteList(
       box,
@@ -5203,36 +5243,7 @@ function renderRowDeleteReferences(state, references) {
     appendRowDeleteList(
       box,
       "row-delete-warnings",
-      references.warnings.map(function (warning) {
-        var fragment = document.createDocumentFragment();
-        var a = document.createElement("a");
-        a.href = warning.url;
-        var column = warning.showColumn ? " (" + warning.column + ")" : "";
-        if (warning.count === null) {
-          a.textContent = warning.table + " rows" + column;
-          fragment.appendChild(a);
-          fragment.appendChild(
-            document.createTextNode(
-              " may reference this row (they could not be counted), and " +
-                "would be left pointing at a row that no longer exists.",
-            ),
-          );
-          return fragment;
-        }
-        var one = warning.count === 1 && !warning.countCapped;
-        a.textContent =
-          rowDeleteRowsText(warning.count, warning.countCapped, warning.table) +
-          column;
-        fragment.appendChild(a);
-        fragment.appendChild(
-          document.createTextNode(
-            (one ? " references" : " reference") +
-              " this row and will be left pointing at a row that no " +
-              "longer exists.",
-          ),
-        );
-        return fragment;
-      }),
+      references.warnings.map(rowDeleteWarningFragment),
     );
   }
   if (references.removable.length) {
@@ -5242,13 +5253,171 @@ function renderRowDeleteReferences(state, references) {
       rowDeleteLinksPhrase(references.removable, references.selfLinks);
     state.linksNote.textContent = rowDeleteLinksNoteText(references);
   }
-  if (references.removableData.length) {
-    state.dataOption.hidden = false;
-    state.dataCheckboxLabel.textContent =
-      "Also delete " +
-      rowDeleteJunctionRowsText(references.removableData, references.selfLinks);
-    state.dataNote.textContent = rowDeleteDataNoteText(references);
+  references.removableData.forEach(function (link, index) {
+    state.dataGroups.push(
+      appendRowDeleteDataGroup(state, link, index, references.selfLinks),
+    );
+  });
+  state.dataOptions.hidden = !state.dataGroups.length;
+  references.clearable.forEach(function (item, index) {
+    state.clearGroups.push(
+      appendRowDeleteClearOption(state, item, index, references.table),
+    );
+  });
+  state.clearOptions.hidden = !state.clearGroups.length;
+}
+
+// "4 reviews rows reference this row through user_id, which can't be
+// blank, and will be left pointing at this deleted row's old ID."
+function rowDeleteWarningFragment(warning) {
+  var fragment = document.createDocumentFragment();
+  var a = document.createElement("a");
+  a.href = warning.url;
+  var uncounted = warning.count === null;
+  var one = !uncounted && warning.count === 1 && !warning.countCapped;
+  a.textContent = uncounted
+    ? warning.table + " rows"
+    : rowDeleteRowsText(warning.count, warning.countCapped, warning.table);
+  fragment.appendChild(a);
+  var reason = {
+    "not nullable": ", which can't be blank,",
+    "part of primary key":
+      ", which is part of " + (one ? "its" : "their") + " primary key,",
+    permission: ", which you don't have permission to change,",
+  }[warning.cannotClearReason];
+  rowDeleteAppendParts(fragment, [
+    uncounted ? " may reference" : one ? " references" : " reference",
+    " this row through ",
+    { code: warning.column },
+    (reason || "") +
+      (uncounted ? " and would be left" : " and will be left") +
+      " pointing at " +
+      ROW_DELETE_OLD_ID +
+      "." +
+      (uncounted ? " They could not be counted." : ""),
+  ]);
+  return fragment;
+}
+
+// A ticked checkbox for rows that reference the row through a column that
+// can be set to null: "Clear user_id in 4 reviews rows"
+function appendRowDeleteClearOption(state, item, index, tableName) {
+  var option = document.createElement("div");
+  option.className = "row-delete-links-option row-delete-clear-option";
+  var noteId = "row-delete-clear-note-" + index;
+  var label = document.createElement("label");
+  label.className = "row-delete-links-choice";
+  var checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.className = "row-delete-clear-checkbox";
+  checkbox.checked = true;
+  checkbox.value = item.reference;
+  checkbox.setAttribute("aria-describedby", noteId);
+  label.appendChild(checkbox);
+  var known = item.count !== null && !item.countCapped;
+  var one = known && item.count === 1;
+  label.appendChild(
+    rowDeleteAppendParts(document.createElement("span"), [
+      "Clear ",
+      { code: item.column },
+      known
+        ? " in " + rowDeleteRowsText(item.count, false, item.table)
+        : " in all " + item.table + " rows that reference it",
+    ]),
+  );
+  option.appendChild(label);
+  var note = document.createElement("p");
+  note.className = "row-delete-links-note";
+  note.id = noteId;
+  note.textContent = one
+    ? "The row is kept, but will no longer say which " +
+      tableName +
+      " row it belonged to. Left unticked, it keeps pointing at " +
+      ROW_DELETE_OLD_ID +
+      "."
+    : "The rows are kept, but will no longer say which " +
+      tableName +
+      " row they belonged to. Left unticked, they keep pointing at " +
+      ROW_DELETE_OLD_ID +
+      ".";
+  option.appendChild(note);
+  state.clearOptions.appendChild(option);
+  return {
+    item: item,
+    checkbox: checkbox,
+    count: known ? item.count : null,
+  };
+}
+
+// A choice for the rows of a junction table that hold data of their own,
+// such as reviews: keep them and clear their foreign key, delete them, or
+// leave them pointing at the old ID. The clear option is only there when
+// the column can be set to null.
+function appendRowDeleteDataGroup(state, link, index, selfLinks) {
+  var count = rowDeleteLinksCount([link], selfLinks);
+  var one = count === 1;
+  var fieldset = document.createElement("fieldset");
+  fieldset.className = "row-delete-links-option row-delete-data-option";
+  var legend = document.createElement("legend");
+  legend.className = "row-delete-data-legend";
+  var rowsText = rowDeleteJunctionRowsText([link], selfLinks);
+  var detail = link.extraColumns.length
+    ? (one ? "it has its own " : "each has its own ") +
+      rowDeleteExtraColumnsText(link.extraColumns)
+    : one
+      ? "it holds data of its own"
+      : "each holds data of its own";
+  rowDeleteAppendParts(legend, [
+    { strong: rowsText.charAt(0).toUpperCase() + rowsText.slice(1) },
+    " (" + detail + ")",
+  ]);
+  fieldset.appendChild(legend);
+  var name = "row-delete-data-" + index;
+  var choices = [];
+  if (link.canClear) {
+    choices.push([
+      "clear",
+      one
+        ? ["Keep it, and clear its ", { code: link.nearColumn }]
+        : ["Keep them, and clear their ", { code: link.nearColumn }],
+    ]);
   }
+  choices.push(["delete", [one ? "Delete it" : "Delete them"]]);
+  choices.push([
+    "leave",
+    [(one ? "Leave it" : "Leave them") + " pointing at " + ROW_DELETE_OLD_ID],
+  ]);
+  // A foreign key declared ON DELETE CASCADE says the rows go with the row
+  var selected =
+    link.onDelete === "CASCADE" ? "delete" : link.canClear ? "clear" : "leave";
+  var inputs = {};
+  choices.forEach(function (choice) {
+    var label = document.createElement("label");
+    label.className = "row-delete-links-choice row-delete-radio-choice";
+    var input = document.createElement("input");
+    input.type = "radio";
+    input.name = name;
+    input.value = choice[0];
+    input.checked = choice[0] === selected;
+    label.appendChild(input);
+    label.appendChild(
+      rowDeleteAppendParts(document.createElement("span"), choice[1]),
+    );
+    fieldset.appendChild(label);
+    inputs[choice[0]] = input;
+  });
+  state.dataOptions.appendChild(fieldset);
+  return { link: link, inputs: inputs, count: count };
+}
+
+function rowDeleteDataChoice(group) {
+  var values = Object.keys(group.inputs);
+  for (var i = 0; i < values.length; i++) {
+    if (group.inputs[values[i]].checked) {
+      return values[i];
+    }
+  }
+  return "leave";
 }
 
 // " Left unticked, they stay behind, ...", for count rows
@@ -5256,12 +5425,14 @@ function rowDeleteLeftBehindText(count) {
   return (
     " Left unticked, " +
     (count === 1 ? "it stays" : "they stay") +
-    " behind, pointing at a row that no longer exists."
+    " behind, pointing at " +
+    ROW_DELETE_OLD_ID +
+    "."
   );
 }
 
 // "9 movie_actors rows and 1 movie_crew row. Left unticked, they stay
-// behind, pointing at a row that no longer exists." The same whether or not
+// behind, pointing at this deleted row's old ID." The same whether or not
 // the checkbox is ticked.
 function rowDeleteLinksNoteText(references) {
   var links = references.removable;
@@ -5274,98 +5445,108 @@ function rowDeleteLinksNoteText(references) {
   );
 }
 
-// "These have their own stars and body. Left unticked, ..."
-function rowDeleteDataNoteText(references) {
-  var links = references.removableData;
-  var count = rowDeleteLinksCount(links, references.selfLinks);
-  var columns = [];
-  links.forEach(function (link) {
-    link.extraColumns.forEach(function (column) {
-      if (columns.indexOf(column) === -1) {
-        columns.push(column);
-      }
-    });
-  });
-  var text;
-  if (columns.length) {
-    text =
-      (count === 1 ? "This has its own " : "These have their own ") +
-      rowDeleteExtraColumnsText(columns) +
-      ".";
-  } else {
-    text =
-      count === 1
-        ? "This holds data of its own."
-        : "These hold data of their own.";
-  }
-  return text + rowDeleteLeftBehindText(count);
-}
-
-// The rows that the ticked checkboxes would delete with the row: a count,
-// null when that is not known exactly, or 0 for none
-function rowDeleteTickedLinksCount(state) {
+// What the ticked options would do with the row: {deleted, cleared}, the
+// rows deleted with it and the references set to null, each a count, null
+// when that is not known exactly, or 0 for none
+function rowDeleteTickedCounts(state) {
   var references = state.references;
-  var total = 0;
-  var groups = [
-    [state.linksOption, state.linksCheckbox, references.removable],
-    [state.dataOption, state.dataCheckbox, references.removableData],
-  ];
-  for (var i = 0; i < groups.length; i++) {
-    var option = groups[i][0];
-    var checkbox = groups[i][1];
-    if (option.hidden || !checkbox.checked) {
-      continue;
-    }
-    var count = rowDeleteLinksCount(groups[i][2], references.selfLinks);
-    if (count === null) {
-      return null;
-    }
-    total += count;
+  var deleted = 0;
+  var cleared = 0;
+  function add(total, count) {
+    return total === null || count === null ? null : total + count;
   }
-  return total;
+  if (!state.linksOption.hidden && state.linksCheckbox.checked) {
+    deleted = add(
+      deleted,
+      rowDeleteLinksCount(references.removable, references.selfLinks),
+    );
+  }
+  state.dataGroups.forEach(function (group) {
+    var choice = rowDeleteDataChoice(group);
+    if (choice === "delete") {
+      deleted = add(deleted, group.count);
+    } else if (choice === "clear") {
+      cleared = add(cleared, group.count);
+    }
+  });
+  state.clearGroups.forEach(function (group) {
+    if (group.checkbox.checked) {
+      cleared = add(cleared, group.count);
+    }
+  });
+  return { deleted: deleted, cleared: cleared };
 }
 
 // "Delete" until the references have loaded, or if they could not be
-// checked, then "Delete row" or "Delete row and 17 linked rows"
+// checked, then "Delete row", "Delete row and 17 linked rows", "Delete row,
+// clear 4 references" or "Delete row and 17 linked rows, clear 4
+// references"
 function updateRowDeleteConfirmLabel(state) {
   if (state.isBusy) {
     return;
   }
   var label = "Delete";
   if (state.references && state.references.removable) {
-    var count = rowDeleteTickedLinksCount(state);
-    if (count === 0) {
-      label = "Delete row";
-    } else if (count === null) {
-      label = "Delete row and all linked rows";
-    } else {
-      label =
-        "Delete row and " +
-        (count === 1 ? "1 linked row" : m2mNumberText(count) + " linked rows");
+    var counts = rowDeleteTickedCounts(state);
+    label = "Delete row";
+    if (counts.deleted === null) {
+      label += " and all linked rows";
+    } else if (counts.deleted) {
+      label +=
+        " and " +
+        (counts.deleted === 1
+          ? "1 linked row"
+          : m2mNumberText(counts.deleted) + " linked rows");
+    }
+    if (counts.cleared === null) {
+      label += ", clear all references";
+    } else if (counts.cleared) {
+      label +=
+        ", clear " +
+        (counts.cleared === 1
+          ? "1 reference"
+          : m2mNumberText(counts.cleared) + " references");
     }
   }
   state.confirmButton.textContent = label;
 }
 
-// The delete_links list to send, or null to send no body
-function rowDeleteLinksToSend(state) {
+// The JSON body to send, {delete_links, clear_references}, or null to send
+// no body: always null until the references have loaded
+function rowDeleteBodyToSend(state) {
   var references = state.references;
   if (!references || !references.removable) {
     return null;
   }
-  var links = [];
+  var deleteLinks = [];
+  var clearReferences = [];
   if (!state.linksOption.hidden && state.linksCheckbox.checked) {
-    links = links.concat(references.removable);
+    references.removable.forEach(function (link) {
+      deleteLinks.push(link.name);
+    });
   }
-  if (!state.dataOption.hidden && state.dataCheckbox.checked) {
-    links = links.concat(references.removableData);
-  }
-  if (!links.length) {
-    return null;
-  }
-  return links.map(function (link) {
-    return link.name;
+  state.dataGroups.forEach(function (group) {
+    var choice = rowDeleteDataChoice(group);
+    if (choice === "delete") {
+      deleteLinks.push(group.link.name);
+    } else if (choice === "clear") {
+      clearReferences.push(group.link.reference);
+    }
   });
+  state.clearGroups.forEach(function (group) {
+    if (group.checkbox.checked) {
+      clearReferences.push(group.item.reference);
+    }
+  });
+  var body = null;
+  if (deleteLinks.length) {
+    body = { delete_links: deleteLinks };
+  }
+  if (clearReferences.length) {
+    body = body || {};
+    body.clear_references = clearReferences;
+  }
+  return body;
 }
 
 // " and 20 links", from the delete response's links_deleted
@@ -5380,6 +5561,24 @@ function rowDeleteLinksDeletedText(linksDeleted) {
     return "";
   }
   return " and " + m2mNumberText(total) + (total === 1 ? " link" : " links");
+}
+
+// ", cleared 4 references", from the delete response's references_cleared
+function rowDeleteReferencesClearedText(referencesCleared) {
+  if (!referencesCleared) {
+    return "";
+  }
+  var total = Object.values(referencesCleared).reduce(function (sum, count) {
+    return sum + (count || 0);
+  }, 0);
+  if (!total) {
+    return "";
+  }
+  return (
+    ", cleared " +
+    m2mNumberText(total) +
+    (total === 1 ? " reference" : " references")
+  );
 }
 
 function isBase64JsonValue(value) {

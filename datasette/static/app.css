@@ -3920,11 +3920,21 @@ dialog.row-delete-dialog {
     margin: 0 0 0.25rem;
 }
 
-/* At most 45% of the screen's height: past that it scrolls too */
+/* At most 45% of the screen's height: past that it scrolls too, with the
+   same shadows as .row-delete-body at an edge with more to scroll to */
 .row-delete-options {
-    flex-shrink: 0;
+    /* Shrinks, down to a few lines, on a short screen where the list, the
+       options and the stacked buttons would not otherwise fit */
+    flex: 0 1 auto;
+    min-height: 0;
     max-height: 45vh;
     overflow: auto;
+    background:
+        linear-gradient(#fff 30%, rgba(255, 255, 255, 0)) top / 100% 24px no-repeat local,
+        linear-gradient(rgba(255, 255, 255, 0), #fff 70%) bottom / 100% 24px no-repeat local,
+        radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, 0.14), transparent) top / 100% 10px no-repeat scroll,
+        radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, 0.14), transparent) bottom / 100% 10px no-repeat scroll;
+    background-color: var(--card, #fff);
 }
 
 .row-delete-options:has(> :not([hidden])) {
@@ -3961,6 +3971,39 @@ dialog.row-delete-dialog {
     margin: 0.3rem 0 0 calc(1.1rem + 8px);
     color: var(--muted);
     font-size: 0.9rem;
+}
+
+/* Rows of a junction table that hold data of their own, such as reviews:
+   keep them and clear their foreign key, delete them, or leave them. The
+   legend floats so it lays out like a block, not in the border. */
+.row-delete-data-option {
+    min-width: 0;
+    margin: 12px 0 0;
+    padding-top: 0;
+    border: 0;
+}
+
+.row-delete-data-legend {
+    float: left;
+    width: 100%;
+    margin: 0 0 0.15rem;
+    padding: 0;
+    overflow-wrap: anywhere;
+}
+
+.row-delete-radio-choice {
+    clear: both;
+    margin-top: 0.3rem;
+    font-weight: normal;
+}
+
+.row-delete-options code,
+.row-delete-message .row-delete-warnings code {
+    padding: 0 3px;
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    font-size: 0.85em;
+    overflow-wrap: anywhere;
 }
 
 .row-delete-dialog .modal-btn-danger:hover {

@@ -1009,12 +1009,19 @@ class _BodyError(Exception):
 
 
 async def _optional_json_body(request):
-    "The JSON body of a request, or None if it has no body (or a form body)"
-    content_type = request.headers.get("content-type", "")
-    if content_type.startswith(
-        ("application/x-www-form-urlencoded", "multipart/form-data")
-    ):
+    """
+    The JSON body of a request, or None if it has none.
+
+    The row delete API ignored its body before it took options, so a body
+    that is not JSON is still ignored: a form post, an empty body, or one
+    with no content type (or another one) that does not parse as a JSON
+    object. A body sent as ``application/json`` (or ``+json``) must be
+    valid JSON.
+    """
+    content_type = request.headers.get("content-type", "").split(";")[0].strip()
+    if content_type in ("application/x-www-form-urlencoded", "multipart/form-data"):
         return None
+    says_json = content_type == "application/json" or content_type.endswith("+json")
     try:
         body = await request.post_body()
     except PayloadTooLarge as e:
@@ -1022,9 +1029,14 @@ async def _optional_json_body(request):
     if not body.strip():
         return None
     try:
-        return json.loads(body)
+        data = json.loads(body)
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        if not says_json:
+            return None
         raise _BodyError(f"Invalid JSON: {e}")
+    if not says_json and not isinstance(data, dict):
+        return None
+    return data
 
 
 async def _links_to_delete(datasette, request, resolved, delete_links):

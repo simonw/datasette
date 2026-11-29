@@ -2901,6 +2901,8 @@ Datasette does not turn on SQLite's foreign key enforcement, so deleting a row d
 Deleting many-to-many links along with a row
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+A request with no body, a form body or any other body that is not JSON deletes just the row, as it did before these options were added. A body sent with ``Content-Type: application/json`` must be valid JSON, or the request is a ``400`` error. A body with no content type is read as options if it is a JSON object, and otherwise ignored.
+
 The request body can be a JSON object with a ``delete_links`` key, to also delete the row's :ref:`many-to-many links <many_to_many>`: the rows in junction tables that point at it. They are deleted in the same transaction as the row, so if the row cannot be deleted the links are kept.
 
 .. code-block:: json

@@ -3555,3 +3555,40 @@ async def test_create_table_respects_predeclared_table_level_denial():
     assert response.status_code == 403, response.json()
     assert response.json()["errors"] == ["Permission denied: need insert-row"]
     assert not await db.table_exists("planned_table")
+
+
+@pytest.mark.parametrize(
+    "content_type,body,status",
+    (
+        # Bodies that are not JSON are ignored, as they were before the
+        # delete API took options
+        (None, b"x=1", 200),
+        (None, b"", 200),
+        ("text/plain", b"not json", 200),
+        ("application/x-www-form-urlencoded", b"x=1", 200),
+        ("multipart/form-data; boundary=x", b"--x--", 200),
+        # Without a content type, a JSON object is still read
+        (None, b'{"nope": 1}', 400),
+        # A body that says it is JSON must be
+        ("application/json", b"x=1", 400),
+        ("application/json; charset=utf-8", b"{", 400),
+        ("application/vnd.api+json", b"{", 400),
+        ("application/json", b"", 200),
+    ),
+)
+async def test_delete_row_body_that_is_not_json(ds_write, content_type, body, status):
+    db = ds_write.get_database("data")
+    await db.execute_write(
+        "create table if not exists delete_bodies (id integer primary key)"
+    )
+    await db.execute_write("insert or replace into delete_bodies (id) values (1)")
+    headers = _headers(write_token(ds_write))
+    headers.pop("Content-Type", None)
+    if content_type:
+        headers["Content-Type"] = content_type
+    response = await ds_write.client.post(
+        "/data/delete_bodies/1/-/delete", content=body, headers=headers
+    )
+    assert response.status_code == status, response.text
+    remaining = (await db.execute("select count(*) from delete_bodies")).first()[0]
+    assert remaining == (0 if status == 200 else 1)

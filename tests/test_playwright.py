@@ -5133,6 +5133,10 @@ def m2m_server(tmp_path):
         insert into movie_actors values (1, 1, 'Lead'), (1, 2, null);
         insert into movie_crew (movie_id, person_id, job, department)
             values (1, 3, 'Editor', 'Editorial');
+        -- Longer than the 100 characters shown on the table and row pages
+        insert into movie_crew (movie_id, person_id, job, department)
+            values (2, 4, 'Grip', 'The department of '
+                || replace(hex(zeroblob(40)), '00', 'very ') || 'long names');
         -- Person 5 follows themself, so (5, 5) is in both directions
         insert into follows values (5, 5), (5, 6), (7, 5);
         insert into users values (1, 'ursula'), (2, 'victor');
@@ -5454,7 +5458,10 @@ def test_m2m_edit_dialog_extra_columns(page, m2m_server):
     # Person 1 and its role are gone, the new link has no role
     assert len(items) == 2
     assert 1 not in [i["value"] for i in items]
-    assert [i["through"] for i in items] == [{"role": None}, {"role": None}]
+    assert [i["links"][0]["through"] for i in items] == [
+        {"role": None},
+        {"role": None},
+    ]
     assert data["reviews"]["rows"]["1"]["total"] == 2
 
 
@@ -5471,7 +5478,7 @@ def m2m_through(m2m_server, movie, name):
     data = httpx2.get(
         f"{m2m_server}m2m/movies/{movie}.json?_extra=m2m&_m2m_size=100"
     ).json()["m2m"][name]["rows"][str(movie)]
-    return {i["value"]: i["through"] for i in data["items"]}
+    return {i["value"]: i["links"][0]["through"] for i in data["items"]}
 
 
 @pytest.mark.playwright
@@ -7071,20 +7078,27 @@ def m2m_pill_server(tmp_path):
 
 
 def _pill_widths(pill):
-    "Rendered and full widths of a pill's label and extra values"
-    return pill.evaluate("""(a) => {
-        const label = a.querySelector(".m2m-item-label");
-        const values = [...a.querySelectorAll(".m2m-item-extra-value")];
-        const cell = a.closest("td, .row-m2m-items");
+    "Rendered and full widths, and styles, of the two halves of a split pill"
+    return pill.evaluate("""(pill) => {
+        const label = pill.querySelector(".m2m-item-label");
+        const extra = pill.querySelector(".m2m-item-extra");
+        const cell = pill.closest("td, .row-m2m-items");
+        const style = (el) => getComputedStyle(el);
         return {
-            pill: a.getBoundingClientRect(),
-            cell: cell.getBoundingClientRect(),
+            pill: pill.getBoundingClientRect().toJSON(),
+            cell: cell.getBoundingClientRect().toJSON(),
+            label: label.getBoundingClientRect().toJSON(),
+            extra: extra.getBoundingClientRect().toJSON(),
             labelShown: label.clientWidth,
             labelFull: label.scrollWidth,
-            valuesShown: values.map((v) => v.clientWidth),
-            valuesFull: values.map((v) => v.scrollWidth),
-            extraColor: getComputedStyle(a.querySelector(".m2m-item-extra")).color,
-            labelColor: getComputedStyle(label).color,
+            extraShown: extra.clientWidth,
+            extraFull: extra.scrollWidth,
+            extraColor: style(extra).color,
+            extraBackground: style(extra).backgroundColor,
+            divider: style(extra).borderLeftWidth + " " + style(extra).borderLeftColor,
+            labelColor: style(label).color,
+            labelBackground: style(label).backgroundColor,
+            radius: style(pill).borderTopLeftRadius,
         };
     }""")
 
@@ -7094,22 +7108,86 @@ def _pill_widths(pill):
 def test_m2m_pills_show_extra_column_values(page, m2m_pill_server, width):
     page.set_viewport_size({"width": width, "height": 900})
     page.goto(f"{m2m_pill_server}pills/movies")
-    actors = page.locator('td[data-m2m="movie_actors"][data-row-path="1"] a.m2m-item')
-    # Highest key first; a null role adds nothing
-    assert actors.all_text_contents() == ["Grace Hopper", "Ada Lovelace·Lead"]
-    ada = actors.nth(1)
-    assert ada.get_attribute("title") == "Ada Lovelace · role: Lead"
+    cell = page.locator('td[data-m2m="movie_actors"][data-row-path="1"]')
+    # Highest key first; a null role gets a plain pill
+    assert cell.locator(".m2m-item").all_text_contents() == [
+        "Grace Hopper",
+        "Ada LovelaceLead",
+    ]
+    assert cell.locator("a.m2m-item").all_text_contents() == ["Grace Hopper"]
+    ada = cell.locator(".m2m-item-split")
+    label = ada.locator(".m2m-item-label")
+    extra = ada.locator(".m2m-item-extra")
+    assert label.get_attribute("title") == "Ada Lovelace"
+    assert extra.get_attribute("title") == "movie_actors row: role: Lead"
     assert ada.is_visible()
-    crew = page.locator('td[data-m2m="movie_crew"][data-row-path="1"] a.m2m-item')
-    assert crew.all_text_contents() == ["Ada Lovelace·Editor"]
+    crew = page.locator('td[data-m2m="movie_crew"][data-row-path="1"] .m2m-item')
+    assert crew.all_text_contents() == ["Ada LovelaceEditor"]
     widths = _pill_widths(ada)
     assert widths["labelShown"] == widths["labelFull"]
-    assert widths["extraColor"] == "rgb(82, 109, 143)"
     assert widths["labelColor"] == "rgb(30, 79, 143)"
-    # Still one link to the related row
+    assert widths["labelBackground"] == "rgb(238, 245, 253)"
+    assert widths["extraColor"] == "rgb(74, 101, 133)"
+    assert widths["extraBackground"] == "rgb(248, 251, 255)"
+    assert widths["divider"] == "1px rgb(197, 217, 242)"
+    # The two halves side by side inside one rounded outline
+    assert widths["label"]["right"] <= widths["extra"]["left"] + 1
+    assert widths["radius"] == "999px"
+    if width == 390:
+        # Taller tap targets on phones, and nothing wider than the screen
+        assert widths["label"]["height"] >= 32
+        assert widths["extra"]["height"] >= 32
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+        assert widths["pill"]["right"] <= widths["cell"]["right"] + 1
+    # The halves link to the related row and to the junction row
     with page.expect_navigation():
-        ada.click()
+        label.click()
     assert page.url == f"{m2m_pill_server}pills/people/1"
+    page.go_back()
+    with page.expect_navigation():
+        extra.click()
+    assert page.url == f"{m2m_pill_server}pills/movie_actors/1,1"
+
+
+@pytest.mark.playwright
+def test_m2m_split_pill_halves_highlight_on_their_own(page, m2m_pill_server):
+    page.goto(f"{m2m_pill_server}pills/movies/1")
+    pill = page.locator('.row-m2m-items[data-m2m="movie_actors"] .m2m-item-split')
+    label = pill.locator(".m2m-item-label")
+    extra = pill.locator(".m2m-item-extra")
+
+    def styles():
+        return pill.evaluate("""(pill) => [".m2m-item-label", ".m2m-item-extra"]
+            .map((s) => {
+                const style = getComputedStyle(pill.querySelector(s));
+                return [style.backgroundColor, style.textDecorationLine,
+                    style.outlineStyle];
+            })""")
+
+    label.hover()
+    assert styles() == [
+        ["rgb(219, 233, 251)", "underline", "none"],
+        ["rgb(248, 251, 255)", "none", "none"],
+    ]
+    extra.hover()
+    assert styles() == [
+        ["rgb(238, 245, 253)", "none", "none"],
+        ["rgb(219, 233, 251)", "underline", "none"],
+    ]
+    page.mouse.move(0, 0)
+    # Each half is its own link, with a focus ring when focused from the
+    # keyboard. (WebKit on macOS does not Tab to links by default, so this
+    # focuses them after a key press.)
+    page.keyboard.press("Shift")
+    label.focus()
+    assert page.evaluate("document.activeElement.className") == "m2m-item-label"
+    assert styles()[0] == ["rgb(219, 233, 251)", "underline", "solid"]
+    extra.focus()
+    assert page.evaluate("document.activeElement.className") == "m2m-item-extra"
+    assert styles() == [
+        ["rgb(238, 245, 253)", "none", "none"],
+        ["rgb(219, 233, 251)", "underline", "solid"],
+    ]
 
 
 @pytest.mark.playwright
@@ -7117,11 +7195,15 @@ def test_m2m_pills_show_extra_column_values(page, m2m_pill_server, width):
 def test_m2m_pill_long_extra_value_truncates_before_label(page, m2m_pill_server, width):
     page.set_viewport_size({"width": width, "height": 900})
     page.goto(f"{m2m_pill_server}pills/movies")
-    pill = page.locator('td[data-m2m="movie_actors"][data-row-path="2"] a.m2m-item')
+    pill = page.locator(
+        'td[data-m2m="movie_actors"][data-row-path="2"] .m2m-item-split'
+    )
     widths = _pill_widths(pill)
     # The value is cut, with the full text in the title
-    assert widths["valuesShown"][0] < widths["valuesFull"][0]
-    assert "night-time photography, uncredited" in pill.get_attribute("title")
+    assert widths["extraShown"] < widths["extraFull"]
+    assert "night-time photography, uncredited" in pill.locator(
+        ".m2m-item-extra"
+    ).get_attribute("title")
     # The pill stays inside its cell
     assert widths["pill"]["right"] <= widths["cell"]["right"] + 1
     if width == 1280:
@@ -7129,11 +7211,77 @@ def test_m2m_pill_long_extra_value_truncates_before_label(page, m2m_pill_server,
         assert widths["labelShown"] == widths["labelFull"]
     else:
         # At phone width the label keeps more room than the value
-        assert widths["labelShown"] > widths["valuesShown"][0]
+        assert widths["labelShown"] > widths["extraShown"]
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
     # The row page shows the same pill
     page.goto(f"{m2m_pill_server}pills/movies/2")
-    pill = page.locator(".row-m2m-items a.m2m-item")
-    assert pill.text_content().startswith("Margaret Hamilton-Smythe·")
+    pill = page.locator(".row-m2m-items .m2m-item-split")
+    assert pill.locator(".m2m-item-label").text_content() == (
+        "Margaret Hamilton-Smythe"
+    )
     widths = _pill_widths(pill)
-    assert widths["valuesShown"][0] < widths["valuesFull"][0]
+    assert widths["extraShown"] < widths["extraFull"]
     assert widths["pill"]["right"] <= widths["cell"]["right"] + 1
+    if width == 390:
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+
+
+@pytest.mark.playwright
+def test_m2m_split_pills_for_a_repeated_pair(page, m2m_server):
+    # ursula reviewed movie 1 twice: a pill for each review, counted once
+    page.goto(f"{m2m_server}m2m/movies/1")
+    section = page.locator('.row-m2m-relationship[data-m2m="reviews"]')
+    pills = section.locator(".m2m-item-split")
+    assert pills.count() == 3
+    assert pills.locator(".m2m-item-label").all_text_contents() == [
+        "victor",
+        "ursula",
+        "ursula",
+    ]
+    assert [
+        pills.nth(i).locator(".m2m-item-extra").get_attribute("href") for i in range(3)
+    ] == ["/m2m/reviews/3", "/m2m/reviews/1", "/m2m/reviews/2"]
+    assert pills.nth(1).locator(".m2m-item-extra").text_content() == (
+        "2 · First impression: not for me."
+    )
+    assert section.locator(".row-m2m-total").text_content() == "2 total"
+    with page.expect_navigation():
+        pills.nth(2).locator(".m2m-item-extra").click()
+    assert page.url == f"{m2m_server}m2m/reviews/2"
+    # The same on the table page
+    page.goto(f"{m2m_server}m2m/movies")
+    cell = page.locator('td[data-m2m="reviews"][data-row-path="1"]')
+    assert cell.locator(".m2m-item-split").count() == 3
+    assert cell.get_attribute("data-m2m-total") == "2"
+
+
+@pytest.mark.playwright
+def test_m2m_edit_dialog_keeps_long_values(page, m2m_server):
+    # The department is longer than the 100 characters the table and row
+    # pages show, so the edit form must get it in full, or saving a change
+    # to the job would cut it short
+    def crew_row():
+        return httpx2.get(f"{m2m_server}m2m/movie_crew/2,4.json?_shape=objects").json()[
+            "rows"
+        ][0]
+
+    department = crew_row()["department"]
+    assert len(department) > 100
+    # The row page shows it cut short
+    page.goto(f"{m2m_server}m2m/movies/2")
+    assert department not in page.content()
+    dialog = m2m_dialog(page, f"{m2m_server}m2m/movies/2")
+    crew = dialog.locator('.row-edit-m2m-field[data-m2m="movie_crew"]')
+    chip = crew.locator(".m2m-chip[data-key='4']")
+    chip.locator(".m2m-chip-edit").click()
+    form = crew.locator(".m2m-chip-form")
+    assert form.locator("[name=department]").input_value() == department
+    form.locator("input[name=job]").fill("Best boy")
+    form.locator(".m2m-chip-form-done").click()
+    dialog.locator('input[name="title"]').fill("Brazil (1985)")
+    with page.expect_navigation():
+        dialog.locator(".row-edit-save").click()
+    row = crew_row()
+    assert (row["job"], row["department"]) == ("Best boy", department)
+    title = httpx2.get(f"{m2m_server}m2m/movies/2.json?_shape=objects").json()
+    assert title["rows"][0]["title"] == "Brazil (1985)"

@@ -1414,9 +1414,12 @@ class TableAlterView(BaseView):
                         # with macOS, a rename only updates the foreign keys that
                         # reference the table if PRAGMA foreign_keys is on too.
                         # Turn it off for the rename so they always follow it.
-                        legacy_alter_table = operation_conn.execute(
+                        # The pragma was added in SQLite 3.26.0 - an unknown
+                        # pragma returns no rows
+                        legacy_row = operation_conn.execute(
                             "PRAGMA legacy_alter_table"
-                        ).fetchone()[0]
+                        ).fetchone()
+                        legacy_alter_table = bool(legacy_row and legacy_row[0])
                         if legacy_alter_table:
                             operation_conn.execute("PRAGMA legacy_alter_table = OFF")
                         try:

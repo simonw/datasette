@@ -7876,6 +7876,13 @@ button.m2m-editor-more[hidden] {
 .m2m-editor-note[hidden] {
     display: none;
 }
+.m2m-editor-input-error {
+    margin: -4px 0 0;
+    font-size: 0.8rem;
+}
+.m2m-editor-input[aria-invalid="true"] {
+    border-color: #b42318;
+}
 .m2m-editor-message-error {
     color: #b42318;
 }

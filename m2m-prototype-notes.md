@@ -256,6 +256,7 @@ Code: the "Many-to-many link editor" section near the end of `datasette/static/e
 ### autocomplete.js changes (shared with foreign key fields)
 
 - Optional `element.prepareResults = async (rows) => rows` hook; rows can be marked `_disabled` and given a `_note`, shown greyed out with the note. Choosing a disabled row fires `datasette-autocomplete-unavailable` instead of selecting it.
+- Optional `empty-message` attribute and `_action` rows (`datasette-autocomplete-action` event), see "Text left in the search box" below.
 - Mobile Safari fix: the suggestion list used to be `position: fixed` at coordinates from `getBoundingClientRect()`. With the iOS on-screen keyboard open (visual viewport shorter than and offset from the layout viewport) that put the list away from the input, above the "Related rows" heading, and its height came from `window.innerHeight` so it was cut to ~3 rows. The list is now `position: absolute` inside the `<datasette-autocomplete>` element, so it always moves with the input. `positionListbox()` only chooses below or above (bottom edge touching the input) and a max height, from the room inside the visual viewport and every scrolling/clipping ancestor (the dialog body), and scrolls a partly hidden input into view first. It re-runs on window and `visualViewport` resize. Trade-off: the list no longer overflows outside the dialog onto the backdrop; it stays inside the dialog body and scrolls.
 
 ### Tests
@@ -343,6 +344,45 @@ The shape is decided per relationship by `unique_pair`, so a client branches onc
 - No column-count cap: movie_crew's three fields fit at iPhone width (labels stack above inputs under 577px).
 - Tests: `test_m2m_write_add_with_extra_columns`, `test_m2m_write_extra_column_errors`, `test_m2m_write_update`, `test_m2m_write_update_event`, `test_m2m_write_is_one_transaction`, `test_m2m_write_update_permission` (tests/test_m2m.py); `test_m2m_edit_dialog_sets_extra_columns`, `test_m2m_edit_dialog_edits_paged_in_link`, `test_m2m_insert_dialog_sets_extra_columns`, `test_m2m_edit_dialog_extra_columns_permissions` (tests/test_playwright.py, chromium + webkit). Screenshots `demos/m2m/screenshots/extra-step2-*.png`.
 - Gaps: column-type plugins get `context.table` = the main table, not the junction. "Filter linked" matches labels only, not extra values.
+
+## Text left in the search box, "No matching" and creating related rows
+
+Bug: typing "No-match" into a link field's search box (nothing matches) and pressing "Insert row" saved the row and silently dropped the text. Three changes, chosen by the maintainer ("auto-pick an exact match on save" was rejected).
+
+### 1. Leftover text blocks the save
+
+- `blockRowEditM2MLeftoverText()` runs in `saveRowEditDialog()` after open extra-column forms are applied and before anything is sent, in both the edit and the insert dialog. For each field whose search box has non-whitespace text, `m2mEditorLeftoverError()` asks the autocomplete endpoint once for that text, then shows under the box (`p.row-edit-field-validation-error.m2m-editor-input-error`, `role="alert"`, in the input's `aria-describedby`, input `aria-invalid="true"`, red border):
+  - no rows: `No tags row matches "No-match". Pick a suggestion, create it, or clear this box.` (`create it, ` only with `can_create`; without it `No topics row matches "zzz". Pick a suggestion or clear this box.`)
+  - some rows: `Pick a suggestion or clear this box.` (also when the lookup fails, so it never claims nothing matches)
+- The first such box is focused and scrolled into view; the search that focusing schedules is cancelled so the suggestion list does not cover the message. Nothing is POSTed. The error clears when the box is emptied, or a suggestion or the create item is chosen. `state.isSaving` is held during the lookup so a second click cannot start a save.
+- Decision: in the edit dialog this also applies when nothing else changed (previously Save just closed the dialog, dropping the text).
+
+### 2. "No matching tags rows"
+
+- `<datasette-autocomplete>` gained an opt-in `empty-message` attribute: when a non-empty search returns no rows, the list opens with a non-choosable line (`.datasette-autocomplete-empty`, `role="presentation"`, italic, muted) instead of staying closed. The live status says the same. Without the attribute nothing changes (the filter form and foreign key fields do not set it). Documented in the comment at the top of `autocomplete.js` (there are no rst docs for the component).
+- The link editor sets it to `No matching <table> rows` (table name never inflected).
+
+### 3. Creating the missing row (Airtable style)
+
+- `<datasette-autocomplete>` also gained action rows: rows returned by `prepareResults` with `_action` and `_actionLabel` are rendered after the rows as `.datasette-autocomplete-option.datasette-autocomplete-action` (blue text, a rule above), and choosing one (mouse, touch, or arrows + Enter) fires `datasette-autocomplete-action` without changing the input. Actions do not count as matches and are not highlighted when the list opens: decision, so Enter on "No-match" does nothing (and the save is then blocked) instead of staging a create the user may not have meant; ArrowDown reaches it. Enter on a list with matches still picks the first match, as before.
+- The editor appends `+ Create tags row "No-match"` when `can_create` and no suggestion's label or key equals the trimmed text, ignoring case (`m2mEditorCreateAction()`). Choosing it (`m2mEditorAddCreate()`) stages an `added` item `{create: label, value: null}` keyed `{"create": label}` (`m2mItemKey()`), shown as the usual dashed NEW chip with × ("Don't create No-match") and a title line "A new tags row, created when you save." Message: `A new tags row "No-match" will be created and linked when you save.` (insert dialog: `...linked to the new row.`). The same text again flashes the chip: `No-match is already going to be created.` Required junction extra columns open the existing inline form first (heading `New people row Kazan`), as for existing rows.
+- Save sends `{"create": {label_column: label}}` (plus `through`) in the same `add` list; the status line reads e.g. `tags: created 1, added 1`. Insert dialog: same path, after the row insert.
+- Metadata: `can_create` and `create_label_column` in each relationship of the `m2m` extra, `datasette-m2m-columns` (insert dialog), the write API response and the `/-/m2m` relationships list. `create_label_column` is null unless `can_create`.
+- Rule (`other_table_create_rule()` in `m2m.py`, plus permissions in `_displayed_from_relation()`): `can_create` = `can_add` (insert-row on the junction, mutable db, simple or configured) AND insert-row on the other table AND the other table has a label column (`label_column_for_table()`, so `label_column` config counts) that is a real, non-generated column AND its primary key is exactly one column, the one the junction points at, which is either an `INTEGER` primary key of a rowid table (not `WITHOUT ROWID`, not `INT`) or the label column itself (text pk; an integer pk that is the label is refused) AND every other column is nullable, has a default or is generated. Required junction extra columns do not stop it.
+
+### Write API
+
+- `add` items may be `{"create": {"<label_column>": "No-match"}}`, optionally with `"through": {...}`. Only the label column (400 `create can only set name, the label column of tags: got id, name`), a non-blank string (400 `create name must be a string that is not blank`), not together with `value`, not in `update`. Relationship not creatable: 400 `Cannot create locked rows through post_locked: column weight is required` (reason from the rule). No insert-row on the other table: 403 `Permission denied: need insert-row on tags`; the junction check (`need insert-row on post_tags`) comes first. Required extra columns: 400 `Cannot add {"name": "Ed"} through post_roles: column job must be set, for example {"create": {"name": "Ed"}, "through": {"job": ...}}`.
+- Inside the same `execute_write_fn` as remove/update/add: if the label column is unique (the pk, or a single-column non-partial unique index) and a row with exactly that label exists (SQL `=`, so case-sensitive unless the column has a collation), it is linked instead of created; otherwise a row is inserted with just the label (`lastrowid`, or the label for a text pk). The same label twice in one request is one row. Any failure rolls back everything, including created rows (tested with a CHECK constraint on the junction and with a missing value).
+- Response: `"created": [{"value": 31, "label": "No-match"}]` (always present), `can_create`. Event: one `InsertRowsEvent(table=other, num_rows=len(created))`, before the junction's.
+- Tests: `test_m2m_create_*` in `tests/test_m2m.py` (own `create_ds` fixture); `test_m2m_leftover_search_text_blocks_{edit,insert}_dialog_save`, `test_m2m_no_matching_rows_and_create_item`, `test_m2m_create_row_from_edit_dialog`, `test_m2m_create_row_from_insert_dialog_with_required_extra_column`, `test_m2m_create_item_at_phone_width` in `tests/test_playwright.py` (own `m2m_create_server` fixture).
+- Screenshots: `demos/m2m/screenshots/link-nomatch-*.png` (demo movies/tags, nothing saved).
+
+### Gaps
+
+- The exact-match check that hides the create item only sees the 10 suggestions the autocomplete endpoint returns; an exact match ranked lower would still offer "Create". For a unique label column the API then links the existing row, so no duplicate.
+- Creating a row whose label matches an existing row differing only in case is allowed by the API (unique check is SQL `=`); the editor does not offer it.
+- Leftover text does not count as an unsaved change for the "Discard unsaved changes?" confirmation on close.
 
 ## Filters in the table page filter form
 

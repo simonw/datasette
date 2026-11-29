@@ -7832,6 +7832,17 @@ async function saveRowEditDialog(state) {
     showRowEditDialogError(state, m2mFormError, { focus: false });
     return;
   }
+  // So that a second click cannot start another save while this checks
+  state.isSaving = true;
+  var leftover = false;
+  try {
+    leftover = await blockRowEditM2MLeftoverText(state);
+  } finally {
+    state.isSaving = false;
+  }
+  if (leftover) {
+    return;
+  }
   setRowEditDialogSaving(state, true);
 
   try {
@@ -8585,6 +8596,14 @@ function m2mValueKey(value) {
   return JSON.stringify(value);
 }
 
+// The key of a chip: its value, or {"create": label} for a new row of the
+// other table, which has no value yet
+function m2mItemKey(item) {
+  return item.create !== undefined
+    ? m2mValueKey({ create: item.create })
+    : m2mValueKey(item.value);
+}
+
 function m2mDisplayLabel(label, value) {
   if (label === null || typeof label === "undefined" || label === "") {
     return String(value);
@@ -8942,7 +8961,16 @@ function m2mEditorUpdates(editor) {
 function m2mEditorDelta(editor) {
   return {
     add: Array.from(editor.added.values()).map(function (item) {
-      if (item.through && Object.keys(item.through).length) {
+      var hasThrough = item.through && Object.keys(item.through).length;
+      if (item.create !== undefined) {
+        // A new row of the other table, created from its label
+        var create = {};
+        create[editor.relation.create_label_column] = item.create;
+        return hasThrough
+          ? { create: create, through: item.through }
+          : { create: create };
+      }
+      if (hasThrough) {
         return { value: item.value, through: item.through };
       }
       return item.value;
@@ -9025,7 +9053,7 @@ function m2mEditLabel(editor, label) {
 // kind is "linked", "edited" (linked, with staged changes to its extra
 // columns), "new" or "removed"
 function m2mCreateChip(editor, item, kind) {
-  var key = m2mValueKey(item.value);
+  var key = m2mItemKey(item);
   var label = m2mDisplayLabel(item.label, item.value);
   var chip = document.createElement("li");
   chip.className = "m2m-chip";
@@ -9091,6 +9119,9 @@ function m2mCreateChip(editor, item, kind) {
       title += "\n\nChanged, will be saved when you save.";
     }
   }
+  if (item.create !== undefined) {
+    title += "\n" + m2mCreateNote(editor);
+  }
   text.title = title;
   if (describedBy) {
     name.setAttribute("aria-describedby", describedBy);
@@ -9120,7 +9151,12 @@ function m2mCreateChip(editor, item, kind) {
     });
   }
   if (kind === "new") {
-    actions.push({ name: "unadd", text: "×", label: "Don't add " + label });
+    actions.push({
+      name: "unadd",
+      text: "×",
+      label:
+        (item.create !== undefined ? "Don't create " : "Don't add ") + label,
+    });
   } else if (kind === "removed") {
     actions.push({ name: "undo", text: "↺", label: "Undo removing " + label });
   } else if (editor.canRemove) {
@@ -9379,6 +9415,136 @@ function m2mEditorAddRow(editor, row) {
   m2mEditorChanged(editor);
 }
 
+// Text about a staged new row of the other table
+function m2mCreateNote(editor) {
+  return (
+    "A new " +
+    editor.relation.table +
+    " row, created " +
+    (editor.insertMode ? "along with the new row." : "when you save.")
+  );
+}
+
+// The "+ Create tags row" suggestion: stages a new row of the other table,
+// with this label, and a link to it. Nothing is written until the dialog is
+// saved. The same text twice is one chip.
+function m2mEditorAddCreate(editor, label) {
+  label = String(label || "").trim();
+  if (!label || !editor.canCreate) {
+    return;
+  }
+  var key = m2mItemKey({ create: label });
+  if (editor.added.has(key)) {
+    m2mEditorSetMessage(editor, label + " is already going to be created.");
+    m2mEditorFlashChip(editor, key);
+    return;
+  }
+  editor.added.set(key, {
+    value: null,
+    create: label,
+    label: label,
+    url: null,
+    throughRows: [],
+    junctionRows: 1,
+    through: {},
+    unconfirmed: m2mExtraEditable(editor),
+  });
+  m2mEditorSetMessage(
+    editor,
+    "A new " +
+      editor.relation.table +
+      " row " +
+      JSON.stringify(label) +
+      " will be created and linked " +
+      (editor.insertMode ? "to the new row." : "when you save."),
+  );
+  if (m2mExtraEditable(editor)) {
+    m2mEditorChanged(editor);
+    m2mEditorOpenForm(editor, key);
+    return;
+  }
+  m2mEditorRender(editor);
+  m2mEditorFlashChip(editor, key);
+  m2mEditorChanged(editor);
+}
+
+// The "+ Create tags row" action for the suggestions, unless a suggestion
+// already has exactly this label, ignoring case
+function m2mEditorCreateAction(editor, query, rows) {
+  query = String(query || "").trim();
+  if (!editor.canCreate || !query) {
+    return null;
+  }
+  var lower = query.toLowerCase();
+  var otherColumn = editor.relation.other_column;
+  var exact = rows.some(function (row) {
+    var pks = (row && row.pks) || {};
+    return [row && row.label, pks[otherColumn]].some(function (text) {
+      return (
+        text !== null &&
+        text !== undefined &&
+        String(text).trim().toLowerCase() === lower
+      );
+    });
+  });
+  if (exact) {
+    return null;
+  }
+  return {
+    _action: "create",
+    _actionLabel:
+      "+ Create " + editor.relation.table + " row " + JSON.stringify(query),
+    label: query,
+  };
+}
+
+// Text left in the search box that was never turned into a chip. Returns
+// the error to show under it, or null. Asks the other table whether
+// anything matches, so the message does not claim nothing does.
+async function m2mEditorLeftoverError(editor) {
+  if (!editor.input) {
+    return null;
+  }
+  var text = editor.input.value.trim();
+  if (!text) {
+    return null;
+  }
+  var matches = null;
+  try {
+    var url = new URL(editor.relation.autocomplete_url, location.href);
+    url.searchParams.set("q", text);
+    var data = await m2mFetchJson(url.toString());
+    matches = ((data && data.rows) || []).length;
+  } catch (_error) {
+    matches = null;
+  }
+  if (matches === 0) {
+    return (
+      "No " +
+      editor.relation.table +
+      " row matches " +
+      JSON.stringify(text) +
+      (editor.canCreate
+        ? ". Pick a suggestion, create it, or clear this box."
+        : ". Pick a suggestion or clear this box.")
+    );
+  }
+  return "Pick a suggestion or clear this box.";
+}
+
+function m2mEditorSetInputError(editor, message) {
+  if (!editor.input || !editor.inputError) {
+    return;
+  }
+  editor.inputError.textContent = message || "";
+  editor.inputError.hidden = !message;
+  if (message) {
+    editor.input.setAttribute("aria-invalid", "true");
+  } else {
+    editor.input.removeAttribute("aria-invalid");
+  }
+}
+
 // Extra columns can be set on new links, and edited on existing links
 // with can_update, when each pair of rows can only be linked once
 function m2mExtraEditable(editor) {
@@ -9424,7 +9590,11 @@ function m2mEditorOpenForm(editor, key) {
   heading.className = "m2m-chip-form-heading";
   heading.id = idPrefix + "-heading";
   heading.textContent =
-    (isNew ? "New link to " : "") + m2mDisplayLabel(item.label, item.value);
+    (item.create !== undefined
+      ? "New " + editor.relation.table + " row "
+      : isNew
+        ? "New link to "
+        : "") + m2mDisplayLabel(item.label, item.value);
   element.setAttribute("aria-labelledby", heading.id);
   element.appendChild(heading);
   var fields = [];
@@ -9957,6 +10127,13 @@ function createM2MLinkEditor(relation, entry, options) {
     ),
     uniquePair: relation.unique_pair !== false,
     canAdd: !!(relation.can_add && relation.autocomplete_url),
+    // New rows of the other table can be created from a label
+    canCreate: !!(
+      relation.can_add &&
+      relation.autocomplete_url &&
+      relation.can_create &&
+      relation.create_label_column
+    ),
     canRemove: !!relation.can_remove,
     canUpdate: !!relation.can_update,
     manager: options.manager || null,
@@ -9968,6 +10145,7 @@ function createM2MLinkEditor(relation, entry, options) {
     filterInput: null,
     filterWrap: null,
     newLinksNote: null,
+    inputError: null,
   };
   // Required extra columns can only be filled in when the form is offered
   if (editor.requiredExtraColumns.length && !m2mExtraEditable(editor)) {
@@ -9983,6 +10161,10 @@ function createM2MLinkEditor(relation, entry, options) {
     autocomplete.className = "m2m-editor-add";
     autocomplete.setAttribute("src", relation.autocomplete_url);
     autocomplete.setAttribute("suggest-on-focus", "");
+    autocomplete.setAttribute(
+      "empty-message",
+      "No matching " + relation.table + " rows",
+    );
     var input = document.createElement("input");
     input.type = "text";
     input.className = "m2m-editor-input";
@@ -9993,23 +10175,55 @@ function createM2MLinkEditor(relation, entry, options) {
       "Search " + relation.table + " to link" + (options.labelSuffix || ""),
     );
     autocomplete.appendChild(input);
-    autocomplete.prepareResults = function (rows) {
-      return m2mEditorAnnotateSuggestions(editor, rows);
+    // Shown when the dialog is saved with text left in the box
+    var inputError = document.createElement("p");
+    inputError.className =
+      "row-edit-field-validation-error m2m-editor-input-error";
+    inputError.id = idPrefix + "-add-error";
+    inputError.setAttribute("role", "alert");
+    inputError.hidden = true;
+    editor.inputError = inputError;
+    input.setAttribute("aria-describedby", inputError.id);
+    autocomplete.prepareResults = async function (rows) {
+      var query = input.value;
+      rows = await m2mEditorAnnotateSuggestions(editor, rows);
+      var action = m2mEditorCreateAction(editor, query, rows);
+      return action ? rows.concat([action]) : rows;
     };
     autocomplete.addEventListener(
       "datasette-autocomplete-select",
       function (ev) {
         ev.stopPropagation();
         input.value = "";
+        m2mEditorSetInputError(editor, "");
         m2mEditorAddRow(editor, ev.detail && ev.detail.row);
       },
     );
+    autocomplete.addEventListener(
+      "datasette-autocomplete-action",
+      function (ev) {
+        ev.stopPropagation();
+        var row = ev.detail && ev.detail.row;
+        if (!row || row._action !== "create") {
+          return;
+        }
+        input.value = "";
+        m2mEditorSetInputError(editor, "");
+        m2mEditorAddCreate(editor, row.label);
+      },
+    );
+    input.addEventListener("input", function () {
+      if (!input.value.trim()) {
+        m2mEditorSetInputError(editor, "");
+      }
+    });
     // A suggestion marked as already linked or added: say so
     autocomplete.addEventListener(
       "datasette-autocomplete-unavailable",
       function (ev) {
         ev.stopPropagation();
         input.value = "";
+        m2mEditorSetInputError(editor, "");
         autocomplete.close();
         m2mEditorAddRow(editor, ev.detail && ev.detail.row);
       },
@@ -10035,7 +10249,9 @@ function createM2MLinkEditor(relation, entry, options) {
       }
     });
     element.appendChild(autocomplete);
+    element.appendChild(inputError);
     editor.input = input;
+    editor.autocomplete = autocomplete;
     var newLinksNote = m2mExtraEditable(editor) ? "" : m2mNewLinksNote(editor);
     if (newLinksNote) {
       var addNote = document.createElement("p");
@@ -10194,6 +10410,7 @@ async function saveM2MEditorChanges(editor, writeUrl) {
   var added = 0;
   var removed = 0;
   var updated = 0;
+  var created = 0;
   var data = null;
   while (
     delta.add.length ||
@@ -10230,18 +10447,23 @@ async function saveM2MEditorChanges(editor, writeUrl) {
     added += data.added || 0;
     removed += data.removed || 0;
     updated += data.updated || 0;
+    created += (data.created || []).length;
   }
   return {
     data: data,
     added: added,
     removed: removed,
     updated: updated,
+    created: created,
     alreadyLinked: requested - added,
   };
 }
 
 function m2mSaveResultText(relation, result) {
   var bits = [];
+  if (result.created) {
+    bits.push("created " + result.created);
+  }
   if (result.added) {
     bits.push("added " + result.added);
   }
@@ -10390,6 +10612,41 @@ function applyRowEditM2MForms(state) {
     }
   }
   return null;
+}
+
+// Text typed into a search box but never chosen would be lost on save, so
+// it stops the save: each such box says why, and the first one is focused.
+// Returns true if the save should stop.
+async function blockRowEditM2MLeftoverText(state) {
+  var editors = (state.m2mEditors || []).filter(function (item) {
+    return item.editor.input && item.editor.input.value.trim();
+  });
+  if (!editors.length) {
+    return false;
+  }
+  var messages = await Promise.all(
+    editors.map(function (item) {
+      return m2mEditorLeftoverError(item.editor);
+    }),
+  );
+  var first = null;
+  editors.forEach(function (item, index) {
+    if (messages[index]) {
+      m2mEditorSetInputError(item.editor, messages[index]);
+      first = first || item.editor;
+    }
+  });
+  if (!first) {
+    return false;
+  }
+  first.input.focus();
+  // Focusing the box would open the suggestions over the message
+  if (first.autocomplete && first.autocomplete.searchTimer) {
+    window.clearTimeout(first.autocomplete.searchTimer);
+  }
+  (first.inputError || first.input).scrollIntoView({ block: "nearest" });
+  first.input.scrollIntoView({ block: "nearest" });
+  return true;
 }
 
 function rowEditM2MChanges(state) {

@@ -102,7 +102,18 @@ def _item_pills_html(item, pill_columns, junction):
         elif not plain:
             plain = True
             bits.append(_plain_pill_html(item))
-    return "".join(bits) or _plain_pill_html(item)
+    html = "".join(bits) or _plain_pill_html(item)
+    if item.get("links_truncated") and item.get("links_url"):
+        # Only the first M2M_LINKS_LIMIT links of this pair have pills
+        escape = markupsafe.escape
+        html += (
+            '<a class="m2m-total m2m-links-more" href="{}" aria-label="{}">'
+            "+ more</a>"
+        ).format(
+            escape(item["links_url"]),
+            escape(f"More {junction} rows linking to {item['label']}"),
+        )
+    return html
 
 
 def m2m_items_html(entry, include_total=True, info=None):

@@ -1420,6 +1420,16 @@ async def fetch_m2m_items(
             ]
             if len(raw_links) > M2M_LINKS_LIMIT:
                 item["links_truncated"] = True
+                # Every junction row for this pair
+                item["links_url"] = "{}?{}".format(
+                    datasette.urls.table(db.name, relation.junction),
+                    urllib.parse.urlencode(
+                        {
+                            f"{relation.near_column}__exact": str(row["id"]),
+                            f"{relation.far_column}__exact": str(raw[0]),
+                        }
+                    ),
+                )
             items.append(item)
         fetched[row["id"]] = {
             "total": total,

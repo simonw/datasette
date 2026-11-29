@@ -349,3 +349,40 @@ async def test_m2m_full_same_on_table_and_row_pages(qs, full):
     for path in ("/data/posts?", "/data/posts/1?"):
         html = (await ds.client.get(path + qs.lstrip("&"))).text
         assert (body.rstrip() in html) is full, path
+
+
+async def test_more_than_ten_links_for_one_pair():
+    ds = await _ds()
+    db = ds.get_database("data")
+    # post_reviews can link the same pair more than once
+    for i in range(12):
+        await db.execute_write(
+            "insert into post_reviews (post_id, person_id, stars, body) "
+            "values (1, 2, ?, 'ok')",
+            [i],
+        )
+    await db.execute_write(
+        "insert into post_reviews (post_id, person_id, stars, body) "
+        "values (1, 3, 1, 'one')"
+    )
+    m2m = await _m2m(ds)
+    items = {i["value"]: i for i in m2m["post_reviews"]["rows"]["1"]["items"]}
+    assert items[2]["links_truncated"] is True
+    assert len(items[2]["links"]) == 10
+    url = items[2]["links_url"]
+    assert url == "/data/post_reviews?post_id__exact=1&person_id__exact=2"
+    data = (await ds.client.get(url.replace("?", ".json?"))).json()
+    assert len(data["rows"]) == 12
+    assert "links_url" not in items[3]
+    for path in ("/data/posts", "/data/posts/1"):
+        soup = Soup((await ds.client.get(path)).text, "html.parser")
+        cell = soup.select_one('[data-m2m="post_reviews"] .m2m-items')
+        more = cell.select("a.m2m-links-more")
+        assert len(more) == 1, path
+        assert more[0]["href"] == url
+        assert more[0].get_text() == "+ more"
+        assert "m2m-total" in more[0]["class"]
+        # Right after the last of that item's pills
+        previous = more[0].find_previous_sibling()
+        assert previous["data-value"] == "2"
+        assert more[0]["aria-label"] == "More post_reviews rows linking to Bo"

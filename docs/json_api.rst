@@ -1876,7 +1876,7 @@ If ``unique_pair`` is ``false`` the related row can be linked by more than one j
       ]
     }
 
-Up to 10 links are returned for each related row. If there are more, the item also has ``"links_truncated": true``. ``total``, ``truncated`` and ``?_m2m_size=`` count related rows, so user 1 above counts once.
+Up to 10 links are returned for each related row. If there are more, the item also has ``"links_truncated": true`` and a ``links_url``, the junction table filtered to every row that links that pair, such as ``/fixtures/movie_actors?movie_id__exact=1&person_id__exact=7``. The table and row pages show a "+ more" link to it after that row's pills. ``total``, ``truncated`` and ``?_m2m_size=`` count related rows, so user 1 above counts once.
 
 Relationships are only shown to actors who can view the junction table, using the :ref:`actions_view_table` permission, so ``path`` and ``url`` are always included.
 

@@ -36,6 +36,7 @@ from datasette.utils import (
     tilde_encode,
     untyped_columns,
 )
+from datasette.utils import sqlite as _sqlite
 from datasette.utils.asgi import BadRequest
 from datasette.utils.sqlite import normalize_declared_type
 
@@ -242,6 +243,23 @@ def through_redirect_query_string(query_string):
 
 
 logger = logging.getLogger("datasette.m2m")
+
+# Why relationships are not shown on a build of SQLite without its JSON
+# functions, reported as m2m_error
+M2M_NEEDS_JSON = (
+    "Many-to-many relationships are not shown: displaying them needs "
+    "SQLite's JSON functions, which this build of SQLite does not have"
+)
+
+
+def m2m_display_available():
+    """
+    True if related rows can be fetched for display. The queries for the
+    ``m2m`` and ``m2m_through`` extras, and so the relationship columns and
+    sections of the table and row pages, use SQLite's JSON functions. The
+    ``?_m2m.`` filters, ``?_facet_m2m=`` and the write APIs do not.
+    """
+    return _sqlite.supports_json()
 
 
 class M2MUnavailable(dict):
@@ -1664,6 +1682,8 @@ async def m2m_data_for_rows(
     of extra columns are cut unless ``full`` is true, see
     ``fetch_m2m_items()``.
     """
+    if not m2m_display_available():
+        return M2MUnavailable(M2M_NEEDS_JSON)
     if displayed_relations is None:
         displayed_relations = await displayed_m2m_relations_for_table(
             datasette, request, db.name, table
@@ -1842,6 +1862,11 @@ async def inline_m2m_through(datasette, request, db, table, rows, table_columns)
     found = _single_exact_m2m_filter(request)
     if found is None:
         return None
+    if not m2m_display_available():
+        return M2MThroughUnavailable(
+            "Could not read the junction rows for m2m_through: it needs "
+            "SQLite's JSON functions, which this build of SQLite does not have"
+        )
     junction, far_column, value = found
     relation = await resolve_m2m_relation(
         datasette, request, db.name, table, junction, far_column

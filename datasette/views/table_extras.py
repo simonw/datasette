@@ -15,6 +15,7 @@ from datasette.m2m import (
     inline_m2m_rows,
     inline_m2m_through,
     m2m_data_for_rows,
+    m2m_display_available,
     m2m_failed,
     m2m_filter_ui,
     m2m_full_from_request,
@@ -1023,8 +1024,13 @@ class FormHiddenArgsExtra(Extra):
     async def resolve(self, context):
         form_hidden_args = []
         for key in context.request.args:
-            # ?_m2m. filters are rows in the filter form, see m2m_filters
+            # ?_m2m. filters are rows in the filter form, see m2m_filters,
+            # unless relationships are not shown: then they are kept as they
+            # are
             if key.startswith(M2M_PREFIX):
+                if not m2m_display_available():
+                    for value in context.request.args.getlist(key):
+                        form_hidden_args.append((key, value))
                 continue
             if (
                 key.startswith("_")
@@ -1061,7 +1067,10 @@ class M2MFiltersExtra(Extra):
     public = False
 
     async def resolve(self, context):
-        if getattr(context, "is_view", False):
+        # Without SQLite's JSON functions relationships are not shown, so
+        # the form has no "Related tables" group: form_hidden_args keeps any
+        # ?_m2m. filters in the URL
+        if getattr(context, "is_view", False) or not m2m_display_available():
             return {"relations": [], "rows": [], "lookups": []}
         try:
             return await m2m_filter_ui(

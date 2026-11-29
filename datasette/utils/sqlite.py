@@ -14,6 +14,7 @@ if hasattr(sqlite3, "enable_callback_tracebacks"):
 
 _cached_sqlite_version = None
 _cached_supports_returning = None
+_cached_supports_json = None
 SQLiteTableType = Literal["table", "view", "virtual", "shadow"]
 _SQLITE_IDENTIFIER_RE = (
     r"""(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[^\s.()'"`\[\]]+)"""
@@ -102,6 +103,29 @@ def supports_returning():
         finally:
             conn.close()
     return _cached_supports_returning
+
+
+def supports_json():
+    """
+    True if SQLite has its JSON functions. They are built in from 3.38.0,
+    unless compiled out with ``-DSQLITE_OMIT_JSON``, and before that only
+    when compiled with ``-DSQLITE_ENABLE_JSON1``. Many-to-many display uses
+    ``json_each()``, ``json_group_array()``, ``json_object()`` and others.
+    """
+    global _cached_supports_json
+    if _cached_supports_json is None:
+        conn = sqlite3.connect(":memory:")
+        try:
+            conn.execute(
+                "select json_group_array(json(1)), json_object('a', 1), "
+                "json_array(1) from json_each('[1]')"
+            ).fetchall()
+            _cached_supports_json = True
+        except sqlite3.DatabaseError:
+            _cached_supports_json = False
+        finally:
+            conn.close()
+    return _cached_supports_json
 
 
 def sqlite_table_type(

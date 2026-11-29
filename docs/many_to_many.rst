@@ -314,6 +314,23 @@ Without these indexes, large junction tables are likely to time out.
 
 These queries only run for the HTML table and row pages, and for JSON that asks for the ``m2m`` or ``m2m_rows`` :ref:`extras <json_api_m2m>`. Use ``?_nom2m=1`` or the :ref:`m2m table configuration <table_configuration_m2m>` to turn them off for the HTML pages.
 
+.. _many_to_many_json:
+
+SQLite's JSON functions
+~~~~~~~~~~~~~~~~~~~~~~~
+
+The queries that fetch related rows for display use SQLite's `JSON functions <https://www.sqlite.org/json1.html>`__, such as ``json_each()`` and ``json_group_array()``. These are built into SQLite 3.38.0 and later, unless it was compiled with ``-DSQLITE_OMIT_JSON``. Earlier versions only have them if they were compiled with ``-DSQLITE_ENABLE_JSON1``, as most builds of those versions were.
+
+On a build of SQLite without them, relationships are not displayed, and nothing fails:
+
+- The table and row pages have no relationship columns or "Related rows" section, the filter form has no "Related tables" group (``?_m2m.`` filters in the URL are kept when the form is submitted), and ``?_facet_m2m=`` facets are not suggested.
+- The row edit and insert row dialogs have no fields for relationships, and the delete row dialog does not offer to delete links.
+- ``?_extra=m2m`` returns ``{}`` with an ``m2m_error`` key that says why, ``?_extra=m2m_rows`` adds nothing to the rows, and ``?_extra=m2m_through`` adds no ``through`` column and reports ``m2m_through_error``. See :ref:`json_api_m2m`.
+
+Everything else works, because it does not use the JSON functions: :ref:`?_m2m.NAME= filters <json_api_table_m2m>`, :ref:`?_facet_m2m= <facet_by_m2m>`, the :ref:`many-to-many write API <M2MWriteView>`, the ``m2m`` key of the row update and row insert APIs (their responses have the counts but not the related rows, and an ``m2m_error`` key), deleting a row with its links and clearing references, listing relationships with ``GET /<database>/<table>/-/m2m`` (:ref:`M2MRelationshipsView`), and creating and removing relationships.
+
+Datasette's own permission checks also use the JSON functions, so a build without them is not supported by Datasette as a whole. This only describes what the many-to-many features do on one.
+
 .. _many_to_many_configuration:
 
 Configuring relationships

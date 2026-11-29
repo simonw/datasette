@@ -712,6 +712,10 @@ class M2MWritePlan:
             "timed_out": info.get("timed_out", False),
         }
         data.update(info.get("rows", {}).get(row_path) or {})
+        if getattr(m2m, "error", None):
+            # The links were changed, but the related rows cannot be read
+            # back: see m2m_display_available()
+            data["m2m_error"] = m2m.error
         return data
 
 

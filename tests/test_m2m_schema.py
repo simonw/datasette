@@ -10,7 +10,12 @@ import pytest
 import pytest_asyncio
 
 from datasette.app import Datasette
-from datasette.utils.sqlite import sqlite_version
+from datasette.utils.sqlite import sqlite_version, supports_json
+
+pytestmark = pytest.mark.skipif(
+    not supports_json(),
+    reason="Many-to-many relationships, and Datasette's permission checks, need SQLite's JSON functions",
+)
 
 SCHEMA = """
 create table movies (id integer primary key, title text);

@@ -1038,10 +1038,13 @@ class TableCreateView(BaseView):
 
         from datasette.views.m2m_schema import visible_schema_name_set
 
-        # The new table is the actor's own, so a clash with it can be named
-        visible_names = await visible_schema_name_set(self.ds, request.actor, db) | {
-            table_name.lower()
-        }
+        # The new table is the actor's own, so a clash with it can be named.
+        # Only needed to name new junction tables
+        visible_names = set()
+        if m2m_creates:
+            visible_names = await visible_schema_name_set(
+                self.ds, request.actor, db
+            ) | {table_name.lower()}
 
         def create_table(conn):
             check_structured_write_table(conn, table_name, allow_missing=True)
@@ -1419,7 +1422,10 @@ class TableAlterView(BaseView):
             return Response.error([e.message], e.status)
         from datasette.views.m2m_schema import visible_schema_name_set
 
-        visible_names = await visible_schema_name_set(self.ds, request.actor, db)
+        # Only needed to name new junction tables
+        visible_names = set()
+        if m2m_adds:
+            visible_names = await visible_schema_name_set(self.ds, request.actor, db)
 
         def alter_table(conn):
             before_schema = _table_schema_from_conn(conn, table_name)

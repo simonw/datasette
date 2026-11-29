@@ -12,6 +12,12 @@ from bs4 import BeautifulSoup as Soup
 
 from datasette.app import Datasette
 from datasette.m2m import M2M_VALUE_DISPLAY_LENGTH
+from datasette.utils.sqlite import supports_json
+
+pytestmark = pytest.mark.skipif(
+    not supports_json(),
+    reason="Many-to-many relationships, and Datasette's permission checks, need SQLite's JSON functions",
+)
 
 SCHEMA = """
 create table posts (id integer primary key, title text);

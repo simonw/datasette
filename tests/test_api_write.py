@@ -6,7 +6,7 @@ import sqlite_utils
 from datasette.app import Datasette
 from datasette.events import RenameTableEvent
 from datasette.utils import error_body, escape_sqlite, sqlite3
-from datasette.utils.sqlite import sqlite_version
+from datasette.utils.sqlite import sqlite_version, supports_json
 
 from .utils import last_event
 
@@ -1871,6 +1871,10 @@ async def test_foreign_key_targets(ds_write):
     )
 
 
+@pytest.mark.skipif(
+    not supports_json(),
+    reason="The foreign key targets permission check needs SQLite's JSON functions",
+)
 @pytest.mark.parametrize("kind", ("table", "view"))
 async def test_foreign_key_targets_not_shadowed_by_pragma_table_info(tmp_path, kind):
     # A table or view called pragma_table_info shadows the pragma_table_info()

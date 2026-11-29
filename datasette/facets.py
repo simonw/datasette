@@ -5,6 +5,7 @@ import urllib
 from datasette import hookimpl
 from datasette.database import QueryInterrupted
 from datasette.m2m import (
+    m2m_display_available,
     m2m_failed,
     m2m_filter_key,
     m2m_relations_for_table,
@@ -701,7 +702,9 @@ class M2MFacet(Facet):
         )
 
     async def suggest(self):
-        if not self.table:
+        # Without SQLite's JSON functions relationships are not shown, so
+        # they are not suggested either. ?_facet_m2m= itself still works
+        if not self.table or not m2m_display_available():
             return []
         enabled = self._enabled()
         suggested_facets = []

@@ -1799,10 +1799,12 @@ Each relationship is keyed by its :ref:`name <many_to_many_names>` and has the f
 ``timed_out`` and ``error``
     ``timed_out`` is ``true`` if the query for this relationship took longer than :ref:`setting_facet_time_limit_ms`, and ``error`` is an error message if the query failed. In both cases ``rows`` is an empty object.
 
-If the relationships themselves cannot be worked out, for example because reading the database schema failed, the ``m2m`` extra is an empty object and the response has a top-level ``m2m_error`` key with the message, such as ``"Could not detect many-to-many relationships: ..."``. Responses without that problem have no ``m2m_error`` key. The table and row pages are then shown without relationship columns or "Related tables" filters, and the error is logged. The write APIs still fail with an error in this case.
 ``rows``
     The related rows for each row on the page, keyed by that row's path - the same key that is used for :ref:`?_shape=object <json_api_shapes>`. Every row on the page is included, even if it has no related rows, apart from rows whose linking column (usually the primary key, possibly another unique column) is ``null``, which cannot have any. The linking column is read for every row even if it is left out of the page with ``?_col=`` or ``?_nocol=``.
 
+If the relationships themselves cannot be worked out, for example because reading the database schema failed, the ``m2m`` extra is an empty object and the response has a top-level ``m2m_error`` key with the message, such as ``"Could not detect many-to-many relationships: ..."``. Responses without that problem have no ``m2m_error`` key. The table and row pages are then shown without relationship columns or "Related tables" filters, and the error is logged. The write APIs still fail with an error in this case.
+
+The same happens, without logging anything, on a build of SQLite that does not have its :ref:`JSON functions <many_to_many_json>`: the ``m2m`` extra is ``{}`` and ``m2m_error`` is ``"Many-to-many relationships are not shown: displaying them needs SQLite's JSON functions, which this build of SQLite does not have"``. Unlike a failure to work out the relationships, the write APIs still work on such a build.
 Each item in ``rows`` has these keys:
 
 ``total``
@@ -1984,7 +1986,7 @@ A junction table can have :ref:`extra columns <many_to_many_extra_columns>` desc
       ]
     }
 
-The columns included are the same as the ``extra_columns`` of the :ref:`m2m extra <json_api_m2m_extra>`: all of the junction table's columns apart from its two foreign keys, an integer primary key and generated columns. Their values are never cut short. If the junction table can link the same pair of rows more than once (``unique_pair`` is ``false``) the value is a list with an object for each junction row, in primary key order, even if there is only one, up to 10 of them, and each row also gets a ``_m2m.NAME.through_truncated`` column that is ``true`` if there were more. If reading the junction rows takes longer than :ref:`setting_facet_time_limit_ms` or fails, the rows get no ``through`` column and the response has a top-level ``m2m_through_error`` key with the message, the same way the ``m2m`` extra reports ``m2m_error``. The row edit dialog shows that message in the relationship's field when it pages through links. The extra has no effect on table JSON without a single ``?_m2m.NAME=value`` filter, or if the junction table has no other columns. It is only available for table JSON, not for row JSON.
+The columns included are the same as the ``extra_columns`` of the :ref:`m2m extra <json_api_m2m_extra>`: all of the junction table's columns apart from its two foreign keys, an integer primary key and generated columns. Their values are never cut short. If the junction table can link the same pair of rows more than once (``unique_pair`` is ``false``) the value is a list with an object for each junction row, in primary key order, even if there is only one, up to 10 of them, and each row also gets a ``_m2m.NAME.through_truncated`` column that is ``true`` if there were more. If reading the junction rows takes longer than :ref:`setting_facet_time_limit_ms` or fails, or SQLite does not have its :ref:`JSON functions <many_to_many_json>`, the rows get no ``through`` column and the response has a top-level ``m2m_through_error`` key with the message, the same way the ``m2m`` extra reports ``m2m_error``. The row edit dialog shows that message in the relationship's field when it pages through links. The extra has no effect on table JSON without a single ``?_m2m.NAME=value`` filter, or if the junction table has no other columns. It is only available for table JSON, not for row JSON.
 
 .. _TableCountView:
 
@@ -2940,7 +2942,7 @@ To see what points at a row before deleting it, request the row JSON with ``?_ex
 Deleting many-to-many links along with a row
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-``delete_m2m`` deletes the row's :ref:`many-to-many links <many_to_many>`: the rows in junction tables that point at it. It is a list of :ref:`relationship names <many_to_many_names>`, the same names used by the :ref:`?_m2m.NAME= filters <json_api_table_m2m>` and the ``m2m`` key of the :ref:`row update <RowUpdateView_m2m>` and :ref:`row insert <TableInsertView_m2m>` APIs. The relationships of a table are listed, with their names, by the :ref:`m2m extra <json_api_m2m_extra>` and by :ref:`GET /<database>/<table>/-/m2m <M2MRelationshipsView>`, which also lists relationships that the :ref:`m2m table configuration <table_configuration_m2m>` does not show. An empty list deletes no links.
+``delete_m2m`` deletes the row's :ref:`many-to-many links <many_to_many>`: the rows in junction tables that point at it. It is a list of :ref:`relationship names <many_to_many_names>`, the same names used by the :ref:`?_m2m.NAME= filters <json_api_table_m2m>` and the ``m2m`` key of the :ref:`row update <RowUpdateView_m2m>` and :ref:`row insert <TableInsertView_m2m>` APIs. The relationships of a table are listed, with their names, by the :ref:`m2m extra <json_api_m2m_extra>` and by :ref:`the relationships API <M2MRelationshipsView>`, ``GET /<database>/<table>/-/m2m``, which also lists relationships that the :ref:`m2m table configuration <table_configuration_m2m>` does not show. An empty list deletes no links.
 
 A relationship can be named if links can be removed through it with the :ref:`write API <M2MWriteView>`: its junction table must be a :ref:`simple junction table <many_to_many_detection>`, or the relationship must be listed in the :ref:`m2m table configuration <table_configuration_m2m>`, such as a configured ``reviews`` table whose rows have data of their own. A relationship the configuration does not show can still be named, if it is a simple junction table. Every junction table row that points at the row is deleted, however many there are, including every row for a pair of rows that is linked more than once, along with the values of its :ref:`extra columns <many_to_many_extra_columns>`. For a :ref:`self-referential junction table <many_to_many_self_referential>`, name both relationships, such as ``related_movies.related_id`` and ``related_movies.movie_id``, to delete the junction rows that point at the row from either column.
 
@@ -3069,6 +3071,8 @@ Returns:
     }
 
 Up to 20 items are returned. Add ``?_m2m_size=N`` to the URL to return a different number, up to 100.
+
+On a build of SQLite without its :ref:`JSON functions <many_to_many_json>` the links are still changed, but the related rows cannot be read back: the response has the status keys, no ``total`` or ``items``, and an ``m2m_error`` key saying why. The ``m2m`` key of the row update and row insert APIs responds in the same way.
 
 Any errors will use the :ref:`standard error format <json_api_errors>`. These checks are made before anything is written:
 

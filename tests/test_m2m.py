@@ -18,7 +18,12 @@ from datasette.app import Datasette
 from datasette.database import QueryInterrupted
 from datasette.m2m import displayed_m2m_relations_for_table
 from datasette.m2m_html import m2m_items_html
-from datasette.utils.sqlite import supports_generated_columns
+from datasette.utils.sqlite import supports_generated_columns, supports_json
+
+pytestmark = pytest.mark.skipif(
+    not supports_json(),
+    reason="Many-to-many relationships, and Datasette's permission checks, need SQLite's JSON functions",
+)
 
 M2M = "_m2m.roadside_attraction_characteristics"
 TABLE = "/fixtures/roadside_attractions.json?_extra=human_description_en"

@@ -386,3 +386,75 @@ async def test_more_than_ten_links_for_one_pair():
         previous = more[0].find_previous_sibling()
         assert previous["data-value"] == "2"
         assert more[0]["aria-label"] == "More post_reviews rows linking to Bo"
+
+
+async def _reviews(ds, count, person_id=2):
+    db = ds.get_database("data")
+    for i in range(count):
+        await db.execute_write(
+            "insert into post_reviews (post_id, person_id, stars, body) "
+            "values (1, ?, ?, 'ok')",
+            [person_id, i],
+        )
+
+
+THROUGH = "/data/posts.json?_m2m.post_reviews=2&_extra=m2m_through"
+
+
+async def test_m2m_through_caps_junction_rows_per_row():
+    ds = await _ds()
+    await _reviews(ds, 12)
+    data = (await ds.client.get(THROUGH)).json()
+    (row,) = data["rows"]
+    through = row["_m2m.post_reviews.through"]
+    assert [t["stars"] for t in through] == list(range(10))
+    assert row["_m2m.post_reviews.through_truncated"] is True
+    assert "m2m_through_error" not in data
+    # Fewer than the cap
+    ds = await _ds()
+    await _reviews(ds, 3)
+    (row,) = (await ds.client.get(THROUGH)).json()["rows"]
+    assert len(row["_m2m.post_reviews.through"]) == 3
+    assert row["_m2m.post_reviews.through_truncated"] is False
+
+
+@pytest.mark.parametrize(
+    "exception,message",
+    (
+        (
+            "timeout",
+            "Could not read the junction rows for m2m_through: it took too long",
+        ),
+        ("error", "Could not read the junction rows for m2m_through: no such thing"),
+    ),
+)
+async def test_m2m_through_timeout_or_error(monkeypatch, exception, message):
+    import sqlite3
+
+    from datasette.database import QueryInterrupted
+
+    ds = await _ds()
+    await _reviews(ds, 2)
+    db = ds.get_database("data")
+    original = db.execute
+    limits = []
+
+    async def execute(sql, *args, **kwargs):
+        if "m2m_near" in sql:
+            limits.append(kwargs.get("custom_time_limit"))
+            if exception == "timeout":
+                raise QueryInterrupted(sqlite3.OperationalError("interrupted"), sql, {})
+            raise sqlite3.OperationalError("no such thing")
+        return await original(sql, *args, **kwargs)
+
+    monkeypatch.setattr(db, "execute", execute)
+    response = await ds.client.get(THROUGH)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["m2m_through_error"] == message
+    (row,) = data["rows"]
+    assert not any(key.startswith("_m2m.") for key in row)
+    assert limits == [ds.setting("facet_time_limit_ms")]
+    # The HTML page is fine too
+    response = await ds.client.get("/data/posts?_m2m.post_reviews=2&_extra=m2m_through")
+    assert response.status_code == 200

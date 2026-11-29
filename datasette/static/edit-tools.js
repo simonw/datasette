@@ -8924,6 +8924,17 @@ async function m2mFetchJson(url) {
   return data;
 }
 
+// A page of linked rows. If the junction rows with their extra column
+// values could not be read (m2m_through_error) the rows have no through
+// values, so the page is an error rather than chips without them
+async function m2mFetchLinkedRows(editor, options) {
+  var data = await m2mFetchJson(m2mLinkedRowsUrl(editor, options));
+  if (data && data.m2m_through_error) {
+    throw new Error(data.m2m_through_error);
+  }
+  return data;
+}
+
 function m2mItemFromTableRow(editor, row) {
   var relation = editor.relation;
   var value = row[relation.other_column];
@@ -8940,6 +8951,8 @@ function m2mItemFromTableRow(editor, row) {
     url: m2mOtherRowUrl(editor, value),
     throughRows: through.throughRows,
     junctionRows: through.junctionRows,
+    // Only the first 10 junction rows of a pair are read
+    junctionRowsMore: !!(throughKey && row[throughKey + "_truncated"]),
   };
 }
 
@@ -10057,7 +10070,7 @@ async function m2mEditorLoadMore(editor) {
   editor.isLoadingMore = true;
   m2mEditorRender(editor);
   try {
-    var data = await m2mFetchJson(m2mLinkedRowsUrl(editor, options));
+    var data = await m2mFetchLinkedRows(editor, options);
     if (loadId !== editor.loadId) {
       return;
     }
@@ -10130,7 +10143,7 @@ async function m2mEditorApplyFilter(editor) {
   editor.isLoadingMore = true;
   m2mEditorRender(editor);
   try {
-    var data = await m2mFetchJson(m2mLinkedRowsUrl(editor, { filter: text }));
+    var data = await m2mFetchLinkedRows(editor, { filter: text });
     if (loadId !== editor.loadId) {
       return;
     }

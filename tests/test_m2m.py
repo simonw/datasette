@@ -2148,6 +2148,8 @@ async def test_m2m_extra_columns_editor_paging(extra_ds):
                 {"stars": 2, "body": "First impression"},
                 {"stars": 5, "body": "Second viewing"},
             ],
+            # Up to 10 junction rows per row: true if there were more
+            "_m2m.reviews.through_truncated": False,
         }
     ]
 

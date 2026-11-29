@@ -1707,36 +1707,81 @@ async def inline_m2m_through(datasette, request, db, table, rows, table_columns)
         f"{escape_sqlite(relation.far_column)} = {placeholder}"
         for placeholder in relation.value_placeholders("m2m_value", value)
     )
+    order = ", ".join(escape_sqlite(c) for c in await _junction_order(db, relation))
+    near = escape_sqlite(relation.near_column)
+    # For a pair that can be linked more than once, at most M2M_LINKS_LIMIT
+    # junction rows per row (plus one, to tell that there are more), as
+    # for the links of the m2m extra
     sql = (
-        "select {near} as m2m_near, {payload} from {junction} "
-        "where {near} in (select value from json_each(:m2m_ids)) and ({far_sql}) "
-        "order by {order}"
+        "select * from (select {near} as m2m_near, {payload}, row_number() "
+        "over (partition by {near} order by {order}) as m2m_n from {junction} "
+        "where {near} in (select value from json_each(:m2m_ids)) and ({far_sql})) "
+        "where m2m_n <= :m2m_limit order by m2m_near, m2m_n"
     ).format(
-        order=", ".join(escape_sqlite(c) for c in await _junction_order(db, relation)),
-        near=escape_sqlite(relation.near_column),
+        order=order,
+        near=near,
         payload=", ".join(escape_sqlite(c) for c in payload),
         junction=escape_sqlite(junction),
         far_sql=far_sql,
     )
+    column_name = f"{M2M_PREFIX}{relation.name}.through"
+    if column_name in set(table_columns):
+        column_name = "_" + column_name
+    truncated_name = column_name + "_truncated"
     by_key = {}
+    truncated = set()
     if json_keys:
-        results = await db.execute(
-            sql, {"m2m_ids": json.dumps(json_keys), "m2m_value": value}
-        )
+        try:
+            results = await db.execute(
+                sql,
+                {
+                    "m2m_ids": json.dumps(json_keys),
+                    "m2m_value": value,
+                    "m2m_limit": 1 if unique_pair else M2M_LINKS_LIMIT + 1,
+                },
+                custom_time_limit=datasette.setting("facet_time_limit_ms"),
+            )
+        except QueryInterrupted:
+            return M2MThroughUnavailable(
+                "Could not read the junction rows for m2m_through: it took too long"
+            )
+        except sqlite3.Error as e:
+            return M2MThroughUnavailable(
+                f"Could not read the junction rows for m2m_through: {e}"
+            )
         for row in results.rows:
             values = {c: row[c] for c in payload}
             if unique_pair:
                 by_key.setdefault(row["m2m_near"], values)
+            elif row["m2m_n"] > M2M_LINKS_LIMIT:
+                truncated.add(row["m2m_near"])
             else:
                 # Every junction row for the pair, in primary key order
                 by_key.setdefault(row["m2m_near"], []).append(values)
-    column_name = f"{M2M_PREFIX}{relation.name}.through"
-    if column_name in set(table_columns):
-        column_name = "_" + column_name
+    if unique_pair:
+        return {
+            "columns": [column_name],
+            "rows": [{column_name: by_key.get(key)} for key in keys],
+        }
     return {
-        "columns": [column_name],
-        "rows": [{column_name: by_key.get(key)} for key in keys],
+        "columns": [column_name, truncated_name],
+        "rows": [
+            {column_name: by_key.get(key), truncated_name: key in truncated}
+            for key in keys
+        ],
     }
+
+
+class M2MThroughUnavailable(dict):
+    """
+    The value of the ``m2m_through`` extra when reading the junction rows
+    timed out or failed: rows get no ``through`` key, and responses report
+    ``error`` as a top-level ``m2m_through_error`` key.
+    """
+
+    def __init__(self, error):
+        super().__init__()
+        self.error = error
 
 
 # ---------------------------------------------------------------------------

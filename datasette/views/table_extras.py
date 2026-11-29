@@ -1523,7 +1523,11 @@ class M2MThroughExtra(Extra):
         "junction table's extra columns, such as a ``role``, for the junction "
         "row that links it to that value. If the junction table can link the "
         "same pair of rows more than once the value is a list, with one "
-        "object for each junction row."
+        "object for each junction row, up to 10 of them, and a "
+        "``_m2m.J.through_truncated`` column is ``true`` for rows with more. "
+        "If reading the junction rows takes longer than "
+        "``facet_time_limit_ms`` or fails, the rows get no ``through`` "
+        "column and the response has an ``m2m_through_error`` message."
     )
     example = ExtraExample(
         value={
@@ -1723,10 +1727,12 @@ table_extra_registry = ExtraRegistry(TABLE_EXTRA_CLASSES)
 
 
 def _with_m2m_error(resolved):
-    # A failed m2m extra is {}, with the reason as a top-level m2m_error
-    error = getattr(resolved.get("m2m"), "error", None)
-    if error:
-        resolved["m2m_error"] = error
+    # A failed m2m extra is {}, with the reason as a top-level m2m_error,
+    # and the same for m2m_through as m2m_through_error
+    for name in ("m2m", "m2m_through"):
+        error = getattr(resolved.get(name), "error", None)
+        if error:
+            resolved[f"{name}_error"] = error
     return resolved
 
 

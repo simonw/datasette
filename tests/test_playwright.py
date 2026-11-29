@@ -5371,6 +5371,40 @@ def test_m2m_editor_filter_keeps_staged_changes_visible(page, m2m_server):
 
 
 @pytest.mark.playwright
+def test_m2m_editor_shows_m2m_through_error(page, m2m_server):
+    # The extra column values of the next page could not be read: the field
+    # says so rather than showing chips without them
+    def degrade(route):
+        response = route.fetch()
+        data = response.json()
+        for row in data["rows"]:
+            row.pop("_m2m.movie_actors.through", None)
+        data["m2m_through_error"] = (
+            "Could not read the junction rows for m2m_through: it took too long"
+        )
+        route.fulfill(response=response, json=data)
+
+    page.route(lambda url: "_extra=m2m_through" in url, degrade)
+    page.goto(f"{m2m_server}m2m/movies")
+    page.locator('tr[data-row="2"] button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    actors.locator(".m2m-chip").first.wait_for()
+    actors.locator(".m2m-editor-more").click()
+    message = actors.locator(".m2m-editor-message-error")
+    message.wait_for()
+    assert message.inner_text() == (
+        "Could not load more links: Could not read the junction rows for "
+        "m2m_through: it took too long"
+    )
+    assert actors.locator(".m2m-chip").count() == 20
+    filter_input = actors.locator(".m2m-editor-filter-input")
+    filter_input.fill("Person 25")
+    filter_input.press("Enter")
+    expect(message).to_contain_text("Could not filter links: Could not read")
+
+
+@pytest.mark.playwright
 def test_m2m_row_edit_dialog_failure_saves_nothing(page, m2m_server):
     page.goto(f"{m2m_server}m2m/movies")
     page.locator('tr[data-row="1"] button[data-row-action="edit"]').click()

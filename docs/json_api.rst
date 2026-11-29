@@ -1034,7 +1034,7 @@ The available table extras are listed below.
         }
 
 ``m2m_through``
-    When the table is filtered by exactly one ``?_m2m.J=value`` filter, adds a ``_m2m.J.through`` virtual column to each row holding the junction table's extra columns, such as a ``role``, for the junction row that links it to that value. If the junction table can link the same pair of rows more than once the value is a list, with one object for each junction row. (May execute additional queries.)
+    When the table is filtered by exactly one ``?_m2m.J=value`` filter, adds a ``_m2m.J.through`` virtual column to each row holding the junction table's extra columns, such as a ``role``, for the junction row that links it to that value. If the junction table can link the same pair of rows more than once the value is a list, with one object for each junction row, up to 10 of them, and a ``_m2m.J.through_truncated`` column is ``true`` for rows with more. If reading the junction rows takes longer than ``facet_time_limit_ms`` or fails, the rows get no ``through`` column and the response has an ``m2m_through_error`` message. (May execute additional queries.)
 
     From a table filtered with ``?_m2m.movie_actors=8``. This extra adds a key to the rows rather than a key of its own.
 
@@ -1984,7 +1984,7 @@ A junction table can have :ref:`extra columns <many_to_many_extra_columns>` desc
       ]
     }
 
-The columns included are the same as the ``extra_columns`` of the :ref:`m2m extra <json_api_m2m_extra>`: all of the junction table's columns apart from its two foreign keys, an integer primary key and generated columns. Their values are never cut short. If the junction table can link the same pair of rows more than once (``unique_pair`` is ``false``) the value is a list with an object for each junction row, in primary key order, even if there is only one. The extra has no effect on table JSON without a single ``?_m2m.NAME=value`` filter, or if the junction table has no other columns. It is only available for table JSON, not for row JSON.
+The columns included are the same as the ``extra_columns`` of the :ref:`m2m extra <json_api_m2m_extra>`: all of the junction table's columns apart from its two foreign keys, an integer primary key and generated columns. Their values are never cut short. If the junction table can link the same pair of rows more than once (``unique_pair`` is ``false``) the value is a list with an object for each junction row, in primary key order, even if there is only one, up to 10 of them, and each row also gets a ``_m2m.NAME.through_truncated`` column that is ``true`` if there were more. If reading the junction rows takes longer than :ref:`setting_facet_time_limit_ms` or fails, the rows get no ``through`` column and the response has a top-level ``m2m_through_error`` key with the message, the same way the ``m2m`` extra reports ``m2m_error``. The row edit dialog shows that message in the relationship's field when it pages through links. The extra has no effect on table JSON without a single ``?_m2m.NAME=value`` filter, or if the junction table has no other columns. It is only available for table JSON, not for row JSON.
 
 .. _TableCountView:
 

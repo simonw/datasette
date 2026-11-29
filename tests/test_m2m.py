@@ -2149,13 +2149,17 @@ async def test_m2m_create_metadata(create_ds):
         ("create table o (id integer primary key, name text, n int not null)", False),
         # ...unless they have a default, or are generated
         (
-            "create table o (id integer primary key, name text, "
-            "n int not null default 0)",
+            (
+                "create table o (id integer primary key, name text, "
+                "n int not null default 0)"
+            ),
             True,
         ),
         (
-            "create table o (id integer primary key, name text, "
-            "n int generated always as (length(name)))",
+            (
+                "create table o (id integer primary key, name text, "
+                "n int generated always as (length(name)))"
+            ),
             True,
         ),
         # The label column is the text primary key
@@ -2271,8 +2275,10 @@ async def test_m2m_create_with_required_extra_column(create_ds):
     response = await _post_m2m(create_ds, path, {"add": [{"create": {"name": "Ed"}}]})
     assert response.status_code == 400
     assert response.json()["errors"] == [
-        'Cannot add {"name": "Ed"} through post_roles: column job must be set, '
-        'for example {"create": {"name": "Ed"}, "through": {"job": ...}}'
+        (
+            'Cannot add {"name": "Ed"} through post_roles: column job must be set, '
+            'for example {"create": {"name": "Ed"}, "through": {"job": ...}}'
+        )
     ]
     assert await _rows(create_ds, "select count(*) from tags") == [[2]]
     response = await _post_m2m(
@@ -2355,8 +2361,10 @@ async def test_m2m_create_is_one_transaction(create_ds):
             "/data/posts/1/-/m2m/post_tags",
             {"add": [{"value": 2, "create": {"name": "x"}}]},
             400,
-            'An add item can have a value or create, not both: {"value": 2, '
-            '"create": {"name": "x"}}',
+            (
+                'An add item can have a value or create, not both: {"value": 2, '
+                '"create": {"name": "x"}}'
+            ),
         ),
         (
             "/data/posts/1/-/m2m/post_tags",

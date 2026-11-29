@@ -3,6 +3,7 @@ Tests for the ``m2m`` key of the row update and row insert APIs, which
 change a row and its many-to-many links in one transaction.
 """
 
+import json
 import time
 
 import pytest
@@ -555,3 +556,97 @@ async def test_writes_fail_loudly_when_detection_fails(ds, monkeypatch, path, bo
     assert response.json()["ok"] is False
     assert "detection is broken" in response.json()["errors"][0]
     assert await _state(ds) == before
+
+
+SLUG_SCHEMA = """
+create table posts (id integer primary key, slug text unique, title text);
+create table tags (id integer primary key, name text);
+create table slug_tags (
+    post_slug text not null references posts(slug),
+    tag_id integer not null references tags(id),
+    primary key (post_slug, tag_id)
+);
+create table slug_notes (
+    id integer primary key,
+    post_slug text references posts(slug),
+    tag_id integer references tags(id)
+);
+insert into posts values (1, 'one', 'One'), (2, null, 'Two');
+insert into tags values (1, 'red'), (2, 'green');
+insert into slug_tags values ('one', 1);
+"""
+
+
+@pytest_asyncio.fixture
+async def slug_ds():
+    ds = Datasette(memory=True)
+    ds.root_enabled = True
+    db = ds.add_memory_database("test_m2m_null_near", name="data")
+    await db.execute_write_script(SLUG_SCHEMA)
+    await ds.invoke_startup()
+    return ds
+
+
+async def _junction_rows(ds):
+    db = ds.get_database("data")
+    return [
+        tuple(r)
+        for r in (
+            await db.execute(
+                "select 'slug_tags', * from slug_tags "
+                "union all select 'slug_notes', post_slug, tag_id from slug_notes"
+            )
+        ).rows
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ("slug_tags", "slug_notes"))
+@pytest.mark.parametrize(
+    "path,body,prefix",
+    (
+        ("/data/posts/2/-/m2m/{name}", {"add": [1]}, ""),
+        (
+            "/data/posts/2/-/update",
+            {"update": {"title": "Changed"}, "m2m": {"{name}": {"add": [1]}}},
+            "m2m.{name}: ",
+        ),
+        ("/data/posts/2/-/update", {"m2m": {"{name}": {"add": [1]}}}, "m2m.{name}: "),
+        (
+            "/data/posts/-/insert",
+            {"row": {"title": "New"}, "m2m": {"{name}": {"add": [1]}}},
+            "m2m.{name}: ",
+        ),
+    ),
+)
+async def test_link_refused_when_linking_value_is_null(
+    slug_ds, name, path, body, prefix
+):
+    before = await _junction_rows(slug_ds)
+    posts_before = (
+        await slug_ds.get_database("data").execute("select * from posts")
+    ).rows
+    body = json.loads(json.dumps(body).replace("{name}", name))
+    for _ in range(2):
+        response = await _post(slug_ds, path.format(name=name), body)
+        assert response.status_code == 400, response.text
+        assert response.json()["errors"] == [
+            prefix.format(name=name) + "Row has no value in slug to link from"
+        ]
+    assert await _junction_rows(slug_ds) == before
+    posts_after = (
+        await slug_ds.get_database("data").execute("select * from posts")
+    ).rows
+    assert [tuple(r) for r in posts_after] == [tuple(r) for r in posts_before]
+
+
+@pytest.mark.asyncio
+async def test_null_linking_value_row_has_no_editor_entry(slug_ds):
+    response = await slug_ds.client.get(
+        "/data/posts.json?_extra=m2m",
+        cookies={"ds_actor": slug_ds.client.actor_cookie({"id": "root"})},
+    )
+    m2m = response.json()["m2m"]
+    # The link editor only offers a field for rows with an entry
+    assert "1" in m2m["slug_tags"]["rows"]
+    assert "2" not in m2m["slug_tags"]["rows"]

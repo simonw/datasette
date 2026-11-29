@@ -444,6 +444,12 @@ class M2MWritePlan:
         """
         relation = self.relation
         displayed = self.displayed
+        if near_value is None and (self.to_add or self.remove or self.update_items):
+            # "near = NULL" matches nothing: every add would insert another
+            # junction row that belongs to no row
+            raise M2MWriteError(
+                f"Row has no value in {relation.table_column} to link from"
+            )
         junction_sql = escape_sqlite(relation.junction)
         near_sql = escape_sqlite(relation.near_column)
         far_sql = escape_sqlite(relation.far_column)

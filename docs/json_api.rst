@@ -1801,7 +1801,7 @@ Each relationship is keyed by its :ref:`name <many_to_many_names>` and has the f
 
 If the relationships themselves cannot be worked out, for example because reading the database schema failed, the ``m2m`` extra is an empty object and the response has a top-level ``m2m_error`` key with the message, such as ``"Could not detect many-to-many relationships: ..."``. Responses without that problem have no ``m2m_error`` key. The table and row pages are then shown without relationship columns or "Related tables" filters, and the error is logged. The write APIs still fail with an error in this case.
 ``rows``
-    The related rows for each row on the page, keyed by that row's path - the same key that is used for :ref:`?_shape=object <json_api_shapes>`. Every row on the page is included, even if it has no related rows.
+    The related rows for each row on the page, keyed by that row's path - the same key that is used for :ref:`?_shape=object <json_api_shapes>`. Every row on the page is included, even if it has no related rows, apart from rows whose linking column (usually the primary key, possibly another unique column) is ``null``, which cannot have any.
 
 Each item in ``rows`` has these keys:
 
@@ -3073,6 +3073,7 @@ Any errors will use the :ref:`standard error format <json_api_errors>`. These ch
 - ``400`` if any of the values to add do not exist in the related table, for example ``Values not found in tags.id: 99``.
 - ``400`` when adding, if a ``NOT NULL`` extra column without a default value is not given a value, for example ``Cannot add 7 through movie_crew: column job must be set, for example {"value": 7, "through": {"job": ...}}``.
 - ``400`` when updating a value that is not linked, for example ``Cannot update 3: it is not linked to this row``, or a junction table that can link the same pair more than once. Nothing is written.
+- ``400`` if the column the relationship links with, usually the primary key but possibly another unique column such as a ``slug``, is ``null`` in the row: ``Row has no value in slug to link from``. The same error, starting ``m2m.<name>:``, is returned by the ``m2m`` key of the row update and row insert APIs, and rolls back the whole request. Nothing is written. The row edit dialog shows no link editor for such a row, since the :ref:`m2m extra <json_api_m2m_extra>` has no entry for it in ``rows``.
 - ``400`` if the junction table is not a simple junction table and the relationship is not configured, for example ``Cannot edit links through reviews: it is not a simple junction table, ...``. The ``simple_junction`` key of the :ref:`m2m extra <json_api_m2m_extra>` says which relationships these are.
 - ``400`` if SQLite rejects the change, for example setting a ``NOT NULL`` column to ``null``. Nothing is written. Insert rows into the junction table directly using the :ref:`insert API <TableInsertView>` instead.
 - ``403`` if the actor does not have permission to add, remove or update links, for example ``Permission denied: need update-row on movie_tags``, or if the database is immutable.

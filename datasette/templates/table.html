@@ -149,7 +149,7 @@
                 <select name="_filter_op_{{ number }}" aria-label="Filter operator">
                     {{ m2m_lookup_options(m2m_row.lookup) }}
                 </select>
-            </div><input type="text" name="_filter_value_{{ number }}" class="filter-value" value="{{ m2m_row.value }}" aria-label="Filter value"{% if m2m_row.label %} data-m2m-label="{{ m2m_row.label }}" title="{{ m2m_row.label }}"{% endif %}>
+            </div><input type="text" name="_filter_value_{{ number }}" class="filter-value" value="{{ m2m_row.value }}" aria-label="Filter value"{% if m2m_row.label %} data-m2m-label="{{ m2m_row.label }}" data-m2m-label-for="{{ m2m_row.value }}" title="{{ m2m_row.label }}"{% endif %}>
         </div>
     {% endfor %}
     <div class="filter-row filter-controls-row">

@@ -1018,6 +1018,26 @@ function downgradeM2MFilterValue(row, value) {
   key.remove();
 }
 
+// The label to show for key, remembered on the input. It is only used for
+// the key it was recorded for, so a row can never show one row's label
+// while submitting another row's key.
+function m2mFilterLabel(input, key) {
+  if (input.dataset.m2mLabelFor !== String(key)) {
+    return "";
+  }
+  return input.dataset.m2mLabel || "";
+}
+
+function setM2MFilterLabel(input, key, label) {
+  if (label && label !== String(key)) {
+    input.dataset.m2mLabel = label;
+    input.dataset.m2mLabelFor = String(key);
+  } else {
+    delete input.dataset.m2mLabel;
+    delete input.dataset.m2mLabelFor;
+  }
+}
+
 // Bring the operator and value controls in line with the column select.
 // columnChanged is true when the user picked a different column or
 // relationship, which clears the value if it moved to, from or between
@@ -1030,13 +1050,13 @@ function updateFilterRowForColumn(row, columnChanged) {
   var valueInput = row.querySelector("input.filter-value");
   setFilterRowOperators(row, isM2M ? "m2m" : "column");
   var keyValue = filterValueInput(row).value;
-  var label = valueInput.dataset.m2mLabel || "";
+  var label = m2mFilterLabel(valueInput, keyValue);
   if (columnChanged && relation !== previousRelation) {
     clearFilterRowError(row);
     if (relation || previousRelation) {
       keyValue = "";
       label = "";
-      delete valueInput.dataset.m2mLabel;
+      setM2MFilterLabel(valueInput, "", "");
     }
   }
   row.dataset.m2mRelation = relation;
@@ -1148,6 +1168,7 @@ function initM2MFilterRows(manager) {
         ? String(result.label)
         : ev.detail.value;
     key.dataset.text = input.value;
+    setM2MFilterLabel(input, key.value, input.value);
     clearFilterRowError(row);
   });
 
@@ -1193,6 +1214,7 @@ function initM2MFilterRows(manager) {
         key.value = match.value;
         input.value = match.label;
         key.dataset.text = match.label;
+        setM2MFilterLabel(input, key.value, match.label);
         clearFilterRowError(row);
       } else {
         showFilterRowError(

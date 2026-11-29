@@ -6144,6 +6144,50 @@ def m2m_filter_query(page):
 
 
 @pytest.mark.playwright
+def test_m2m_filter_form_label_follows_key(page, m2m_server):
+    # Switching operators used to restore the label the server rendered for
+    # the key in the URL, whatever key the row then held
+    page.goto(f"{m2m_server}m2m/movies?_m2m.movie_actors=7")
+    row = page.locator(".filter-row-m2m")
+    search = row.locator("input.filter-value")
+    key = row.locator("input.filter-value-key")
+    op = row.locator(".filter-op select")
+    assert (search.input_value(), key.input_value()) == ("Person 7", "7")
+    search.fill("")
+    search.click()
+    page.keyboard.type("Person 12")
+    page.wait_for_function("""() => {
+        const option = document.querySelector(
+            '.filter-row-m2m .datasette-autocomplete-option'
+        );
+        return option && option.textContent.startsWith('Person 12');
+    }""")
+    page.keyboard.press("Enter")
+    assert (search.input_value(), key.input_value()) == ("Person 12", "12")
+    # "has any of" takes keys, so the input shows the key
+    op.select_option("in")
+    assert row.locator("input.filter-value").input_value() == "12"
+    assert key.count() == 0
+    # Back to "has": the label of the key it holds
+    op.select_option("exact")
+    assert (search.input_value(), key.input_value()) == ("Person 12", "12")
+    # A key typed while it was a plain input has no known label, so the
+    # key itself is shown rather than another row's label, even for the
+    # key the page was loaded with
+    op.select_option("in")
+    row.locator("input.filter-value").fill("7")
+    op.select_option("exact")
+    assert (search.input_value(), key.input_value()) == ("7", "7")
+    op.select_option("in")
+    row.locator("input.filter-value").fill("13")
+    op.select_option("exact")
+    assert (search.input_value(), key.input_value()) == ("13", "13")
+    with page.expect_navigation():
+        page.locator(".filters input[type=submit]").click()
+    assert m2m_filter_query(page) == [("_m2m.movie_actors", "13")]
+
+
+@pytest.mark.playwright
 def test_m2m_filter_form_add_change_remove(page, m2m_server):
     page.goto(f"{m2m_server}m2m/movies")
     blank = page.locator(".filter-row").filter(

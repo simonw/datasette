@@ -233,6 +233,11 @@ async def test_m2m_filter_form_rows(ds_client, lookup, op, value, label, display
     assert response.status_code == 200
     rows = _filter_form_rows(response.text)
     assert rows[0] == ("_filter_column_1", M2M, op, value, label)
+    # The label says which key it is for, see test_m2m_filter_form_label_follows_key
+    value_input = _filter_form(response.text).select_one(
+        ".filter-row-m2m input.filter-value"
+    )
+    assert value_input.get("data-m2m-label-for") == (value if label else None)
     # The blank row stays a column row
     assert rows[1] == ("_filter_column", "", "exact", "", None)
     form = _filter_form(response.text)

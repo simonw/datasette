@@ -1,5 +1,7 @@
 # Demo only: lets every visitor edit, so the m2m editing UI can be tried
-# without signing in. Serve this on a private network.
+# without signing in. Serve this on a private network. In m2m, visitors can
+# also create, alter and drop tables, to try creating and removing
+# many-to-many relationships.
 title: Many-to-many prototype
 databases:
   m2m:
@@ -7,6 +9,9 @@ databases:
       insert-row: true
       update-row: true
       delete-row: true
+      create-table: true
+      alter-table: true
+      drop-table: true
     tables:
       movies:
         # reviews is not a simple junction table (it has an id, two foreign

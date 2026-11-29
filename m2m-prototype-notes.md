@@ -422,3 +422,43 @@ The dialog fetches `GET /db/table/PK.json?_extra=m2m,referenced_by&_m2m_size=0` 
 - Tables the actor cannot view are not mentioned, so the warning list can be incomplete for a restricted actor.
 - Like `foreign_key_tables`, `referenced_by` only works for single-column primary keys and compares the referencing column with the primary key value, even when the foreign key references another column.
 - Deleting links does not refresh other rows on the table page whose m2m cells showed the deleted row (self-referential relationships).
+
+## Creating and removing relationships
+
+Code: `datasette/m2m_schema.py` (body parsing, name suggestion, `create_m2m_in_conn()` which runs on the write connection and raises `M2MSchemaError` before writing anything), `datasette/views/m2m_schema.py` (`M2MRelationshipsView`, `M2MCreateView`, `M2MDropView`, plus `relationship_metadata()` and `check_m2m_create_permissions()` shared with `TableCreateView`), `detected_m2m_relations_for_table()` and `m2m_relation_metadata()` split out of `datasette/m2m.py`. JS: "Many-to-many relationships in the create table and alter table dialogs" in `edit-tools.js`; CSS `.m2m-schema-*` at the end of `app.css`. Tests: `tests/test_m2m_schema.py`, `test_m2m_alter_dialog_*` and `test_m2m_create_table_dialog_with_relationships` in `tests/test_playwright.py` (own `m2m_schema_server` fixture). Screenshots: `demos/m2m/screenshots/relationships-*.png`.
+
+### API
+
+- `GET /<db>/<table>/-/m2m`: needs `view-table`. `junctions` (one entry per junction table: `links` capped at 10,000 with `facet_time_limit_ms`, `simple_junction`, `extra_columns`, `displayed`, `can_remove`, `read_only_reason`, and `relationships`, each in the `m2m` extra shape plus `displayed`), `m2m_config` (`"list"`, `"off"`, null), `can_create`, `create_path`, `drop_path`, and `names_in_use` (all `sqlite_master` names) only for actors with `create-table`. Lists the heuristic's relationships (ignoring config) plus configured ones.
+- `POST /<db>/<table>/-/m2m/-/create` `{"other_table": "tags", "name": "movies_tags"}` or `{"new_table": {"table": "awards", "label_column": "name"}}`, `name` optional. 201 with `junction`, `created_tables`, `schema`, `m2m_config` and `m2m: {name: info}` (the `m2m` extra shape, two entries for self-referential). Needs `create-table` on the database and `view-table` on both tables (an invisible other table is 404 `Table not found: tags`). Events: `create-table` for the new other table, then the junction.
+- `POST /<db>/<table>/-/m2m/-/drop` `{"junction": "movie_actors", "confirm": true}`: without `confirm` returns `row_count`, `extra_columns`, `relationships` and drops nothing (as `TableDropView` does). Needs `drop-table` on the junction; only simple junction tables of this table (400 otherwise). Event `drop-table`, plus a flash message.
+- `POST /<db>/-/create` takes `m2m: [ {…same items…} ]` (max 20), created after the table in the same write; any failure rolls back the table too and is reported as `m2m.N: …`. Refused if the table already exists. An item can name the new table as `other_table`.
+- Paths: the `/-/` after `m2m` keeps them apart from relationship names, and the row-level `/<db>/<table>/<pks>/-/m2m/<name>` route needs six segments, so it cannot match.
+
+### Schema decisions
+
+- Junction name: sorted table names joined by `_` (sqlite-utils `.m2m()`), `_2`, `_3`… until free against every table/view/index/trigger name, case-insensitively. A given name that exists is 400 `Cannot create junction table X: a table named X already exists`.
+- Columns `<table>_id`, declared type copied from the referenced primary key (text pks give `TEXT`), `NOT NULL`, compound primary key, plus `idx_<junction>_<far>` on the second column. Decision: `NOT NULL` added to the brief's SQL because SQLite allows nulls in a compound primary key (#2807), matching what the create table API does for compound pks and the demo's own junctions.
+- Self-referential: `movies_movies (movies_id, related_movies_id)`.
+- Compound or missing (rowid) primary key, views, virtual/shadow tables: refused with a message naming the problem.
+- New other table: `CREATE TABLE t ([id] INTEGER PRIMARY KEY, label TEXT)`; label `id` refused. With two columns Datasette picks the label column automatically.
+- Caching: everything goes through `_cached_schema_lookup`, keyed on `PRAGMA schema_version`, which is re-read after any write, so the new relationship shows on the next request (tested: `test_new_relationship_shows_up_immediately`, and the Playwright tests check the column after the reload).
+
+### Explicit `m2m` config lists
+
+Decision: Datasette does not edit configuration. A table whose config has an `m2m` list (or `m2m: false`) does not show a new relationship. The create response says `displayed: false` and `m2m_config: "list"`; the alter dialog's section has a note under the list ("The m2m configuration for movies lists the relationships its pages show, so … are not shown until they are added to it"), each such junction says "Not shown on this table's pages.", and after creating one the status line says "It is not shown on this table's pages, because their m2m configuration lists the relationships to show: add X to that list to show it." In the demo `movies` has a list; `people`, `awards` and `studios` do not, so people ↔ awards shows immediately.
+
+### UI
+
+- Alter dialog: section between the columns and "Rename table", loaded from `alterTable.m2mPath` when the dialog opens. "Add relationship…" and "Remove" are dialog steps (like "Drop table"), using the review panel and their own footer buttons; they are applied straight away, independently of pending column edits, which are kept. After a change the list reloads with a status line, and closing the dialog reloads the page.
+- Add step: one select (tables from `/-/foreign-key-targets`, i.e. single-pk tables the actor can see, the table itself as "X (this table)", then "A new table…" which reveals table name + label column), junction name prefilled and following the choice until edited, a hint naming the two columns. Name collisions are caught in the browser from `names_in_use` and again by the API. Enter creates.
+- Remove step: warning naming the junction, link count and extra columns whose data is lost; an unchecked "Delete X and its N links" checkbox; "Remove relationship" disabled until it is ticked. Focus goes to the heading, not the button.
+- Create dialog: same section (manual mode only, hidden for "Create table from data"), with an inline form; staged relationships are listed with "Don't create", junction names follow the table name unless edited, and are sent as `m2m` in the create request. A chosen-but-not-added relationship is added when Create table is pressed. Requires exactly one primary key column.
+- Checked at 1280×900 and 390×844 (chromium); nothing clipped. Long footers wrap button labels at phone width.
+
+### Gaps
+
+- Link counts are junction rows, capped at 10,000; the remove step shows the exact count.
+- The table picker lists only tables with a single-column primary key, so a compound-pk table is never offered (the hint says so); the API error covers direct calls.
+- A relationship created for a table whose other side has an explicit `m2m` list is not shown there either; only this table's side is reported.
+- No way to remove a non-simple junction from this UI (by design: drop the table itself).

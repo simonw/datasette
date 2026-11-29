@@ -6,6 +6,7 @@ Build demos/m2m/m2m.db, a database for trying out the many-to-many prototype.
 Covers: a plain junction with a compound primary key, two junctions between
 the same pair of tables, junctions with extra columns (one optional, one required), a junction with
 its own integer primary key, a self-referential junction, text primary keys,
+two unlinked tables to try creating relationships with (awards, studios),
 a row with 10,000 related rows, one with 11,000 (past the count cap), one with 300, and a table that has two
 foreign keys but is NOT a simple junction (reviews): it is shown read-only on
 users, and configured, so it can be edited, on movies.
@@ -84,6 +85,10 @@ create index reviews_user on reviews(user_id);
 create index movie_actors_person on movie_actors(person_id);
 create index movie_directors_person on movie_directors(person_id);
 create index movie_genres_genre on movie_genres(genre_slug);
+-- Not linked to anything yet: for trying out "Add relationship" in the
+-- alter table dialog, for example people <-> awards
+create table awards (id integer primary key, name text);
+create table studios (id integer primary key, name text, founded integer);
 """)
 
 adjectives = "Silent Crimson Last Electric Hollow Midnight Golden Broken Distant Paper Iron Velvet Burning Frozen Secret".split()
@@ -193,6 +198,34 @@ db.executemany(
 )
 db.execute("insert into movie_directors values (41, 1)")
 db.execute("insert into movie_genres values (41, 'drama')")
+db.executemany(
+    "insert into awards (name) values (?)",
+    [
+        (name,)
+        for name in (
+            "Best Picture",
+            "Best Director",
+            "Best Actor",
+            "Best Actress",
+            "Best Supporting Actor",
+            "Best Supporting Actress",
+            "Best Original Screenplay",
+            "Best Cinematography",
+            "Best Editing",
+            "Best Original Score",
+        )
+    ],
+)
+db.executemany(
+    "insert into studios (name, founded) values (?, ?)",
+    [
+        ("Harbor Light Pictures", 1921),
+        ("Crimson Atlas Films", 1948),
+        ("Paper Lantern Studios", 1977),
+        ("Velvet Echo Productions", 1994),
+        ("Iron Orchard Media", 2009),
+    ],
+)
 db.commit()
 db.execute("analyze")
 db.commit()

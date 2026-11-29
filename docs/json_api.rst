@@ -1648,6 +1648,8 @@ The m2m extra
           "can_add": true,
           "can_remove": true,
           "can_update": true,
+          "can_create": true,
+          "create_label_column": "tag",
           "extra_columns": [],
           "unique_pair": false,
           "simple_junction": true,
@@ -1708,6 +1710,8 @@ Each relationship is keyed by its :ref:`name <many_to_many_names>` and has the f
     The :ref:`autocomplete endpoint <TableAutocompleteView>` for searching the related table for rows to link, or ``null`` if ``other_column`` is not its primary key.
 ``can_add``, ``can_remove`` and ``can_update``
     Whether the current actor can add or remove links, or change their extra columns, which requires the :ref:`actions_insert_row`, :ref:`actions_delete_row` or :ref:`actions_update_row` permission on the junction table. All three are ``false`` for a relationship through a junction table that is not simple (``simple_junction`` is ``false``), unless the relationship is listed in the :ref:`m2m table configuration <table_configuration_m2m>`.
+``can_create`` and ``create_label_column``
+    ``can_create`` is ``true`` if the current actor can create a new row of the related table from just a label, and link it, using a ``create`` item in the :ref:`write API <M2MWriteView>`. ``create_label_column`` is then the column that the label is for, the related table's :ref:`label column <table_configuration_label_column>`, and otherwise ``null``. This needs ``can_add``, the :ref:`actions_insert_row` permission on the related table, and a related table that a row can be made for from its label alone: it has a label column, its primary key is the single column ``other_column``, which is either an ``INTEGER`` primary key that SQLite assigns or the label column itself (such as a ``slug text primary key``), and every other column can be null, has a default or is generated. :ref:`Extra columns <many_to_many_extra_columns>` of the junction table that are required do not stop it, since they are set for the new link.
 ``extra_columns``
     The junction table's :ref:`extra columns <many_to_many_extra_columns>`, such as a ``role``: every column apart from the two foreign keys, an ``INTEGER`` primary key and generated columns. Each one is an object with the column's ``name``, its declared ``type`` (an empty string if it has none), ``notnull`` (``true`` if the column is ``NOT NULL``), ``has_default`` (``true`` if it has a default value), ``default`` (the default as a SQL expression, or ``null``), ``sqlite_type`` (the type affinity, such as ``TEXT``), ``column_type`` (an assigned :ref:`column type <table_configuration_column_types>` as ``{"type", "config"}``, or ``null``) and ``autocomplete_url`` (an :ref:`autocomplete endpoint <TableAutocompleteView>` if the column is a foreign key to a table with a single primary key, otherwise ``null``). A column that is ``notnull`` without a default must be given a value when adding a link using the :ref:`write API <M2MWriteView>`. An empty list for a junction table with no extra columns.
 ``simple_junction``
@@ -2752,6 +2756,7 @@ To link a row to rows in another table through a :ref:`many-to-many relationship
 - ``remove`` is a list of values.
 - ``add`` is a list of values, or of objects with a ``value`` and a ``through`` object that sets the junction table's :ref:`extra columns <many_to_many_extra_columns>` for the new link, the same ``through`` that the :ref:`m2m extra <json_api_m2m_extra>` returns. The two can be mixed.
 - ``update`` is a list of objects with a ``value`` and a ``through`` object, which set extra columns of links that already exist.
+- An ``add`` item can be ``{"create": {"<label column>": "<label>"}}`` instead, optionally with a ``through`` object, to :ref:`create a row of the related table <M2MWriteView_create>` and link it.
 
 .. code-block:: json
 
@@ -2771,7 +2776,7 @@ Adding a value that is already linked does nothing, even if it has a ``through``
 
 Updating a value that is not linked to the row is an error. ``update`` cannot be used if the junction table can link the same pair of rows more than once (``unique_pair`` is ``false`` in the :ref:`m2m extra <json_api_m2m_extra>`), because a value does not identify one junction row. Each added value must exist in the related table, and is stored using the related table's own value, so ``"3"`` sent for an integer primary key is stored as the integer ``3``.
 
-If successful, this will return a ``200`` status code. The response includes the number of junction rows ``added``, ``removed`` and ``updated``, the actor's ``can_add``, ``can_remove`` and ``can_update`` permissions, followed by the row's links after the change in the same format as an item in the ``rows`` of the :ref:`m2m extra <json_api_m2m_extra>`, including the ``through`` values of extra columns. For example, adding tags 3 and 5 to a movie with no tags:
+If successful, this will return a ``200`` status code. The response includes the number of junction rows ``added``, ``removed`` and ``updated``, a list of the related table rows that were ``created`` (empty unless ``add`` had ``create`` items), the actor's ``can_add``, ``can_remove``, ``can_update`` and ``can_create`` permissions, followed by the row's links after the change in the same format as an item in the ``rows`` of the :ref:`m2m extra <json_api_m2m_extra>`, including the ``through`` values of extra columns. For example, adding tags 3 and 5 to a movie with no tags:
 
 ::
 
@@ -2792,11 +2797,13 @@ Returns:
         "added": 2,
         "removed": 0,
         "updated": 0,
+        "created": [],
         "name": "movie_tags",
         "row_path": "1",
         "can_add": true,
         "can_remove": true,
         "can_update": true,
+        "can_create": true,
         "timed_out": false,
         "total": 2,
         "total_capped": false,
@@ -2831,6 +2838,44 @@ Any errors will use the :ref:`standard error format <json_api_errors>`. These ch
 - ``404`` if the database, table or row does not exist, or if there is no relationship with that name that the actor can see.
 
 Adding links records an ``insert-rows`` :ref:`event <events>` for the junction table, and removing them records a ``delete-row`` event for the junction table with the primary key of the row whose links were removed, since junction table rows often have no primary key of their own. Each updated link records an ``update-row`` event for the junction table with the primary key of the junction row, or its ``rowid``.
+
+.. _M2MWriteView_create:
+
+Creating a related row and linking it
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+An ``add`` item can create a new row of the related table from a label, and link it, in the same request. This is how the row edit dialog's "+ Create tags row" suggestion is saved:
+
+.. code-block:: json
+
+    {
+        "add": [
+            {"create": {"tag": "No-match"}},
+            {"create": {"name": "Ada"}, "through": {"role": "Lead"}}
+        ]
+    }
+
+The second item shows a ``through`` object, for a relationship with :ref:`extra columns <many_to_many_extra_columns>`. Required extra columns must be given values, as for any other new link.
+
+``create`` must name exactly one column, the ``create_label_column`` from the :ref:`m2m extra <json_api_m2m_extra>`, and its value must be a string that is not blank. This is not a general insert: any other column is left to its default value or ``null``. It can only be used when ``can_create`` is ``true``, which describes the tables it works for.
+
+If the label column is unique, because it is the primary key or has a unique index, and a row with exactly that label exists already, that row is linked and nothing is created. Otherwise a new row is created even if another row has the same label. The same label given twice in one request creates one row. The response lists the rows that were created, with the new row's ``value`` (its primary key) and ``label``:
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "added": 1,
+        "created": [{"value": 31, "label": "No-match"}]
+    }
+
+The response also has the other keys described above. Rows are created and linked in the same transaction as the rest of the request: if anything fails, nothing is created. Creating rows needs the :ref:`actions_insert_row` permission on the related table as well as on the junction table. Errors, checked before anything is written:
+
+- ``400`` if ``create`` names any other column, for example ``create can only set tag, the label column of tags: got id, tag``, or the label is blank or not a string, or an item has both ``value`` and ``create``.
+- ``400`` if rows of the related table cannot be created from a label, for example ``Cannot create topics rows through movie_topics: column weight is required``.
+- ``403`` ``Permission denied: need insert-row on tags`` without permission to insert rows into the related table.
+
+Creating rows records an ``insert-rows`` :ref:`event <events>` for the related table, before the one for the junction table.
 
 .. _M2MRelationshipsView:
 

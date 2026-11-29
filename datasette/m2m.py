@@ -340,6 +340,15 @@ class DisplayedM2M:
     simple_junction: bool = True
     # True if the relationship is listed in the table's m2m configuration
     configured: bool = False
+    # The other table's label column, when a new row of the other table can
+    # be created from just a label and linked, see other_table_create_rule()
+    create_label_column: str | None = None
+    # Why a new row of the other table cannot be created from a label, when
+    # create_label_column is None
+    create_reason: str | None = None
+    # create_label_column is set, and the actor can insert rows into the
+    # other table as well as the junction table
+    can_create: bool = False
 
     @property
     def name(self):
@@ -434,6 +443,95 @@ async def _extra_column_infos(datasette, request, db, relation, extra_columns):
             )
         )
     return infos
+
+
+def _without_rowid_fn(table):
+    def fn(conn):
+        row = conn.execute(
+            "select sql from sqlite_master where type = 'table' and name = :t",
+            {"t": table},
+        ).fetchone()
+        return bool(
+            row and row[0] and re.search(r"without\s+rowid", row[0], re.IGNORECASE)
+        )
+
+    return fn
+
+
+def _is_rowid_alias(column, without_rowid):
+    return (column.type or "").strip().upper() == "INTEGER" and not without_rowid
+
+
+async def other_table_create_rule(db, relation, label_column):
+    """
+    ``(label_column, None)`` if a new row of the relationship's other table
+    can be created from nothing but a value for its label column, otherwise
+    ``(None, reason)``. That needs:
+
+    - a label column, see ``Database.label_column_for_table()``
+    - a single-column primary key, which is the column the junction table
+      points at, and which is either an ``INTEGER`` primary key that SQLite
+      assigns, or the label column itself (a text key such as
+      ``genres.slug``)
+    - every other column to be nullable, have a default, or be generated
+    """
+    other = relation.other_table
+    columns = [c for c in await db.table_column_details(other) if not c.hidden]
+    by_name = {c.name: c for c in columns}
+    if not label_column or label_column not in by_name:
+        return None, f"{other} has no label column"
+    if by_name[label_column].generated:
+        return None, f"its label column {label_column} is a generated column"
+    pks = await db.primary_keys(other)
+    if len(pks) != 1:
+        return None, f"{other} does not have a single-column primary key"
+    if pks[0] != relation.other_column:
+        return None, (
+            f"{relation.junction}.{relation.far_column} does not point at the "
+            f"primary key of {other}"
+        )
+    without_rowid = await db._cached_schema_lookup(
+        ("m2m_without_rowid", other), _without_rowid_fn(other), table=other
+    )
+    pk = by_name[pks[0]]
+    auto_pk = _is_rowid_alias(pk, without_rowid)
+    if pk.name == label_column:
+        if auto_pk:
+            return None, f"its label column {label_column} is an integer primary key"
+    elif not auto_pk:
+        return None, (
+            f"its primary key {pk.name} is neither an INTEGER primary key nor "
+            f"its label column, {label_column}"
+        )
+    required = [
+        c.name
+        for c in columns
+        if c.name != label_column
+        and not (c.name == pk.name and auto_pk)
+        and not c.generated
+        and c.notnull
+        and c.default_value is None
+    ]
+    if required:
+        return None, "column{} {} {} required".format(
+            "s" if len(required) > 1 else "",
+            ", ".join(required),
+            "are" if len(required) > 1 else "is",
+        )
+    return label_column, None
+
+
+async def column_is_unique(db, table, column):
+    "True if ``column`` is the table's primary key or has a unique index"
+    if await db.primary_keys(table) == [column]:
+        return True
+    rows = await db._cached_schema_lookup(
+        ("m2m_unique_indexes", table), _unique_indexes_fn(table), table=table
+    )
+    indexes = {}
+    for index_name, index_column in rows:
+        indexes.setdefault(index_name, []).append(index_column)
+    return any(columns == [column] for columns in indexes.values())
 
 
 def extra_column_required(column):
@@ -660,10 +758,21 @@ async def _displayed_from_relation(
         can_add = bool(permissions.get("insert-row"))
         can_remove = bool(permissions.get("delete-row"))
         can_update = bool(permissions.get("update-row"))
+    label_column = await db.label_column_for_table(relation.other_table)
+    create_label_column, create_reason = await other_table_create_rule(
+        db, relation, label_column
+    )
+    can_create = False
+    if can_add and create_label_column:
+        can_create = await datasette.allowed(
+            action="insert-row",
+            resource=TableResource(database=db.name, table=relation.other_table),
+            actor=actor,
+        )
     return DisplayedM2M(
         relation=relation,
         label=label or relation.other_table,
-        label_column=await db.label_column_for_table(relation.other_table),
+        label_column=label_column,
         reverse_name=reverse_name,
         other_column_is_pk=other_pks == [relation.other_column],
         other_column_typed=(other_column_type or "").strip().upper() in ("", "BLOB"),
@@ -677,6 +786,9 @@ async def _displayed_from_relation(
         unique_pair=unique_pair,
         simple_junction=simple_junction,
         configured=configured,
+        create_label_column=create_label_column,
+        create_reason=create_reason,
+        can_create=bool(can_create),
         junction_order=(
             []
             if unique_pair or not extra_columns
@@ -993,6 +1105,12 @@ def m2m_relation_info(displayed):
         "can_add": displayed.can_add,
         "can_remove": displayed.can_remove,
         "can_update": displayed.can_update,
+        # A new row of the other table can be created from its label and
+        # linked, by an add item like {"create": {create_label_column: ...}}
+        "can_create": displayed.can_create,
+        "create_label_column": (
+            displayed.create_label_column if displayed.can_create else None
+        ),
         "extra_columns": displayed.extra_column_infos,
         "unique_pair": displayed.unique_pair,
         "simple_junction": displayed.simple_junction,

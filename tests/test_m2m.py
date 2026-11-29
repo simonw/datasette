@@ -6,6 +6,7 @@ a table by a many-to-many relationship through a junction table.
 import json
 import time
 import urllib.parse
+import uuid
 
 import pytest
 import pytest_asyncio
@@ -1026,6 +1027,8 @@ async def test_m2m_extra_table_json(movies_ds):
         "can_add": False,
         "can_remove": False,
         "can_update": False,
+        "can_create": False,
+        "create_label_column": None,
         "other_column_is_pk": True,
         "autocomplete_url": "/data/actors/-/autocomplete",
         "extra_columns": [
@@ -2011,6 +2014,393 @@ async def test_m2m_write_update_permission(extra_ds):
     assert columns[0]["can_update"] is True
     response = await extra_ds.client.get("/data/films/1", cookies=cookies)
     assert 'data-m2m-can-update="1"' in response.text
+
+
+# ---------------------------------------------------------------------------
+# Creating a row of the other table and linking it in one request:
+# POST .../-/m2m/NAME {"add": [{"create": {label_column: "label"}}]}
+# ---------------------------------------------------------------------------
+
+CREATE_SCHEMA = """
+    create table posts (id integer primary key, title text);
+    -- Can be created from a label: integer primary key, nothing required
+    create table tags (id integer primary key, name text);
+    -- The label is the text primary key
+    create table genres (slug text primary key, description text);
+    -- Labels are unique, and a column has a default
+    create table topics (
+        id integer primary key, name text unique, weight integer default 1
+    );
+    -- Cannot be created from a label: weight is required
+    create table locked (id integer primary key, name text, weight integer not null);
+    create table post_tags (
+        post_id integer not null references posts(id),
+        tag_id integer not null references tags(id),
+        primary key (post_id, tag_id)
+    );
+    create table post_genres (
+        post_id integer not null references posts(id),
+        genre_slug text not null references genres(slug),
+        primary key (post_id, genre_slug)
+    );
+    create table post_topics (
+        post_id integer not null references posts(id),
+        topic_id integer not null references topics(id),
+        note text check (note is null or note != 'bad'),
+        primary key (post_id, topic_id)
+    );
+    create table post_locked (
+        post_id integer not null references posts(id),
+        locked_id integer not null references locked(id),
+        primary key (post_id, locked_id)
+    );
+    -- A required extra column
+    create table post_roles (
+        post_id integer not null references posts(id),
+        tag_id integer not null references tags(id),
+        job text not null,
+        primary key (post_id, tag_id)
+    );
+    insert into posts values (1, 'First'), (2, 'Second');
+    insert into tags values (1, 'python'), (2, 'sqlite');
+    insert into genres values ('noir', null);
+    insert into topics (id, name) values (1, 'Databases');
+    insert into locked values (1, 'Locked', 1);
+    insert into post_tags values (1, 1);
+"""
+
+
+@pytest_asyncio.fixture
+async def create_ds():
+    ds = Datasette(memory=True)
+    ds.root_enabled = True
+    db = ds.add_memory_database("test_m2m_create", name="data")
+    await db.execute_write_script(CREATE_SCHEMA)
+    await ds.invoke_startup()
+    return ds
+
+
+async def _rows(ds, sql):
+    return [list(r) for r in (await ds.get_database("data").execute(sql)).rows]
+
+
+async def test_m2m_create_metadata(create_ds):
+    cookies = {"ds_actor": create_ds.client.actor_cookie({"id": "root"})}
+    response = await create_ds.client.get(
+        "/data/posts/1.json?_extra=m2m", cookies=cookies
+    )
+    m2m = response.json()["m2m"]
+    flags = {
+        name: (info["can_create"], info["create_label_column"])
+        for name, info in m2m.items()
+    }
+    assert flags == {
+        "post_tags": (True, "name"),
+        # The text primary key is the label column
+        "post_genres": (True, "slug"),
+        "post_topics": (True, "name"),
+        # locked.weight is required
+        "post_locked": (False, None),
+        # A required extra column is filled in when adding, as for links to
+        # rows that exist already
+        "post_roles": (True, "name"),
+    }
+    # The insert dialog gets the same keys from the table page
+    response = await create_ds.client.get("/data/posts", cookies=cookies)
+    columns = json.loads(
+        response.text.split('class="datasette-m2m-columns">')[1].split("</script>")[0]
+    )
+    assert {
+        c["name"]: (c["can_create"], c["create_label_column"]) for c in columns
+    } == (flags)
+    # Without insert-row on the other table, or on the junction table
+    for tables in (
+        {"post_tags": ["ir"]},
+        {"tags": ["ir"]},
+    ):
+        token = _restricted_token(create_ds, ["vt"], tables)
+        response = await create_ds.client.get(
+            "/data/posts/1.json?_extra=m2m",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        info = response.json()["m2m"]["post_tags"]
+        assert (info["can_create"], info["create_label_column"]) == (False, None)
+    token = _restricted_token(create_ds, ["vt"], {"post_tags": ["ir"], "tags": ["ir"]})
+    response = await create_ds.client.get(
+        "/data/posts/1.json?_extra=m2m", headers={"Authorization": f"Bearer {token}"}
+    )
+    assert response.json()["m2m"]["post_tags"]["can_create"] is True
+    # Anonymous
+    response = await create_ds.client.get("/data/posts/1.json?_extra=m2m")
+    assert response.json()["m2m"]["post_tags"]["can_create"] is False
+
+
+@pytest.mark.parametrize(
+    "schema,can_create",
+    (
+        ("create table o (id integer primary key, name text)", True),
+        # Not an integer primary key that SQLite assigns
+        ("create table o (id int primary key, name text)", False),
+        ("create table o (id text primary key, name text unique)", False),
+        ("create table o (id integer primary key, name text) without rowid", False),
+        # No label column
+        ("create table o (id integer primary key, a text, b text)", False),
+        # Required columns
+        ("create table o (id integer primary key, name text, n int not null)", False),
+        # ...unless they have a default, or are generated
+        (
+            "create table o (id integer primary key, name text, "
+            "n int not null default 0)",
+            True,
+        ),
+        (
+            "create table o (id integer primary key, name text, "
+            "n int generated always as (length(name)))",
+            True,
+        ),
+        # The label column is the text primary key
+        ("create table o (code text primary key)", True),
+    ),
+)
+async def test_m2m_create_rule(schema, can_create):
+    ds = Datasette(memory=True)
+    ds.root_enabled = True
+    db = ds.add_memory_database(f"test_m2m_create_rule_{uuid.uuid4().hex}", name="data")
+    await db.execute_write_script(schema + """;
+        create table posts (id integer primary key);
+        create table post_o (
+            post_id integer references posts(id),
+            o_id references o,
+            primary key (post_id, o_id)
+        );
+        insert into posts values (1);
+        """)
+    await ds.invoke_startup()
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    response = await ds.client.get("/data/posts/1.json?_extra=m2m", cookies=cookies)
+    assert response.json()["m2m"]["post_o"]["can_create"] is can_create
+
+
+async def test_m2m_create_and_link(create_ds):
+    from datasette.events import InsertRowsEvent
+
+    events = []
+
+    async def track(event):
+        events.append(event)
+
+    create_ds.track_event = track
+    response = await _post_m2m(
+        create_ds,
+        "/data/posts/1/-/m2m/post_tags",
+        {
+            "add": [
+                2,
+                {"create": {"name": "No-match"}},
+                {"create": {"name": "No-match"}},
+            ]
+        },
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    # The same label twice creates one row
+    assert data["created"] == [{"value": 3, "label": "No-match"}]
+    assert data["added"] == 2
+    assert data["can_create"] is True
+    assert [i["label"] for i in data["items"]] == ["No-match", "sqlite", "python"]
+    assert await _rows(create_ds, "select * from tags order by id") == [
+        [1, "python"],
+        [2, "sqlite"],
+        [3, "No-match"],
+    ]
+    assert [(type(e), e.table, e.num_rows) for e in events] == [
+        (InsertRowsEvent, "tags", 1),
+        (InsertRowsEvent, "post_tags", 2),
+    ]
+    # tags.name is not unique, so the same label creates another row
+    response = await _post_m2m(
+        create_ds,
+        "/data/posts/2/-/m2m/post_tags",
+        {"add": [{"create": {"name": "No-match"}}]},
+    )
+    assert response.json()["created"] == [{"value": 4, "label": "No-match"}]
+    # Nothing created: "created" is an empty list
+    response = await _post_m2m(
+        create_ds, "/data/posts/2/-/m2m/post_tags", {"remove": [4]}
+    )
+    assert response.json()["created"] == []
+
+
+async def test_m2m_create_existing_unique_label_links_it(create_ds):
+    # topics.name is unique: an existing row with that label is linked
+    response = await _post_m2m(
+        create_ds,
+        "/data/posts/1/-/m2m/post_topics",
+        {"add": [{"create": {"name": "Databases"}}, {"create": {"name": "Python"}}]},
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["created"] == [{"value": 2, "label": "Python"}]
+    assert data["added"] == 2
+    assert await _rows(create_ds, "select * from topics order by id") == [
+        [1, "Databases", 1],
+        [2, "Python", 1],
+    ]
+
+
+async def test_m2m_create_text_primary_key(create_ds):
+    path = "/data/posts/1/-/m2m/post_genres"
+    response = await _post_m2m(create_ds, path, {"add": [{"create": {"slug": "pulp"}}]})
+    assert response.status_code == 200, response.text
+    assert response.json()["created"] == [{"value": "pulp", "label": "pulp"}]
+    # The primary key is unique, so an existing one is linked
+    response = await _post_m2m(create_ds, path, {"add": [{"create": {"slug": "noir"}}]})
+    assert response.json()["created"] == []
+    assert await _rows(create_ds, "select * from post_genres order by 2") == [
+        [1, "noir"],
+        [1, "pulp"],
+    ]
+    assert await _rows(create_ds, "select slug from genres order by 1") == [
+        ["noir"],
+        ["pulp"],
+    ]
+
+
+async def test_m2m_create_with_required_extra_column(create_ds):
+    path = "/data/posts/1/-/m2m/post_roles"
+    response = await _post_m2m(create_ds, path, {"add": [{"create": {"name": "Ed"}}]})
+    assert response.status_code == 400
+    assert response.json()["errors"] == [
+        'Cannot add {"name": "Ed"} through post_roles: column job must be set, '
+        'for example {"create": {"name": "Ed"}, "through": {"job": ...}}'
+    ]
+    assert await _rows(create_ds, "select count(*) from tags") == [[2]]
+    response = await _post_m2m(
+        create_ds,
+        path,
+        {"add": [{"create": {"name": "Ed"}, "through": {"job": "Editor"}}]},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["created"] == [{"value": 3, "label": "Ed"}]
+    assert await _rows(create_ds, "select * from post_roles") == [[1, 3, "Editor"]]
+
+
+async def test_m2m_create_is_one_transaction(create_ds):
+    # The second link breaks a check constraint after the first new row
+    # was created: nothing is written, not even the removal
+    response = await _post_m2m(
+        create_ds,
+        "/data/posts/1/-/m2m/post_topics",
+        {
+            "add": [
+                {"create": {"name": "Fine"}},
+                {"create": {"name": "Broken"}, "through": {"note": "bad"}},
+            ]
+        },
+    )
+    assert response.status_code == 400
+    assert "CHECK constraint failed" in response.json()["errors"][0]
+    assert await _rows(create_ds, "select name from topics") == [["Databases"]]
+    assert await _rows(create_ds, "select count(*) from post_topics") == [[0]]
+    response = await _post_m2m(
+        create_ds,
+        "/data/posts/1/-/m2m/post_tags",
+        {"remove": [1], "add": [{"create": {"name": 'x"y'}}, 99]},
+    )
+    assert response.status_code == 400
+    assert await _rows(create_ds, "select * from post_tags") == [[1, 1]]
+    assert await _rows(create_ds, "select count(*) from tags") == [[2]]
+
+
+@pytest.mark.parametrize(
+    "path,body,status,error",
+    (
+        (
+            "/data/posts/1/-/m2m/post_tags",
+            {"add": [{"create": {"name": "x", "id": 5}}]},
+            400,
+            "create can only set name, the label column of tags: got id, name",
+        ),
+        (
+            "/data/posts/1/-/m2m/post_tags",
+            {"add": [{"create": {"title": "x"}}]},
+            400,
+            "create can only set name, the label column of tags: got title",
+        ),
+        (
+            "/data/posts/1/-/m2m/post_tags",
+            {"add": [{"create": {}}]},
+            400,
+            "create can only set name, the label column of tags: got nothing",
+        ),
+        (
+            "/data/posts/1/-/m2m/post_tags",
+            {"add": [{"create": {"name": "  "}}]},
+            400,
+            "create name must be a string that is not blank",
+        ),
+        (
+            "/data/posts/1/-/m2m/post_tags",
+            {"add": [{"create": {"name": 5}}]},
+            400,
+            "create name must be a string that is not blank",
+        ),
+        (
+            "/data/posts/1/-/m2m/post_tags",
+            {"add": [{"create": "x"}]},
+            400,
+            'create must be an object like {"create": {"name": "New tag"}}',
+        ),
+        (
+            "/data/posts/1/-/m2m/post_tags",
+            {"add": [{"value": 2, "create": {"name": "x"}}]},
+            400,
+            'An add item can have a value or create, not both: {"value": 2, '
+            '"create": {"name": "x"}}',
+        ),
+        (
+            "/data/posts/1/-/m2m/post_tags",
+            {"update": [{"create": {"name": "x"}, "through": {}}]},
+            400,
+            "Invalid keys in update item: create",
+        ),
+        (
+            "/data/posts/1/-/m2m/post_locked",
+            {"add": [{"create": {"name": "x"}}]},
+            400,
+            "Cannot create locked rows through post_locked: column weight is required",
+        ),
+    ),
+)
+async def test_m2m_create_errors(create_ds, path, body, status, error):
+    response = await _post_m2m(create_ds, path, body)
+    assert response.status_code == status, response.text
+    assert response.json()["errors"] == [error]
+    assert await _rows(create_ds, "select count(*) from tags") == [[2]]
+    assert await _rows(create_ds, "select count(*) from locked") == [[1]]
+
+
+async def test_m2m_create_permission(create_ds):
+    path = "/data/posts/1/-/m2m/post_tags"
+    body = {"add": [{"create": {"name": "New"}}]}
+    # insert-row on the junction table, but not on tags
+    token = _restricted_token(create_ds, ["vt"], {"post_tags": ["ir"]})
+    response = await _post_m2m(create_ds, path, body, token=token)
+    assert response.status_code == 403
+    assert response.json()["errors"] == ["Permission denied: need insert-row on tags"]
+    # insert-row on tags, but not on the junction table
+    token = _restricted_token(create_ds, ["vt"], {"tags": ["ir"]})
+    response = await _post_m2m(create_ds, path, body, token=token)
+    assert response.status_code == 403
+    assert response.json()["errors"] == [
+        "Permission denied: need insert-row on post_tags"
+    ]
+    assert await _rows(create_ds, "select count(*) from tags") == [[2]]
+    # Both
+    token = _restricted_token(create_ds, ["vt"], {"tags": ["ir"], "post_tags": ["ir"]})
+    response = await _post_m2m(create_ds, path, body, token=token)
+    assert response.status_code == 200, response.text
+    assert response.json()["created"] == [{"value": 3, "label": "New"}]
 
 
 # ---------------------------------------------------------------------------

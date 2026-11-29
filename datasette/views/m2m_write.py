@@ -12,6 +12,7 @@ from datasette.m2m import (
     M2M_MAX_SIZE,
     M2M_ROW_DEFAULT_SIZE,
     _displayed_from_relation,
+    column_is_unique,
     displayed_m2m_relations_for_table,
     extra_column_required,
     m2m_data_for_rows,
@@ -57,9 +58,12 @@ def _valid_extra_value(value):
 
 def _parse_item(item, key, relation, extra_columns):
     """
-    ``(value, through)`` for one item of ``add`` or ``update``: a bare value,
-    or ``{"value": v, "through": {column: value}}``. ``through`` may only
-    name the junction table's extra columns.
+    ``(value, through, create)`` for one item of ``add`` or ``update``: a
+    bare value, or ``{"value": v, "through": {column: value}}``. ``through``
+    may only name the junction table's extra columns. An ``add`` item can be
+    ``{"create": {label_column: "label"}}`` instead of a value, to create a
+    new row of the other table: then ``value`` is None and ``create`` is that
+    object, checked by ``_parse_create()``.
     """
     if not isinstance(item, dict):
         if key == "update":
@@ -69,25 +73,40 @@ def _parse_item(item, key, relation, extra_columns):
             )
         if not _valid_value(item):
             raise _ItemError(f"{key} must be a list of strings or numbers")
-        return item, {}
-    invalid = set(item) - {"value", "through"}
+        return item, {}, None
+    allowed = {"value", "through"} | ({"create"} if key == "add" else set())
+    invalid = set(item) - allowed
     if invalid:
         raise _ItemError(
             "Invalid keys in {} item: {}".format(key, ", ".join(sorted(invalid)))
         )
-    value = item.get("value")
-    if not _valid_value(value):
-        raise _ItemError(f"Each {key} item needs a value that is a string or number")
+    create = item.get("create")
+    if "create" in item:
+        if "value" in item:
+            raise _ItemError(
+                "An add item can have a value or create, not both: "
+                + json.dumps(item, default=repr)
+            )
+        if not isinstance(create, dict):
+            raise _ItemError(
+                'create must be an object like {"create": {"name": "New tag"}}'
+            )
+        value = None
+    else:
+        value = item.get("value")
+        if not _valid_value(value):
+            raise _ItemError(
+                f"Each {key} item needs a value that is a string or number"
+            )
+    described = json.dumps(value) if create is None else json.dumps(create)
     through = item.get("through")
     if through is None:
         through = {}
     if not isinstance(through, dict):
-        raise _ItemError(
-            f"through must be an object, in {key} item {json.dumps(value)}"
-        )
+        raise _ItemError(f"through must be an object, in {key} item {described}")
     if key == "update" and not through:
         raise _ItemError(
-            f"update item {json.dumps(value)} needs a through object with at least "
+            f"update item {described} needs a through object with at least "
             "one column"
         )
     unknown = [c for c in through if c not in extra_columns]
@@ -113,7 +132,29 @@ def _parse_item(item, key, relation, extra_columns):
             raise _ItemError(
                 f"Invalid value for {column}: must be a string, number or null"
             )
-    return value, through
+    return value, through, create
+
+
+def _parse_create(create, displayed):
+    """
+    The label from a ``{"create": {label_column: "label"}}`` add item. Only
+    the label column can be given: this creates a row from its label, it is
+    not a general insert.
+    """
+    relation = displayed.relation
+    label_column = displayed.create_label_column
+    if set(create) != {label_column}:
+        raise _ItemError(
+            "create can only set {}, the label column of {}: got {}".format(
+                label_column,
+                relation.other_table,
+                ", ".join(sorted(create)) or "nothing",
+            )
+        )
+    label = create[label_column]
+    if not isinstance(label, str) or not label.strip():
+        raise _ItemError(f"create {label_column} must be a string that is not blank")
+    return label
 
 
 def _not_editable_message(displayed, table):
@@ -212,7 +253,7 @@ class M2MWriteView(BaseView):
             self.ds,
             db.name,
             relation.junction,
-            [through for _, through in add_items + update_items if through],
+            [through for _, through, _ in add_items + update_items if through],
         )
         if ct_errors:
             return Response.error(ct_errors, 400)
@@ -231,6 +272,32 @@ class M2MWriteView(BaseView):
             return Response.error(
                 [f"Permission denied: need update-row on {relation.junction}"], 403
             )
+        creates = [create for _, _, create in add_items if create is not None]
+        if creates:
+            if not displayed.create_label_column:
+                return Response.error(
+                    [
+                        f"Cannot create {relation.other_table} rows through {relation.junction}: {displayed.create_reason}"
+                    ],
+                    400,
+                )
+            if not displayed.can_create:
+                return Response.error(
+                    [f"Permission denied: need insert-row on {relation.other_table}"],
+                    403,
+                )
+            try:
+                labels = [_parse_create(create, displayed) for create in creates]
+            except _ItemError as e:
+                return Response.error([str(e)], 400)
+            ct_errors = await _validate_column_types(
+                self.ds,
+                db.name,
+                relation.other_table,
+                [{displayed.create_label_column: label} for label in labels],
+            )
+            if ct_errors:
+                return Response.error(ct_errors, 400)
         if update and not displayed.unique_pair:
             return Response.error(
                 [
@@ -262,26 +329,40 @@ class M2MWriteView(BaseView):
                 for column in displayed.extra_columns
                 if extra_column_required(column)
             ]
-            for value, through in add_items:
+            for value, through, create in add_items:
                 unset = [c for c in required if through.get(c) is None]
                 if unset:
+                    if create is None:
+                        described = json.dumps(value)
+                        example = '"value": ' + json.dumps(value)
+                    else:
+                        described = json.dumps(create)
+                        example = '"create": ' + json.dumps(create)
                     return Response.error(
                         [
                             "Cannot add {} through {}: column{} {} must be set, "
-                            'for example {{"value": {}, "through": {{{}}}}}'.format(
-                                json.dumps(value),
+                            "for example {{{}, {}}}".format(
+                                described,
                                 relation.junction,
                                 "s" if len(unset) > 1 else "",
                                 ", ".join(unset),
-                                json.dumps(value),
-                                ", ".join(f'"{c}": ...' for c in unset),
+                                example,
+                                '"through": {{{}}}'.format(
+                                    ", ".join(f'"{c}": ...' for c in unset)
+                                ),
                             )
                         ],
                         400,
                     )
             missing = []
             seen = set()
-            for value, through in add_items:
+            for value, through, create in add_items:
+                if create is not None:
+                    # Created, or found by its label, inside the write
+                    to_add.append(
+                        (None, through, create[displayed.create_label_column])
+                    )
+                    continue
                 if json.dumps(value) in seen:
                     continue
                 seen.add(json.dumps(value))
@@ -296,7 +377,7 @@ class M2MWriteView(BaseView):
                 if row is None:
                     missing.append(value)
                 else:
-                    to_add.append((row[0], through))
+                    to_add.append((row[0], through, None))
             if missing:
                 return Response.error(
                     [
@@ -325,10 +406,52 @@ class M2MWriteView(BaseView):
                 )
             return f"{far_sql} = :{param}"
 
+        other_sql = escape_sqlite(relation.other_table)
+        label_sql = (
+            escape_sqlite(displayed.create_label_column)
+            if displayed.create_label_column
+            else None
+        )
+        other_pk_sql = escape_sqlite(relation.other_column)
+        label_is_pk = displayed.create_label_column == relation.other_column
+        # A new row is only created if no row has that label already, when
+        # labels are unique: otherwise that row is linked instead
+        label_unique = bool(creates) and await column_is_unique(
+            db, relation.other_table, displayed.create_label_column
+        )
+
         def write(conn):
             check_structured_write_table(conn, relation.junction)
             removed = added = 0
             updated_pks = []
+            created = []
+            # Rows created by this request, by label, so that the same label
+            # twice creates one row
+            created_by_label = {}
+
+            def value_for_label(label):
+                if label in created_by_label:
+                    return created_by_label[label]
+                if label_unique:
+                    row = conn.execute(
+                        f"select {other_pk_sql} from {other_sql} "
+                        f"where {label_sql} = :label limit 1",
+                        {"label": label},
+                    ).fetchone()
+                    if row is not None:
+                        created_by_label[label] = row[0]
+                        return row[0]
+                if not created:
+                    check_structured_write_table(conn, relation.other_table)
+                cursor = conn.execute(
+                    f"insert into {other_sql} ({label_sql}) values (:label)",
+                    {"label": label},
+                )
+                value = label if label_is_pk else cursor.lastrowid
+                created.append({"value": value, "label": label})
+                created_by_label[label] = value
+                return value
+
             for value in remove:
                 cursor = conn.execute(
                     f"delete from {junction_sql} where {near_sql} = :near and "
@@ -336,7 +459,7 @@ class M2MWriteView(BaseView):
                     {"near": near_value, "far": value},
                 )
                 removed += cursor.rowcount
-            for value, through in update_items:
+            for value, through, _ in update_items:
                 where = f"{near_sql} = :near and " + far_matches(value, "far")
                 params = {"near": near_value, "far": value}
                 pks = conn.execute(
@@ -364,7 +487,9 @@ class M2MWriteView(BaseView):
                     params,
                 )
                 updated_pks.extend(list(row) for row in pks)
-            for value, through in to_add:
+            for value, through, create_label in to_add:
+                if create_label is not None:
+                    value = value_for_label(create_label)
                 # Extra columns that are not given keep their defaults
                 columns = list(through)
                 params = {"near": near_value, "far": value}
@@ -386,10 +511,10 @@ class M2MWriteView(BaseView):
                     params,
                 )
                 added += cursor.rowcount
-            return added, removed, updated_pks
+            return added, removed, updated_pks, created
 
         try:
-            added, removed, updated_pks = await db.execute_write_fn(
+            added, removed, updated_pks, created = await db.execute_write_fn(
                 write, request=request
             )
         except _NotLinked as e:
@@ -409,6 +534,18 @@ class M2MWriteView(BaseView):
                     database=db.name,
                     table=relation.junction,
                     pks=pks,
+                )
+            )
+        if created:
+            # As for rows inserted with the insert API
+            await self.ds.track_event(
+                InsertRowsEvent(
+                    actor=request.actor,
+                    database=db.name,
+                    table=relation.other_table,
+                    num_rows=len(created),
+                    ignore=False,
+                    replace=False,
                 )
             )
         if added:
@@ -462,11 +599,13 @@ class M2MWriteView(BaseView):
             "added": added,
             "removed": removed,
             "updated": len(updated_pks),
+            "created": created,
             "name": displayed.name,
             "row_path": row_path,
             "can_add": displayed.can_add,
             "can_remove": displayed.can_remove,
             "can_update": displayed.can_update,
+            "can_create": displayed.can_create,
             "timed_out": info.get("timed_out", False),
         }
         result.update(info.get("rows", {}).get(row_path) or {})

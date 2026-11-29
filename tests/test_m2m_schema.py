@@ -125,6 +125,8 @@ async def test_create_relationship(ds):
         "can_add": True,
         "can_remove": True,
         "can_update": True,
+        "can_create": True,
+        "create_label_column": "tag",
         "extra_columns": [],
         "unique_pair": True,
         "simple_junction": True,

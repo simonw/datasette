@@ -1375,3 +1375,51 @@ async def test_create_relationship_actor_cannot_view_new_junction(ds):
     )
     assert response.status_code == 201
     assert list(response.json()["m2m"]) == ["movie_genre_links"]
+
+
+async def test_visible_schema_names_uses_one_bulk_permission_check(
+    hidden_ds, monkeypatch
+):
+    from datasette.resources import TableResource
+    from datasette.views.m2m_schema import visible_schema_names
+
+    db = hidden_ds.get_database("data")
+    for i in range(30):
+        await db.execute_write(f"create table extra_{i} (id integer primary key)")
+        await db.execute_write(f"create index extra_{i}_id on extra_{i}(id)")
+    hidden_ds.config["databases"]["data"]["tables"]["extra_3"] = {
+        "allow": {"id": "root"}
+    }
+    await hidden_ds.refresh_schemas()
+    actor = {"id": "alice"}
+    rows = await db.execute(
+        "select type, name, tbl_name from sqlite_master order by name"
+    )
+    expected = []
+    for type_, name, tbl_name in rows.rows:
+        table = name if type_ in ("table", "view") else tbl_name
+        if await hidden_ds.allowed(
+            action="view-table",
+            resource=TableResource(database="data", table=table),
+            actor=actor,
+        ):
+            expected.append(name)
+    calls = []
+    original = hidden_ds.allowed
+
+    async def allowed(*args, **kwargs):
+        calls.append(kwargs.get("resource"))
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(hidden_ds, "allowed", allowed)
+    names = await visible_schema_names(hidden_ds, actor, db)
+    assert names == expected
+    assert "extra_3" not in names and "extra_3_id" not in names
+    assert "extra_4_id" in names
+    assert calls == []
+    # A table the internal catalog does not know about yet is still listed,
+    # with a check of its own
+    await db.execute_write("create table brand_new (id integer primary key)")
+    names = await visible_schema_names(hidden_ds, actor, db)
+    assert "brand_new" in names
+    assert [r.child for r in calls] == ["brand_new"]

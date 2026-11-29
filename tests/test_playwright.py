@@ -6808,6 +6808,16 @@ def test_row_delete_dialog_cannot_confirm_before_lookup(page, m2m_server, lookup
 @pytest.fixture
 def m2m_schema_server(tmp_path):
     # For the Relationships sections of the create and alter table dialogs
+    yield from _m2m_schema_server(tmp_path)
+
+
+@pytest.fixture
+def m2m_schema_server_hidden(tmp_path):
+    # The same, with movies_tags hidden from the anonymous actor
+    yield from _m2m_schema_server(tmp_path, {"movies_tags": {"allow": False}})
+
+
+def _m2m_schema_server(tmp_path, extra_tables=None):
     db_path = tmp_path / "m2m.db"
     conn = sqlite3.connect(db_path)
     try:
@@ -6853,7 +6863,10 @@ def m2m_schema_server(tmp_path):
                             "alter-table": True,
                             "drop-table": True,
                         },
-                        "tables": {"people": {"m2m": ["movie_actors"]}},
+                        "tables": {
+                            "people": {"m2m": ["movie_actors"]},
+                            **(extra_tables or {}),
+                        },
                     }
                 }
             }
@@ -6924,6 +6937,45 @@ def review_lines(dialog):
         " ".join(text.split())
         for text in dialog.locator(".table-alter-review-list > li").all_inner_texts()
     ]
+
+
+@pytest.mark.playwright
+def test_m2m_alter_dialog_name_not_available(page, m2m_schema_server_hidden):
+    # The dialog suggests movies_tags, since the table with that name is
+    # hidden. The server says it is not available, and the user can pick
+    # another name and save again
+    server = m2m_schema_server_hidden
+    dialog = open_alter_dialog(page, f"{server}m2m/movies")
+    section = dialog.locator(".m2m-schema-section")
+    section.locator(".m2m-schema-add").click()
+    dialog.locator("#table-alter-m2m-other").select_option("tags")
+    junction = dialog.locator("#table-alter-m2m-junction")
+    assert junction.input_value() == "movies_tags"
+    section.locator(".m2m-schema-inline-add").click()
+    # The first click shows the review, the second applies the changes
+    dialog.locator(".table-alter-save").click()
+    dialog.locator(".table-alter-review-intro").wait_for()
+    dialog.locator(".table-alter-save").click()
+    error = dialog.locator(".table-alter-error")
+    error.wait_for()
+    assert (
+        "Cannot create junction table movies_tags: that name is not available"
+        in error.inner_text()
+    )
+    assert "_2" not in dialog.inner_text()
+    # Back to the form, where it is still staged: undo it and add it again
+    # with another name
+    dialog.get_by_role("button", name="Back").click()
+    staged = section.locator('.m2m-schema-item[data-junction="movies_tags"]')
+    staged.locator(".m2m-schema-undo").click()
+    section.locator(".m2m-schema-add").click()
+    dialog.locator("#table-alter-m2m-other").select_option("tags")
+    junction.fill("movie_tag_links")
+    section.locator(".m2m-schema-inline-add").click()
+    dialog.locator(".table-alter-save").click()
+    with page.expect_navigation():
+        dialog.locator(".table-alter-save").click()
+    assert "movie_tag_links" in m2m_table_names(server)
 
 
 @pytest.mark.playwright

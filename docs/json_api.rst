@@ -3213,7 +3213,7 @@ To create a :ref:`many-to-many relationship <many_to_many>` between a table and 
         "name": "movies_tags"
     }
 
-``name`` is optional. It defaults to the names of the two tables joined by ``_`` in alphabetical order, the name `sqlite-utils <https://sqlite-utils.datasette.io/>`__ gives junction tables, such as ``movies_tags``. If a table, view or index with that name exists already, ``_2``, ``_3`` and so on are added until the name is free. A ``name`` that is given must not exist already. Both tables must have a single-column primary key: a table with a compound primary key, or with no primary key that uses ``rowid``, cannot have many-to-many relationships created for it.
+``name`` is optional. It defaults to the names of the two tables joined by ``_`` in alphabetical order, the name `sqlite-utils <https://sqlite-utils.datasette.io/>`__ gives junction tables, such as ``movies_tags``. If a table, view or index with that name that the actor can view exists already, ``_2``, ``_3`` and so on are added until the name is free of those. If the name chosen that way belongs to a table the actor cannot view, or to an index or trigger of one, the request fails with the same ``that name is not available`` error as a ``name`` that was given, since choosing the next suffix would reveal that the table exists: send a ``name`` instead. This applies in the same way to the ``m2m`` key of the create table API and to ``add_m2m`` in the alter table API. A ``name`` that is given must not exist already. Both tables must have a single-column primary key: a table with a compound primary key, or with no primary key that uses ``rowid``, cannot have many-to-many relationships created for it.
 
 For ``movies`` and ``tags`` this creates:
 
@@ -3295,7 +3295,7 @@ Any errors will use the :ref:`standard error format <json_api_errors>`, and noth
 
 - ``400`` if the body has keys other than ``other_table``, ``new_table`` and ``name``, or does not have exactly one of ``other_table`` and ``new_table``.
 - ``400`` if a table has a compound primary key or no primary key, for example ``Cannot create a many-to-many relationship with pairs: it has a compound primary key (a, b). Junction tables need a table with a single-column primary key``, or if either table is a view.
-- ``400`` if the junction table ``name`` exists, for example ``Cannot create junction table movies_tags: a table named movies_tags already exists``, or the ``new_table`` exists. If the name belongs to a table the actor cannot view, or to an index or trigger of one, the error does not say what has it: ``Cannot create junction table salaries: that name is not available``. Leave ``name`` out to have Datasette choose a free name, which avoids every name in the database.
+- ``400`` if the junction table ``name`` exists, for example ``Cannot create junction table movies_tags: a table named movies_tags already exists``, or the ``new_table`` exists. If the name belongs to a table the actor cannot view, or to an index or trigger of one, the error does not say what has it: ``Cannot create junction table salaries: that name is not available``. Leave ``name`` out to have Datasette choose a name that avoids the names the actor can see, as described above.
 - ``403`` if the actor does not have :ref:`actions_create_table`, or the database is immutable.
 - ``404`` if either table does not exist, or the actor cannot view it.
 

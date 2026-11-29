@@ -1161,10 +1161,44 @@ async def test_create_relationship_with_hidden_name(hidden_ds):
     assert response.json()["errors"] == [
         "Cannot create junction table tags: a table named tags already exists"
     ]
-    # Without a name the server picks one that is free
+    # Without a name the server picks one from the names alice can see. It
+    # is taken by a table she cannot see, so it is not available: picking
+    # movies_tags_2 would reveal that movies_tags exists
     response = await _post(hidden_ds, path, {"other_table": "tags"}, alice)
+    assert response.status_code == 400, response.text
+    assert response.json()["errors"] == [
+        "Cannot create junction table movies_tags: that name is not available"
+    ]
+    # root can see it, so gets the next free name
+    response = await _post(hidden_ds, path, {"other_table": "tags"})
     assert response.status_code == 201, response.text
     assert response.json()["junction"] == "movies_tags_2"
+
+
+async def test_server_chosen_names_only_skip_visible_names(hidden_ds):
+    alice = _token(hidden_ds, actor_id="alice")
+    db = hidden_ds.get_database("data")
+    tables = hidden_ds.config["databases"]["data"]["tables"]
+    # alice can see movies_tags and movies_tags_2, but not movies_tags_3
+    del tables["movies_tags"]
+    await db.execute_write("create table movies_tags_2 (id integer primary key)")
+    await db.execute_write("create table movies_tags_3 (id integer primary key)")
+    tables["movies_tags_3"] = {"allow": {"id": "root"}}
+    response = await _post(
+        hidden_ds, "/data/movies/-/m2m/-/create", {"other_table": "tags"}, alice
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == [
+        "Cannot create junction table movies_tags_3: that name is not available"
+    ]
+    assert "movies_tags_4" not in await db.table_names()
+    # Once that is free, it is the name chosen
+    await db.execute_write("drop table movies_tags_3")
+    response = await _post(
+        hidden_ds, "/data/movies/-/m2m/-/create", {"other_table": "tags"}, alice
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["junction"] == "movies_tags_3"
 
 
 async def test_create_table_and_alter_with_hidden_name(hidden_ds):
@@ -1225,6 +1259,42 @@ async def test_create_table_and_alter_with_hidden_name(hidden_ds):
     assert response.json()["errors"] == [
         "operations.0: Cannot create junction table salaries: that name is not available"
     ]
+    # Without a name, the server's choice is taken by a hidden table
+    response = await _alter(
+        hidden_ds,
+        "movies",
+        [{"op": "add_m2m", "args": {"other_table": "tags"}}],
+        alice,
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == [
+        (
+            "operations.0: Cannot create junction table movies_tags: that name "
+            "is not available"
+        )
+    ]
+    await hidden_ds.get_database("data").execute_write(
+        "create table films_tags (id integer primary key)"
+    )
+    hidden_ds.config["databases"]["data"]["tables"]["films_tags"] = {
+        "allow": {"id": "root"}
+    }
+    response = await _post(
+        hidden_ds,
+        "/data/-/create",
+        {
+            "table": "films",
+            "columns": [{"name": "id", "type": "integer"}],
+            "pk": "id",
+            "m2m": [{"other_table": "tags"}],
+        },
+        alice,
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == [
+        "m2m.0: Cannot create junction table films_tags: that name is not available"
+    ]
+    assert "films" not in await hidden_ds.get_database("data").table_names()
 
 
 def _restricted_token(ds, tables):

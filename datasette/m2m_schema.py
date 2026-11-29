@@ -287,10 +287,18 @@ def create_m2m_in_conn(conn, table, create, visible_names=None):
                 visible_names,
             )
     else:
-        reserved = set(names_in_use)
+        # Only the names the actor can see are skipped: choosing
+        # posts_tags_2 because of a posts_tags they cannot see would tell
+        # them it exists. A clash with a name they cannot see is the same
+        # "not available" error as for a name they gave, so the client asks
+        # for another name.
+        reserved = set(names_in_use if visible_names is None else visible_names)
         if create.create_other_table:
             reserved.add(other_table.lower())
         junction = suggest_junction_name(table, other_table, reserved)
+        existing = _schema_object(conn, junction)
+        if existing is not None:
+            raise _name_taken_error("junction table", junction, existing, visible_names)
     if create.create_other_table:
         label_column = create.label_column or DEFAULT_LABEL_COLUMN
         other_schema = f"CREATE TABLE {escape_sqlite(other_table)} (\n   [id] INTEGER PRIMARY KEY,\n   {escape_sqlite(label_column)} TEXT\n)"

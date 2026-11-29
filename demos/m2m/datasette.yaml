@@ -29,6 +29,11 @@ databases:
         - related_movies.movie_id
         - name: reviews
           label: reviewers
+      # Visitors can delete users rows but not edit audit_log, so the delete
+      # dialog cannot clear audit_log.user_id: it warns instead
+      audit_log:
+        permissions:
+          update-row: false
   simonwillisonblog:
     permissions:
       insert-row: true

@@ -10,6 +10,12 @@ two unlinked tables to try creating relationships with (awards, studios),
 a row with 10,000 related rows, one with 11,000 (past the count cap), one with 300, and a table that has two
 foreign keys but is NOT a simple junction (reviews): it is shown read-only on
 users, and configured, so it can be edited, on movies.
+
+For the delete dialog's "clear references" options: trailers.movie_id is an
+ordinary nullable foreign key (cleared by default), screenings.movie_id is
+NOT NULL (a warning: it cannot be cleared) and audit_log.user_id is nullable
+but datasette.yaml denies update-row on audit_log (a permission warning).
+Movie 40 has all three kinds plus reviews; user 1 has reviews and audit_log.
 """
 
 import pathlib
@@ -88,6 +94,27 @@ create index movie_genres_genre on movie_genres(genre_slug);
 -- Not linked to anything yet: for trying out "Add relationship" in the
 -- alter table dialog, for example people <-> awards
 create table awards (id integer primary key, name text);
+-- Ordinary foreign keys, not junction tables, for the delete dialog:
+-- nullable, so deleting a movie can clear it
+create table trailers (
+    id integer primary key,
+    movie_id integer references movies(id),
+    url text
+);
+-- NOT NULL, so it can't be cleared
+create table screenings (
+    id integer primary key,
+    movie_id integer not null references movies(id),
+    cinema text,
+    starts_at text
+);
+-- nullable, but datasette.yaml denies update-row on it
+create table audit_log (
+    id integer primary key,
+    user_id integer references users(id),
+    action text,
+    at text
+);
 create table studios (id integer primary key, name text, founded integer);
 """)
 
@@ -226,6 +253,32 @@ db.executemany(
         ("Iron Orchard Media", 2009),
     ],
 )
+for movie_id in (2, 7, 40, 40, 40, 12):
+    db.execute(
+        "insert into trailers (movie_id, url) values (?, ?)",
+        (movie_id, f"https://example.com/trailers/{movie_id}"),
+    )
+for movie_id, cinema, starts_at in (
+    (40, "Paper Lantern", "2026-12-04 19:30"),
+    (40, "Paper Lantern", "2026-12-05 21:00"),
+    (40, "The Harbor", "2026-12-06 18:15"),
+    (40, "The Harbor", "2026-12-06 20:45"),
+    (12, "The Harbor", "2026-12-07 19:00"),
+):
+    db.execute(
+        "insert into screenings (movie_id, cinema, starts_at) values (?, ?, ?)",
+        (movie_id, cinema, starts_at),
+    )
+for user_id, action, at in (
+    (1, "signed up", "2026-01-03 09:12"),
+    (1, "changed password", "2026-03-18 17:40"),
+    (1, "posted a review", "2026-06-01 20:05"),
+    (2, "signed up", "2026-02-11 11:00"),
+):
+    db.execute(
+        "insert into audit_log (user_id, action, at) values (?, ?, ?)",
+        (user_id, action, at),
+    )
 db.commit()
 db.execute("analyze")
 db.commit()

@@ -2287,6 +2287,30 @@ async def test_row_delete_links_configured_non_unique_relationship(extra_ds):
     assert response.json()["links_deleted"] == {"reviews": before}
 
 
+async def test_row_delete_links_true_skips_junction_tables_that_are_not_simple(
+    extra_ds,
+):
+    # reviews is configured, so its links can be deleted by name, but its
+    # rows hold data of their own, so true leaves them
+    db = extra_ds.get_database("data")
+    before = (
+        await db.execute("select count(*) from reviews where film_id = 1")
+    ).first()[0]
+    assert before
+    m2m = await _m2m_extra(extra_ds, "/data/films/1.json?_extra=m2m")
+    not_simple = [name for name, info in m2m.items() if not info["simple_junction"]]
+    assert "reviews" in not_simple
+    response = await _delete(extra_ds, "/data/films/1/-/delete", {"delete_links": True})
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["links_skipped"] == not_simple
+    assert set(data["links_deleted"]) == set(m2m) - set(not_simple)
+    after = (
+        await db.execute("select count(*) from reviews where film_id = 1")
+    ).first()[0]
+    assert after == before
+
+
 async def test_row_delete_links_many_rows(movies_ds):
     db = movies_ds.get_database("data")
     await db.execute_write_fn(

@@ -4430,6 +4430,13 @@ function ensureRowDeleteDialog(manager) {
         </label>
         <p class="row-delete-links-note" id="row-delete-links-note" aria-live="polite"></p>
       </div>
+      <div class="row-delete-links-option row-delete-data-option" hidden>
+        <label class="row-delete-links-choice">
+          <input type="checkbox" class="row-delete-data-checkbox" aria-describedby="row-delete-data-note">
+          <span class="row-delete-data-checkbox-label"></span>
+        </label>
+        <p class="row-delete-links-note row-delete-data-note" id="row-delete-data-note" aria-live="polite"></p>
+      </div>
       <p class="row-delete-error" role="alert" hidden></p>
     </div>
     <div class="modal-footer">
@@ -4446,12 +4453,20 @@ function ensureRowDeleteDialog(manager) {
     message: dialog.querySelector(".row-delete-message"),
     label: dialog.querySelector(".row-delete-label"),
     referencesBox: dialog.querySelector(".row-delete-references"),
-    linksOption: dialog.querySelector(".row-delete-links-option"),
+    linksOption: dialog.querySelector(
+      ".row-delete-links-option:not(.row-delete-data-option)",
+    ),
     linksCheckbox: dialog.querySelector(".row-delete-links-checkbox"),
     linksCheckboxLabel: dialog.querySelector(
       ".row-delete-links-checkbox-label",
     ),
-    linksNote: dialog.querySelector(".row-delete-links-note"),
+    linksNote: dialog.querySelector("#row-delete-links-note"),
+    // Links through junction tables that are not simple, such as reviews:
+    // those rows hold data of their own, so this one starts unchecked
+    dataOption: dialog.querySelector(".row-delete-data-option"),
+    dataCheckbox: dialog.querySelector(".row-delete-data-checkbox"),
+    dataCheckboxLabel: dialog.querySelector(".row-delete-data-checkbox-label"),
+    dataNote: dialog.querySelector("#row-delete-data-note"),
     error: dialog.querySelector(".row-delete-error"),
     cancelButton: dialog.querySelector(".row-delete-cancel"),
     confirmButton: dialog.querySelector(".row-delete-confirm"),
@@ -4468,6 +4483,9 @@ function ensureRowDeleteDialog(manager) {
 
   rowDeleteDialogState.linksCheckbox.addEventListener("change", function () {
     updateRowDeleteLinksNote(rowDeleteDialogState);
+  });
+  rowDeleteDialogState.dataCheckbox.addEventListener("change", function () {
+    updateRowDeleteDataNote(rowDeleteDialogState);
   });
 
   rowDeleteDialogState.cancelButton.addEventListener("click", function () {
@@ -4668,6 +4686,12 @@ function rowDeleteReferencesFromJson(data) {
   var links = [];
   Object.keys(m2m).forEach(function (name) {
     var relation = m2m[name];
+    var simple = relation.simple_junction !== false;
+    if (!simple && !relation.can_remove) {
+      // A read-only relationship through a table that is not a simple
+      // junction table: its rows are listed with the other references
+      return;
+    }
     var key = relation.junction + "\u0000" + relation.near_column;
     junctionColumns[key] = true;
     var reference = referencedBy.find(function (item) {
@@ -4683,6 +4707,7 @@ function rowDeleteReferencesFromJson(data) {
       label: relation.label,
       junction: relation.junction,
       canRemove: !!relation.can_remove,
+      simple: simple,
       extraColumns: (relation.extra_columns || []).map(function (column) {
         return column.name;
       }),
@@ -4721,8 +4746,14 @@ function rowDeleteReferencesFromJson(data) {
     });
   return {
     links: links,
+    // Through simple junction tables: deleted with the row by default
     removable: links.filter(function (link) {
-      return link.canRemove;
+      return link.canRemove && link.simple;
+    }),
+    // Through configured junction tables whose rows hold their own data:
+    // only deleted if asked
+    removableData: links.filter(function (link) {
+      return link.canRemove && !link.simple;
     }),
     leftBehind: links.filter(function (link) {
       return !link.canRemove;
@@ -4846,6 +4877,8 @@ function renderRowDeleteReferences(state, references) {
   box.textContent = "";
   state.linksOption.hidden = true;
   state.linksCheckbox.checked = true;
+  state.dataOption.hidden = true;
+  state.dataCheckbox.checked = false;
   box.classList.remove("row-delete-references-loading");
   if (references.loading) {
     box.hidden = false;
@@ -4873,19 +4906,20 @@ function renderRowDeleteReferences(state, references) {
     return;
   }
   box.hidden = false;
-  if (references.removable.length) {
+  var removable = references.removable.concat(references.removableData);
+  if (removable.length) {
     appendRowDeleteParagraph(box, "row-delete-intro", "This row is linked to:");
     appendRowDeleteList(
       box,
       "row-delete-links",
-      references.removable.map(rowDeleteLinkText),
+      removable.map(rowDeleteLinkText),
     );
   }
   if (references.leftBehind.length) {
     appendRowDeleteParagraph(
       box,
       "row-delete-intro row-delete-warning",
-      references.removable.length
+      removable.length
         ? "You cannot delete these links, so they will be left behind, " +
             "pointing at a row that no longer exists:"
         : "These links will be left behind, pointing at a row that no " +
@@ -4943,6 +4977,73 @@ function renderRowDeleteReferences(state, references) {
       "Also delete " + rowDeleteLinksPhrase(references.removable);
     updateRowDeleteLinksNote(state);
   }
+  if (references.removableData.length) {
+    state.dataOption.hidden = false;
+    state.dataCheckboxLabel.textContent =
+      "Also delete " +
+      rowDeleteDataRowsText(references.removableData) +
+      ", which hold data of their own";
+    updateRowDeleteDataNote(state);
+  }
+}
+
+// "3 reviews rows", "3 reviews rows and 1 credits row", or "its reviews
+// rows" when a count is not known exactly
+function rowDeleteDataRowsText(links) {
+  var byJunction = {};
+  var order = [];
+  links.forEach(function (link) {
+    if (!byJunction[link.junction]) {
+      byJunction[link.junction] = [];
+      order.push(link.junction);
+    }
+    byJunction[link.junction].push(link);
+  });
+  return rowDeleteExtraColumnsText(
+    order.map(function (junction) {
+      var count = rowDeleteLinksCount(byJunction[junction]);
+      if (count === null) {
+        return "all its " + junction + " rows";
+      }
+      return (
+        m2mNumberText(count) +
+        " " +
+        junction +
+        (count === 1 ? " row" : " rows")
+      );
+    }),
+  );
+}
+
+function updateRowDeleteDataNote(state) {
+  var references = state.references;
+  if (!references || !references.removableData.length) {
+    state.dataNote.textContent = "";
+    return;
+  }
+  var links = references.removableData;
+  var columns = [];
+  links.forEach(function (link) {
+    link.extraColumns.forEach(function (column) {
+      if (columns.indexOf(column) === -1) {
+        columns.push(column);
+      }
+    });
+  });
+  var columnsText = columns.length
+    ? rowDeleteExtraColumnsText(columns)
+    : "their other columns";
+  if (state.dataCheckbox.checked) {
+    state.dataNote.textContent =
+      "Deletes them, including their " +
+      columnsText +
+      ", along with the row.";
+  } else {
+    state.dataNote.textContent =
+      "They will be kept, with their " +
+      columnsText +
+      ", pointing at a row that no longer exists.";
+  }
 }
 
 function updateRowDeleteLinksNote(state) {
@@ -4979,16 +5080,20 @@ function updateRowDeleteLinksNote(state) {
 // The delete_links list to send, or null to send no body
 function rowDeleteLinksToSend(state) {
   var references = state.references;
-  if (
-    !references ||
-    !references.removable ||
-    !references.removable.length ||
-    state.linksOption.hidden ||
-    !state.linksCheckbox.checked
-  ) {
+  if (!references || !references.removable) {
     return null;
   }
-  return references.removable.map(function (link) {
+  var links = [];
+  if (!state.linksOption.hidden && state.linksCheckbox.checked) {
+    links = links.concat(references.removable);
+  }
+  if (!state.dataOption.hidden && state.dataCheckbox.checked) {
+    links = links.concat(references.removableData);
+  }
+  if (!links.length) {
+    return null;
+  }
+  return links.map(function (link) {
     return link.name;
   });
 }

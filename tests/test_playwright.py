@@ -5092,6 +5092,8 @@ def m2m_server(tmp_path):
             stars integer,
             body text
         );
+        -- So that reviews is detected on users, read-only
+        create index reviews_user on reviews(user_id);
         -- Not a junction table: the delete dialog warns about it
         create table trailers (
             id integer primary key,
@@ -5691,11 +5693,22 @@ def test_row_delete_dialog_lists_links_and_deletes_them(page, m2m_server):
         "a row that no longer exists."
     )
     assert warning.locator("a").get_attribute("href") == "/m2m/trailers?movie_id=1"
-    checkbox = dialog.get_by_role("checkbox", name="Also delete its 7 links")
+    checkbox = dialog.get_by_role("checkbox", name="Also delete its 4 links")
     assert checkbox.is_checked()
-    assert dialog.locator(".row-delete-links-note").inner_text() == (
-        "Deletes 7 rows from movie_genres, movie_actors, movie_crew and "
-        "reviews, along with the row."
+    assert dialog.locator("#row-delete-links-note").inner_text() == (
+        "Deletes 4 rows from movie_genres, movie_actors and movie_crew, "
+        "along with the row."
+    )
+    # reviews is configured, but its rows hold data of their own, so it has
+    # its own checkbox, unchecked
+    data_checkbox = dialog.get_by_role(
+        "checkbox",
+        name="Also delete 3 reviews rows, which hold data of their own",
+    )
+    assert not data_checkbox.is_checked()
+    assert dialog.locator("#row-delete-data-note").inner_text() == (
+        "They will be kept, with their stars and body, pointing at a row that "
+        "no longer exists."
     )
     # The warning is part of the dialog's description, and focus stays on
     # the Delete button while it loads
@@ -5706,10 +5719,10 @@ def test_row_delete_dialog_lists_links_and_deletes_them(page, m2m_server):
     with page.expect_request("**/1/-/delete") as request:
         dialog.locator(".row-delete-confirm").click()
     assert json.loads(request.value.post_data) == {
-        "delete_links": ["movie_genres", "movie_actors", "movie_crew", "reviews"]
+        "delete_links": ["movie_genres", "movie_actors", "movie_crew"]
     }
     page.locator(
-        ".row-mutation-status", has_text="Deleted row 1 and 7 links."
+        ".row-mutation-status", has_text="Deleted row 1 and 4 links."
     ).wait_for()
     page.locator('tr[data-row="1"]').wait_for(state="detached")
     assert m2m_movie_references(m2m_server, 1) == {
@@ -5717,9 +5730,36 @@ def test_row_delete_dialog_lists_links_and_deletes_them(page, m2m_server):
         "movie_genres": 0,
         "movie_actors": 0,
         "movie_crew": 0,
-        "reviews": 0,
+        # Kept unless its checkbox is checked
+        "reviews": 3,
         # Never deleted
         "trailers": 2,
+    }
+
+
+@pytest.mark.playwright
+def test_row_delete_dialog_deletes_rows_with_their_own_data(page, m2m_server):
+    dialog = open_m2m_delete_dialog(page, m2m_server, 1)
+    wait_for_delete_references(page)
+    dialog.get_by_role("checkbox", name="Also delete its 4 links").uncheck()
+    data_checkbox = dialog.get_by_role(
+        "checkbox",
+        name="Also delete 3 reviews rows, which hold data of their own",
+    )
+    data_checkbox.check()
+    assert dialog.locator("#row-delete-data-note").inner_text() == (
+        "Deletes them, including their stars and body, along with the row."
+    )
+    with page.expect_request("**/1/-/delete") as request:
+        dialog.locator(".row-delete-confirm").click()
+    assert json.loads(request.value.post_data) == {"delete_links": ["reviews"]}
+    page.locator(
+        ".row-mutation-status", has_text="Deleted row 1 and 3 links."
+    ).wait_for()
+    assert m2m_movie_references(m2m_server, 1) == {
+        **MOVIE_1_REFERENCES,
+        "movies": 0,
+        "reviews": 0,
     }
 
 
@@ -5732,11 +5772,11 @@ def test_row_delete_dialog_unchecked_leaves_links(page, m2m_server):
     dialog = page.locator("#row-delete-dialog")
     dialog.wait_for()
     wait_for_delete_references(page)
-    checkbox = dialog.get_by_role("checkbox", name="Also delete its 7 links")
+    checkbox = dialog.get_by_role("checkbox", name="Also delete its 4 links")
     checkbox.uncheck()
-    assert dialog.locator(".row-delete-links-note").inner_text() == (
-        "Its 7 links will be left behind in movie_genres, movie_actors, "
-        "movie_crew and reviews, pointing at a row that no longer exists."
+    assert dialog.locator("#row-delete-links-note").inner_text() == (
+        "Its 4 links will be left behind in movie_genres, movie_actors and "
+        "movie_crew, pointing at a row that no longer exists."
     )
     with page.expect_request("**/1/-/delete?_redirect_to_table=1") as request:
         dialog.locator(".row-delete-confirm").click()
@@ -5757,10 +5797,38 @@ def test_row_delete_dialog_row_page_deletes_links(page, m2m_server):
     dialog.locator(".row-delete-confirm").click()
     page.wait_for_url(f"{m2m_server}m2m/movies")
     assert (
-        "Deleted row 1 (Alien) and 7 links"
+        "Deleted row 1 (Alien) and 4 links"
         in page.locator(".message-info").inner_text()
     )
     assert m2m_movie_references(m2m_server, 1)["movie_actors"] == 0
+
+
+@pytest.mark.playwright
+def test_m2m_relationship_that_is_not_simple_is_read_only(page, m2m_server):
+    # reviews is detected on users, but it is not a simple junction table
+    # and not configured there: shown, but not editable or deletable
+    page.goto(f"{m2m_server}m2m/users")
+    page.locator('th[data-m2m="reviews"]').wait_for()
+    page.locator('tr[data-row="1"] button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    dialog.locator('input[name="name"]').wait_for()
+    page.wait_for_timeout(200)
+    assert dialog.locator(".row-edit-m2m-field").count() == 0
+    page.keyboard.press("Escape")
+    dialog.wait_for(state="hidden")
+    page.locator('tr[data-row="1"] button[data-row-action="delete"]').click()
+    dialog = page.locator("#row-delete-dialog")
+    wait_for_delete_references(page)
+    # Listed with the other references, which are never deleted
+    assert dialog.locator(".row-delete-links li").count() == 0
+    assert dialog.locator(".row-delete-warnings li").all_inner_texts() == [
+        (
+            "2 rows in reviews reference this row and will be left pointing at "
+            "a row that no longer exists."
+        )
+    ]
+    options = dialog.locator(".row-delete-links-option").all()
+    assert all(option.is_hidden() for option in options)
 
 
 @pytest.mark.playwright
@@ -5773,7 +5841,9 @@ def test_row_delete_dialog_with_nothing_pointing_at_the_row(page, m2m_server):
     dialog = open_m2m_delete_dialog(page, m2m_server, 3)
     wait_for_delete_references(page)
     assert dialog.locator(".row-delete-references").is_hidden()
-    assert dialog.locator(".row-delete-links-option").is_hidden()
+    options = dialog.locator(".row-delete-links-option").all()
+    assert len(options) == 2
+    assert all(option.is_hidden() for option in options)
     assert dialog.locator(".row-delete-message").inner_text() == (
         "Cube\n\nThis can't be undone."
     )
@@ -5789,7 +5859,9 @@ def test_row_delete_dialog_lookup_failure_still_deletes(page, m2m_server):
         .inner_text()
         .startswith("Links and references to this row could not be checked.")
     )
-    assert dialog.locator(".row-delete-links-option").is_hidden()
+    options = dialog.locator(".row-delete-links-option").all()
+    assert len(options) == 2
+    assert all(option.is_hidden() for option in options)
     with page.expect_request("**/1/-/delete") as request:
         dialog.locator(".row-delete-confirm").click()
     assert request.value.post_data is None

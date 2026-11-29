@@ -962,7 +962,8 @@ async def _links_to_delete(datasette, request, resolved, delete_links):
     """
     The junction rows to delete along with a row, for ``delete_links``: a
     list of relationship names, or ``true`` for every relationship displayed
-    for the table that the actor can remove links from.
+    for the table, through a simple junction table, that the actor can
+    remove links from.
 
     Returns ``([(name, relation, near_value)], skipped)``, where ``skipped``
     lists the relationships ``true`` left out, or is None for a list.
@@ -978,8 +979,13 @@ async def _links_to_delete(datasette, request, resolved, delete_links):
         datasette, request, db.name, table
     )
     if delete_links is True:
-        skipped = [d.name for d in available if not d.can_remove]
-        displayed = [d for d in available if d.can_remove]
+        # Only simple junction tables, whose rows are nothing but links.
+        # Rows of other configured junction tables, such as reviews, hold
+        # data of their own, so they are only deleted if they are named
+        displayed = [d for d in available if d.can_remove and d.simple_junction]
+        skipped = [
+            d.name for d in available if not (d.can_remove and d.simple_junction)
+        ]
     elif delete_links is False:
         displayed = []
     elif isinstance(delete_links, list):

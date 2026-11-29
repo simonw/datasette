@@ -2646,7 +2646,7 @@ The request body can be a JSON object with a ``delete_links`` key, to also delet
 
 Each named relationship needs the :ref:`actions_delete_row` permission on its junction table. If any of them is missing, the response is a ``403`` error and nothing is deleted, not even the row. An unknown relationship name is a ``400`` error, and so is any other key in the body. So is naming a relationship through a junction table that is not a :ref:`simple junction table <many_to_many_detection>`, unless it is :ref:`configured <table_configuration_m2m>`, since those relationships are read-only.
 
-``"delete_links": true`` deletes the links of every relationship shown for the table that the actor can delete from, and skips the others. ``false`` deletes no links.
+``"delete_links": true`` deletes the links of every relationship shown for the table through a :ref:`simple junction table <many_to_many_detection>` (``simple_junction`` in the :ref:`m2m extra <json_api_m2m_extra>`) that the actor can delete from, and skips the others. A :ref:`configured <table_configuration_m2m>` relationship through a junction table that is not simple, such as a ``reviews`` table, is skipped even if the actor can delete from it, because its rows hold data of their own: name it in a list to delete its rows. ``false`` deletes no links.
 
 The response includes the number of junction table rows deleted for each relationship. With ``true`` it also lists the relationships that were skipped:
 

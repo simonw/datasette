@@ -1612,16 +1612,41 @@ def m2m_item(datasette, db, displayed, value, label):
     }
 
 
+def _exact_filter_key(column):
+    """
+    The query string key that filters a table to rows where ``column``
+    equals a value: the column name, or ``column__exact`` if the name alone
+    would be read as something else, a special argument or a lookup
+    """
+    if column.startswith("_") or "__" in column:
+        return f"{column}__exact"
+    return column
+
+
+def m2m_junction_rows_url(datasette, db, displayed, key):
+    """
+    The junction table filtered to the links of one row: those whose near
+    column holds ``key``, that row's value of the linking column
+    """
+    relation = displayed.relation
+    table_url = datasette.urls.table(db.name, relation.junction)
+    query = urllib.parse.urlencode({_exact_filter_key(relation.near_column): str(key)})
+    return f"{table_url}?{query}"
+
+
 def m2m_see_all_url(datasette, db, displayed, key):
     return f"{datasette.urls.table(db.name, displayed.relation.other_table)}?{urllib.parse.urlencode({m2m_filter_key(displayed.reverse_name): str(key)})}"
 
 
-def m2m_relation_info(displayed):
+def m2m_relation_info(datasette, db, displayed):
     relation = displayed.relation
     return {
         "name": displayed.name,
         "label": displayed.label,
         "junction": relation.junction,
+        # The whole junction table. Relationships are only shown to actors
+        # who can view it, so this is always a page they can see
+        "junction_url": str(datasette.urls.table(db.name, relation.junction)),
         "table": relation.other_table,
         "column": relation.far_column,
         "other_column": relation.other_column,
@@ -1652,7 +1677,7 @@ def m2m_relation_metadata(datasette, db, displayed):
     ``autocomplete_url``: what the ``m2m`` extra says about a relationship,
     apart from its ``rows``.
     """
-    info = m2m_relation_info(displayed)
+    info = m2m_relation_info(datasette, db, displayed)
     other_table_url = datasette.urls.table(db.name, displayed.relation.other_table)
     info["other_column_is_pk"] = displayed.other_column_is_pk
     # Searches the other table for rows to link, see the editing UI
@@ -1749,6 +1774,10 @@ async def m2m_data_for_rows(
                     "items": [],
                 }
                 entry["url"] = m2m_see_all_url(datasette, db, displayed, key)
+                # The junction table rows that link this row
+                entry["links_url"] = m2m_junction_rows_url(
+                    datasette, db, displayed, key
+                )
                 info["rows"][row_path] = entry
         data[displayed.name] = info
     return data

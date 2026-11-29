@@ -946,6 +946,7 @@ The available table extras are listed below.
             "name": "roadside_attraction_characteristics",
             "label": "attraction_characteristic",
             "junction": "roadside_attraction_characteristics",
+            "junction_url": "/fixtures/roadside_attraction_characteristics",
             "table": "attraction_characteristic",
             "column": "characteristic_id",
             "other_column": "pk",
@@ -983,7 +984,8 @@ The available table extras are listed below.
                     ]
                   }
                 ],
-                "url": "/fixtures/attraction_characteristic?_m2m.roadside_attraction_characteristics=1"
+                "url": "/fixtures/attraction_characteristic?_m2m.roadside_attraction_characteristics=1",
+                "links_url": "/fixtures/roadside_attraction_characteristics?attraction_id=1"
               }
             }
           }
@@ -1394,6 +1396,7 @@ The following extras are available for row JSON responses.
             "name": "roadside_attraction_characteristics",
             "label": "attraction_characteristic",
             "junction": "roadside_attraction_characteristics",
+            "junction_url": "/fixtures/roadside_attraction_characteristics",
             "table": "attraction_characteristic",
             "column": "characteristic_id",
             "other_column": "pk",
@@ -1442,7 +1445,8 @@ The following extras are available for row JSON responses.
                     ]
                   }
                 ],
-                "url": "/fixtures/attraction_characteristic?_m2m.roadside_attraction_characteristics=4"
+                "url": "/fixtures/attraction_characteristic?_m2m.roadside_attraction_characteristics=4",
+                "links_url": "/fixtures/roadside_attraction_characteristics?attraction_id=4"
               }
             }
           }
@@ -1702,6 +1706,7 @@ The m2m extra
           "name": "movie_tags",
           "label": "tags",
           "junction": "movie_tags",
+          "junction_url": "/m2m/movie_tags",
           "table": "tags",
           "column": "tag_id",
           "other_column": "id",
@@ -1761,7 +1766,8 @@ The m2m extra
                   ]
                 }
               ],
-              "url": "/m2m/tags?_m2m.movie_tags=2"
+              "url": "/m2m/tags?_m2m.movie_tags=2",
+              "links_url": "/m2m/movie_tags?movie_id=2"
             }
           }
         }
@@ -1774,8 +1780,8 @@ Each relationship is keyed by its :ref:`name <many_to_many_names>` and has the f
     The relationship name, used by the ``?_m2m.NAME=`` filters and the write APIs.
 ``label``
     The text shown for this relationship in the HTML interface: the name of the related table, the :ref:`configured <table_configuration_m2m>` label, or for a :ref:`self-referential relationship <many_to_many_self_referential>` the table name followed by the column, such as ``movies (related_id)``.
-``junction``
-    The junction table.
+``junction`` and ``junction_url``
+    The junction table, and the path of its table page, such as ``/m2m/movie_tags``. The table page links to it from the "via movie_tags" part of the relationship's column heading. Relationships are only included for actors who can view the junction table, so they can always follow it.
 ``table``
     The related table.
 ``column``
@@ -1819,6 +1825,8 @@ Each value in ``rows`` has these keys:
     Up to ``?_m2m_size=`` related rows, in descending order of ``value``. Each has the ``value`` stored in the junction table, a ``label``, the ``url`` of the related row and its ``links``, described below. If the related table has no label column the label is the value as a string.
 ``url``
     The URL of the related table filtered to just the rows related to this row, using a ``?_m2m.`` filter.
+``links_url``
+    The URL of the junction table filtered to the links of this row: the rows whose ``near_column`` holds this row's value, such as ``/m2m/movie_tags?movie_id=2``. The value is the one in this row's linking column, which is the primary key unless the junction table's foreign key points at another column. The "via movie_tags" part of the row page's heading for the relationship links to it.
 
 If the relationships themselves cannot be worked out, for example because reading the database schema failed, the ``m2m`` extra is an empty object and the response has a top-level ``m2m_error`` key with the message, such as ``"Could not detect many-to-many relationships: ..."``. The error is logged, and the table and row pages are shown without relationship columns or "Related tables" filters. The write APIs fail with an error in this case. Responses without that problem have no ``m2m_error`` key.
 
@@ -3204,6 +3212,7 @@ Listing a table's many-to-many relationships
                         "name": "movie_tags",
                         "label": "tags",
                         "junction": "movie_tags",
+                        "junction_url": "/m2m/movie_tags",
                         "table": "tags",
                         "column": "tag_id",
                         "other_column": "id",
@@ -3324,6 +3333,7 @@ Everything is created in a single write transaction. If successful this returns 
                 "name": "movies_tags",
                 "label": "tags",
                 "junction": "movies_tags",
+                "junction_url": "/m2m/movies_tags",
                 "table": "tags",
                 "column": "tags_id",
                 "other_column": "id",
@@ -3346,7 +3356,7 @@ Everything is created in a single write transaction. If successful this returns 
         }
     }
 
-``created_tables`` lists the tables that were created, the new other table first, and ``schema`` is the ``CREATE TABLE`` statement of the junction table. The new relationship is shown on the table and row pages straight away, unless the table's :ref:`m2m table configuration <table_configuration_m2m>` lists its relationships or turns them off. Then ``m2m_config`` is ``"list"`` or ``"off"`` and ``displayed`` is ``false``: add the relationship's name to the list to show it.
+``created_tables`` lists the tables that were created, the new other table first, and ``schema`` is the ``CREATE TABLE`` statement of the junction table. The top-level ``junction_url`` is the full URL of the new junction table, as the create table API returns ``table_url``, while each relationship in ``m2m`` gives its ``junction_url`` as a path, as the m2m extra does. The new relationship is shown on the table and row pages straight away, unless the table's :ref:`m2m table configuration <table_configuration_m2m>` lists its relationships or turns them off. Then ``m2m_config`` is ``"list"`` or ``"off"`` and ``displayed`` is ``false``: add the relationship's name to the list to show it.
 
 As with the :ref:`create table API <TableCreateView>`, an actor who can create tables does not need to be able to view the new junction table. The relationship is still created and the response is still a ``201``, but ``m2m`` leaves out relationships the actor cannot view, and is ``{}`` if they cannot view the junction table. The create table and alter table APIs do the same with their ``m2m`` key.
 

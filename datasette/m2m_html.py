@@ -153,6 +153,8 @@ def m2m_column_header(name, info, table_url):
         "css_class": "m2m-col-" + to_css_class(name),
         "label": info["label"],
         "junction": info["junction"],
+        # The "via <junction>" link in the column heading
+        "junction_url": info.get("junction_url"),
         "table": info["table"],
         "can_add": info["can_add"],
         "can_remove": info["can_remove"],

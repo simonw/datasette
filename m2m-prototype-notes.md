@@ -142,7 +142,7 @@ Table page (`_table.html`). The extra columns come after the real columns:
 <th class="m2m-col m2m-col-movie_actors" scope="col" data-m2m="movie_actors"
     data-m2m-table="people" data-m2m-junction="movie_actors"
     data-m2m-can-add="1" data-m2m-can-remove="1" title="Related people rows, ...">
-  <span class="m2m-header-label">people</span> <span class="m2m-via">via movie_actors</span></th>
+  <span class="m2m-header-label">people</span> <a class="m2m-via" href="/m2m/movie_actors">via movie_actors</a></th>
 ...
 <td class="m2m-col m2m-col-movie_actors" data-m2m="movie_actors" data-row-path="17"
     data-m2m-total="315" [data-m2m-total-capped="1"]>
@@ -155,7 +155,7 @@ Table page (`_table.html`). The extra columns come after the real columns:
 ```
 
 - `data-value` is JSON-encoded, so it is `7` or `"drama"`. Parse it with `JSON.parse`.
-- The `th` deliberately has no `data-column` and no `<a>`, so `table.js` adds no column cog and mobile column actions skip it.
+- The `th` deliberately has no `data-column`, so `table.js` adds no column cog and mobile column actions skip it. Its only link is "via movie_actors", to the whole junction table (`junction_url`). The card layout's label is generated CSS content (`td[data-m2m="NAME"]:before`), so it cannot be a link and stays plain text.
 - `data-row-path` matches the `<tr data-row>` and the keys of `m2m.rows`.
 - Timed out cells contain `<span class="m2m-timed-out">timed out</span>`.
 - The narrow (card) layout gets a per-relationship `td[data-m2m="NAME"]:before` label in `table.html`.
@@ -169,7 +169,7 @@ Row page (`row.html`): a "Related rows" section, placed before "Referenced by", 
   <div class="row-m2m-relationship m2m-col-movie_actors" data-m2m="movie_actors" data-row-path="1"
        data-m2m-table="people" data-m2m-junction="movie_actors" data-m2m-can-add="1"
        data-m2m-can-remove="1" data-m2m-write-path="/m2m/movies/1/-/m2m/movie_actors" data-m2m-total="3">
-    <h3>people <span class="row-m2m-via">via movie_actors</span> <a class="row-m2m-total" href="...">3 total</a></h3>
+    <h3><span class="row-m2m-label">people</span> <a class="row-m2m-via" href="/m2m/movie_actors?movie_id=1">via movie_actors</a> <a class="row-m2m-total" href="...">3 total</a></h3>
     <div class="row-m2m-items m2m-col" data-m2m="movie_actors" data-row-path="1">
       <span class="m2m-items"><a class="m2m-item" ...>...</a></span></div>
   </div>
@@ -658,3 +658,11 @@ Fixes for R1 to R6 of the independent code review, plus the `?_through=` redirec
 ## Relationships resolved once per request (review R18)
 
 - `resolve_m2m_relation()`, `displayed_m2m_relations_for_table()` and `m2m_relations_for_table()` are memoized per request by `_memoized()`: a dict in `request.scope["datasette_m2m_memo"]`, keyed on the database, its schema version (so a request that changes the schema, such as creating a relationship, sees the new one) and the arguments. The value is a shared task, because the page's extras resolve concurrently and used to miss each other's results. Callers get a copy of a list. Every caller goes through these, so the `m2m` extra, `m2m_filter_ui()`, `M2MFacet.suggest()`/`facet_results()` and the `?_m2m.` filter share them. `datasette.allowed()` already had a per-request result cache, so this mostly saves the relationship work and repeated lookups. `/m2m/movies` on a copy of the demo: relationship resolutions 28 -> 8, relationship metadata builds 16 -> 8, `allowed()` calls 82 -> 46, permission SQL evaluations 47 -> 26, median page time about 47-75 ms -> 35 ms anonymous and 53-90 ms -> 41 ms as root (noisy). Test: `test_relationships_resolved_once_per_request`.
+
+## "via <junction>" links
+
+- Row page headings: "via movie_actors" is `a.row-m2m-via`, linking to the row entry's `links_url` in the `m2m` extra, built by `m2m_junction_rows_url()`: `datasette.urls.table(db, junction)` plus `urlencode({near_column: str(key)})`, where `key` is the row's value of the linking column (`relation.table_column`, the same value the prefetch uses), so a junction whose foreign key points at a `slug` filters by the slug and a self-referential relationship filters on its own near column (`related_movies.movie_id` → `?related_id=40`). `_exact_filter_key()` adds `__exact` when the column name starts with `_` or contains `__`, which the table filters would otherwise read as a special argument or a lookup. Rows whose key is null have no entry, so their heading keeps a plain `span.row-m2m-via`.
+- Table page headings: "via movie_crew" is `a.m2m-via`, linking to `junction_url`, the whole junction table. The mobile card label stays plain text (generated content).
+- Permission: relationships are only shown when the actor can view the junction table (`resolve_m2m_relation()`), so both links always go to a page the actor can see. Test: `test_hidden_junction_has_no_relationship_and_no_link`.
+- Style: a quiet link. The same grey in every state, visited included, so the heading does not read as two links next to "N total" and never turns the green of visited links: `#6b6b6b` on the row page (5.3:1 on white), `#5c5c5c` in the table heading (5.1:1 on its `#d3e3f6` background, where `#6b6b6b` would be 4.1:1). Underlined on hover and keyboard focus only, with a 2px `#1e4f8f` focus ring (`Highlight` in forced colours).
+- JSON: `junction_url` is in every relationship's metadata (`m2m` extra, `/-/m2m` relationships, the write API responses), right after `junction`, and each `rows` entry has `links_url`, named after the item-level `links_url` (the junction rows of one pair). Both are paths, like every other URL in the `m2m` extra (`url`, `links[].url`, `autocomplete_url`) and like `junction_url` in the `/-/m2m` junction list. The create relationship API's top-level `junction_url` is an absolute URL, matching the create table API's `table_url`; it is left as it is and the docs say so. Tests: `tests/test_m2m_via_links.py`, `test_m2m_via_link_on_row_page`, `test_m2m_via_link_in_table_heading`.

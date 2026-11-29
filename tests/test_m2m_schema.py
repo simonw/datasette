@@ -160,6 +160,7 @@ async def test_create_relationship(ds):
         "pill_columns_error": None,
         "other_column_is_pk": True,
         "autocomplete_url": "/data/tags/-/autocomplete",
+        "junction_url": "/data/movies_tags",
         "displayed": True,
     }
     assert await _schema(ds, "movies_tags") == (

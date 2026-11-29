@@ -19,7 +19,7 @@
                     </th>
                 {% endfor %}
                 {% for m2m_column in m2m_columns or [] %}
-                    <th class="m2m-col {{ m2m_column.css_class }}" scope="col" data-m2m="{{ m2m_column.name }}" data-m2m-table="{{ m2m_column.table }}" data-m2m-junction="{{ m2m_column.junction }}" data-m2m-can-add="{{ 1 if m2m_column.can_add else 0 }}" data-m2m-can-remove="{{ 1 if m2m_column.can_remove else 0 }}" data-m2m-can-update="{{ 1 if m2m_column.can_update else 0 }}" title="{{ m2m_column.title }}"><span class="m2m-header-label">{{ m2m_column.label }}</span> <span class="m2m-via">via {{ m2m_column.junction }}</span></th>
+                    <th class="m2m-col {{ m2m_column.css_class }}" scope="col" data-m2m="{{ m2m_column.name }}" data-m2m-table="{{ m2m_column.table }}" data-m2m-junction="{{ m2m_column.junction }}" data-m2m-can-add="{{ 1 if m2m_column.can_add else 0 }}" data-m2m-can-remove="{{ 1 if m2m_column.can_remove else 0 }}" data-m2m-can-update="{{ 1 if m2m_column.can_update else 0 }}" title="{{ m2m_column.title }}"><span class="m2m-header-label">{{ m2m_column.label }}</span> {% if m2m_column.junction_url %}<a class="m2m-via" href="{{ m2m_column.junction_url }}">via {{ m2m_column.junction }}</a>{% else %}<span class="m2m-via">via {{ m2m_column.junction }}</span>{% endif %}</th>
                 {% endfor %}
             </tr>
         </thead>

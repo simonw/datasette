@@ -7500,9 +7500,44 @@ table.rows-and-columns th[data-m2m] {
     font-weight: 600;
 }
 table.rows-and-columns th[data-m2m] .m2m-via {
-    color: var(--muted);
+    /* #5c5c5c is 5.1:1 on the #d3e3f6 heading, where the --muted grey of
+       the row page would be 4.1:1 */
+    color: #5c5c5c;
     font-size: 0.75rem;
     font-weight: 400;
+}
+/* "via <junction>" links to the junction table. A quiet link, so the
+   heading does not read as two competing links: the same grey in every
+   state, visited too, underlined only on hover and focus. These out-rank
+   the heading link and global link colours */
+table.rows-and-columns th[data-m2m] a.m2m-via:is(:link, :visited),
+.row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited) {
+    text-decoration: none;
+    border-radius: 2px;
+}
+table.rows-and-columns th[data-m2m] a.m2m-via:is(:link, :visited),
+table.rows-and-columns th[data-m2m] a.m2m-via:is(:link, :visited):is(:hover, :focus, :active) {
+    color: #5c5c5c;
+}
+.row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited),
+.row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited):is(:hover, :focus, :active) {
+    color: #6b6b6b;
+}
+table.rows-and-columns th[data-m2m] a.m2m-via:is(:link, :visited):is(:hover, :focus-visible),
+.row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited):is(:hover, :focus-visible) {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+table.rows-and-columns th[data-m2m] a.m2m-via:focus-visible,
+.row-m2m-relationship h3 a.row-m2m-via:focus-visible {
+    outline: 2px solid #1e4f8f;
+    outline-offset: 2px;
+}
+@media (forced-colors: active) {
+    table.rows-and-columns th[data-m2m] a.m2m-via:focus-visible,
+    .row-m2m-relationship h3 a.row-m2m-via:focus-visible {
+        outline-color: Highlight;
+    }
 }
 table.rows-and-columns td[data-m2m] {
     border-left: 1px dashed var(--rule);

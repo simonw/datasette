@@ -7715,6 +7715,66 @@ def test_m2m_pill_long_extra_value_truncates_before_label(page, m2m_pill_server,
         assert page.evaluate("document.documentElement.scrollWidth") <= width
 
 
+def _via_link_styles(link):
+    return link.evaluate("""(a) => {
+        const style = getComputedStyle(a);
+        return [style.color, style.textDecorationLine, style.outlineStyle];
+    }""")
+
+
+@pytest.mark.playwright
+def test_m2m_via_link_on_row_page(page, m2m_pill_server):
+    page.goto(f"{m2m_pill_server}pills/movies/1")
+    heading = page.locator('.row-m2m-relationship[data-m2m="movie_actors"] h3')
+    via = heading.locator("a.row-m2m-via")
+    assert via.text_content() == "via movie_actors"
+    # A quiet link: the muted grey, underlined only on hover and focus
+    grey = "rgb(107, 107, 107)"
+    assert _via_link_styles(via) == [grey, "none", "none"]
+    via.hover()
+    assert _via_link_styles(via) == [grey, "underline", "none"]
+    page.mouse.move(0, 0)
+    page.keyboard.press("Shift")
+    via.focus()
+    assert _via_link_styles(via) == [grey, "underline", "solid"]
+    # It goes to the junction table, filtered to this movie's links
+    with page.expect_navigation():
+        via.click()
+    assert page.url == f"{m2m_pill_server}pills/movie_actors?movie_id=1"
+    assert page.locator("table.rows-and-columns tbody tr").count() == 2
+    # Visited, it is still the same grey: never the green of visited links
+    page.go_back()
+    via = page.locator(
+        '.row-m2m-relationship[data-m2m="movie_actors"] h3 a.row-m2m-via'
+    )
+    assert _via_link_styles(via)[0] == grey
+    via.hover()
+    assert _via_link_styles(via)[0] == grey
+
+
+@pytest.mark.playwright
+def test_m2m_via_link_in_table_heading(page, m2m_pill_server):
+    page.goto(f"{m2m_pill_server}pills/movies")
+    via = page.locator('th[data-m2m="movie_crew"] a.m2m-via')
+    # The link does not make the heading look like a column with a menu
+    assert page.locator("th[data-m2m] .column-menu-trigger").count() == 0
+    assert page.locator('th[data-column="title"] .column-menu-trigger').count() == 1
+    grey = "rgb(92, 92, 92)"
+    assert _via_link_styles(via) == [grey, "none", "none"]
+    via.hover()
+    assert _via_link_styles(via) == [grey, "underline", "none"]
+    page.mouse.move(0, 0)
+    page.keyboard.press("Shift")
+    via.focus()
+    assert _via_link_styles(via) == [grey, "underline", "solid"]
+    with page.expect_navigation():
+        via.click()
+    assert page.url == f"{m2m_pill_server}pills/movie_crew"
+    page.go_back()
+    via = page.locator('th[data-m2m="movie_crew"] a.m2m-via')
+    assert _via_link_styles(via)[0] == grey
+
+
 @pytest.mark.playwright
 def test_m2m_split_pills_for_a_repeated_pair(page, m2m_server):
     # ursula reviewed movie 1 twice: a pill for each review, counted once

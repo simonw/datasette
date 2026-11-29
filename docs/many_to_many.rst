@@ -192,7 +192,7 @@ Related rows are shown using the :ref:`label column <table_configuration_label_c
 On the table page
 -----------------
 
-Each relationship is shown as a column at the end of the table, after the table's own columns. The column heading is the label of the relationship - usually the name of the related table - followed by the junction table, for example "people via movie_actors". These are not columns of the table, so they do not have the column options menu used for sorting and faceting.
+Each relationship is shown as a column at the end of the table, after the table's own columns. The column heading is the label of the relationship - usually the name of the related table - followed by the junction table, for example "people via movie_actors". The "via movie_actors" part links to the junction table, ``/m2m/movie_actors``. These are not columns of the table, so they do not have the column options menu used for sorting and faceting. In the narrow card layout used on small screens, each card labels the relationship's value "people (via movie_actors)", as plain text.
 
 Each cell shows up to 5 related rows as :ref:`pills <many_to_many_pill_columns>`, in descending order of the key stored in the junction table. If a row has more related rows than that, the cell ends with an "N total" link to the related table filtered to just the rows related to this one, for example ``/m2m/people?_m2m.movie_actors=41``. Related rows are counted up to 10,000: a row with more than that shows "10,000+ total". If the query for a relationship takes too long, its cells show "timed out", see :ref:`many_to_many_performance`.
 
@@ -201,7 +201,9 @@ Each cell shows up to 5 related rows as :ref:`pills <many_to_many_pill_columns>`
 On the row page
 ---------------
 
-The row page has a "Related rows" section, before the "Referenced by" section, with a heading for each relationship. Each heading is followed by up to 20 related rows, shown as pills in the same way as on the table page, or "None" if there are none. If there are any, the heading includes an "N total" link to the full list.
+The row page has a "Related rows" section, before the "Referenced by" section, with a heading for each relationship, such as "people via movie_actors". Each heading is followed by up to 20 related rows, shown as pills in the same way as on the table page, or "None" if there are none. If there are any, the heading includes an "N total" link to the full list of related rows.
+
+The "via movie_actors" part of the heading links to the junction table filtered to the links of this row, the rows whose column that points at this table holds this row's value, such as ``/m2m/movie_actors?movie_id=40``. For a :ref:`self-referential relationship <many_to_many_self_referential>` that is the column for that direction, so movie 40's ``related_movies.movie_id`` heading links to ``/m2m/related_movies?related_id=40``. If the junction table's foreign key points at a column other than the primary key, such as a ``slug``, the filter uses this row's value of that column.
 
 .. _many_to_many_pill_columns:
 

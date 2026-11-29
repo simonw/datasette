@@ -1285,6 +1285,7 @@ async def test_m2m_extra_table_json(movies_ds):
         "name": "movie_actors",
         "label": "actors",
         "junction": "movie_actors",
+        "junction_url": "/data/movie_actors",
         "table": "actors",
         "column": "actor_id",
         "other_column": "id",
@@ -1338,6 +1339,7 @@ async def test_m2m_extra_table_json(movies_ds):
             for i, label in ((7, "Gus"), (6, "Flo"), (5, "Ed"), (4, "Di"), (3, "Cy"))
         ],
         "url": "/data/actors?_m2m.movie_actors=1",
+        "links_url": "/data/movie_actors?movie_id=1",
     }
     assert actors["rows"]["2"]["items"] == [
         {
@@ -1370,6 +1372,7 @@ async def test_m2m_extra_table_json(movies_ds):
         "truncated": False,
         "items": [],
         "url": "/data/actors?_m2m.movie_actors=3",
+        "links_url": "/data/movie_actors?movie_id=3",
     }
     # The "see all" link lists exactly those rows
     response = await movies_ds.client.get("/data/actors.json?_m2m.movie_actors=1")
@@ -1465,7 +1468,7 @@ async def test_m2m_table_html(movies_ds):
         '<th class="m2m-col m2m-col-movie_actors" scope="col" data-m2m="movie_actors"'
         in html
     )
-    assert '<span class="m2m-via">via movie_actors</span>' in html
+    assert '<a class="m2m-via" href="/data/movie_actors">via movie_actors</a>' in html
     assert (
         '<td class="m2m-col m2m-col-movie_actors" data-m2m="movie_actors" '
         'data-row-path="1" data-m2m-total="7">'

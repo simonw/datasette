@@ -348,7 +348,7 @@ Here is an example of a custom ``_table.html`` template:
         </div>
     {% endfor %}
 
-The :ref:`many-to-many relationships <many_to_many>` that the default template shows as columns at the end of the table are available as ``m2m_columns``, a list with one dictionary per relationship including ``name``, ``label``, ``junction`` and ``table`` keys. Each row in ``display_rows`` has a matching ``row.m2m_cells`` list, in the same order, where each cell has the rendered pills for the related rows as ``value`` and the number of related rows as ``total``. The default template gives relationship headers and cells the classes ``m2m-col`` and ``m2m-col-NAME`` and a ``data-m2m="NAME"`` attribute. Ordinary columns use ``col-NAME``, so a real column called ``m2m`` is never mistaken for one:
+The :ref:`many-to-many relationships <many_to_many>` that the default template shows as columns at the end of the table are available as ``m2m_columns``, a list with one dictionary per relationship including ``name``, ``label``, ``junction``, ``junction_url`` (the junction table's page, which the default heading links to from "via junction") and ``table`` keys. Each row in ``display_rows`` has a matching ``row.m2m_cells`` list, in the same order, where each cell has the rendered pills for the related rows as ``value`` and the number of related rows as ``total``. The default template gives relationship headers and cells the classes ``m2m-col`` and ``m2m-col-NAME`` and a ``data-m2m="NAME"`` attribute. Ordinary columns use ``col-NAME``, so a real column called ``m2m`` is never mistaken for one:
 
 .. code-block:: jinja
 

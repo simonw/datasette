@@ -5435,7 +5435,8 @@ dialog.table-alter-dialog {
     margin-right: auto;
 }
 
-:where(dialog).table-alter-dialog .table-alter-drop-confirm {
+:where(dialog).table-alter-dialog .table-alter-drop-confirm,
+:where(dialog).table-alter-dialog .table-alter-m2m-remove {
     margin-right: 0;
 }
 
@@ -7810,4 +7811,259 @@ button.m2m-editor-more[hidden] {
     font-size: 0.75rem;
     font-style: italic;
     font-weight: 400;
+}
+
+/* Relationships section of the create table and alter table dialogs, see
+   "Many-to-many relationships in the create table and alter table dialogs"
+   in edit-tools.js. Light blue, like the many-to-many pills. */
+.m2m-schema-section {
+    display: grid;
+    gap: 8px;
+    border-top: 1px solid var(--rule);
+    padding-top: 12px;
+    white-space: normal;
+    min-width: 0;
+}
+.m2m-schema-section[hidden],
+.m2m-schema-section [hidden],
+.m2m-schema-form [hidden] {
+    display: none !important;
+}
+.m2m-schema-title {
+    color: var(--ink);
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.35;
+    margin: 0;
+}
+.m2m-schema-intro,
+.m2m-schema-status {
+    color: var(--muted);
+    font-size: 0.875rem;
+    line-height: 1.4;
+    margin: 0;
+}
+.m2m-schema-status:empty {
+    display: none;
+}
+.m2m-schema-status-error {
+    color: #7f1d1d;
+}
+.m2m-schema-note {
+    border-left: 3px solid #c5d9f2;
+    color: var(--muted);
+    font-size: 0.85rem;
+    line-height: 1.4;
+    margin: 0;
+    padding: 2px 0 2px 10px;
+}
+.m2m-schema-list {
+    display: grid;
+    gap: 6px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.m2m-schema-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    border: 1px solid #c9ddf2;
+    border-radius: 6px;
+    background: #f5f9fe;
+    margin: 0;
+    padding: 8px 10px;
+}
+.m2m-schema-item-main {
+    flex: 1 1 14rem;
+    min-width: 0;
+    color: var(--ink);
+    font-size: 0.9rem;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+.m2m-schema-item-detail {
+    flex: 1 1 100%;
+    color: var(--muted);
+    font-size: 0.8rem;
+    line-height: 1.4;
+    margin: 0;
+    order: 3;
+}
+.m2m-schema-pill {
+    display: inline-block;
+    padding: 0 0.45rem;
+    border: 1px solid #c5d9f2;
+    border-radius: 999px;
+    background: #eef5fd;
+    color: #1e4f8f;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    max-width: min(16rem, 100%);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
+}
+.m2m-schema-code {
+    background: #eef6ff;
+    border: 1px solid #c9ddf2;
+    border-radius: 4px;
+    color: var(--ink);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.85em;
+    padding: 1px 4px;
+    overflow-wrap: anywhere;
+}
+a.m2m-schema-junction-link {
+    text-decoration: none;
+}
+a.m2m-schema-junction-link:hover .m2m-schema-code {
+    border-color: #7fa8dc;
+}
+.m2m-schema-count {
+    color: var(--muted);
+    font-size: 0.85rem;
+    margin-left: 0.25rem;
+    white-space: nowrap;
+}
+.m2m-schema-remove,
+.m2m-schema-add {
+    appearance: none;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    background: #fff;
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.85rem;
+    line-height: 1.3;
+}
+.m2m-schema-remove {
+    color: #b91c1c;
+    padding: 5px 10px;
+}
+.m2m-schema-add {
+    justify-self: start;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--accent);
+    padding: 7px 10px;
+}
+.m2m-schema-add svg {
+    display: block;
+    flex: 0 0 auto;
+}
+.m2m-schema-remove:hover,
+.m2m-schema-remove:focus,
+.m2m-schema-add:hover,
+.m2m-schema-add:focus {
+    background: #f8fafc;
+}
+.m2m-schema-remove:focus,
+.m2m-schema-add:focus,
+.m2m-schema-input:focus,
+.m2m-schema-confirm-input:focus {
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+    outline-offset: 1px;
+}
+.m2m-schema-remove:disabled,
+.m2m-schema-add:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+.m2m-schema-inline {
+    display: grid;
+    gap: 12px;
+    border: 1px solid #c9ddf2;
+    border-radius: 6px;
+    background: #f5f9fe;
+    padding: 12px;
+}
+.m2m-schema-inline-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+}
+.m2m-schema-form {
+    display: grid;
+    gap: 14px;
+    max-width: 34rem;
+    white-space: normal;
+}
+.m2m-schema-field {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+}
+.m2m-schema-new {
+    display: grid;
+    gap: 12px;
+    border-left: 3px solid #c5d9f2;
+    background: #f8fafc;
+    padding: 10px 12px;
+}
+.m2m-schema-inline .m2m-schema-new {
+    background: #fff;
+}
+.m2m-schema-label {
+    color: var(--ink);
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+.m2m-schema-input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: 42px;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    padding: 8px 10px;
+    color: var(--ink);
+    background: #fff;
+    font: inherit;
+    line-height: 1.35;
+}
+select.m2m-schema-input {
+    height: 42px;
+}
+.m2m-schema-input:focus {
+    border-color: var(--accent);
+}
+.m2m-schema-input[aria-invalid="true"] {
+    border-color: #b91c1c;
+}
+.m2m-schema-hint {
+    color: var(--muted);
+    font-size: 0.8rem;
+    line-height: 1.4;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+.m2m-schema-field-error {
+    border-left: 3px solid #b91c1c;
+    color: #7f1d1d;
+    font-size: 0.85rem;
+    line-height: 1.4;
+    margin: 0;
+    padding-left: 8px;
+}
+.m2m-schema-remove-body {
+    display: grid;
+    gap: 12px;
+}
+.m2m-schema-confirm {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    color: var(--ink);
+    font-size: 0.9rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+.m2m-schema-confirm-input {
+    flex: 0 0 auto;
+    margin-top: 0.2rem;
 }

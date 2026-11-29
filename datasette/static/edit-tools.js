@@ -839,6 +839,10 @@ function syncTableCreateModeUi(state) {
   state.dataPreview.hidden = !isDataMode || !state.dataPreviewReady;
   state.createFromDataLink.hidden = isDataMode || !tableCreateCanInsertRows();
   state.manualCreateLink.hidden = !isDataMode;
+  if (state.m2mSection) {
+    // Relationships can only be added to a table created manually
+    state.m2mSection.element.hidden = isDataMode;
+  }
 }
 
 function updateTableCreateDialogButtons(state) {
@@ -866,6 +870,7 @@ function tableCreateDialogSignature(state) {
     dataPrimaryKey: state.dataPkSelect
       ? state.dataPkSelect.value
       : TABLE_CREATE_AUTOMATIC_PK,
+    m2m: tableCreateM2MSignature(state),
     columns: tableCreateDialogRows(state).map(function (row) {
       return {
         name: row.querySelector(".table-create-column-name").value,
@@ -929,6 +934,13 @@ function setTableCreateDialogSaving(state, isSaving) {
       control.disabled = isSaving;
     });
   state.tableName.disabled = isSaving;
+  if (state.m2mSection) {
+    state.m2mSection.element
+      .querySelectorAll("input, select, button")
+      .forEach(function (control) {
+        control.disabled = isSaving;
+      });
+  }
   if (!isSaving) {
     updateTableCreateColumnRules(state);
   }
@@ -1305,6 +1317,9 @@ function resetTableCreateDialog(state) {
     primaryKey: false,
   });
   updateTableCreateColumnRules(state);
+  if (state.m2mSection) {
+    resetTableCreateM2M(state);
+  }
   updateTableCreateDialogButtons(state);
   state.initialSignature = tableCreateDialogSignature(state);
 }
@@ -2091,6 +2106,26 @@ async function saveTableCreateDialog(state) {
     showTableCreateDialogError(state, columnTypeValidationError);
     return;
   }
+  if (
+    state.m2mForm &&
+    !state.m2mSection.inline.hidden &&
+    state.m2mForm.other.value
+  ) {
+    // A relationship that was chosen but not added yet
+    if (!stageTableCreateM2M(state)) {
+      return;
+    }
+  }
+  var m2mValidationError = validateTableCreateM2M(state, payload);
+  if (m2mValidationError) {
+    showTableCreateDialogError(state, m2mValidationError);
+    return;
+  }
+  if (state.m2mStaged.length) {
+    payload.m2m = tableCreateM2MPlan(state).map(function (planned) {
+      return planned.request;
+    });
+  }
   setTableCreateDialogSaving(state, true);
   try {
     var response = await fetch(data.path, {
@@ -2204,6 +2239,17 @@ function ensureTableCreateDialog(manager) {
       </div>
     </form>
   `;
+  var createM2MSection = createM2MSchemaSection(
+    "table-create-m2m-section",
+    "Link each row of the new table to any number of rows in other tables. The junction tables for these are created with the table.",
+  );
+  createM2MSection.element.classList.add("table-create-m2m");
+  dialog
+    .querySelector(".table-create-fields")
+    .insertBefore(
+      createM2MSection.element,
+      dialog.querySelector(".table-create-data"),
+    );
   document.body.appendChild(modal);
 
   tableCreateDialogState = {
@@ -2239,7 +2285,14 @@ function ensureTableCreateDialog(manager) {
     foreignKeyTargetsError: null,
     foreignKeyTargetsLoading: false,
     manager: manager,
+    m2mSection: createM2MSection,
+    m2mStaged: [],
+    m2mForm: null,
   };
+
+  createM2MSection.addButton.addEventListener("click", function () {
+    showTableCreateM2MForm(tableCreateDialogState);
+  });
 
   tableCreateDialogState.form.addEventListener("submit", function (ev) {
     ev.preventDefault();
@@ -2287,6 +2340,11 @@ function ensureTableCreateDialog(manager) {
 
   tableCreateDialogState.tableName.addEventListener("input", function () {
     clearTableCreateDialogError(tableCreateDialogState);
+    // Junction table names follow the table name
+    renderTableCreateM2M(tableCreateDialogState);
+    if (tableCreateDialogState.m2mForm) {
+      tableCreateDialogState.m2mForm.populate();
+    }
   });
 
   tableCreateDialogState.dataOpenFileButton.addEventListener(
@@ -2396,7 +2454,11 @@ function openTableCreateDialog(button, manager) {
   state.title.textContent = "Create a table in " + data.databaseName;
   clearTableCreateDialogError(state);
   resetTableCreateDialog(state);
-  loadTableCreateForeignKeyTargets(state);
+  loadTableCreateForeignKeyTargets(state).then(function () {
+    if (state.m2mForm) {
+      state.m2mForm.populate();
+    }
+  });
   state.modal.show({ returnFocusTo: button });
   state.tableName.focus();
 }
@@ -2679,6 +2741,19 @@ function setTableAlterDialogSaving(state, isSaving) {
   state.dropConfirmButton.disabled = isSaving;
   state.dropConfirmButton.textContent =
     isSaving && state.mode === "drop" ? "Dropping..." : "Drop table";
+  if (state.m2mCreateButton) {
+    state.m2mCreateButton.disabled = isSaving;
+    state.m2mCreateButton.textContent =
+      isSaving && state.mode === "m2m-add"
+        ? "Creating..."
+        : "Create relationship";
+    state.m2mRemoveButton.disabled =
+      isSaving || !(state.m2mRemoveCheckbox && state.m2mRemoveCheckbox.checked);
+    state.m2mRemoveButton.textContent =
+      isSaving && state.mode === "m2m-remove"
+        ? "Removing..."
+        : "Remove relationship";
+  }
   state.saveButton.textContent = isSaving
     ? state.mode === "review"
       ? "Applying..."
@@ -3715,6 +3790,7 @@ function showTableAlterEditor(state) {
   var data = tableAlterData();
   state.dropButton.hidden = !(data && data.dropPath);
   state.dropConfirmButton.hidden = true;
+  hideTableAlterM2MButtons(state);
   state.saveButton.hidden = false;
   state.saveButton.textContent = tableAlterSaveButtonText(state);
   updateTableAlterMoveButtons(state);
@@ -3737,6 +3813,7 @@ function showTableAlterDropConfirmation(state) {
   state.backButton.hidden = false;
   state.dropButton.hidden = true;
   state.saveButton.hidden = true;
+  hideTableAlterM2MButtons(state);
   state.dropConfirmButton.hidden = false;
 
   var heading = document.createElement("h3");
@@ -3766,6 +3843,7 @@ function showTableAlterReview(state, result) {
   state.review.textContent = "";
   state.backButton.hidden = false;
   state.dropButton.hidden = true;
+  hideTableAlterM2MButtons(state);
   state.saveButton.textContent = tableAlterSaveButtonText(state);
   updateTableAlterSaveButtonState(state);
 
@@ -3847,6 +3925,7 @@ async function applyTableAlterChanges(state, result) {
       result.columnTypeAssignments || [],
       tableUrl,
     );
+    state.m2mChanged = false;
     state.modal.close({ restoreFocus: false });
     if (tableAlterResultRenamesTable(result) && tableUrl) {
       window.location.href = tableUrl;
@@ -3899,6 +3978,7 @@ async function dropTableFromAlterDialog(state) {
     if (!response.ok || (responseData && responseData.ok === false)) {
       throw rowMutationRequestError(response, responseData);
     }
+    state.m2mChanged = false;
     state.modal.close({ restoreFocus: false });
     window.location.href = tableAlterDatabaseUrl() || "/";
   } catch (error) {
@@ -3908,7 +3988,11 @@ async function dropTableFromAlterDialog(state) {
 }
 
 async function saveTableAlterDialog(state) {
-  if (state.isSaving || state.mode === "drop") {
+  if (state.isSaving || state.mode === "drop" || state.mode === "m2m-remove") {
+    return;
+  }
+  if (state.mode === "m2m-add") {
+    await createM2MFromAlterDialog(state);
     return;
   }
   if (state.mode === "review") {
@@ -3979,10 +4063,23 @@ function ensureTableAlterDialog(manager) {
         <button type="button" class="modal-btn modal-btn-ghost table-alter-back" hidden>Back</button>
         <button type="button" class="modal-btn modal-btn-ghost table-alter-cancel">Cancel</button>
         <button type="button" class="modal-btn modal-btn-danger table-alter-drop-confirm" hidden>Drop table</button>
+        <button type="button" class="modal-btn modal-btn-danger table-alter-m2m-remove" hidden disabled>Remove relationship</button>
+        <button type="button" class="modal-btn modal-btn-primary table-alter-m2m-create" hidden>Create relationship</button>
         <button type="submit" class="modal-btn modal-btn-primary table-alter-save">Review changes</button>
       </div>
     </form>
   `;
+  var alterM2MSection = createM2MSchemaSection(
+    "table-alter-m2m-section",
+    "Many-to-many relationships link each row of this table to any number of rows in another table, through a junction table.",
+  );
+  alterM2MSection.element.classList.add("table-alter-m2m");
+  dialog
+    .querySelector(".table-alter-fields")
+    .insertBefore(
+      alterM2MSection.element,
+      dialog.querySelector(".table-alter-table-options"),
+    );
   document.body.appendChild(modal);
 
   tableAlterDialogState = {
@@ -4015,7 +4112,23 @@ function ensureTableAlterDialog(manager) {
     mode: "edit",
     reviewResult: null,
     manager: manager,
+    m2mSection: alterM2MSection,
+    m2mCreateButton: dialog.querySelector(".table-alter-m2m-create"),
+    m2mRemoveButton: dialog.querySelector(".table-alter-m2m-remove"),
+    m2mData: null,
+    m2mChanged: false,
+    m2mForm: null,
   };
+
+  alterM2MSection.addButton.addEventListener("click", function () {
+    showTableAlterM2MAdd(tableAlterDialogState);
+  });
+  tableAlterDialogState.m2mCreateButton.addEventListener("click", function () {
+    createM2MFromAlterDialog(tableAlterDialogState);
+  });
+  tableAlterDialogState.m2mRemoveButton.addEventListener("click", function () {
+    removeM2MFromAlterDialog(tableAlterDialogState);
+  });
 
   tableAlterDialogState.form.addEventListener("submit", function (ev) {
     ev.preventDefault();
@@ -4062,7 +4175,12 @@ function ensureTableAlterDialog(manager) {
       return;
     }
     clearTableAlterDialogError(tableAlterDialogState);
+    var wasM2MStep = tableAlterDialogState.mode.indexOf("m2m-") === 0;
     showTableAlterEditor(tableAlterDialogState);
+    if (wasM2MStep && !tableAlterDialogState.m2mSection.addButton.hidden) {
+      tableAlterDialogState.m2mSection.addButton.focus();
+      return;
+    }
     var firstName = tableAlterDialogState.columnList.querySelector(
       ".table-alter-column-name",
     );
@@ -4082,6 +4200,11 @@ function ensureTableAlterDialog(manager) {
     var state = tableAlterDialogState;
     clearTableAlterDialogError(state);
     setTableAlterDialogSaving(state, false);
+    if (state.m2mChanged) {
+      // Show the new or removed relationship columns
+      state.m2mChanged = false;
+      location.reload();
+    }
   });
 
   return tableAlterDialogState;
@@ -4111,7 +4234,13 @@ function openTableAlterDialog(button, manager) {
     "table-alter",
     tableAlterForeignKeyTargetsUrl(),
     { filterByType: false },
-  );
+  ).then(function () {
+    if (state.m2mForm) {
+      state.m2mForm.populate();
+    }
+  });
+  state.m2mChanged = false;
+  loadTableAlterM2M(state);
   state.modal.show({ returnFocusTo: button });
   var firstName = state.columnList.querySelector(".table-alter-column-name");
   if (firstName) {
@@ -4881,7 +5010,9 @@ function rowDeleteLinkText(link, links) {
       link.rows > 0
     ) {
       text +=
-        " (" + rowDeleteRowsText(link.rows, link.rowsCapped, link.junction) + ")";
+        " (" +
+        rowDeleteRowsText(link.rows, link.rowsCapped, link.junction) +
+        ")";
     }
   } else {
     text = link.table + " rows via " + via + " (could not be counted)";
@@ -5140,9 +5271,7 @@ function updateRowDeleteDataNote(state) {
     : "their other columns";
   if (state.dataCheckbox.checked) {
     state.dataNote.textContent =
-      "Deletes them, including their " +
-      columnsText +
-      ", along with the row.";
+      "Deletes them, including their " + columnsText + ", along with the row.";
   } else {
     state.dataNote.textContent =
       "They will be kept, with their " +
@@ -9986,6 +10115,1119 @@ function markRowEditFieldsSaved(state) {
     control.dataset.initialValueKind = rowEditControlValueKind(control);
     markRowEditControlClean(control);
   });
+}
+
+// ---------------------------------------------------------------------------
+// Many-to-many relationships in the create table and alter table dialogs
+//
+// Both dialogs have a "Relationships" section. In the alter table dialog it
+// lists the table's junction tables (from GET /db/table/-/m2m), and adding
+// or removing one is a step of its own that is applied straight away, using
+// /-/m2m/-/create and /-/m2m/-/drop. In the create table dialog the
+// relationships are kept in the dialog and sent with the new table, as the
+// create table API's m2m list.
+// ---------------------------------------------------------------------------
+
+var M2M_SCHEMA_NEW_TABLE = "__m2m_new_table__";
+var M2M_SCHEMA_THIS_TABLE = "__m2m_this_table__";
+var M2M_SCHEMA_PLUS_ICON =
+  '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>';
+
+function m2mSchemaNamesSet(names) {
+  var set = {};
+  (names || []).forEach(function (name) {
+    if (name) {
+      set[String(name).toLowerCase()] = true;
+    }
+  });
+  return set;
+}
+
+function m2mSchemaSameName(a, b) {
+  return (
+    typeof a === "string" &&
+    typeof b === "string" &&
+    a.toLowerCase() === b.toLowerCase()
+  );
+}
+
+// The two table names joined by _ in alphabetical order, as sqlite-utils
+// names junction tables, with _2, _3 and so on added if that is taken. The
+// API does the same when it is not given a name.
+function m2mSchemaSuggestName(table, other, namesSet) {
+  var base = [table, other].sort().join("_");
+  var name = base;
+  var suffix = 2;
+  while (namesSet[name.toLowerCase()]) {
+    name = base + "_" + suffix;
+    suffix += 1;
+  }
+  return name;
+}
+
+function m2mSchemaColumnNames(table, other) {
+  if (m2mSchemaSameName(table, other)) {
+    return [table + "_id", "related_" + table + "_id"];
+  }
+  return [table + "_id", other + "_id"];
+}
+
+function m2mSchemaLinksText(junction) {
+  if (junction.links_timed_out || junction.links === null) {
+    return "links could not be counted";
+  }
+  if (junction.links_capped) {
+    return m2mNumberText(junction.links) + "+ links";
+  }
+  return (
+    m2mNumberText(junction.links) + (junction.links === 1 ? " link" : " links")
+  );
+}
+
+function m2mSchemaCode(text) {
+  var code = document.createElement("code");
+  code.className = "m2m-schema-code";
+  code.textContent = text;
+  return code;
+}
+
+function m2mSchemaPill(text) {
+  var pill = document.createElement("span");
+  pill.className = "m2m-schema-pill";
+  pill.textContent = text;
+  pill.title = text;
+  return pill;
+}
+
+function m2mSchemaAppendText(element, parts) {
+  parts.forEach(function (part) {
+    if (typeof part === "string") {
+      element.appendChild(document.createTextNode(part));
+    } else {
+      element.appendChild(part);
+    }
+  });
+}
+
+// The form for one relationship, shared by both dialogs. options:
+// - idPrefix: for element ids
+// - tableName(): the table the relationship is for
+// - targets(): tables that can be linked, as from /-/foreign-key-targets
+// - targetsLoading(): true while those are being fetched
+// - takenNames(): lower-cased names already used, {name: true}
+// - newTableOption: label for linking a table being created to itself,
+//   or null
+function createM2MSchemaForm(options) {
+  var p = options.idPrefix;
+  var root = document.createElement("div");
+  root.className = "m2m-schema-form";
+  root.innerHTML = `
+    <div class="m2m-schema-field">
+      <label class="m2m-schema-label" for="${p}-other">Link each row to rows in</label>
+      <select class="m2m-schema-input m2m-schema-other" id="${p}-other" aria-describedby="${p}-other-hint"></select>
+      <p class="m2m-schema-hint" id="${p}-other-hint">Only tables with a single-column primary key are listed.</p>
+    </div>
+    <div class="m2m-schema-new" hidden>
+      <div class="m2m-schema-field">
+        <label class="m2m-schema-label" for="${p}-new-table">New table name</label>
+        <input class="m2m-schema-input m2m-schema-new-table" id="${p}-new-table" type="text" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="m2m-schema-field">
+        <label class="m2m-schema-label" for="${p}-label-column">Label column</label>
+        <input class="m2m-schema-input m2m-schema-label-column" id="${p}-label-column" type="text" autocomplete="off" spellcheck="false" value="name" aria-describedby="${p}-new-hint">
+      </div>
+      <p class="m2m-schema-hint m2m-schema-new-hint" id="${p}-new-hint"></p>
+    </div>
+    <div class="m2m-schema-field">
+      <label class="m2m-schema-label" for="${p}-junction">Junction table name</label>
+      <input class="m2m-schema-input m2m-schema-junction" id="${p}-junction" type="text" autocomplete="off" spellcheck="false" aria-describedby="${p}-junction-hint ${p}-junction-error">
+      <p class="m2m-schema-hint m2m-schema-junction-hint" id="${p}-junction-hint"></p>
+      <p class="m2m-schema-field-error" id="${p}-junction-error" hidden></p>
+    </div>
+  `;
+  var form = {
+    element: root,
+    other: root.querySelector(".m2m-schema-other"),
+    newPanel: root.querySelector(".m2m-schema-new"),
+    newTable: root.querySelector(".m2m-schema-new-table"),
+    labelColumn: root.querySelector(".m2m-schema-label-column"),
+    newHint: root.querySelector(".m2m-schema-new-hint"),
+    junction: root.querySelector(".m2m-schema-junction"),
+    junctionHint: root.querySelector(".m2m-schema-junction-hint"),
+    error: root.querySelector(".m2m-schema-field-error"),
+    nameEdited: false,
+    options: options,
+  };
+
+  function otherTableName() {
+    var value = form.other.value;
+    if (value === M2M_SCHEMA_NEW_TABLE) {
+      return form.newTable.value.trim();
+    }
+    if (value === M2M_SCHEMA_THIS_TABLE) {
+      return options.tableName();
+    }
+    return value;
+  }
+  form.otherTableName = otherTableName;
+
+  form.isNewTable = function () {
+    return form.other.value === M2M_SCHEMA_NEW_TABLE;
+  };
+
+  form.taken = function () {
+    var taken = Object.assign({}, options.takenNames());
+    if (form.isNewTable() && form.newTable.value.trim()) {
+      taken[form.newTable.value.trim().toLowerCase()] = true;
+    }
+    return taken;
+  };
+
+  form.suggestedName = function () {
+    var table = options.tableName();
+    var other = otherTableName();
+    if (!table || !other) {
+      return "";
+    }
+    return m2mSchemaSuggestName(table, other, form.taken());
+  };
+
+  form.clearError = function () {
+    form.error.hidden = true;
+    form.error.textContent = "";
+    form.junction.removeAttribute("aria-invalid");
+  };
+
+  form.update = function () {
+    var isNew = form.isNewTable();
+    form.newPanel.hidden = !isNew;
+    if (!form.nameEdited) {
+      form.junction.value = form.suggestedName();
+    }
+    var label = form.labelColumn.value.trim() || "name";
+    form.newHint.textContent =
+      "Created with an integer id primary key and a text " +
+      label +
+      " column, which labels its rows.";
+    var table = options.tableName();
+    var other = otherTableName();
+    if (table && other) {
+      var columns = m2mSchemaColumnNames(table, other);
+      form.junctionHint.textContent =
+        "One row for each link, with the columns " +
+        columns[0] +
+        " and " +
+        columns[1] +
+        ". Add more columns to it later by altering it.";
+    } else {
+      form.junctionHint.textContent =
+        "One row for each link. Add more columns to it later by altering it.";
+    }
+    form.clearError();
+  };
+
+  form.populate = function () {
+    var selected = form.other.value;
+    var table = options.tableName();
+    form.other.textContent = "";
+    var placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = options.targetsLoading()
+      ? "Loading tables…"
+      : "Choose a table";
+    form.other.appendChild(placeholder);
+    if (options.newTableOption) {
+      var self = document.createElement("option");
+      self.value = M2M_SCHEMA_THIS_TABLE;
+      self.textContent = options.newTableOption();
+      form.other.appendChild(self);
+    }
+    var seen = {};
+    (options.targets() || [])
+      .slice()
+      .sort(function (a, b) {
+        return a.fk_table.localeCompare(b.fk_table);
+      })
+      .forEach(function (target) {
+        if (seen[target.fk_table.toLowerCase()]) {
+          return;
+        }
+        seen[target.fk_table.toLowerCase()] = true;
+        var option = document.createElement("option");
+        option.value = target.fk_table;
+        option.textContent = m2mSchemaSameName(target.fk_table, table)
+          ? target.fk_table + " (this table)"
+          : target.fk_table;
+        form.other.appendChild(option);
+      });
+    var newOption = document.createElement("option");
+    newOption.value = M2M_SCHEMA_NEW_TABLE;
+    newOption.textContent = "A new table…";
+    form.other.appendChild(newOption);
+    if (
+      selected &&
+      Array.prototype.some.call(form.other.options, function (option) {
+        return option.value === selected;
+      })
+    ) {
+      form.other.value = selected;
+    }
+    form.update();
+  };
+
+  form.reset = function () {
+    form.nameEdited = false;
+    form.other.value = "";
+    form.newTable.value = "";
+    form.labelColumn.value = "name";
+    form.populate();
+    form.other.value = "";
+    form.update();
+  };
+
+  form.setError = function (message, control) {
+    form.error.hidden = false;
+    form.error.textContent = message;
+    if (control === form.junction) {
+      form.junction.setAttribute("aria-invalid", "true");
+    }
+  };
+
+  // Returns {request, otherTable, junction, isNew} or {error, control}
+  form.read = function () {
+    var table = options.tableName();
+    var value = form.other.value;
+    if (!value) {
+      return { error: "Choose a table to link to.", control: form.other };
+    }
+    var other = otherTableName();
+    if (!other && value === M2M_SCHEMA_THIS_TABLE) {
+      return {
+        error: "Enter a name for the new table first.",
+        control: form.other,
+      };
+    }
+    var request = {};
+    var taken = options.takenNames();
+    if (value === M2M_SCHEMA_NEW_TABLE) {
+      if (!other) {
+        return {
+          error: "Enter a name for the new table.",
+          control: form.newTable,
+        };
+      }
+      if (taken[other.toLowerCase()] || m2mSchemaSameName(other, table)) {
+        return {
+          error:
+            other +
+            " already exists. Choose it from the list of tables instead.",
+          control: form.newTable,
+        };
+      }
+      var labelColumn = form.labelColumn.value.trim();
+      if (!labelColumn) {
+        return {
+          error: "Enter a name for the label column.",
+          control: form.labelColumn,
+        };
+      }
+      if (labelColumn.toLowerCase() === "id") {
+        return {
+          error:
+            "The label column cannot be called id, which is the new table's primary key.",
+          control: form.labelColumn,
+        };
+      }
+      request.new_table = { table: other, label_column: labelColumn };
+    } else {
+      request.other_table = other;
+    }
+    var junction = form.junction.value.trim();
+    if (!junction) {
+      return {
+        error: "Enter a name for the junction table.",
+        control: form.junction,
+      };
+    }
+    if (
+      form.taken()[junction.toLowerCase()] ||
+      m2mSchemaSameName(junction, table)
+    ) {
+      return {
+        error:
+          junction +
+          " already exists in this database. Choose another name for the junction table.",
+        control: form.junction,
+      };
+    }
+    request.name = junction;
+    return {
+      request: request,
+      otherTable: other,
+      junction: junction,
+      isNew: value === M2M_SCHEMA_NEW_TABLE,
+      isSelf: value === M2M_SCHEMA_THIS_TABLE,
+      nameEdited: form.nameEdited,
+    };
+  };
+
+  form.validate = function () {
+    var result = form.read();
+    if (result.error) {
+      form.setError(result.error, result.control);
+      if (result.control) {
+        result.control.focus();
+      }
+    }
+    return result;
+  };
+
+  form.setDisabled = function (disabled) {
+    root.querySelectorAll("input, select").forEach(function (control) {
+      control.disabled = disabled;
+    });
+  };
+
+  form.other.addEventListener("change", function () {
+    form.update();
+    if (form.isNewTable()) {
+      form.newTable.focus();
+    }
+  });
+  form.newTable.addEventListener("input", form.update);
+  form.labelColumn.addEventListener("input", form.update);
+  form.junction.addEventListener("input", function () {
+    form.nameEdited = form.junction.value.trim() !== "";
+    form.clearError();
+  });
+  form.populate();
+  return form;
+}
+
+function createM2MSchemaSection(idPrefix, intro) {
+  var section = document.createElement("section");
+  section.className = "m2m-schema-section";
+  section.setAttribute("aria-labelledby", idPrefix + "-title");
+  section.innerHTML = `
+    <h3 class="m2m-schema-title" id="${idPrefix}-title">Relationships</h3>
+    <p class="m2m-schema-intro"></p>
+    <p class="m2m-schema-status" role="status"></p>
+    <ul class="m2m-schema-list" hidden></ul>
+    <p class="m2m-schema-note" hidden></p>
+    <div class="m2m-schema-inline" hidden></div>
+    <button type="button" class="m2m-schema-add">${M2M_SCHEMA_PLUS_ICON}<span>Add relationship…</span></button>
+  `;
+  section.querySelector(".m2m-schema-intro").textContent = intro;
+  return {
+    element: section,
+    status: section.querySelector(".m2m-schema-status"),
+    list: section.querySelector(".m2m-schema-list"),
+    note: section.querySelector(".m2m-schema-note"),
+    inline: section.querySelector(".m2m-schema-inline"),
+    addButton: section.querySelector(".m2m-schema-add"),
+  };
+}
+
+function m2mSchemaSetStatus(section, message, isError) {
+  section.status.textContent = message || "";
+  section.status.hidden = !message;
+  section.status.classList.toggle("m2m-schema-status-error", !!isError);
+}
+
+// --- Alter table dialog ----------------------------------------------------
+
+function tableAlterM2MPath() {
+  var data = tableAlterData() || {};
+  return data.m2mPath || null;
+}
+
+function m2mSchemaConfigNote(data) {
+  if (data.m2m_config === "list") {
+    return (
+      "The m2m configuration for " +
+      data.table +
+      " lists the relationships its pages show, so relationships that are not in that list, including new ones, are not shown until they are added to it."
+    );
+  }
+  if (data.m2m_config === "off") {
+    return (
+      "The m2m configuration for " +
+      data.table +
+      " turns relationships off, so its pages do not show them."
+    );
+  }
+  return "";
+}
+
+async function loadTableAlterM2M(state, message) {
+  var section = state.m2mSection;
+  var url = tableAlterM2MPath();
+  if (!section || !url) {
+    return;
+  }
+  var token = (state.m2mLoadToken || 0) + 1;
+  state.m2mLoadToken = token;
+  m2mSchemaSetStatus(section, message || "Loading relationships…");
+  section.addButton.hidden = true;
+  try {
+    var data = await m2mFetchJson(url);
+    if (token !== state.m2mLoadToken) {
+      return;
+    }
+    state.m2mData = data;
+    renderTableAlterM2M(state, message);
+  } catch (error) {
+    if (token !== state.m2mLoadToken) {
+      return;
+    }
+    state.m2mData = null;
+    section.list.hidden = true;
+    m2mSchemaSetStatus(
+      section,
+      "Could not load relationships: " + error.message,
+      true,
+    );
+  }
+}
+
+function renderTableAlterM2M(state, message) {
+  var section = state.m2mSection;
+  var data = state.m2mData;
+  section.list.textContent = "";
+  var junctions = data.junctions || [];
+  junctions.forEach(function (junction) {
+    var item = document.createElement("li");
+    item.className = "m2m-schema-item";
+    item.dataset.junction = junction.junction;
+    var main = document.createElement("div");
+    main.className = "m2m-schema-item-main";
+    var otherLabel = junction.self_referential
+      ? junction.other_table + " (this table)"
+      : junction.other_table;
+    var junctionLink = document.createElement("a");
+    junctionLink.href = junction.junction_url;
+    junctionLink.className = "m2m-schema-junction-link";
+    junctionLink.appendChild(m2mSchemaCode(junction.junction));
+    m2mSchemaAppendText(main, [
+      m2mSchemaPill(otherLabel),
+      " via ",
+      junctionLink,
+    ]);
+    var count = document.createElement("span");
+    count.className = "m2m-schema-count";
+    count.textContent = m2mSchemaLinksText(junction);
+    main.appendChild(document.createTextNode(" "));
+    main.appendChild(count);
+    item.appendChild(main);
+    var details = [];
+    if (junction.extra_columns && junction.extra_columns.length) {
+      details.push("Extra columns: " + junction.extra_columns.join(", ") + ".");
+    }
+    if (!junction.displayed) {
+      details.push("Not shown on this table's pages.");
+    }
+    if (junction.read_only_reason) {
+      details.push("Read-only. " + m2mSentence(junction.read_only_reason));
+    }
+    if (details.length) {
+      var detail = document.createElement("p");
+      detail.className = "m2m-schema-item-detail";
+      detail.textContent = details.join(" ");
+      item.appendChild(detail);
+    }
+    if (junction.can_remove) {
+      var remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "m2m-schema-remove";
+      remove.textContent = "Remove";
+      remove.setAttribute(
+        "aria-label",
+        "Remove the relationship with " +
+          junction.other_table +
+          " via " +
+          junction.junction,
+      );
+      remove.addEventListener("click", function () {
+        showTableAlterM2MRemove(state, junction);
+      });
+      item.appendChild(remove);
+    }
+    section.list.appendChild(item);
+  });
+  section.list.hidden = !junctions.length;
+  var pks = data.primary_keys || [];
+  var notes = [];
+  var configNote = m2mSchemaConfigNote(data);
+  if (configNote) {
+    notes.push(configNote);
+  }
+  if (pks.length !== 1) {
+    notes.push(
+      "Relationships need a table with a single-column primary key, and " +
+        data.table +
+        (pks.length ? " has a compound primary key." : " has no primary key."),
+    );
+  }
+  section.note.textContent = notes.join(" ");
+  section.note.hidden = !notes.length;
+  section.addButton.hidden = !(data.can_create && pks.length === 1);
+  if (message) {
+    m2mSchemaSetStatus(section, message);
+  } else {
+    m2mSchemaSetStatus(
+      section,
+      junctions.length ? "" : "This table has no many-to-many relationships.",
+    );
+  }
+}
+
+function hideTableAlterM2MButtons(state) {
+  if (state.m2mCreateButton) {
+    state.m2mCreateButton.hidden = true;
+    state.m2mRemoveButton.hidden = true;
+  }
+}
+
+function showTableAlterM2MStep(state, mode, title) {
+  clearTableAlterDialogError(state);
+  state.mode = mode;
+  state.reviewResult = null;
+  state.dialog.classList.remove("table-alter-reviewing");
+  state.fields.hidden = true;
+  state.review.hidden = false;
+  state.review.textContent = "";
+  state.backButton.hidden = false;
+  state.dropButton.hidden = true;
+  state.dropConfirmButton.hidden = true;
+  state.saveButton.hidden = true;
+  hideTableAlterM2MButtons(state);
+  var heading = document.createElement("h3");
+  heading.className = "table-alter-review-title";
+  heading.tabIndex = -1;
+  heading.textContent = title;
+  state.review.appendChild(heading);
+  return heading;
+}
+
+function ensureTableAlterM2MForm(state) {
+  if (state.m2mForm) {
+    return state.m2mForm;
+  }
+  state.m2mForm = createM2MSchemaForm({
+    idPrefix: "table-alter-m2m",
+    tableName: function () {
+      var data = tableAlterData() || {};
+      return data.tableName || "";
+    },
+    targets: function () {
+      return state.foreignKeyTargets;
+    },
+    targetsLoading: function () {
+      return state.foreignKeyTargetsLoading;
+    },
+    takenNames: function () {
+      return m2mSchemaNamesSet((state.m2mData || {}).names_in_use);
+    },
+    newTableOption: null,
+  });
+  // The dialog's own submit button is hidden during this step, so Enter is
+  // handled here
+  state.m2mForm.element.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter" && ev.target.tagName === "INPUT") {
+      ev.preventDefault();
+      createM2MFromAlterDialog(state);
+    }
+  });
+  return state.m2mForm;
+}
+
+function showTableAlterM2MAdd(state) {
+  if (state.isSaving || !state.m2mData || !state.m2mData.can_create) {
+    return;
+  }
+  var data = tableAlterData() || {};
+  showTableAlterM2MStep(state, "m2m-add", "Add a relationship");
+  var intro = document.createElement("p");
+  intro.className = "table-alter-review-intro";
+  intro.textContent =
+    "Creates a junction table that links each row in " +
+    data.tableName +
+    " to any number of rows in another table, and each of those to any number of rows in " +
+    data.tableName +
+    ". It is created as soon as you choose Create relationship.";
+  state.review.appendChild(intro);
+  var form = ensureTableAlterM2MForm(state);
+  form.reset();
+  state.review.appendChild(form.element);
+  state.m2mCreateButton.hidden = false;
+  state.m2mCreateButton.disabled = false;
+  form.other.focus();
+}
+
+async function createM2MFromAlterDialog(state) {
+  if (state.isSaving || state.mode !== "m2m-add") {
+    return;
+  }
+  var form = ensureTableAlterM2MForm(state);
+  var result = form.validate();
+  if (result.error) {
+    return;
+  }
+  var createPath = state.m2mData && state.m2mData.create_path;
+  if (!createPath) {
+    showTableAlterDialogError(
+      state,
+      "Could not find the create relationship URL.",
+    );
+    return;
+  }
+  clearTableAlterDialogError(state);
+  setTableAlterDialogSaving(state, true);
+  form.setDisabled(true);
+  try {
+    var response = await fetch(createPath, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(result.request),
+    });
+    var responseData = null;
+    try {
+      responseData = await response.json();
+    } catch (_error) {
+      responseData = null;
+    }
+    if (!response.ok || (responseData && responseData.ok === false)) {
+      throw rowMutationRequestError(response, responseData);
+    }
+    state.m2mChanged = true;
+    setTableAlterDialogSaving(state, false);
+    form.setDisabled(false);
+    showTableAlterEditor(state);
+    var shown = Object.keys(responseData.m2m || {}).some(function (name) {
+      return responseData.m2m[name].displayed;
+    });
+    var created = (responseData.created_tables || []).join(" and ");
+    var message =
+      "Created " +
+      created +
+      ". " +
+      (shown
+        ? "The relationship is shown on this table's page when you close this dialog."
+        : "It is not shown on this table's pages, because their m2m configuration lists the relationships to show: add " +
+          Object.keys(responseData.m2m || {}).join(" and ") +
+          " to that list to show it.");
+    await loadTableAlterM2M(state, message);
+    state.m2mSection.addButton.focus();
+  } catch (error) {
+    setTableAlterDialogSaving(state, false);
+    form.setDisabled(false);
+    showTableAlterDialogError(
+      state,
+      error.message || "Could not create the relationship",
+    );
+  }
+}
+
+async function showTableAlterM2MRemove(state, junction) {
+  if (state.isSaving || !state.m2mData) {
+    return;
+  }
+  var heading = showTableAlterM2MStep(
+    state,
+    "m2m-remove",
+    "Remove relationship",
+  );
+  state.m2mRemoveJunction = junction;
+  var body = document.createElement("div");
+  body.className = "m2m-schema-remove-body";
+  body.setAttribute("aria-live", "polite");
+  var loading = document.createElement("p");
+  loading.className = "table-alter-review-intro";
+  loading.textContent = "Counting the links in " + junction.junction + "…";
+  body.appendChild(loading);
+  state.review.appendChild(body);
+  state.m2mRemoveButton.hidden = false;
+  state.m2mRemoveButton.disabled = true;
+  heading.focus();
+  var preview;
+  try {
+    var response = await fetch(state.m2mData.drop_path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ junction: junction.junction }),
+    });
+    preview = await response.json();
+    if (!response.ok || preview.ok === false) {
+      throw rowMutationRequestError(response, preview);
+    }
+  } catch (error) {
+    if (state.mode !== "m2m-remove") {
+      return;
+    }
+    body.textContent = "";
+    showTableAlterDialogError(
+      state,
+      "Could not check " + junction.junction + ": " + error.message,
+    );
+    return;
+  }
+  if (state.mode !== "m2m-remove" || state.m2mRemoveJunction !== junction) {
+    return;
+  }
+  state.m2mRemovePreview = preview;
+  body.textContent = "";
+  var data = tableAlterData() || {};
+  var count = preview.row_count;
+  var linksText = m2mNumberText(count) + (count === 1 ? " link" : " links");
+  var warning = document.createElement("p");
+  warning.className = "table-alter-review-warning";
+  m2mSchemaAppendText(warning, [
+    "This drops the junction table ",
+    m2mSchemaCode(preview.junction),
+    count
+      ? ", deleting all " +
+        linksText +
+        " between " +
+        data.tableName +
+        " and " +
+        junction.other_table +
+        " rows"
+      : ", which has no links",
+    ".",
+  ]);
+  if (preview.extra_columns && preview.extra_columns.length) {
+    warning.appendChild(
+      document.createTextNode(
+        " The data in its " +
+          m2mJoinNames(preview.extra_columns) +
+          (preview.extra_columns.length === 1 ? " column" : " columns") +
+          " will be lost too.",
+      ),
+    );
+  }
+  warning.appendChild(document.createTextNode(" This cannot be undone."));
+  body.appendChild(warning);
+  var check = document.createElement("label");
+  check.className = "m2m-schema-confirm";
+  var checkbox = document.createElement("input");
+  checkbox.type = "checkbox";
+  checkbox.className = "m2m-schema-confirm-input";
+  check.appendChild(checkbox);
+  var checkText = document.createElement("span");
+  checkText.textContent =
+    "Delete " + preview.junction + (count ? " and its " + linksText : "");
+  check.appendChild(checkText);
+  body.appendChild(check);
+  checkbox.addEventListener("change", function () {
+    state.m2mRemoveButton.disabled = !checkbox.checked || state.isSaving;
+  });
+  state.m2mRemoveCheckbox = checkbox;
+}
+
+async function removeM2MFromAlterDialog(state) {
+  var junction = state.m2mRemoveJunction;
+  if (
+    state.isSaving ||
+    state.mode !== "m2m-remove" ||
+    !junction ||
+    !state.m2mRemoveCheckbox ||
+    !state.m2mRemoveCheckbox.checked
+  ) {
+    return;
+  }
+  clearTableAlterDialogError(state);
+  setTableAlterDialogSaving(state, true);
+  state.m2mRemoveCheckbox.disabled = true;
+  try {
+    var response = await fetch(state.m2mData.drop_path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ junction: junction.junction, confirm: true }),
+    });
+    var responseData = null;
+    try {
+      responseData = await response.json();
+    } catch (_error) {
+      responseData = null;
+    }
+    if (!response.ok || (responseData && responseData.ok === false)) {
+      throw rowMutationRequestError(response, responseData);
+    }
+    state.m2mChanged = true;
+    setTableAlterDialogSaving(state, false);
+    showTableAlterEditor(state);
+    var count = responseData.row_count || 0;
+    await loadTableAlterM2M(
+      state,
+      "Removed the relationship with " +
+        junction.other_table +
+        ": dropped " +
+        junction.junction +
+        " and its " +
+        m2mNumberText(count) +
+        (count === 1 ? " link." : " links."),
+    );
+    state.m2mSection.addButton.hidden
+      ? state.m2mSection.status.focus()
+      : state.m2mSection.addButton.focus();
+  } catch (error) {
+    setTableAlterDialogSaving(state, false);
+    state.m2mRemoveCheckbox.disabled = false;
+    state.m2mRemoveButton.disabled = !state.m2mRemoveCheckbox.checked;
+    showTableAlterDialogError(
+      state,
+      error.message || "Could not remove the relationship",
+    );
+  }
+}
+
+// --- Create table dialog ---------------------------------------------------
+
+function tableCreateNamesInUse() {
+  var data = databaseCreateTableData() || {};
+  return m2mSchemaNamesSet(data.namesInUse);
+}
+
+// Names the relationships will use, in order, with the junction names that
+// were not typed by hand worked out again for the current table name
+function tableCreateM2MPlan(state) {
+  var table = state.tableName.value.trim();
+  var taken = tableCreateNamesInUse();
+  if (table) {
+    taken[table.toLowerCase()] = true;
+  }
+  return state.m2mStaged.map(function (item) {
+    var other = item.isSelf ? table : item.otherTable;
+    if (item.isNew) {
+      taken[other.toLowerCase()] = true;
+    }
+    var junction = item.nameEdited
+      ? item.junction
+      : m2mSchemaSuggestName(table || "table", other || "table", taken);
+    taken[junction.toLowerCase()] = true;
+    var request = item.isNew
+      ? { new_table: item.request.new_table }
+      : { other_table: other };
+    request.name = junction;
+    return {
+      item: item,
+      otherTable: other,
+      junction: junction,
+      request: request,
+    };
+  });
+}
+
+function tableCreateM2MTakenNames(state, exceptItem) {
+  var taken = tableCreateNamesInUse();
+  var table = state.tableName.value.trim();
+  if (table) {
+    taken[table.toLowerCase()] = true;
+  }
+  tableCreateM2MPlan(state).forEach(function (planned) {
+    if (planned.item === exceptItem) {
+      return;
+    }
+    taken[planned.junction.toLowerCase()] = true;
+    if (planned.item.isNew) {
+      taken[planned.otherTable.toLowerCase()] = true;
+    }
+  });
+  return taken;
+}
+
+function ensureTableCreateM2MForm(state) {
+  if (state.m2mForm) {
+    return state.m2mForm;
+  }
+  var form = createM2MSchemaForm({
+    idPrefix: "table-create-m2m",
+    tableName: function () {
+      return state.tableName.value.trim();
+    },
+    targets: function () {
+      return state.foreignKeyTargets;
+    },
+    targetsLoading: function () {
+      return state.foreignKeyTargetsLoading;
+    },
+    takenNames: function () {
+      return tableCreateM2MTakenNames(state, null);
+    },
+    newTableOption: function () {
+      var name = state.tableName.value.trim();
+      return name ? name + " (this new table)" : "This new table";
+    },
+  });
+  state.m2mForm = form;
+  var buttons = document.createElement("div");
+  buttons.className = "m2m-schema-inline-buttons";
+  buttons.innerHTML = `
+    <button type="button" class="modal-btn modal-btn-ghost m2m-schema-inline-cancel">Cancel</button>
+    <button type="button" class="modal-btn modal-btn-primary m2m-schema-inline-add">Add relationship</button>
+  `;
+  state.m2mSection.inline.appendChild(form.element);
+  state.m2mSection.inline.appendChild(buttons);
+  buttons
+    .querySelector(".m2m-schema-inline-cancel")
+    .addEventListener("click", function () {
+      hideTableCreateM2MForm(state, true);
+    });
+  buttons
+    .querySelector(".m2m-schema-inline-add")
+    .addEventListener("click", function () {
+      stageTableCreateM2M(state);
+    });
+  // Enter adds the relationship rather than submitting the dialog, and
+  // Escape closes this form rather than the dialog
+  form.element.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter" && ev.target.tagName === "INPUT") {
+      ev.preventDefault();
+      stageTableCreateM2M(state);
+    } else if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      hideTableCreateM2MForm(state, true);
+    }
+  });
+  return form;
+}
+
+function showTableCreateM2MForm(state) {
+  if (state.isSaving) {
+    return;
+  }
+  var form = ensureTableCreateM2MForm(state);
+  form.reset();
+  state.m2mSection.inline.hidden = false;
+  state.m2mSection.addButton.hidden = true;
+  form.other.focus();
+}
+
+function hideTableCreateM2MForm(state, focusAdd) {
+  state.m2mSection.inline.hidden = true;
+  state.m2mSection.addButton.hidden = false;
+  if (state.m2mForm) {
+    state.m2mForm.clearError();
+  }
+  if (focusAdd) {
+    state.m2mSection.addButton.focus();
+  }
+}
+
+function stageTableCreateM2M(state) {
+  var form = ensureTableCreateM2MForm(state);
+  var result = form.validate();
+  if (result.error) {
+    return false;
+  }
+  state.m2mStaged.push({
+    request: result.request,
+    otherTable: result.isSelf ? null : result.otherTable,
+    isNew: result.isNew,
+    isSelf: result.isSelf,
+    junction: result.junction,
+    nameEdited: result.nameEdited,
+  });
+  renderTableCreateM2M(state);
+  hideTableCreateM2MForm(state, true);
+  m2mSchemaSetStatus(
+    state.m2mSection,
+    "Added a relationship with " +
+      (result.isSelf ? "this new table" : result.otherTable) +
+      ". It is created with the table.",
+  );
+  return true;
+}
+
+function renderTableCreateM2M(state) {
+  var section = state.m2mSection;
+  section.list.textContent = "";
+  var table = state.tableName.value.trim();
+  tableCreateM2MPlan(state).forEach(function (planned, index) {
+    var item = document.createElement("li");
+    item.className = "m2m-schema-item";
+    var main = document.createElement("div");
+    main.className = "m2m-schema-item-main";
+    var otherLabel = planned.item.isSelf
+      ? (table || "this new table") + " (this table)"
+      : planned.otherTable;
+    m2mSchemaAppendText(main, [
+      m2mSchemaPill(otherLabel),
+      " via ",
+      m2mSchemaCode(planned.junction),
+    ]);
+    if (planned.item.isNew) {
+      var tag = document.createElement("span");
+      tag.className = "m2m-schema-count";
+      tag.textContent = "new table";
+      main.appendChild(document.createTextNode(" "));
+      main.appendChild(tag);
+    }
+    item.appendChild(main);
+    var remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "m2m-schema-remove";
+    remove.textContent = "Don't create";
+    remove.setAttribute(
+      "aria-label",
+      "Don't create the relationship with " + otherLabel,
+    );
+    remove.addEventListener("click", function () {
+      state.m2mStaged.splice(index, 1);
+      renderTableCreateM2M(state);
+      m2mSchemaSetStatus(section, "");
+      section.addButton.focus();
+    });
+    item.appendChild(remove);
+    section.list.appendChild(item);
+  });
+  section.list.hidden = !state.m2mStaged.length;
+}
+
+function resetTableCreateM2M(state) {
+  state.m2mStaged = [];
+  renderTableCreateM2M(state);
+  hideTableCreateM2MForm(state, false);
+  m2mSchemaSetStatus(state.m2mSection, "");
+}
+
+function tableCreateM2MSignature(state) {
+  return (state.m2mStaged || []).map(function (item) {
+    return [item.otherTable, item.isNew, item.isSelf, item.junction];
+  });
+}
+
+function validateTableCreateM2M(state, payload) {
+  if (!state.m2mStaged.length) {
+    return null;
+  }
+  if (!payload.pk) {
+    return "Relationships need the new table to have a single-column primary key.";
+  }
+  var seen = {};
+  var plan = tableCreateM2MPlan(state);
+  for (var i = 0; i < plan.length; i += 1) {
+    var key = plan[i].junction.toLowerCase();
+    if (seen[key] || key === payload.table.toLowerCase()) {
+      return (
+        "Two relationships, or a relationship and the table, are both called " +
+        plan[i].junction +
+        "."
+      );
+    }
+    seen[key] = true;
+  }
+  return null;
 }
 
 // Loaded on demand by edit-tools-loader.js, which calls these when the

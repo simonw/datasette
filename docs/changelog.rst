@@ -26,6 +26,7 @@ Unreleased
   - ``?_m2m.`` filters are shown as rows in the table page filter form, which can also add them: choose a relationship from the "Related tables" group in the column list, then search the related table by label. See :ref:`many_to_many_filter_form`.
 - A write that drops one table and creates or rebuilds another no longer records a :class:`~datasette.events.RenameTableEvent` when the second table reuses the first one's storage.
 - Arbitrary SQL queries can now use ``explain`` and ``explain query plan`` with ``insert``, ``update``, ``delete`` and ``replace`` statements.
+- Renaming a table using the :ref:`alter table API <TableAlterView>` or the alter table dialog now updates the foreign keys in other tables that reference it on every build of SQLite 3.26.0 or later. Previously those foreign keys were left pointing at the old name on builds where ``PRAGMA legacy_alter_table`` is on by default, including the SQLite that ships with macOS.
 
 .. _v1_0_a44:
 

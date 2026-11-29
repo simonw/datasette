@@ -765,3 +765,274 @@ async def test_create_table_with_m2m_permissions(ds):
     assert response.status_code == 404
     assert response.json()["errors"] == ["m2m.0: Table not found: tags"]
     assert "books" not in await _names(ds)
+
+
+# The alter table API's add_m2m and drop_m2m operations
+
+
+async def _alter(ds, table, operations, token=None):
+    return await _post(ds, f"/data/{table}/-/alter", {"operations": operations}, token)
+
+
+async def test_alter_add_m2m(ds):
+    response = await _alter(
+        ds, "movies", [{"op": "add_m2m", "args": {"other_table": "tags"}}]
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["altered"] is False
+    assert data["created_tables"] == ["movies_tags"]
+    assert data["dropped_tables"] == []
+    assert data["m2m_config"] is None
+    assert data["m2m"]["movies_tags"]["displayed"] is True
+    assert data["m2m_dropped"] == []
+    assert (
+        "movies_tags" in (await _get(ds, "/data/movies.json?_extra=m2m")).json()["m2m"]
+    )
+    assert "idx_movies_tags_tags_id" in await _names(ds)
+
+
+async def test_alter_drop_m2m(ds):
+    events = []
+
+    async def track_event(event):
+        events.append(event)
+
+    ds.track_event = track_event
+    response = await _alter(
+        ds, "movies", [{"op": "drop_m2m", "args": {"junction": "movie_people"}}]
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["dropped_tables"] == ["movie_people"]
+    assert data["m2m_dropped"] == [
+        {"junction": "movie_people", "row_count": 2, "relationships": ["movie_people"]}
+    ]
+    assert "movie_people" not in await _names(ds)
+    assert [(e.name, e.table) for e in events] == [("drop-table", "movie_people")]
+
+
+async def test_alter_add_m2m_with_column_change(ds):
+    events = []
+
+    async def track_event(event):
+        events.append(event)
+
+    ds.track_event = track_event
+    response = await _alter(
+        ds,
+        "movies",
+        [
+            {"op": "add_column", "args": {"name": "year", "type": "integer"}},
+            {"op": "alter_column", "args": {"name": "title", "default": "Untitled"}},
+            {"op": "add_m2m", "args": {"other_table": "genres"}},
+            {"op": "drop_m2m", "args": {"junction": "movie_people"}},
+        ],
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["altered"] is True
+    assert '"year" INTEGER' in data["schema"]
+    assert data["created_tables"] == ["genres_movies"]
+    assert data["dropped_tables"] == ["movie_people"]
+    schema = await _schema(ds, "genres_movies")
+    assert "movies_id INTEGER NOT NULL REFERENCES movies(id)" in schema
+    assert "genres_id TEXT NOT NULL REFERENCES genres(slug)" in schema
+    assert [(e.name, e.table) for e in events] == [
+        ("drop-table", "movie_people"),
+        ("alter-table", "movies"),
+        ("create-table", "genres_movies"),
+    ]
+
+
+async def test_alter_add_m2m_new_table(ds):
+    response = await _alter(
+        ds,
+        "movies",
+        [
+            {
+                "op": "add_m2m",
+                "args": {
+                    "new_table": {"table": "awards", "label_column": "award"},
+                    "name": "movie_awards",
+                },
+            }
+        ],
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["created_tables"] == ["awards", "movie_awards"]
+    assert list(data["m2m"]) == ["movie_awards"]
+    assert "award TEXT" in await _schema(ds, "awards")
+
+
+async def test_alter_add_m2m_failure_rolls_back_everything(ds):
+    before = await _schema(ds, "movies")
+    names_before = await _names(ds)
+    response = await _alter(
+        ds,
+        "movies",
+        [
+            {"op": "add_column", "args": {"name": "year", "type": "integer"}},
+            {"op": "set_primary_key", "args": {"columns": ["id"]}},
+            {"op": "drop_m2m", "args": {"junction": "movie_people"}},
+            {"op": "add_m2m", "args": {"new_table": {"table": "awards"}}},
+            # Taken by the junction table created just before it
+            {"op": "add_m2m", "args": {"other_table": "tags", "name": "awards_movies"}},
+        ],
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == [
+        (
+            "operations.4: Cannot create junction table awards_movies: a "
+            "table named awards_movies already exists"
+        )
+    ]
+    assert await _schema(ds, "movies") == before
+    assert await _names(ds) == names_before
+
+
+async def test_alter_add_m2m_errors_before_writing(ds):
+    before = await _schema(ds, "movies")
+    response = await _alter(
+        ds,
+        "movies",
+        [
+            {"op": "add_column", "args": {"name": "year", "type": "integer"}},
+            {"op": "add_m2m", "args": {"other_table": "nope"}},
+        ],
+    )
+    assert response.status_code == 404
+    assert response.json()["errors"] == ["operations.1: Table not found: nope"]
+    response = await _alter(
+        ds, "movies", [{"op": "add_m2m", "args": {"other_table": "pairs"}}]
+    )
+    assert response.status_code == 400
+    assert "compound primary key" in response.json()["errors"][0]
+    response = await _alter(ds, "movies", [{"op": "add_m2m", "args": {"bad": 1}}])
+    assert response.status_code == 400
+    assert response.json()["errors"] == ["operations.0: Invalid keys: bad"]
+    # Only simple junction tables of this table can be dropped
+    for junction, error in (
+        ("reviews", "Cannot remove reviews: it is not a simple junction table"),
+        ("tags", "tags is not a many-to-many junction table for movies"),
+    ):
+        response = await _alter(
+            ds, "movies", [{"op": "drop_m2m", "args": {"junction": junction}}]
+        )
+        assert response.status_code == 400
+        assert response.json()["errors"][0].startswith("operations.0: " + error)
+    response = await _alter(
+        ds,
+        "movies",
+        [
+            {"op": "drop_m2m", "args": {"junction": "movie_people"}},
+            {"op": "drop_m2m", "args": {"junction": "movie_people"}},
+        ],
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == [
+        "operations.1: movie_people is dropped more than once"
+    ]
+    assert await _schema(ds, "movies") == before
+    assert "movie_people" in await _names(ds)
+
+
+async def test_alter_rename_and_add_m2m(ds):
+    response = await _alter(
+        ds,
+        "movies",
+        [
+            {"op": "add_m2m", "args": {"other_table": "tags"}},
+            # The table itself, by its old name or its new one
+            {"op": "add_m2m", "args": {"other_table": "movies"}},
+            {"op": "add_m2m", "args": {"other_table": "films", "name": "sequels"}},
+            {"op": "rename_table", "args": {"to": "films"}},
+        ],
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["table"] == "films"
+    assert data["created_tables"] == ["films_tags", "films_films", "sequels"]
+    assert "REFERENCES films(id)" in await _schema(ds, "films_tags")
+    assert "related_films_id" in await _schema(ds, "films_films")
+    # The existing junction table follows the rename
+    assert 'references "films"(id)' in await _schema(ds, "movie_people")
+    m2m = (await _get(ds, "/data/films.json?_extra=m2m")).json()["m2m"]
+    assert "films_tags" in m2m
+    assert "movie_people" in m2m
+
+
+async def test_alter_m2m_permissions(ds):
+    add = [{"op": "add_m2m", "args": {"other_table": "tags"}}]
+    drop = [{"op": "drop_m2m", "args": {"junction": "movie_people"}}]
+    column = [{"op": "add_column", "args": {"name": "year", "type": "integer"}}]
+    # Anonymous
+    response = await ds.client.post(
+        "/data/movies/-/alter",
+        json={"operations": add},
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 403
+    # Only relationship operations: alter-table is not needed, but the
+    # standalone endpoints' permissions are
+    response = await _alter(ds, "movies", add, token=_token(ds, ["vt"]))
+    assert response.status_code == 403
+    assert response.json()["errors"] == [
+        "operations.0: Permission denied: need create-table"
+    ]
+    response = await _alter(ds, "movies", add, token=_token(ds, ["ct"]))
+    assert response.status_code == 403
+    assert response.json()["errors"] == ["Permission denied: need view-table"]
+    response = await _alter(ds, "movies", drop, token=_token(ds, ["vt", "ct", "at"]))
+    assert response.status_code == 403
+    assert response.json()["errors"] == [
+        "operations.0: Permission denied: need drop-table on movie_people"
+    ]
+    response = await _alter(ds, "movies", add, token=_token(ds, ["vt", "ct"]))
+    assert response.status_code == 200, response.text
+    response = await _alter(ds, "movies", drop, token=_token(ds, ["vt", "dt"]))
+    assert response.status_code == 200, response.text
+    # With column operations, alter-table is needed as well
+    response = await _alter(
+        ds,
+        "movies",
+        column + [{"op": "add_m2m", "args": {"other_table": "genres"}}],
+        token=_token(ds, ["vt", "ct"]),
+    )
+    assert response.status_code == 403
+    assert response.json()["errors"] == ["Permission denied: need alter-table"]
+    response = await _alter(
+        ds,
+        "movies",
+        column + [{"op": "add_m2m", "args": {"other_table": "genres"}}],
+        token=_token(ds, ["at"]),
+    )
+    assert response.status_code == 403
+    assert response.json()["errors"] == ["Permission denied: need view-table"]
+    response = await _alter(
+        ds,
+        "movies",
+        column + [{"op": "add_m2m", "args": {"other_table": "genres"}}],
+        token=_token(ds, ["vt", "ct", "at"]),
+    )
+    assert response.status_code == 200, response.text
+    assert "genres_movies" in await _names(ds)
+
+
+async def test_alter_m2m_explicit_config(ds):
+    response = await _alter(
+        ds, "people", [{"op": "add_m2m", "args": {"other_table": "tags"}}]
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["m2m_config"] == "list"
+    assert data["m2m"]["people_tags"]["displayed"] is False
+
+
+async def test_alter_drop_m2m_flash_message(ds):
+    response = await _alter(
+        ds, "movies", [{"op": "drop_m2m", "args": {"junction": "movie_people"}}]
+    )
+    assert response.status_code == 200
+    assert "ds_messages" in response.cookies

@@ -47,7 +47,11 @@ from datasette.utils.sqlite import (
 from .base import BaseView
 from .m2m_schema import (
     check_m2m_create_permissions,
+    check_m2m_drop,
+    drop_junction_in_conn,
+    m2m_config_kind,
     m2m_created_events,
+    m2m_dropped_events,
     relationship_metadata,
 )
 
@@ -782,6 +786,26 @@ class SetForeignKeysOperation(_StrictPydanticModel):
     args: SetForeignKeysArgs
 
 
+class AddM2MOperation(_StrictPydanticModel):
+    op: Literal["add_m2m"]
+    # The same shape as an item in the create table API's m2m list, parsed
+    # by parse_m2m_create_body()
+    args: dict[str, Any]
+
+
+class DropM2MArgs(_StrictPydanticModel):
+    junction: str = Field(min_length=1)
+
+
+class DropM2MOperation(_StrictPydanticModel):
+    op: Literal["drop_m2m"]
+    args: DropM2MArgs
+
+
+# Operations that create or drop junction tables rather than change the table
+M2M_OPERATIONS = {"add_m2m", "drop_m2m"}
+
+
 AlterTableOperation = Annotated[
     AddColumnOperation
     | RenameColumnOperation
@@ -792,7 +816,9 @@ AlterTableOperation = Annotated[
     | ReorderColumnsOperation
     | AddForeignKeyOperation
     | DropForeignKeyOperation
-    | SetForeignKeysOperation,
+    | SetForeignKeysOperation
+    | AddM2MOperation
+    | DropM2MOperation,
     Field(discriminator="op"),
 ]
 
@@ -1327,7 +1353,25 @@ class TableAlterView(BaseView):
         database_name = db.name
         table_name = resolved.table
 
-        if not await self.ds.allowed(
+        try:
+            data = await request.json()
+        except json.JSONDecodeError as e:
+            data = e
+        except PayloadTooLarge as e:
+            return Response.error([str(e)], 413)
+
+        # A request that only adds or drops relationships needs the same
+        # permissions as the standalone relationship APIs, not alter-table
+        only_m2m = (
+            isinstance(data, dict)
+            and isinstance(data.get("operations"), list)
+            and bool(data["operations"])
+            and all(
+                isinstance(operation, dict) and operation.get("op") in M2M_OPERATIONS
+                for operation in data["operations"]
+            )
+        )
+        if not only_m2m and not await self.ds.allowed(
             action="alter-table",
             resource=TableResource(database=database_name, table=table_name),
             actor=request.actor,
@@ -1337,12 +1381,8 @@ class TableAlterView(BaseView):
         if not db.is_mutable:
             return Response.error(["Database is immutable"], 403)
 
-        try:
-            data = await request.json()
-        except json.JSONDecodeError as e:
-            return Response.error([f"Invalid JSON: {e}"], 400)
-        except PayloadTooLarge as e:
-            return Response.error([str(e)], 413)
+        if isinstance(data, json.JSONDecodeError):
+            return Response.error([f"Invalid JSON: {data}"], 400)
 
         if not isinstance(data, dict):
             return Response.error(["JSON must be a dictionary"], 400)
@@ -1352,8 +1392,21 @@ class TableAlterView(BaseView):
         except ValidationError as e:
             return Response.error(_pydantic_errors(e), 400)
 
+        try:
+            m2m_adds, m2m_drops = await self._check_m2m_operations(
+                request, resolved, alter_request.operations
+            )
+        except M2MSchemaError as e:
+            return Response.error([e.message], e.status)
+
         def alter_table(conn):
             before_schema = _table_schema_from_conn(conn, table_name)
+            # Drop junction tables first, so a new relationship or the
+            # table's new name can reuse a dropped junction's name
+            dropped = [
+                (junction, drop_junction_in_conn(conn, junction))
+                for _, junction, _ in m2m_drops
+            ]
 
             def apply_operations(operation_conn):
                 db_for_write = sqlite_utils.Database(operation_conn)
@@ -1374,6 +1427,8 @@ class TableAlterView(BaseView):
                 foreign_keys = None
 
                 for operation in alter_request.operations:
+                    if operation.op in M2M_OPERATIONS:
+                        continue
                     args = operation.args
                     if operation.op == "add_column":
                         if args.not_null and not (
@@ -1491,15 +1546,36 @@ class TableAlterView(BaseView):
                 )
 
             after_table_name, after_schema = apply_operations(conn)
-            return before_schema, after_schema, after_table_name
+            # Then create relationships, for the table under its new name
+            # and with its new primary key
+            created = []
+            for index, m2m_create in m2m_adds:
+                try:
+                    check_structured_write_table(conn, after_table_name)
+                    created.append(
+                        create_m2m_in_conn(conn, after_table_name, m2m_create)
+                    )
+                except M2MSchemaError as e:
+                    # Rolls back the whole request
+                    raise M2MSchemaError(f"operations.{index}: {e.message}", e.status)
+            return before_schema, after_schema, after_table_name, dropped, created
 
         try:
-            before_schema, after_schema, after_table_name = await db.execute_write_fn(
-                alter_table, request=request
-            )
+            (
+                before_schema,
+                after_schema,
+                after_table_name,
+                m2m_dropped,
+                m2m_created,
+            ) = await db.execute_write_fn(alter_table, request=request)
+        except M2MSchemaError as e:
+            return Response.error([e.message], e.status)
         except Exception as e:  # noqa: BLE001
             # TODO: narrow to expected write errors so Datasette bugs surface as 500s
             return Response.error([str(e)], 400)
+
+        if m2m_dropped:
+            await m2m_dropped_events(self.ds, request, db, m2m_dropped)
 
         altered = before_schema != after_schema
         if altered:
@@ -1519,17 +1595,99 @@ class TableAlterView(BaseView):
         table_api_url = self.ds.absolute_url(
             request, self.ds.urls.table(database_name, after_table_name, format="json")
         )
-        return Response.json(
-            {
-                "ok": True,
-                "database": database_name,
-                "table": after_table_name,
-                "table_url": table_url,
-                "table_api_url": table_api_url,
-                "altered": altered,
-                "schema": after_schema,
-                "before_schema": before_schema,
-                "operations_applied": len(alter_request.operations),
-            },
-            status=200,
-        )
+        details = {
+            "ok": True,
+            "database": database_name,
+            "table": after_table_name,
+            "table_url": table_url,
+            "table_api_url": table_api_url,
+            "altered": altered,
+            "schema": after_schema,
+            "before_schema": before_schema,
+            "operations_applied": len(alter_request.operations),
+        }
+        if m2m_adds or m2m_drops:
+            await m2m_created_events(self.ds, request, db, m2m_created)
+            config = await self.ds.table_config(database_name, after_table_name)
+            details["m2m_config"] = m2m_config_kind(config)
+            details["created_tables"] = [
+                name for created in m2m_created for name, _ in created.created_tables
+            ]
+            details["dropped_tables"] = [junction for junction, _ in m2m_dropped]
+            details["m2m"] = {}
+            for created in m2m_created:
+                details["m2m"].update(
+                    await relationship_metadata(
+                        self.ds, request, db, after_table_name, created
+                    )
+                )
+            details["m2m_dropped"] = [
+                {
+                    "junction": junction,
+                    "row_count": row_count,
+                    "relationships": names,
+                }
+                for (junction, row_count), (_, _, names) in zip(m2m_dropped, m2m_drops)
+            ]
+        return Response.json(details, status=200)
+
+    async def _check_m2m_operations(self, request, resolved, operations):
+        """
+        Parse and check the add_m2m and drop_m2m operations before anything
+        is written, raising ``M2MSchemaError``. Returns ``(adds, drops)``:
+        ``[(index, M2MCreateRequest)]`` and ``[(index, junction, names)]``.
+        """
+        db = resolved.db
+        table_name = resolved.table
+        if not any(operation.op in M2M_OPERATIONS for operation in operations):
+            return [], []
+        if resolved.is_view:
+            raise M2MSchemaError("Views cannot have many-to-many relationships")
+        if not await self.ds.allowed(
+            action="view-table",
+            resource=TableResource(database=db.name, table=table_name),
+            actor=request.actor,
+        ):
+            raise M2MSchemaError("Permission denied: need view-table", 403)
+        final_table_name = table_name
+        for operation in operations:
+            if operation.op == "rename_table":
+                final_table_name = operation.args.to
+        adds = []
+        drops = []
+        for index, operation in enumerate(operations):
+            try:
+                if operation.op == "add_m2m":
+                    m2m_create = parse_m2m_create_body(operation.args)
+                    links_itself = not m2m_create.create_other_table and (
+                        m2m_create.other_table.lower()
+                        in (table_name.lower(), final_table_name.lower())
+                    )
+                    if links_itself:
+                        # The table itself, by its old or its new name
+                        m2m_create.other_table = final_table_name
+                    await check_m2m_create_permissions(
+                        self.ds,
+                        request,
+                        db,
+                        final_table_name,
+                        m2m_create,
+                        new_table=links_itself,
+                    )
+                    adds.append((index, m2m_create))
+                elif operation.op == "drop_m2m":
+                    junction = operation.args.junction
+                    if any(junction.lower() == d[1].lower() for d in drops):
+                        raise M2MSchemaError(f"{junction} is dropped more than once")
+                    _, names = await check_m2m_drop(
+                        self.ds, request, db, table_name, junction
+                    )
+                    drops.append((index, junction, names))
+            except M2MSchemaError as e:
+                raise M2MSchemaError(f"operations.{index}: {e.message}", e.status)
+        if len(adds) > MAX_M2M_PER_CREATE_TABLE:
+            raise M2MSchemaError(
+                f"add_m2m can create at most {MAX_M2M_PER_CREATE_TABLE} "
+                "relationships in one request"
+            )
+        return adds, drops

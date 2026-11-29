@@ -2906,7 +2906,7 @@ Each junction table is listed once, with the relationships through it in ``relat
 Creating a many-to-many relationship
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-To create a :ref:`many-to-many relationship <many_to_many>` between a table and another table, make a ``POST`` to ``/<database>/<table>/-/m2m/-/create``. This creates a junction table. It requires the :ref:`actions_create_table` permission on the database, and :ref:`actions_view_table` on both tables.
+To create a :ref:`many-to-many relationship <many_to_many>` between a table and another table, make a ``POST`` to ``/<database>/<table>/-/m2m/-/create``. This creates a junction table. The :ref:`alter table API <TableAlterView_m2m>` can do the same, along with other changes to the table, in one transaction. It requires the :ref:`actions_create_table` permission on the database, and :ref:`actions_view_table` on both tables.
 
 ::
 
@@ -3012,7 +3012,7 @@ Creating a relationship records a ``create-table`` :ref:`event <events>` for the
 Removing a many-to-many relationship
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-To remove a :ref:`many-to-many relationship <many_to_many>`, make a ``POST`` to ``/<database>/<table>/-/m2m/-/drop`` naming its junction table. This drops the junction table, deleting every link in it, along with the values of any :ref:`extra columns <many_to_many_extra_columns>`. It requires the :ref:`actions_drop_table` permission on the junction table.
+To remove a :ref:`many-to-many relationship <many_to_many>`, make a ``POST`` to ``/<database>/<table>/-/m2m/-/drop`` naming its junction table. This drops the junction table, deleting every link in it, along with the values of any :ref:`extra columns <many_to_many_extra_columns>`. It requires the :ref:`actions_drop_table` permission on the junction table. The :ref:`alter table API <TableAlterView_m2m>` can do the same, along with other changes to the table, in one transaction.
 
 ::
 
@@ -3346,7 +3346,7 @@ If the bounded check takes too long, the endpoint fails open. It still returns t
 Altering tables
 ~~~~~~~~~~~~~~~
 
-To alter an existing table, make a ``POST`` to ``/<database>/<table>/-/alter``. This requires the :ref:`actions_alter_table` permission.
+To alter an existing table, make a ``POST`` to ``/<database>/<table>/-/alter``. This requires the :ref:`actions_alter_table` permission, except for requests that only :ref:`add or remove many-to-many relationships <TableAlterView_m2m>`.
 
 ::
 
@@ -3455,6 +3455,8 @@ Supported operations:
 * ``drop_foreign_key`` removes the foreign key constraint for a column. ``args`` accepts ``column``.
 * ``set_foreign_keys`` replaces all foreign key constraints on the table. ``args`` accepts ``foreign_keys``, a list of objects that each have ``column``, ``fk_table`` and optional ``fk_column``. An empty list removes all foreign key constraints.
 * ``reorder_columns`` reorders columns. ``args`` accepts ``columns``, a list of one or more column names. Columns omitted from this list will appear afterwards in their existing order.
+* ``add_m2m`` creates a :ref:`many-to-many relationship <many_to_many>` between this table and another table, by creating a junction table. ``args`` takes the same keys as the :ref:`create relationship API <M2MCreateView>`: ``other_table`` or ``new_table``, and an optional junction table ``name``. See :ref:`TableAlterView_m2m`.
+* ``drop_m2m`` removes a many-to-many relationship by dropping its junction table, as the :ref:`remove relationship API <M2MDropView>` does. ``args`` accepts ``junction``, the name of a :ref:`simple junction table <many_to_many_detection>` of this table.
 
 ``default`` is always treated as a literal value. ``default_expr`` accepts the values shown in :ref:`default_expr values <json_api_default_expr_values>` and is rendered as the corresponding SQLite default expression.
 
@@ -3477,6 +3479,78 @@ A successful response returns the new schema and the previous schema. If the req
     }
 
 Any errors will use the :ref:`standard error format <json_api_errors>`, with a ``400`` status code for a bad input or a ``403`` status code for an authentication or permission error.
+
+.. _TableAlterView_m2m:
+
+Adding and removing relationships while altering a table
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The ``add_m2m`` and ``drop_m2m`` operations change a table's :ref:`many-to-many relationships <many_to_many>` in the same request, and the same transaction, as its columns. If any part of the request fails, nothing is changed: no columns are altered and no tables are created or dropped. This is what the :ref:`alter table dialog <many_to_many_creating_ui>` sends.
+
+.. code-block:: json
+
+    {
+        "operations": [
+            {
+                "op": "add_column",
+                "args": {"name": "year", "type": "integer"}
+            },
+            {
+                "op": "add_m2m",
+                "args": {"other_table": "tags"}
+            },
+            {
+                "op": "add_m2m",
+                "args": {
+                    "new_table": {
+                        "table": "awards",
+                        "label_column": "name"
+                    },
+                    "name": "movie_awards"
+                }
+            },
+            {
+                "op": "drop_m2m",
+                "args": {"junction": "movie_actors"}
+            }
+        ]
+    }
+
+Whatever order they are listed in, the junction tables named by ``drop_m2m`` are dropped first, then the other operations are applied to the table, including ``rename_table``, and then the ``add_m2m`` relationships are created. New relationships are for the table under its new name, with its new primary key, and the table itself can be named in ``other_table`` by its old name or its new one. ``drop_m2m`` junction tables are named as they are before the request. Each ``add_m2m`` and ``drop_m2m`` operation is checked before anything is written, and errors name the operation, for example ``operations.1: Table not found: tags``.
+
+Permissions:
+
+- A request that has only ``add_m2m`` and ``drop_m2m`` operations does not need :ref:`actions_alter_table`, since it does not change the table itself. It needs the same permissions as the :ref:`create relationship <M2MCreateView>` and :ref:`remove relationship <M2MDropView>` APIs.
+- Any other operation needs :ref:`actions_alter_table` on the table, as well as the permissions for the relationship operations.
+- ``add_m2m`` needs :ref:`actions_view_table` on the table, :ref:`actions_create_table` on the database and :ref:`actions_view_table` on the other table.
+- ``drop_m2m`` needs :ref:`actions_view_table` on the table and :ref:`actions_drop_table` on the junction table, which must be a :ref:`simple junction table <many_to_many_detection>` of the table.
+
+The response has these extra keys when the request has relationship operations: ``created_tables`` and ``dropped_tables`` list the tables that were created and dropped, ``m2m`` describes the new relationships, as the :ref:`create relationship API <M2MCreateView>` does, ``m2m_config`` says if the table's configuration lists its relationships, and ``m2m_dropped`` has the ``junction``, ``row_count`` (the number of links deleted) and ``relationships`` of each junction table that was dropped. ``altered`` is ``false`` if the table's own schema did not change.
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "database": "m2m",
+        "table": "movies",
+        "altered": true,
+        "created_tables": ["movies_tags", "awards", "movie_awards"],
+        "dropped_tables": ["movie_actors"],
+        "m2m_config": null,
+        "m2m": {
+            "movies_tags": {"name": "movies_tags", "displayed": true},
+            "movie_awards": {"name": "movie_awards", "displayed": true}
+        },
+        "m2m_dropped": [
+            {
+                "junction": "movie_actors",
+                "row_count": 2400,
+                "relationships": ["movie_actors"]
+            }
+        ]
+    }
+
+The ``m2m`` entries are abbreviated here. The request records the same :ref:`events <events>` as the separate APIs: ``drop-table`` for each junction table dropped, ``alter-table`` if the table changed, and ``create-table`` for each table created.
 
 .. _TableSetColumnTypeView:
 

@@ -278,6 +278,62 @@ async def _count_capped(datasette, db, table):
     return count, False, False
 
 
+async def check_m2m_drop(datasette, request, db, table, junction):
+    """
+    Raise ``M2MSchemaError`` unless the actor can remove the relationship
+    through ``junction``: it must be a simple junction table of ``table``,
+    and the actor needs ``drop-table`` on it. Returns ``(pairs, names)``,
+    the junction's foreign keys and the names of the relationships of
+    ``table`` that go through it.
+    """
+    if not db.is_mutable:
+        raise M2MSchemaError("Database is immutable", 403)
+    pairs, simple = await _junction_for_table(datasette, request, db, table, junction)
+    if not simple:
+        raise M2MSchemaError(
+            f"Cannot remove {junction}: it is not a simple junction table, "
+            "so its rows may hold data of their own. Drop the table itself "
+            "if you want to delete it"
+        )
+    if not await datasette.allowed(
+        action="drop-table",
+        resource=TableResource(database=db.name, table=junction),
+        actor=request.actor,
+    ):
+        raise M2MSchemaError(f"Permission denied: need drop-table on {junction}", 403)
+    names = sorted(
+        d.name
+        for d in await detected_m2m_relations_for_table(
+            datasette, request, db.name, table
+        )
+        if d.relation.junction == junction
+    )
+    return pairs, names
+
+
+def drop_junction_in_conn(conn, junction):
+    "Drop the junction table, returning the number of links it held"
+    row_count = conn.execute(
+        f"select count(*) from {escape_sqlite(junction)}"
+    ).fetchone()[0]
+    sqlite_utils.Database(conn)[junction].drop()
+    return row_count
+
+
+async def m2m_dropped_events(datasette, request, db, dropped):
+    "Events and a flash message for each ``(junction, row_count)`` dropped"
+    for junction, row_count in dropped:
+        await datasette.track_event(
+            DropTableEvent(actor=request.actor, database=db.name, table=junction)
+        )
+        datasette.add_message(
+            request,
+            "Removed the relationship through {}: dropped the table and its {} "
+            "link{}".format(junction, f"{row_count:,}", "" if row_count == 1 else "s"),
+            datasette.WARNING,
+        )
+
+
 class M2MDropView(BaseView):
     name = "m2m-drop"
 
@@ -305,28 +361,7 @@ class M2MDropView(BaseView):
         junction = data.get("junction")
         if not junction:
             raise M2MSchemaError("junction is required")
-        pairs, simple = await _junction_for_table(self.ds, request, db, table, junction)
-        if not simple:
-            raise M2MSchemaError(
-                f"Cannot remove {junction}: it is not a simple junction table, "
-                "so its rows may hold data of their own. Drop the table itself "
-                "if you want to delete it"
-            )
-        if not await self.ds.allowed(
-            action="drop-table",
-            resource=TableResource(database=db.name, table=junction),
-            actor=request.actor,
-        ):
-            raise M2MSchemaError(
-                f"Permission denied: need drop-table on {junction}", 403
-            )
-        names = sorted(
-            d.name
-            for d in await detected_m2m_relations_for_table(
-                self.ds, request, db.name, table
-            )
-            if d.relation.junction == junction
-        )
+        pairs, names = await check_m2m_drop(self.ds, request, db, table, junction)
         extra_columns = await _extra_column_names(db, junction, pairs)
         if not data.get("confirm"):
             return Response.json(
@@ -346,26 +381,13 @@ class M2MDropView(BaseView):
                 }
             )
 
-        def drop(conn):
-            row_count = conn.execute(
-                f"select count(*) from {escape_sqlite(junction)}"
-            ).fetchone()[0]
-            sqlite_utils.Database(conn)[junction].drop()
-            return row_count
-
         try:
-            row_count = await db.execute_write_fn(drop, request=request)
+            row_count = await db.execute_write_fn(
+                lambda conn: drop_junction_in_conn(conn, junction), request=request
+            )
         except Exception as e:  # noqa: BLE001
             raise M2MSchemaError(str(e))
-        await self.ds.track_event(
-            DropTableEvent(actor=request.actor, database=db.name, table=junction)
-        )
-        self.ds.add_message(
-            request,
-            "Removed the relationship through {}: dropped the table and its {} "
-            "link{}".format(junction, f"{row_count:,}", "" if row_count == 1 else "s"),
-            self.ds.WARNING,
-        )
+        await m2m_dropped_events(self.ds, request, db, [(junction, row_count)])
         return Response.json(
             {
                 "ok": True,

@@ -3100,10 +3100,11 @@ async def test_row_delete_links_events_and_redirect(movies_ds):
         "links_deleted": {"movie_actors": 7, "movie_awards": 0, "movie_genres": 1},
         "redirect": "/data/movies",
     }
-    # One event per relationship that lost links, as the m2m write API
-    # does, then the row's own event
+    # One event per junction row deleted, with its own primary key: both
+    # columns for movie_actors, the rowid for movie_genres, which has no
+    # primary key. Then the row's own event
     assert [(type(e), e.table, e.pks) for e in events] == [
-        (DeleteRowEvent, "movie_actors", [1]),
+        *[(DeleteRowEvent, "movie_actors", [1, actor]) for actor in range(1, 8)],
         (DeleteRowEvent, "movie_genres", [1]),
         (DeleteRowEvent, "movies", ["1"]),
     ]

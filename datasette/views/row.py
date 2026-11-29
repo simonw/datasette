@@ -13,6 +13,7 @@ from datasette.events import DeleteRowEvent, UpdateRowEvent
 from datasette.extras import ExtraScope, extra_names_from_request
 from datasette.m2m import (
     M2M_ROW_DEFAULT_SIZE,
+    delete_rows_returning_pks,
     displayed_m2m_relations_for_table,
     m2m_data_for_rows,
     m2m_failed,
@@ -894,15 +895,14 @@ class RowDeleteView(BaseView):
                 check_structured_write_table(conn, relation.junction)
             for reference in references:
                 check_structured_write_table(conn, reference.table)
+            # The primary key values of each junction row deleted, for
+            # their delete-row events
             links_deleted = {}
             for name, relation, near_value in links:
-                junction = escape_sqlite(relation.junction)
                 near = escape_sqlite(relation.near_column)
-                cursor = conn.execute(
-                    f"delete from {junction} where {near} = :near",
-                    {"near": near_value},
+                links_deleted[name] = delete_rows_returning_pks(
+                    conn, relation.junction, f"{near} = :near", {"near": near_value}
                 )
-                links_deleted[name] = cursor.rowcount
             references_cleared = {}
             updated_pks = {}
             for reference in references:
@@ -941,16 +941,18 @@ class RowDeleteView(BaseView):
             # TODO: narrow to expected write errors so Datasette bugs surface as 500s
             return Response.error([str(e)], 400)
 
-        # As the many-to-many write API does for removed links: the junction
-        # rows have no single primary key, so each event names the row
+        # One event for each junction row deleted, with its own primary key,
+        # as the many-to-many write API does for removed links. Thousands of
+        # links means thousands of events:
+        # https://github.com/simonw/datasette/issues/3141
         for name, relation, near_value in links:
-            if links_deleted.get(name):
+            for pks in links_deleted.get(name, []):
                 await self.ds.track_event(
                     DeleteRowEvent(
                         actor=request.actor,
                         database=resolved.db.name,
                         table=relation.junction,
-                        pks=[near_value],
+                        pks=pks,
                     )
                 )
 
@@ -977,7 +979,9 @@ class RowDeleteView(BaseView):
 
         result = {"ok": True}
         if delete_links is not None:
-            result["links_deleted"] = links_deleted
+            result["links_deleted"] = {
+                name: len(deleted) for name, deleted in links_deleted.items()
+            }
             if links_skipped is not None:
                 result["links_skipped"] = links_skipped
         if clear_references is not None:
@@ -988,7 +992,7 @@ class RowDeleteView(BaseView):
         if request.args.get("_redirect_to_table"):
             table_url = self.ds.urls.table(resolved.db.name, resolved.table)
             message = await _row_flash_message(self.ds, request, "Deleted", resolved)
-            num_links = sum(links_deleted.values())
+            num_links = sum(len(deleted) for deleted in links_deleted.values())
             if num_links:
                 message += " and {:,} link{}".format(
                     num_links, "" if num_links == 1 else "s"

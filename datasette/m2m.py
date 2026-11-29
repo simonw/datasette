@@ -23,6 +23,8 @@ import sqlite3
 import urllib.parse
 from dataclasses import dataclass, field
 
+import sqlite_utils
+
 from datasette.database import QueryInterrupted
 from datasette.resources import TableResource
 from datasette.utils import (
@@ -43,6 +45,34 @@ M2M_LOOKUPS = ("exact", "not", "in", "notin")
 # A strict test for values that SQLite would compare as numbers, used for
 # junction columns declared without a type, which have no affinity
 _NUMERIC_RE = re.compile(r"^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$")
+
+
+def delete_rows_returning_pks(conn, table, where, params):
+    """
+    Delete the rows of ``table`` that match ``where``, using ``conn``, which
+    must already be in a transaction, and return the primary key values of
+    each deleted row as a list, in primary key order: ``[id]`` for an
+    integer primary key, both values for a compound key, ``[rowid]`` for a
+    table without a primary key.
+
+    The keys are read by a select just before the delete, inside the same
+    transaction, rather than with ``DELETE ... RETURNING``, which needs
+    SQLite 3.35. They are ordered by primary key, so the events that report
+    them come out in a stable order.
+    """
+    pks = sqlite_utils.Database(conn)[table].pks
+    table_sql = escape_sqlite(table)
+    pk_sql = ", ".join(escape_sqlite(pk) for pk in pks)
+    deleted = [
+        list(row)
+        for row in conn.execute(
+            f"select {pk_sql} from {table_sql} where {where} order by {pk_sql}",
+            params,
+        )
+    ]
+    if deleted:
+        conn.execute(f"delete from {table_sql} where {where}", params)
+    return deleted
 
 
 @dataclass

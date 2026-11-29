@@ -2930,7 +2930,7 @@ The response includes the number of junction table rows deleted for each relatio
         "links_skipped": []
     }
 
-These counts are junction table rows, so a junction table that can link the same pair of rows more than once can count more rows than the ``total`` the ``m2m`` extra shows for the relationship. Each relationship that had links deleted records a ``delete-row`` :ref:`event <plugin_event_tracking>` for its junction table, as the :ref:`write API <M2MWriteView>` does when it removes links, before the event for the row itself.
+These counts are junction table rows, so a junction table that can link the same pair of rows more than once can count more rows than the ``total`` the ``m2m`` extra shows for the relationship. Each junction table row that is deleted records a ``delete-row`` :ref:`event <plugin_event_tracking>` for its junction table, with that row's own primary key, as the :ref:`write API <M2MWriteView>` does when it removes links, before the event for the row itself.
 
 Without ``delete_links`` the request and its response are exactly as described above.
 
@@ -3086,7 +3086,7 @@ Any errors will use the :ref:`standard error format <json_api_errors>`. These ch
 
 To change links along with a row's columns, or to insert a row with its links, in one transaction, use the ``m2m`` key of the :ref:`row update <RowUpdateView_m2m>` or :ref:`row insert <TableInsertView_m2m>` API instead.
 
-Adding links records an ``insert-rows`` :ref:`event <events>` for the junction table, and removing them records a ``delete-row`` event for the junction table with the primary key of the row whose links were removed, since junction table rows often have no primary key of their own. Each updated link records an ``update-row`` event for the junction table with the primary key of the junction row, or its ``rowid``.
+Adding links records an ``insert-rows`` :ref:`event <events>` for the junction table, and removing them records a ``delete-row`` event for each junction table row that was deleted, with that row's primary key: both values of a compound primary key such as ``[movie_id, person_id]``, in primary key order, ``[id]`` for a junction table with an integer ``id`` primary key, or ``[rowid]`` for one with no primary key. A pair of rows linked twice records two events. The events are recorded after the change has been committed, so a request that fails records none. Removing a large number of links records an event for each of them, which may change in the future, see `issue 3141 <https://github.com/simonw/datasette/issues/3141>`__. Each updated link records an ``update-row`` event for the junction table with the primary key of the junction row, or its ``rowid``.
 
 .. _M2MWriteView_create:
 

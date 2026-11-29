@@ -19,6 +19,7 @@ from datasette.m2m import (
     M2M_ROW_DEFAULT_SIZE,
     _displayed_from_relation,
     column_is_unique,
+    delete_rows_returning_pks,
     displayed_m2m_relations_for_table,
     extra_column_required,
     m2m_data_for_rows,
@@ -263,11 +264,16 @@ def count_m2m_items(data):
 
 
 class M2MWriteResult:
-    def __init__(self, added=0, removed=0, updated_pks=None, created=None):
+    def __init__(self, added=0, updated_pks=None, created=None):
         self.added = added
-        self.removed = removed
+        # The primary key values of each junction row that was deleted
+        self.removed_pks = []
         self.updated_pks = updated_pks or []
         self.created = created or []
+
+    @property
+    def removed(self):
+        return len(self.removed_pks)
 
 
 class M2MWritePlan:
@@ -539,12 +545,14 @@ class M2MWritePlan:
             return value
 
         for value in self.remove:
-            cursor = conn.execute(
-                f"delete from {junction_sql} where {near_sql} = :near and "
-                + far_matches(value, "far"),
-                {"near": near_value, "far": value},
+            result.removed_pks.extend(
+                delete_rows_returning_pks(
+                    conn,
+                    relation.junction,
+                    f"{near_sql} = :near and " + far_matches(value, "far"),
+                    {"near": near_value, "far": value},
+                )
             )
-            result.removed += cursor.rowcount
         for value, through, _ in self.update_items:
             where = f"{near_sql} = :near and " + far_matches(value, "far")
             params = {"near": near_value, "far": value}
@@ -642,17 +650,18 @@ class M2MWritePlan:
                     replace=False,
                 )
             )
-        if result.removed:
-            # The junction rows have no single primary key to report, so the
-            # event names the row whose links were removed
-            events.append(
-                DeleteRowEvent(
-                    actor=actor,
-                    database=database,
-                    table=relation.junction,
-                    pks=[near_value],
-                )
+        # One event for each junction row deleted, with its own primary key.
+        # A row with thousands of links removed fires thousands of events:
+        # https://github.com/simonw/datasette/issues/3141
+        events.extend(
+            DeleteRowEvent(
+                actor=actor,
+                database=database,
+                table=relation.junction,
+                pks=pks,
             )
+            for pks in result.removed_pks
+        )
         return events
 
     async def response(self, request, row, pks, result):

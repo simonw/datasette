@@ -189,7 +189,7 @@ The row page shows up to 20 items. Its template context has `m2m_sections`.
 - Adding a value that is already linked does nothing (`insert ... where not exists`).
 - If the junction has other NOT NULL columns without defaults, adding gives 400 `Cannot add links through movie_awards: column year must be set, so insert rows into the movie_awards table directly`.
 - Each list can have at most 1,000 values. Values must be strings or numbers.
-- Events: `InsertRowsEvent(table=junction, num_rows=added)`, and one `DeleteRowEvent(table=junction, pks=[near value])` if anything was removed. The second is approximate, see the gaps below.
+- Events: `InsertRowsEvent(table=junction, num_rows=added)`, and one `DeleteRowEvent(table=junction, pks=<that junction row's primary key>)` per junction row deleted (compound key in primary key order, `[id]`, or `[rowid]` for a keyless junction), keys read by a select inside the delete's transaction (`delete_rows_returning_pks()`, no `RETURNING` since that needs 3.35). Fired after commit, ordered by removal value then key. Interim: thousands of links means thousands of events, tracked in https://github.com/simonw/datasette/issues/3141.
 - Response:
 
 ```json
@@ -225,7 +225,7 @@ Decision: m2m data is never included in CSV or TSV export, streaming or not, wha
 - `?_stream=1` and the m2m extras: the JSON renderer does not stream, so `?_stream=1` is ignored for `.json` and every row of the page has its m2m data. The gap only affects a plugin output format that streams and reads the extras: pages after the first are fetched without extras, so it would get m2m data for the first page only.
 - Display only works when T has a single-column primary key. A near foreign key that references a column hidden from the page (`?_nocol=slug`, `?_col=`) used to give every row `total: 0` and an empty cell; decision (review R9): `_linking_values_for_rows()` reads that column by primary key for the page's rows (one query), so the relationship still works. Test: `tests/test_m2m_hidden_linking_column.py`.
 - A junction without an index on the near column scans the junction once per row on the page. The time limit protects the page, but large junctions without indexes will show "timed out".
-- The delete event is approximate: junction rows often have no single pk, so the event carries the near value.
+- Removed links fire one delete event per junction row, with its real key: can be thousands of events, https://github.com/simonw/datasette/issues/3141.
 - For untyped (no affinity) far columns, the duplicate check on add compares the canonical value, so an existing `'2'` text value would not stop `2` being inserted.
 - The `m2m_through` extra only exists at table scope. Row pages have no `_m2m.` filter.
 - No rst docs beyond the auto-generated extra descriptions and a short `M2MWriteView` section in `json_api.rst`, which the docs tests require.
@@ -457,7 +457,7 @@ The dialog fetches `GET /db/table/PK.json?_extra=m2m,referenced_by&_m2m_size=0` 
 - Self-referential: each direction is its own relationship; naming both deletes rows where either column is this row.
 - One `delete from J where near = :near` per relationship, no per-row loop, before the row delete, inside the same `execute_write_fn` (one transaction). A failing row delete (tested with a `raise(abort)` trigger) rolls the links back. Movie 44's 11,000 links: one statement.
 - Response: `{"ok": true, "links_deleted": {"movie_actors": 9, ...}}`, plus `"links_skipped": [...]` for `true`, plus `"redirect"` with `?_redirect_to_table=1`. Counts are junction rows (cursor rowcount), so a non-unique junction (reviews) counts reviews, not reviewers.
-- Events: one `DeleteRowEvent(table=junction, pks=[near value])` per relationship that lost rows, as the m2m write API does for removals, then the row's own `DeleteRowEvent` last.
+- Events: one `DeleteRowEvent(table=junction, pks=<junction row's own primary key>)` per junction row deleted, as the m2m write API does for removals, then the row's own `DeleteRowEvent` last (issue 3141 tracks the per-row volume).
 
 `clear_references` (`_references_to_clear()`):
 

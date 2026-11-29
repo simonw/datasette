@@ -7693,6 +7693,11 @@ a.m2m-total:is(:link, :visited) {
     gap: 8px;
     min-width: 0;
 }
+/* While the row is being saved */
+.m2m-editor-busy {
+    opacity: 0.7;
+    cursor: progress;
+}
 .m2m-editor datasette-autocomplete {
     max-width: none;
 }

@@ -6708,6 +6708,11 @@ function setRowEditDialogLoading(state, isLoading) {
 function setRowEditDialogSaving(state, isSaving) {
   state.isSaving = isSaving;
   state.modal.busy = isSaving;
+  // Changes made while the request is on its way would not be in it, and
+  // would be lost when the fields are reset after it succeeds
+  (state.m2mEditors || []).forEach(function (item) {
+    m2mEditorSetBusy(item.editor, isSaving);
+  });
   updateRowEditDialogButtons(state);
 }
 
@@ -9275,6 +9280,10 @@ function m2mEditorRender(editor, focus) {
   if (editor.newLinksNote) {
     editor.newLinksNote.hidden = !editor.added.size;
   }
+  if (editor.busy) {
+    // Chips rendered while saving, such as by a late response
+    m2mEditorDisableControls(editor);
+  }
 
   if (focus) {
     var target = null;
@@ -9304,6 +9313,37 @@ function m2mEditorRender(editor, focus) {
       target.focus();
     }
   }
+}
+
+// Disables every control of the editor while the row is being saved, or
+// enables them again
+function m2mEditorSetBusy(editor, busy) {
+  editor.busy = !!busy;
+  editor.element.classList.toggle("m2m-editor-busy", editor.busy);
+  editor.element.setAttribute("aria-busy", editor.busy ? "true" : "false");
+  if (editor.busy) {
+    m2mEditorDisableControls(editor);
+  } else {
+    editor.element
+      .querySelectorAll("[data-m2m-busy-disabled]")
+      .forEach(function (control) {
+        control.disabled = false;
+        control.removeAttribute("data-m2m-busy-disabled");
+      });
+    // Controls that are disabled for reasons of their own get them back
+    m2mEditorRender(editor);
+  }
+}
+
+function m2mEditorDisableControls(editor) {
+  editor.element
+    .querySelectorAll("button, input, select, textarea")
+    .forEach(function (control) {
+      if (!control.disabled) {
+        control.disabled = true;
+        control.setAttribute("data-m2m-busy-disabled", "");
+      }
+    });
 }
 
 function m2mEditorChanged(editor) {
@@ -10752,6 +10792,8 @@ function rowEditM2MPayload(changes) {
   var count = 0;
   changes.forEach(function (item) {
     var delta = m2mEditorDelta(item.editor);
+    // What was sent, for the status line after the response
+    item.sentAddCount = delta.add.length;
     var body = {};
     ["remove", "update", "add"].forEach(function (key) {
       if (delta[key].length) {
@@ -10809,7 +10851,10 @@ function rowEditM2MRequestError(changes, response, data) {
 function rowEditM2MResults(changes, data) {
   var m2m = (data && data.m2m) || {};
   return changes.map(function (item) {
-    var requested = m2mEditorDelta(item.editor).add.length;
+    var requested =
+      typeof item.sentAddCount === "number"
+        ? item.sentAddCount
+        : m2mEditorDelta(item.editor).add.length;
     var entry = m2m[item.relation.name] || {};
     var result = {
       added: entry.added || 0,

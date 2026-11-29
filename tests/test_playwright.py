@@ -5405,6 +5405,54 @@ def test_m2m_editor_shows_m2m_through_error(page, m2m_server):
 
 
 @pytest.mark.playwright
+@pytest.mark.parametrize("outcome", ("success", "failure"))
+def test_m2m_editor_disabled_while_saving(page, m2m_server, outcome):
+    # Nothing can be changed between pressing Save and the response: such
+    # a change would not be sent, and would be lost on success
+    held = []
+    page.route("**/-/update", lambda route: held.append(route))
+    page.goto(f"{m2m_server}m2m/movies")
+    page.locator('tr[data-row="2"] button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    actors.locator(".m2m-chip").first.wait_for()
+    actors.locator(".m2m-chip[data-key='300'] .m2m-chip-remove").click()
+    dialog.locator(".row-edit-save").click()
+    while not held:
+        page.wait_for_timeout(50)
+    controls = actors.locator("button, input")
+    assert controls.count() > 5
+    for i in range(controls.count()):
+        control = controls.nth(i)
+        assert control.is_disabled(), control.evaluate("node => node.outerHTML")
+    genres = dialog.locator('.row-edit-m2m-field[data-m2m="movie_genres"]')
+    assert genres.locator(".m2m-editor-input").is_disabled()
+    body = json.loads(held[0].request.post_data)
+    assert body["m2m"] == {"movie_actors": {"remove": [300]}}
+    if outcome == "failure":
+        held[0].fulfill(
+            status=400,
+            json={"ok": False, "errors": ["m2m.movie_actors: Nope"], "status": 400},
+        )
+        actors.locator(".m2m-editor-message-error").wait_for()
+        # Everything is still staged, and can be changed again
+        assert actors.locator(".m2m-chip-removed[data-key='300']").count() == 1
+        assert actors.locator(".m2m-chip[data-key='299'] .m2m-chip-remove").is_enabled()
+        assert actors.locator(".m2m-editor-filter-input").is_enabled()
+        assert actors.locator(".m2m-editor-more").is_enabled()
+        assert genres.locator(".m2m-editor-input").is_enabled()
+        assert "m2m-editor-busy" not in actors.locator(".m2m-editor").get_attribute(
+            "class"
+        )
+    else:
+        held[0].continue_()
+        dialog.wait_for(state="hidden")
+        assert page.locator(".row-mutation-status").inner_text() == (
+            "Updated row 2. people: removed 1."
+        )
+
+
+@pytest.mark.playwright
 def test_m2m_row_edit_dialog_failure_saves_nothing(page, m2m_server):
     page.goto(f"{m2m_server}m2m/movies")
     page.locator('tr[data-row="1"] button[data-row-action="edit"]').click()

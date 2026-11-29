@@ -645,3 +645,7 @@ Fixes for R1 to R6 of the independent code review, plus the `?_through=` redirec
 ## Declared types in junction DDL (review R8)
 
 - `_column_sql()` only writes the referenced primary key's declared type (after `normalize_declared_type()`) into the junction `CREATE TABLE` if it matches `_SAFE_TYPE_RE`: letters, digits, underscores and spaces, starting with a letter, with an optional `(n)` or `(n, m)`. Anything else, such as a quoted type `"int, evil text"` that used to add a column and move the foreign key onto it, is left out, so the column has no type. Test: `test_junction_column_types_from_odd_declared_types`.
+
+## Editor during a save (review R16)
+
+- `setRowEditDialogSaving()` calls `m2mEditorSetBusy()` on every link editor: every button, input, select and textarea in it (chips' buttons, the search box, the filter, "Show 50 more", open extra-column forms) is disabled and marked `data-m2m-busy-disabled`, the editor gets `m2m-editor-busy` and `aria-busy`, and a render during the save (a late response) disables what it creates. Turning it off enables only what it disabled, then re-renders. The "N already linked" count uses the add count snapshotted when the payload was built (`item.sentAddCount`). Test: `test_m2m_editor_disabled_while_saving` (the response is held with `page.route`).

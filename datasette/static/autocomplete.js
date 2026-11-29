@@ -119,6 +119,7 @@
       if (!this.input) {
         return;
       }
+      this.cancelPending();
       this.close();
       this.input.removeEventListener("input", this.boundInput);
       this.input.removeEventListener("keydown", this.boundKeydown);
@@ -137,11 +138,20 @@
     }
 
     handleBlur() {
-      window.setTimeout(() => this.close(), 150);
+      window.setTimeout(() => {
+        // Unless the box has been focused again, which starts a search of
+        // its own
+        if (document.activeElement !== this.input) {
+          this.cancelPending();
+        }
+        this.close();
+      }, 150);
     }
 
     handleKeydown(ev) {
       if (ev.key === "Escape") {
+        // A search on its way would open the list again
+        this.cancelPending();
         if (!this.listbox.hidden) {
           ev.preventDefault();
           this.close();
@@ -175,10 +185,20 @@
       this.searchTimer = window.setTimeout(() => this.search(), 150);
     }
 
+    // Forget any search that is waiting to start or for its response, so
+    // that a late response cannot open the list again after a choice, a
+    // close, an empty box or the element's removal
+    cancelPending() {
+      window.clearTimeout(this.searchTimer);
+      this.searchTimer = null;
+      this.fetchId += 1;
+    }
+
     async search() {
       var query = this.input.value.trim();
       var initial = !query && this.hasAttribute("suggest-on-focus");
       if (!query && !initial) {
+        this.cancelPending();
         this.close();
         this.status.textContent = "";
         return;
@@ -316,6 +336,11 @@
     // fixed with coordinates from getBoundingClientRect(), which detached
     // it from the input in iOS Safari with the on-screen keyboard open.
     positionListbox() {
+      // Never start listening for resizes on an element that has gone
+      if (!this.isConnected) {
+        this.close();
+        return;
+      }
       if (!this.input || !this.listbox || this.listbox.hidden) {
         return;
       }
@@ -418,6 +443,7 @@
       if (!row) {
         return;
       }
+      this.cancelPending();
       if (row._action && !row._disabled) {
         this.close();
         this.status.textContent = row._actionLabel || String(row._action);

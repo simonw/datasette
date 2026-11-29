@@ -649,3 +649,7 @@ Fixes for R1 to R6 of the independent code review, plus the `?_through=` redirec
 ## Editor during a save (review R16)
 
 - `setRowEditDialogSaving()` calls `m2mEditorSetBusy()` on every link editor: every button, input, select and textarea in it (chips' buttons, the search box, the filter, "Show 50 more", open extra-column forms) is disabled and marked `data-m2m-busy-disabled`, the editor gets `m2m-editor-busy` and `aria-busy`, and a render during the save (a late response) disables what it creates. Turning it off enables only what it disabled, then re-renders. The "N already linked" count uses the add count snapshotted when the payload was built (`item.sentAddCount`). Test: `test_m2m_editor_disabled_while_saving` (the response is held with `page.route`).
+
+## Late autocomplete responses (review R17)
+
+- `autocomplete.js` has `cancelPending()`: clears the debounce timer and advances `fetchId`, so a response still on its way is dropped. It is called when a row is chosen (`chooseIndex()`), on Escape, in the empty-query branch of `search()`, by the blur timer unless the box has been focused again, and in `disconnectedCallback()`. `positionListbox()` returns (and closes) on an element that is no longer connected, so a late render cannot add resize listeners to a removed element. Not in `close()` itself: the editor's blur-then-refocus sequences rely on a search started on refocus completing. The same structure is on main, so this applies there too. Tests: `test_autocomplete_late_response_does_not_reopen`, `test_autocomplete_late_response_after_clearing`.

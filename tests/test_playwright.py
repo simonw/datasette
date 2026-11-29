@@ -5453,6 +5453,90 @@ def test_m2m_editor_disabled_while_saving(page, m2m_server, outcome):
 
 
 @pytest.mark.playwright
+@pytest.mark.parametrize("action", ("choose", "escape"))
+def test_autocomplete_late_response_does_not_reopen(page, m2m_server, action):
+    # A search response that arrives after a choice, or after the box was
+    # cleared or the list closed, must not open the list again, where a
+    # second Enter would pick another row
+    page.goto(f"{m2m_server}m2m/movies")
+    page.locator('tr[data-row="1"] button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    genres = dialog.locator('.row-edit-m2m-field[data-m2m="movie_genres"]')
+    genres.locator(".m2m-chip").first.wait_for()
+    listbox = genres.locator(".datasette-autocomplete-list")
+    genres.locator(".m2m-editor-input").click()
+    page.keyboard.type("d")
+    genres.locator(".datasette-autocomplete-option").first.wait_for()
+    held = []
+    page.route("**/-/autocomplete*", lambda route: held.append(route))
+    page.keyboard.type("r")
+    while not held:
+        page.wait_for_timeout(20)
+    if action == "choose":
+        page.keyboard.press("Enter")
+        genres.locator(".m2m-chip-new").wait_for()
+    else:
+        page.keyboard.press("Escape")
+    assert listbox.is_hidden()
+    for route in held:
+        route.continue_()
+    page.unroute("**/-/autocomplete*")
+    page.wait_for_timeout(500)
+    assert listbox.is_hidden(), action
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(200)
+    assert genres.locator(".m2m-chip-new").count() == (1 if action == "choose" else 0)
+
+
+@pytest.mark.playwright
+def test_autocomplete_late_response_after_clearing(page, m2m_server):
+    # The filter form's related table value box: clearing it while a search
+    # is on its way leaves the list closed
+    page.goto(f"{m2m_server}m2m/movies")
+    page.locator(
+        "select.filter-column, select[name^=_filter_column]"
+    ).first.select_option("_m2m.movie_genres")
+    wrapper = page.locator("datasette-autocomplete.filter-value-autocomplete")
+    wrapper.wait_for()
+    box = wrapper.locator("input.filter-value")
+    listbox = wrapper.locator(".datasette-autocomplete-list")
+    box.click()
+    page.keyboard.type("d")
+    wrapper.locator(".datasette-autocomplete-option").first.wait_for()
+    held = []
+    page.route("**/-/autocomplete*", lambda route: held.append(route))
+    page.keyboard.type("r")
+    while not held:
+        page.wait_for_timeout(20)
+    box.fill("")
+    page.wait_for_timeout(300)
+    assert listbox.is_hidden()
+    for route in held:
+        route.continue_()
+    page.unroute("**/-/autocomplete*")
+    page.wait_for_timeout(500)
+    assert listbox.is_hidden()
+    # The element removed while a search is pending: no list, and nothing
+    # left listening for resizes
+    page.keyboard.type("d")
+    held.clear()
+    page.route("**/-/autocomplete*", lambda route: held.append(route))
+    while not held:
+        page.wait_for_timeout(20)
+    page.evaluate("""() => {
+        const element = document.querySelector('datasette-autocomplete.filter-value-autocomplete');
+        window.__removedAutocomplete = element;
+        element.remove();
+    }""")
+    for route in held:
+        route.continue_()
+    page.unroute("**/-/autocomplete*")
+    page.wait_for_timeout(500)
+    assert page.evaluate("""() => window.__removedAutocomplete.listbox.hidden
+        && !window.__removedAutocomplete.listening""")
+
+
+@pytest.mark.playwright
 def test_m2m_row_edit_dialog_failure_saves_nothing(page, m2m_server):
     page.goto(f"{m2m_server}m2m/movies")
     page.locator('tr[data-row="1"] button[data-row-action="edit"]').click()

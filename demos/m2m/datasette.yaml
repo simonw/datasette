@@ -12,6 +12,7 @@ databases:
       create-table: true
       alter-table: true
       drop-table: true
+      set-column-type: true
     tables:
       movies:
         # reviews is not a simple junction table (it has an id, two foreign

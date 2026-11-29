@@ -280,3 +280,21 @@ To run that same ``within()`` query in a way that benefits from the spatial inde
             and ymin < 51.4704448
             and ymax > 51.4704448
         );
+
+To include places whose boundary touches a point, use ``Intersects``. The
+``SpatialIndex`` virtual table selects candidates by bounding box. The
+``Intersects`` check then excludes polygons whose bounding box contains
+the point but whose geometry does not:
+
+.. code-block:: sql
+
+    select id, name
+    from places
+    where rowid in (
+        select rowid from SpatialIndex
+        where f_table_name = 'places'
+          and f_geometry_column = 'geom'
+          and search_frame = MakePoint(:longitude, :latitude, 4326)
+    )
+    and Intersects(geom, MakePoint(:longitude, :latitude, 4326)) = 1
+    order by id;

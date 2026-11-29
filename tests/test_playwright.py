@@ -5470,6 +5470,107 @@ def test_m2m_edit_dialog_extra_columns(page, m2m_server):
     assert data["reviews"]["rows"]["1"]["total"] == 2
 
 
+@pytest.mark.playwright
+def test_m2m_edit_dialog_cannot_stage_a_hidden_link(page, m2m_server):
+    # movie_crew.job is required. Picking another row while a new link's
+    # form is open and invalid used to stage a link that was not shown, and
+    # was later sent without its job.
+    dialog = m2m_dialog(page, f"{m2m_server}m2m/movies/1")
+    crew = dialog.locator('.row-edit-m2m-field[data-m2m="movie_crew"]')
+    search = crew.locator(".m2m-editor-input")
+
+    def pick(text):
+        search.fill("")
+        search.click()
+        page.keyboard.type(text)
+        page.wait_for_function(
+            """(text) => {
+                const option = document.querySelector(
+                    '[data-m2m="movie_crew"] .datasette-autocomplete-option'
+                );
+                return option && option.textContent.startsWith(text);
+            }""",
+            arg=text,
+        )
+        page.keyboard.press("Enter")
+
+    posts = []
+    page.on(
+        "request",
+        lambda request: posts.append(request) if request.method == "POST" else None,
+    )
+    pick("Person 5")
+    crew.locator(".m2m-chip-form").wait_for()
+    pick("Person 6")
+    # Nothing staged for Person 6: Person 5's form stays open with its error
+    assert crew.locator(".m2m-chip-label").all_inner_texts() == [
+        "Person 5",
+        "Person 3 · Editor · Editorial · credited: 1",
+    ]
+    assert crew.locator(".m2m-chip-form-heading").all_inner_texts() == [
+        "New link to Person 5"
+    ]
+    assert crew.locator(".m2m-editor-message").inner_text() == (
+        "Person 5: job is required. Finish or cancel Person 5 before adding "
+        "Person 6."
+    )
+    assert page.evaluate("document.activeElement.name") == "job"
+    # The text is kept, to pick it again
+    assert search.input_value() == "Person 6"
+    page.keyboard.type("Grip")
+    page.keyboard.press("Enter")
+    assert crew.locator(".m2m-chip-form").count() == 0
+    assert crew.locator(".m2m-chip-label").all_inner_texts() == [
+        "Person 5 · Grip",
+        "Person 3 · Editor · Editorial · credited: 1",
+    ]
+    # Now Person 6 can be added, with its own form
+    pick("Person 6")
+    assert crew.locator(".m2m-chip-form-heading").all_inner_texts() == [
+        "New link to Person 6"
+    ]
+    page.keyboard.type("Gaffer")
+    page.keyboard.press("Enter")
+    assert crew.locator(".m2m-chip-label").all_inner_texts() == [
+        "Person 5 · Grip",
+        "Person 6 · Gaffer",
+        "Person 3 · Editor · Editorial · credited: 1",
+    ]
+
+    # Every staged link is checked at save, not just an open form: a link
+    # whose form was never confirmed stops the save and gets its form
+    page.evaluate("""() => {
+        const item = rowEditDialogState.m2mEditors.find(
+            (item) => item.relation.junction === "movie_crew"
+        );
+        item.editor.added.set("7", {
+            value: 7, label: "Person 7", url: null, throughRows: [],
+            junctionRows: 1, through: {}, unconfirmed: true,
+        });
+    }""")
+    dialog.locator(".row-edit-save").click()
+    crew.locator(".m2m-chip-form").wait_for()
+    assert crew.locator(".m2m-chip-form-heading").all_inner_texts() == [
+        "New link to Person 7"
+    ]
+    assert "Fill in the missing values for Person 7" in (
+        dialog.locator(".row-edit-error").inner_text()
+    )
+    assert posts == []
+    crew.locator(".m2m-chip-form").get_by_role("button", name="Cancel").click()
+    with page.expect_navigation():
+        dialog.locator(".row-edit-save").click()
+    assert len(posts) == 1
+    assert json.loads(posts[0].post_data)["m2m"] == {
+        "movie_crew": {
+            "add": [
+                {"value": 5, "through": {"job": "Grip"}},
+                {"value": 6, "through": {"job": "Gaffer"}},
+            ]
+        }
+    }
+
+
 def m2m_dialog(page, url):
     page.goto(url)
     page.locator(".row-page-actions summary").first.click()

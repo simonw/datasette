@@ -9388,6 +9388,31 @@ function m2mEditorFlashChip(editor, key) {
   });
 }
 
+// Before staging another link, the open extra columns form must be
+// applied: only one form is open at a time, and a link staged while an
+// invalid form stays open would never be shown or have its form opened.
+// Returns false, leaving that form open with its errors, if it cannot be
+// applied, so nothing is staged.
+function m2mEditorFinishOpenForm(editor, label) {
+  var form = editor.form;
+  if (!form || m2mEditorApplyForm(editor)) {
+    return true;
+  }
+  m2mEditorSetMessage(
+    editor,
+    editor.message.textContent +
+      " Finish or cancel " +
+      form.item.label +
+      " before adding " +
+      label +
+      ".",
+    true,
+  );
+  return false;
+}
+
+// Returns false if nothing was staged because another link's form must be
+// finished first
 function m2mEditorAddRow(editor, row) {
   var otherColumn = editor.relation.other_column;
   var pks = (row && row.pks) || {};
@@ -9410,6 +9435,9 @@ function m2mEditorAddRow(editor, row) {
     m2mEditorFlashChip(editor, key);
     return;
   } else {
+    if (!m2mEditorFinishOpenForm(editor, label)) {
+      return false;
+    }
     editor.added.set(key, {
       value: value,
       label: label,
@@ -9461,6 +9489,9 @@ function m2mEditorAddCreate(editor, label) {
     m2mEditorSetMessage(editor, label + " is already going to be created.");
     m2mEditorFlashChip(editor, key);
     return;
+  }
+  if (!m2mEditorFinishOpenForm(editor, label)) {
+    return false;
   }
   editor.added.set(key, {
     value: null,
@@ -10217,9 +10248,14 @@ function createM2MLinkEditor(relation, entry, options) {
       "datasette-autocomplete-select",
       function (ev) {
         ev.stopPropagation();
+        // The component has replaced the text with the chosen key
+        var typed = editor.typedText || "";
         input.value = "";
         m2mEditorSetInputError(editor, "");
-        m2mEditorAddRow(editor, ev.detail && ev.detail.row);
+        if (m2mEditorAddRow(editor, ev.detail && ev.detail.row) === false) {
+          // Not staged: keep the text, to pick again once the form is done
+          input.value = typed;
+        }
       },
     );
     autocomplete.addEventListener(
@@ -10230,12 +10266,17 @@ function createM2MLinkEditor(relation, entry, options) {
         if (!row || row._action !== "create") {
           return;
         }
+        // The component has replaced the text with the chosen key
+        var typed = editor.typedText || "";
         input.value = "";
         m2mEditorSetInputError(editor, "");
-        m2mEditorAddCreate(editor, row.label);
+        if (m2mEditorAddCreate(editor, row.label) === false) {
+          input.value = typed;
+        }
       },
     );
     input.addEventListener("input", function () {
+      editor.typedText = input.value;
       if (!input.value.trim()) {
         m2mEditorSetInputError(editor, "");
       }
@@ -10245,10 +10286,14 @@ function createM2MLinkEditor(relation, entry, options) {
       "datasette-autocomplete-unavailable",
       function (ev) {
         ev.stopPropagation();
+        // The component has replaced the text with the chosen key
+        var typed = editor.typedText || "";
         input.value = "";
         m2mEditorSetInputError(editor, "");
         autocomplete.close();
-        m2mEditorAddRow(editor, ev.detail && ev.detail.row);
+        if (m2mEditorAddRow(editor, ev.detail && ev.detail.row) === false) {
+          input.value = typed;
+        }
       },
     );
     // Enter picks a suggestion, and never submits the surrounding form
@@ -10553,15 +10598,58 @@ function renderRowInsertM2MFields(state) {
   });
 }
 
+// The key of the first staged new link whose extra column values were
+// never confirmed in its form, or lack a value for a required column, or
+// null. Only possible for relationships whose new links have a form.
+function m2mEditorIncompleteAdd(editor) {
+  if (!m2mExtraEditable(editor)) {
+    return null;
+  }
+  var required = editor.requiredExtraColumns;
+  var incomplete = null;
+  editor.added.forEach(function (item, key) {
+    if (incomplete !== null) {
+      return;
+    }
+    var through = item.through || {};
+    var missing = required.some(function (column) {
+      var value = through[column.name];
+      return value === null || value === undefined || value === "";
+    });
+    if (item.unconfirmed || missing) {
+      incomplete = key;
+    }
+  });
+  return incomplete;
+}
+
+// Applies every open extra columns form, and checks every staged new link,
+// before saving. Returns an error for the dialog, opening the form that
+// needs attention, or null.
 function applyRowEditM2MForms(state) {
   var editors = state.m2mEditors || [];
   for (var i = 0; i < editors.length; i += 1) {
     var item = editors[i];
     var form = item.editor.form;
+    var label = null;
     if (form && !m2mEditorApplyForm(item.editor)) {
+      label = form.item.label;
+    } else {
+      var key = m2mEditorIncompleteAdd(item.editor);
+      if (key !== null) {
+        label = item.editor.added.get(key).label;
+        m2mEditorOpenForm(item.editor, key);
+        m2mEditorSetMessage(
+          item.editor,
+          "Fill in the values for " + label + ", then choose Done.",
+          true,
+        );
+      }
+    }
+    if (label !== null) {
       return (
         "Fill in the missing values for " +
-        form.item.label +
+        label +
         " (" +
         item.relation.label +
         " via " +

@@ -5697,8 +5697,8 @@ def test_m2m_edit_dialog_extra_columns(page, m2m_server):
 @pytest.mark.playwright
 def test_m2m_edit_dialog_cannot_stage_a_hidden_link(page, m2m_server):
     # movie_crew.job is required. Picking another row while a new link's
-    # form is open and invalid used to stage a link that was not shown, and
-    # was later sent without its job.
+    # form is open and invalid must not stage a link that is not shown,
+    # which would then be sent without its job.
     dialog = m2m_dialog(page, f"{m2m_server}m2m/movies/1")
     crew = dialog.locator('.row-edit-m2m-field[data-m2m="movie_crew"]')
     search = crew.locator(".m2m-editor-input")
@@ -6369,8 +6369,8 @@ def m2m_filter_query(page):
 
 @pytest.mark.playwright
 def test_m2m_filter_form_label_follows_key(page, m2m_server):
-    # Switching operators used to restore the label the server rendered for
-    # the key in the URL, whatever key the row then held
+    # Switching operators shows the label for the key the row holds now,
+    # not the one the server rendered for the key in the URL
     page.goto(f"{m2m_server}m2m/movies?_m2m.movie_actors=7")
     row = page.locator(".filter-row-m2m")
     search = row.locator("input.filter-value")

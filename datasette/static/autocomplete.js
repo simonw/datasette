@@ -332,9 +332,9 @@
     // The list is absolutely positioned inside this element, so it stays
     // attached to the input however the page, a dialog body or the iOS
     // visual viewport scrolls. This only decides whether it opens below or
-    // above the input, and how tall it can be. It used to be position:
-    // fixed with coordinates from getBoundingClientRect(), which detached
-    // it from the input in iOS Safari with the on-screen keyboard open.
+    // above the input, and how tall it can be. position: fixed with
+    // coordinates from getBoundingClientRect() would detach it from the
+    // input in iOS Safari with the on-screen keyboard open.
     positionListbox() {
       // Never start listening for resizes on an element that has gone
       if (!this.isConnected) {

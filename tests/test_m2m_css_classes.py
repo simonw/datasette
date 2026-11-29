@@ -50,7 +50,7 @@ async def test_table_classes_do_not_collide(ds):
     assert relationship["class"] == ["m2m-col", "m2m-col-post_tags"]
     header = soup.select_one('th[data-m2m="post_tags"]')
     assert header["class"] == ["m2m-col", "m2m-col-post_tags"]
-    # No element uses the old class names for a relationship
+    # No relationship element has a real column's class
     assert not soup.select("[data-m2m].col-m2m")
     # The mobile card label for the relationship only matches its cells
     style = "".join(s.get_text() for s in soup.select("style"))

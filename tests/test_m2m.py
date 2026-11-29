@@ -91,7 +91,7 @@ async def test_m2m_filters(ds_client, qs, expected_pks, expected_description):
 
 
 async def test_m2m_filter_combined_with_column_filter(ds_client):
-    # ?_through= used to share the :p0 parameter name with column filters
+    # The m2m filter's parameters must not clash with the column filter's :p0
     response = await ds_client.get(
         f"/fixtures/roadside_attractions.json?name__contains=Museum&{M2M}=2"
         "&_extra=query"

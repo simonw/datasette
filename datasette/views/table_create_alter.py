@@ -1425,9 +1425,7 @@ class TableAlterView(BaseView):
                             )
                         finally:
                             if legacy_alter_table:
-                                operation_conn.execute(
-                                    "PRAGMA legacy_alter_table = ON"
-                                )
+                                operation_conn.execute("PRAGMA legacy_alter_table = ON")
                         current_table_name = rename_table_to
 
                 return current_table_name, _table_schema_from_conn(

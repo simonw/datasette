@@ -421,4 +421,4 @@ The notes say the same whatever is chosen. The Delete button says what will happ
 
 A row that nothing points at gets the plain dialog. While the dialog is finding out what points at the row it says "Checking what links to this row…", and the Delete button keeps focus but does nothing, so pressing Enter straight away cannot delete the row without its links. If the dialog cannot find out what points at the row, it says so, and the row can then be deleted, without deleting links or clearing references.
 
-The dialog uses the ``delete_links`` and ``clear_references`` keys of the :ref:`row delete API <RowDeleteView_delete_links>`, which can also be used directly.
+The dialog uses the ``delete_m2m`` and ``clear_references`` keys of the :ref:`row delete API <RowDeleteView_delete_m2m>`, which can also be used directly. ``delete_m2m`` takes a list of relationship names, and can name any relationship whose links the actor can remove, including relationships that the :ref:`m2m table configuration <table_configuration_m2m>` does not show. Each junction table row deleted records a ``delete-row`` :ref:`event <events>` with its own primary key.

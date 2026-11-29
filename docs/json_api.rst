@@ -2894,85 +2894,85 @@ If successful, this will return a ``200`` status code and a ``{"ok": true}`` res
 
 Any errors will use the :ref:`standard error format <json_api_errors>`, with a ``400`` status code for a bad input or a ``403`` status code for an authentication or permission error.
 
-Datasette does not turn on SQLite's foreign key enforcement, so deleting a row does not delete rows in other tables that reference it, even if their foreign keys use ``ON DELETE CASCADE``. Those rows are left pointing at the deleted row's old ID, which SQLite can give to a row inserted later. The optional request body described below can also delete the row's :ref:`many-to-many links <RowDeleteView_delete_links>` and :ref:`clear the foreign keys <RowDeleteView_clear_references>` of other rows that reference it.
+Datasette does not turn on SQLite's foreign key enforcement, so deleting a row does not delete rows in other tables that reference it, even if their foreign keys use ``ON DELETE CASCADE``. Those rows are left pointing at the deleted row's old ID, which SQLite can give to a row inserted later. The optional request body described below can also delete the row's :ref:`many-to-many links <RowDeleteView_delete_m2m>` and :ref:`clear the foreign keys <RowDeleteView_clear_references>` of other rows that reference it, in the same transaction as the row.
 
-.. _RowDeleteView_delete_links:
+A request with no body, a form body or any other body that is not JSON deletes just the row. A body sent with ``Content-Type: application/json`` must be valid JSON, or the request is a ``400`` error. A body with no content type is read as options if it is a JSON object, and otherwise ignored. The JSON object can have two keys, ``delete_m2m`` and ``clear_references``, and any other key is a ``400`` error. An empty object deletes just the row.
 
-Deleting many-to-many links along with a row
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Here is a request that deletes a movie, its links to people through ``movie_actors`` and ``movie_crew``, and keeps its reviews and trailers, clearing their ``movie_id``:
 
-A request with no body, a form body or any other body that is not JSON deletes just the row, as it did before these options were added. A body sent with ``Content-Type: application/json`` must be valid JSON, or the request is a ``400`` error. A body with no content type is read as options if it is a JSON object, and otherwise ignored.
+::
 
-The request body can be a JSON object with a ``delete_links`` key, to also delete the row's :ref:`many-to-many links <many_to_many>`: the rows in junction tables that point at it. They are deleted in the same transaction as the row, so if the row cannot be deleted the links are kept.
+    POST /m2m/movies/41/-/delete
+    Content-Type: application/json
+    Authorization: Bearer dstok_<rest-of-token>
 
 .. code-block:: json
 
     {
-        "delete_links": ["movie_actors", "movie_crew"]
+        "delete_m2m": ["movie_actors", "movie_crew"],
+        "clear_references": ["reviews.movie_id", "trailers.movie_id"]
     }
 
-``delete_links`` is a list of :ref:`relationship names <many_to_many_names>`, the same names used by the :ref:`?_m2m.NAME= filters <json_api_table_m2m>`. Only the relationships that are shown for the table can be used - those in the :ref:`m2m extra <json_api_m2m_extra>` - so a table that is not a junction table, or that the :ref:`m2m table configuration <table_configuration_m2m>` leaves out, is never deleted from. Every junction table row that points at the row is deleted, however many there are. For a :ref:`self-referential junction table <many_to_many_self_referential>`, name both relationships, such as ``related_movies.related_id`` and ``related_movies.movie_id``, to delete the junction rows that point at the row from either column.
-
-Each named relationship needs the :ref:`actions_delete_row` permission on its junction table. If any of them is missing, the response is a ``403`` error and nothing is deleted, not even the row. An unknown relationship name is a ``400`` error, and so is any other key in the body. So is naming a relationship through a junction table that is not a :ref:`simple junction table <many_to_many_detection>`, unless it is :ref:`configured <table_configuration_m2m>`, since those relationships are read-only.
-
-``"delete_links": true`` deletes the links of every relationship shown for the table through a :ref:`simple junction table <many_to_many_detection>` (``simple_junction`` in the :ref:`m2m extra <json_api_m2m_extra>`) that the actor can delete from, and skips the others. A :ref:`configured <table_configuration_m2m>` relationship through a junction table that is not simple, such as a ``reviews`` table, is skipped even if the actor can delete from it, because its rows hold data of their own: name it in a list to delete its rows. ``false`` deletes no links.
-
-The response includes the number of junction table rows deleted for each relationship. With ``true`` it also lists the relationships that were skipped:
+The response says how many junction table rows were deleted for each relationship, and how many rows were changed for each reference:
 
 .. code-block:: json
 
     {
         "ok": true,
-        "links_deleted": {
+        "m2m_deleted": {
             "movie_actors": 9,
             "movie_crew": 4
         },
-        "links_skipped": []
+        "references_cleared": {
+            "reviews.movie_id": 3,
+            "trailers.movie_id": 1
+        }
     }
 
-These counts are junction table rows, so a junction table that can link the same pair of rows more than once can count more rows than the ``total`` the ``m2m`` extra shows for the relationship. Each junction table row that is deleted records a ``delete-row`` :ref:`event <plugin_event_tracking>` for its junction table, with that row's own primary key, as the :ref:`write API <M2MWriteView>` does when it removes links, before the event for the row itself.
+``m2m_deleted`` is only included if the request has ``delete_m2m``, and ``references_cleared`` only if it has ``clear_references``. Without either key the response is ``{"ok": true}``.
 
-Without ``delete_links`` the request and its response are exactly as described above.
+Everything happens in one transaction: the links are deleted and the references cleared first, then the row is deleted. If any part of it fails, such as a trigger that stops the row being deleted, nothing is changed, and the response is a ``400`` error. Every check described below is made before anything is written: if one fails, nothing is changed and the row is not deleted.
+
+To see what points at a row before deleting it, request the row JSON with ``?_extra=m2m,referenced_by&_m2m_size=0``. The ``m2m`` extra gives each relationship's name, its count and whether the actor can delete its links (``can_remove``), and the ``referenced_by`` extra counts the rows in each table that reference the row through a foreign key, up to 10,000, and says whether each can be cleared (``can_clear``, with a ``cannot_clear_reason``), its name for ``clear_references`` (``reference``) and its ``ON DELETE`` action (``on_delete``). This is what the row delete dialog uses.
+
+.. _RowDeleteView_delete_m2m:
+
+Deleting many-to-many links along with a row
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+``delete_m2m`` deletes the row's :ref:`many-to-many links <many_to_many>`: the rows in junction tables that point at it. It is a list of :ref:`relationship names <many_to_many_names>`, the same names used by the :ref:`?_m2m.NAME= filters <json_api_table_m2m>` and the ``m2m`` key of the :ref:`row update <RowUpdateView_m2m>` and :ref:`row insert <TableInsertView_m2m>` APIs. The relationships of a table are listed, with their names, by the :ref:`m2m extra <json_api_m2m_extra>` and by :ref:`GET /<database>/<table>/-/m2m <M2MRelationshipsView>`, which also lists relationships that the :ref:`m2m table configuration <table_configuration_m2m>` does not show. An empty list deletes no links.
+
+A relationship can be named if links can be removed through it with the :ref:`write API <M2MWriteView>`: its junction table must be a :ref:`simple junction table <many_to_many_detection>`, or the relationship must be listed in the :ref:`m2m table configuration <table_configuration_m2m>`, such as a configured ``reviews`` table whose rows have data of their own. A relationship the configuration does not show can still be named, if it is a simple junction table. Every junction table row that points at the row is deleted, however many there are, including every row for a pair of rows that is linked more than once, along with the values of its :ref:`extra columns <many_to_many_extra_columns>`. For a :ref:`self-referential junction table <many_to_many_self_referential>`, name both relationships, such as ``related_movies.related_id`` and ``related_movies.movie_id``, to delete the junction rows that point at the row from either column.
+
+Each named relationship needs the :ref:`actions_delete_row` permission on its junction table, and the database must not be :ref:`immutable <performance_immutable_mode>`. The errors are:
+
+- ``delete_m2m must be a list of relationship names``, ``400``, for anything that is not a list of strings, including ``true``, ``false`` and ``null``.
+- ``Not a many-to-many relationship of movies: nope. Use one of: movie_actors, ...``, ``400``, for an unknown name.
+- ``Cannot delete links through reviews: not a simple junction table. ...``, ``400``, for a relationship through a junction table that is not simple and is not configured, since those relationships are read-only.
+- ``Permission denied: need delete-row on movie_genres``, ``403``.
+- ``Database is immutable``, ``403``.
+
+The counts in ``m2m_deleted`` are junction table rows, so a junction table that can link the same pair of rows more than once can count more rows than the ``total`` the ``m2m`` extra shows for the relationship.
+
+Each junction table row that is deleted records a ``delete-row`` :ref:`event <plugin_event_tracking>` for its junction table, with that row's own primary key: both values of a compound primary key, in primary key order, ``[id]`` for an integer primary key or ``[rowid]`` for a junction table with no primary key. These come in the order the relationships were named, then by primary key, before the ``update-row`` events for cleared references and the event for the row itself. Events are only recorded once the transaction has been committed. A row with thousands of links records thousands of events; this may change, see `issue 3141 <https://github.com/simonw/datasette/issues/3141>`__.
 
 .. _RowDeleteView_clear_references:
 
 Clearing references to a row along with it
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Rows in other tables that reference the row through a foreign key can be kept, with that foreign key set to ``null``, rather than left pointing at the deleted row's old ID. Use the ``clear_references`` key, a list of ``table.column`` names of foreign key columns that reference the table:
+Rows in other tables that reference the row through a foreign key can be kept, with that foreign key set to ``null``, rather than left pointing at the deleted row's old ID. ``clear_references`` is a list of ``table.column`` names of foreign key columns that reference the table, such as ``reviews.user_id``. These are the ``reference`` names listed by the ``referenced_by`` :ref:`row extra <json_api_row>`. Only single-column foreign keys from tables the actor can view can be named. An empty list clears nothing.
 
-.. code-block:: json
+Each column is cleared with a single ``UPDATE`` statement, however many rows reference the row. A column can only be cleared if it can be ``null``, and its table needs the :ref:`actions_update_row` permission. The errors are:
 
-    {
-        "clear_references": ["reviews.user_id", "trailers.movie_id"]
-    }
+- ``clear_references must be a list of table.column names``, ``400``, for anything that is not a list of strings, including ``true``, ``false`` and ``null``.
+- ``Not a foreign key that references users: posts.nope. Use one of: ...``, ``400``.
+- ``Cannot clear badges.user_id: it is NOT NULL`` or ``Cannot clear memberships.user_id: it is part of the primary key of memberships``, ``400``.
+- ``Cannot both delete and clear reviews.movie_id: delete_m2m deletes reviews``, ``400``, for the junction table column of a relationship that ``delete_m2m`` deletes.
+- ``Permission denied: need update-row on posts``, ``403``.
+- ``Database is immutable``, ``403``.
 
-Each column is cleared with a single ``UPDATE`` statement, however many rows reference the row, in the same transaction as deleting the row and any ``delete_links``. If anything fails, nothing is changed or deleted.
-
-A column can only be cleared if it can be ``null``: a ``NOT NULL`` column, or one that is part of its table's primary key, is a ``400`` error. Each table needs the :ref:`actions_update_row` permission, or the response is a ``403`` error. Only single-column foreign keys from tables the actor can view can be named, and any other name is a ``400`` error. In each of these cases nothing is changed, and the row is not deleted. A column cannot be both cleared and deleted, so naming the junction table column of a relationship that ``delete_links`` deletes, such as ``reviews.movie_id`` with ``"delete_links": ["reviews"]``, is also a ``400`` error.
-
-``"clear_references": true`` clears every column that can be cleared and lists the rest in ``references_skipped``, with a reason: ``not nullable``, ``part of primary key``, ``permission``, or ``deleted by delete_links``. ``false`` clears nothing.
-
-The response includes the number of rows changed for each column:
-
-.. code-block:: json
-
-    {
-        "ok": true,
-        "references_cleared": {
-            "notes.user_id": 1,
-            "reviews.user_id": 4
-        },
-        "references_skipped": [
-            {"reference": "badges.user_id", "reason": "not nullable"}
-        ]
-    }
-
-Each changed row records an ``update-row`` :ref:`event <plugin_event_tracking>`, after the events for deleted links and before the event for the row itself. ``ON DELETE`` actions in the schema are not applied, as SQLite's foreign key enforcement is not turned on, but the ``referenced_by`` extra reports them.
-
-Without ``clear_references`` the request and its response are unchanged.
-
-To see what points at a row before deleting it, request the row JSON with ``?_extra=m2m,referenced_by&_m2m_size=0``. The ``m2m`` extra gives each relationship's count and whether the actor can delete its links (``can_remove``), and the ``referenced_by`` extra counts the rows in each table that reference the row through a foreign key, up to 10,000, and says whether each can be cleared (``can_clear``, with a ``cannot_clear_reason``), its name for ``clear_references`` (``reference``) and its ``ON DELETE`` action (``on_delete``). This is what the row delete dialog uses.
+Each changed row records an ``update-row`` :ref:`event <plugin_event_tracking>`, with its primary key, after the events for deleted links and before the event for the row itself. ``ON DELETE`` actions in the schema are not applied, as SQLite's foreign key enforcement is not turned on, but the ``referenced_by`` extra reports them.
 
 .. _M2MWriteView:
 

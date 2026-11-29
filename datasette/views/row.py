@@ -14,6 +14,7 @@ from datasette.extras import ExtraScope, extra_names_from_request
 from datasette.m2m import (
     M2M_ROW_DEFAULT_SIZE,
     delete_rows_returning_pks,
+    detected_m2m_relations_for_table,
     displayed_m2m_relations_for_table,
     m2m_data_for_rows,
     m2m_failed,
@@ -854,7 +855,7 @@ class RowDeleteView(BaseView):
             return resolved
 
         # An optional JSON body:
-        # {"delete_links": [names] | true, "clear_references": [names] | true}
+        # {"delete_m2m": [relationship names], "clear_references": [names]}
         try:
             data = await _optional_json_body(request)
         except _BodyError as e:
@@ -862,27 +863,23 @@ class RowDeleteView(BaseView):
         if data is not None:
             if not isinstance(data, dict):
                 return Response.error(["JSON must be a dictionary"])
-            invalid_keys = set(data.keys()) - {"delete_links", "clear_references"}
+            invalid_keys = set(data.keys()) - {"delete_m2m", "clear_references"}
             if invalid_keys:
                 return Response.error(
                     ["Invalid keys: {}".format(", ".join(sorted(invalid_keys)))]
                 )
-        delete_links = None
+        has_delete_m2m = data is not None and "delete_m2m" in data
+        has_clear_references = data is not None and "clear_references" in data
         links = []
-        links_skipped = None
-        clear_references = None
         references = []
-        references_skipped = None
         try:
-            if data is not None and "delete_links" in data:
-                delete_links = data["delete_links"]
-                links, links_skipped = await _links_to_delete(
-                    self.ds, request, resolved, delete_links
+            if has_delete_m2m:
+                links = await _m2m_to_delete(
+                    self.ds, request, resolved, data["delete_m2m"]
                 )
-            if data is not None and "clear_references" in data:
-                clear_references = data["clear_references"]
-                references, references_skipped = await _references_to_clear(
-                    self.ds, request, resolved, clear_references, links
+            if has_clear_references:
+                references = await _references_to_clear(
+                    self.ds, request, resolved, data["clear_references"], links
                 )
         except _BodyError as e:
             return Response.error([e.message], e.status)
@@ -897,10 +894,10 @@ class RowDeleteView(BaseView):
                 check_structured_write_table(conn, reference.table)
             # The primary key values of each junction row deleted, for
             # their delete-row events
-            links_deleted = {}
+            m2m_deleted = {}
             for name, relation, near_value in links:
                 near = escape_sqlite(relation.near_column)
-                links_deleted[name] = delete_rows_returning_pks(
+                m2m_deleted[name] = delete_rows_returning_pks(
                     conn, relation.junction, f"{near} = :near", {"near": near_value}
                 )
             references_cleared = {}
@@ -929,11 +926,11 @@ class RowDeleteView(BaseView):
                 )
                 references_cleared[reference.name] = cursor.rowcount
             sqlite_utils.Database(conn)[resolved.table].delete(resolved.pk_values)
-            return links_deleted, references_cleared, updated_pks
+            return m2m_deleted, references_cleared, updated_pks
 
         try:
             (
-                links_deleted,
+                m2m_deleted,
                 references_cleared,
                 updated_pks,
             ) = await resolved.db.execute_write_fn(delete_row, request=request)
@@ -946,7 +943,7 @@ class RowDeleteView(BaseView):
         # links means thousands of events:
         # https://github.com/simonw/datasette/issues/3141
         for name, relation, near_value in links:
-            for pks in links_deleted.get(name, []):
+            for pks in m2m_deleted.get(name, []):
                 await self.ds.track_event(
                     DeleteRowEvent(
                         actor=request.actor,
@@ -978,21 +975,17 @@ class RowDeleteView(BaseView):
         )
 
         result = {"ok": True}
-        if delete_links is not None:
-            result["links_deleted"] = {
-                name: len(deleted) for name, deleted in links_deleted.items()
+        if has_delete_m2m:
+            result["m2m_deleted"] = {
+                name: len(deleted) for name, deleted in m2m_deleted.items()
             }
-            if links_skipped is not None:
-                result["links_skipped"] = links_skipped
-        if clear_references is not None:
+        if has_clear_references:
             result["references_cleared"] = references_cleared
-            if references_skipped is not None:
-                result["references_skipped"] = references_skipped
 
         if request.args.get("_redirect_to_table"):
             table_url = self.ds.urls.table(resolved.db.name, resolved.table)
             message = await _row_flash_message(self.ds, request, "Deleted", resolved)
-            num_links = sum(len(deleted) for deleted in links_deleted.values())
+            num_links = sum(len(deleted) for deleted in m2m_deleted.values())
             if num_links:
                 message += " and {:,} link{}".format(
                     num_links, "" if num_links == 1 else "s"
@@ -1045,81 +1038,81 @@ async def _optional_json_body(request):
     return data
 
 
-async def _links_to_delete(datasette, request, resolved, delete_links):
+async def _m2m_to_delete(datasette, request, resolved, delete_m2m):
     """
-    The junction rows to delete along with a row, for ``delete_links``: a
-    list of relationship names, or ``true`` for every relationship displayed
-    for the table, through a simple junction table, that the actor can
-    remove links from.
+    The junction rows to delete along with a row, for ``delete_m2m``: a list
+    of relationship names, as for ``?_m2m.NAME=`` and the ``m2m`` key of row
+    update. Each one must be a relationship whose links the actor can
+    remove, whether or not the ``m2m`` configuration shows it for the table.
 
-    Returns ``([(name, relation, near_value)], skipped)``, where ``skipped``
-    lists the relationships ``true`` left out, or is None for a list.
+    Returns ``[(name, relation, near_value)]``.
     """
+    from datasette.views.m2m_write import M2MWriteError, find_editable_relation
+
     db = resolved.db
     table = resolved.table
-    skipped = None
-    if delete_links is not False and not db.is_mutable:
+    if not isinstance(delete_m2m, list) or not all(
+        isinstance(name, str) for name in delete_m2m
+    ):
+        raise _BodyError("delete_m2m must be a list of relationship names")
+    names = list(dict.fromkeys(delete_m2m))
+    if not names:
+        return []
+    if not db.is_mutable:
         raise _BodyError("Database is immutable", 403)
-    # Only the relationships shown for the table: a table such as reviews,
-    # that ?_m2m.reviews= could filter by, is never deleted from by this
-    available = await displayed_m2m_relations_for_table(
-        datasette, request, db.name, table
-    )
-    if delete_links is True:
-        # Only simple junction tables, whose rows are nothing but links.
-        # Rows of other configured junction tables, such as reviews, hold
-        # data of their own, so they are only deleted if they are named
-        displayed = [d for d in available if d.can_remove and d.simple_junction]
-        skipped = [
-            d.name for d in available if not (d.can_remove and d.simple_junction)
+    found = []
+    unknown = []
+    not_editable = []
+    for name in names:
+        try:
+            found.append(
+                await find_editable_relation(datasette, request, db, table, name)
+            )
+        except M2MWriteError as e:
+            (unknown if e.status == 404 else not_editable).append(name)
+    if unknown:
+        # What GET /<db>/<table>/-/m2m lists: detected and configured
+        available = await detected_m2m_relations_for_table(
+            datasette, request, db.name, table
+        )
+        available += [
+            d
+            for d in await displayed_m2m_relations_for_table(
+                datasette, request, db.name, table
+            )
+            if d.name not in {a.name for a in available}
         ]
-    elif delete_links is False:
-        displayed = []
-    elif isinstance(delete_links, list):
-        if not all(isinstance(name, str) for name in delete_links):
-            raise _BodyError("delete_links must be a list of relationship names")
-        by_name = {d.name: d for d in available}
-        names = list(dict.fromkeys(delete_links))
-        unknown = [name for name in names if name not in by_name]
-        displayed = [by_name[name] for name in names if name in by_name]
-        if unknown:
-            raise _BodyError(
-                "Not a many-to-many relationship of {}: {}. Use one of: {}".format(
-                    table,
-                    ", ".join(unknown),
-                    ", ".join(d.name for d in available) or "(none)",
-                )
+        raise _BodyError(
+            "Not a many-to-many relationship of {}: {}. Use one of: {}".format(
+                table,
+                ", ".join(unknown),
+                ", ".join(d.name for d in available if d.editable) or "(none)",
             )
-        not_editable = [d for d in displayed if not d.editable]
-        if not_editable:
-            raise _BodyError(
-                "Cannot delete links through {}: not a simple junction table. "
-                "List the relationship in the m2m configuration for {} to "
-                "delete its links with the row, or delete those rows "
-                "directly".format(
-                    ", ".join(dict.fromkeys(d.relation.junction for d in not_editable)),
-                    table,
-                )
-            )
-        denied = [d for d in displayed if not d.can_remove]
-        if denied:
-            raise _BodyError(
-                "Permission denied: need delete-row on {}".format(
-                    ", ".join(dict.fromkeys(d.relation.junction for d in denied))
-                ),
-                403,
-            )
-    else:
-        raise _BodyError("delete_links must be true or a list of relationship names")
+        )
+    if not_editable:
+        raise _BodyError(
+            "Cannot delete links through {}: not a simple junction table. "
+            "List the relationship in the m2m configuration for {} to "
+            "delete its links with the row, or delete those rows "
+            "directly".format(", ".join(not_editable), table)
+        )
+    denied = [d for d in found if not d.can_remove]
+    if denied:
+        raise _BodyError(
+            "Permission denied: need delete-row on {}".format(
+                ", ".join(dict.fromkeys(d.relation.junction for d in denied))
+            ),
+            403,
+        )
     links = []
-    for item in displayed:
+    for item in found:
         relation = item.relation
         try:
             near_value = resolved.row[relation.table_column]
         except (KeyError, IndexError):
             raise _BodyError(f"Row has no {relation.table_column} column to link with")
         links.append((item.name, relation, near_value))
-    return links, skipped
+    return links
 
 
 @dataclass
@@ -1133,24 +1126,21 @@ class _ReferenceToClear:
 async def _references_to_clear(datasette, request, resolved, clear_references, links):
     """
     The foreign key columns to set to null along with deleting a row, for
-    ``clear_references``: a list of ``table.column`` names, or ``true`` for
-    every reference the actor can clear. ``links`` are the links that
-    ``delete_links`` deletes: their junction rows cannot also be cleared.
+    ``clear_references``: a list of ``table.column`` names. ``links`` are
+    the links that ``delete_m2m`` deletes: their junction rows cannot also
+    be cleared.
 
-    Returns ``([_ReferenceToClear], skipped)``, where ``skipped`` lists the
-    references ``true`` left out, with a reason, or is None for a list.
+    Returns ``[_ReferenceToClear]``.
     """
     db = resolved.db
     table = resolved.table
-    if clear_references is False:
-        return [], None
-    if clear_references is not True and not (
-        isinstance(clear_references, list)
-        and all(isinstance(name, str) for name in clear_references)
+    if not isinstance(clear_references, list) or not all(
+        isinstance(name, str) for name in clear_references
     ):
-        raise _BodyError(
-            "clear_references must be true or a list of table.column names"
-        )
+        raise _BodyError("clear_references must be a list of table.column names")
+    names = list(dict.fromkeys(clear_references))
+    if not names:
+        return []
     if not db.is_mutable:
         raise _BodyError("Database is immutable", 403)
     # The same references as the referenced_by extra: single-column foreign
@@ -1172,62 +1162,45 @@ async def _references_to_clear(datasette, request, resolved, clear_references, l
     }
     pk_value = resolved.pk_values[0] if len(resolved.pk_values) == 1 else None
 
-    skipped = None
-    if clear_references is True:
-        skipped = []
-        names = []
-        for name, (other_table, other_column, detail) in available.items():
-            if (other_table, other_column) in deleted:
-                skipped.append({"reference": name, "reason": "deleted by delete_links"})
-            elif not detail["can_clear"]:
-                skipped.append(
-                    {"reference": name, "reason": detail["cannot_clear_reason"]}
-                )
-            else:
-                names.append(name)
-    else:
-        names = list(dict.fromkeys(clear_references))
-        unknown = [name for name in names if name not in available]
-        if unknown:
-            raise _BodyError(
-                "Not a foreign key that references {}: {}. Use one of: {}".format(
-                    table,
-                    ", ".join(unknown),
-                    ", ".join(available) or "(none)",
-                )
+    unknown = [name for name in names if name not in available]
+    if unknown:
+        raise _BodyError(
+            "Not a foreign key that references {}: {}. Use one of: {}".format(
+                table,
+                ", ".join(unknown),
+                ", ".join(available) or "(none)",
             )
-        both = [name for name in names if available[name][:2] in deleted]
-        if both:
-            raise _BodyError(
-                "Cannot both delete and clear {}: delete_links deletes {}".format(
-                    ", ".join(both),
-                    ", ".join(
-                        dict.fromkeys(deleted[available[name][:2]] for name in both)
-                    ),
-                )
+        )
+    both = [name for name in names if available[name][:2] in deleted]
+    if both:
+        raise _BodyError(
+            "Cannot both delete and clear {}: delete_m2m deletes {}".format(
+                ", ".join(both),
+                ", ".join(dict.fromkeys(deleted[available[name][:2]] for name in both)),
             )
-        # "Cannot clear reviews.movie_id: it is NOT NULL"
-        blocked = []
-        for name in names:
-            other_table, other_column, detail = available[name]
-            reason = detail["cannot_clear_reason"]
-            if reason == CANNOT_CLEAR_PRIMARY_KEY:
-                blocked.append(
-                    f"Cannot clear {name}: it is part of the primary key of "
-                    f"{other_table}"
-                )
-            elif reason == CANNOT_CLEAR_NOT_NULL:
-                blocked.append(f"Cannot clear {name}: it is NOT NULL")
-        if blocked:
-            raise _BodyError("; ".join(blocked))
-        denied = [name for name in names if not available[name][2]["can_clear"]]
-        if denied:
-            raise _BodyError(
-                "Permission denied: need update-row on {}".format(
-                    ", ".join(dict.fromkeys(available[name][0] for name in denied))
-                ),
-                403,
+        )
+    # "Cannot clear reviews.movie_id: it is NOT NULL"
+    blocked = []
+    for name in names:
+        other_table, other_column, detail = available[name]
+        reason = detail["cannot_clear_reason"]
+        if reason == CANNOT_CLEAR_PRIMARY_KEY:
+            blocked.append(
+                f"Cannot clear {name}: it is part of the primary key of "
+                f"{other_table}"
             )
+        elif reason == CANNOT_CLEAR_NOT_NULL:
+            blocked.append(f"Cannot clear {name}: it is NOT NULL")
+    if blocked:
+        raise _BodyError("; ".join(blocked))
+    denied = [name for name in names if not available[name][2]["can_clear"]]
+    if denied:
+        raise _BodyError(
+            "Permission denied: need update-row on {}".format(
+                ", ".join(dict.fromkeys(available[name][0] for name in denied))
+            ),
+            403,
+        )
     references = []
     for name in names:
         other_table, other_column, _ = available[name]
@@ -1240,7 +1213,7 @@ async def _references_to_clear(datasette, request, resolved, clear_references, l
             except (KeyError, IndexError):
                 raise _BodyError(f"Row has no {referenced_column} column")
         references.append(_ReferenceToClear(name, other_table, other_column, value))
-    return references, skipped
+    return references
 
 
 class RowUpdateView(BaseView):

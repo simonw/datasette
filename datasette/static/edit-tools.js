@@ -4724,7 +4724,7 @@ function ensureRowDeleteDialog(manager) {
           (state.currentPkPath
             ? "Deleted row " + state.currentPkPath
             : "Deleted row") +
-          rowDeleteLinksDeletedText(data && data.links_deleted) +
+          rowDeleteM2MDeletedText(data && data.m2m_deleted) +
           rowDeleteReferencesClearedText(data && data.references_cleared) +
           ".";
         state.modal.close({ restoreFocus: false });
@@ -4796,7 +4796,7 @@ function openRowDeleteDialog(button, manager) {
 
 // True while the references lookup is running. The Delete button keeps
 // focus but is aria-disabled and does nothing: confirming before the
-// lookup returns would send no delete_links or clear_references, deleting
+// lookup returns would send no delete_m2m or clear_references, deleting
 // the row and leaving its links behind.
 function rowDeleteWaitingForReferences(state) {
   return state.references === null;
@@ -5627,24 +5627,24 @@ function updateRowDeleteConfirmLabel(state) {
   state.confirmButton.textContent = label;
 }
 
-// The JSON body to send, {delete_links, clear_references}, or null to send
+// The JSON body to send, {delete_m2m, clear_references}, or null to send
 // no body: always null until the references have loaded
 function rowDeleteBodyToSend(state) {
   var references = state.references;
   if (!references || !references.removable) {
     return null;
   }
-  var deleteLinks = [];
+  var deleteM2M = [];
   var clearReferences = [];
   if (!state.linksOption.hidden && state.linksCheckbox.checked) {
     references.removable.forEach(function (link) {
-      deleteLinks.push(link.name);
+      deleteM2M.push(link.name);
     });
   }
   state.dataGroups.forEach(function (group) {
     var choice = rowDeleteDataChoice(group);
     if (choice === "delete") {
-      deleteLinks.push(group.link.name);
+      deleteM2M.push(group.link.name);
     } else if (choice === "clear") {
       clearReferences.push(group.link.reference);
     }
@@ -5655,8 +5655,8 @@ function rowDeleteBodyToSend(state) {
     }
   });
   var body = null;
-  if (deleteLinks.length) {
-    body = { delete_links: deleteLinks };
+  if (deleteM2M.length) {
+    body = { delete_m2m: deleteM2M };
   }
   if (clearReferences.length) {
     body = body || {};
@@ -5665,12 +5665,12 @@ function rowDeleteBodyToSend(state) {
   return body;
 }
 
-// " and 20 links", from the delete response's links_deleted
-function rowDeleteLinksDeletedText(linksDeleted) {
-  if (!linksDeleted) {
+// " and 20 links", from the delete response's m2m_deleted
+function rowDeleteM2MDeletedText(m2mDeleted) {
+  if (!m2mDeleted) {
     return "";
   }
-  var total = Object.values(linksDeleted).reduce(function (sum, count) {
+  var total = Object.values(m2mDeleted).reduce(function (sum, count) {
     return sum + (count || 0);
   }, 0);
   if (!total) {

@@ -1240,20 +1240,11 @@ async def test_m2m_write_refuses_relationship_that_is_not_simple():
         assert f"list {name} in the m2m configuration for movies" in error
     assert await _count(ds, "reviews") == 3
     # Deleting a row cannot delete its reviews either
-    response = await _delete(
-        ds, "/data/movies/1/-/delete", {"delete_links": ["reviews"]}
-    )
+    response = await _delete(ds, "/data/movies/1/-/delete", {"delete_m2m": ["reviews"]})
     assert response.status_code == 400
     assert response.json()["errors"][0].startswith(
         "Cannot delete links through reviews: not a simple junction table"
     )
-    response = await _delete(ds, "/data/movies/1/-/delete", {"delete_links": True})
-    assert response.status_code == 200
-    assert response.json() == {
-        "ok": True,
-        "links_deleted": {"movie_genres": 1},
-        "links_skipped": ["reviews"],
-    }
     assert await _count(ds, "reviews") == 3
 
 
@@ -2835,7 +2826,7 @@ async def test_m2m_create_permission(create_ds):
 
 
 # ---------------------------------------------------------------------------
-# Deleting a row along with its links: POST .../-/delete {"delete_links": ...}
+# Deleting a row along with its links: POST .../-/delete {"delete_m2m": ...}
 # ---------------------------------------------------------------------------
 
 
@@ -2888,7 +2879,7 @@ async def _delete(ds, path, body=None, token=None):
     return await ds.client.post(path, json=body, headers=_headers(token))
 
 
-async def test_row_delete_without_delete_links_leaves_links(movies_ds):
+async def test_row_delete_without_delete_m2m_leaves_links(movies_ds):
     assert await _counts(movies_ds) == MOVIE_1
     response = await _delete(movies_ds, "/data/movies/1/-/delete")
     assert response.status_code == 200
@@ -2904,12 +2895,12 @@ async def test_row_delete_empty_json_body_is_the_default(movies_ds):
     assert await _counts(movies_ds) == {**MOVIE_1, "movies": 0}
 
 
-async def test_row_delete_links_list(movies_ds):
+async def test_row_delete_m2m_list(movies_ds):
     response = await _delete(
         movies_ds,
         "/data/movies/1/-/delete",
         {
-            "delete_links": [
+            "delete_m2m": [
                 "movie_actors",
                 "related_movies.related_id",
                 "related_movies.movie_id",
@@ -2920,7 +2911,7 @@ async def test_row_delete_links_list(movies_ds):
     assert response.json() == {
         "ok": True,
         # Self-referential: both directions, when both are named
-        "links_deleted": {
+        "m2m_deleted": {
             "movie_actors": 7,
             "related_movies.related_id": 2,
             "related_movies.movie_id": 1,
@@ -2936,13 +2927,13 @@ async def test_row_delete_links_list(movies_ds):
     assert (await _counts(movies_ds, 2))["movie_actors"] == 1
 
 
-async def test_row_delete_links_one_direction(movies_ds):
+async def test_row_delete_m2m_one_direction(movies_ds):
     response = await _delete(
         movies_ds,
         "/data/movies/1/-/delete",
-        {"delete_links": ["related_movies.movie_id"]},
+        {"delete_m2m": ["related_movies.movie_id"]},
     )
-    assert response.json()["links_deleted"] == {"related_movies.movie_id": 1}
+    assert response.json()["m2m_deleted"] == {"related_movies.movie_id": 1}
     db = movies_ds.get_database("data")
     rows = [
         tuple(r) for r in await db.execute("select * from related_movies order by 1, 2")
@@ -2951,14 +2942,50 @@ async def test_row_delete_links_one_direction(movies_ds):
     assert rows == [(1, 2), (1, 3)]
 
 
-async def test_row_delete_links_true(movies_ds):
+async def test_row_delete_m2m_empty_list(movies_ds):
+    response = await _delete(movies_ds, "/data/movies/1/-/delete", {"delete_m2m": []})
+    assert response.json() == {"ok": True, "m2m_deleted": {}}
+    assert await _counts(movies_ds) == {**MOVIE_1, "movies": 0}
+
+
+@pytest.mark.parametrize("m2m_config", (False, ["movie_genres"]))
+async def test_row_delete_m2m_relationship_hidden_by_configuration(m2m_config):
+    # Configuration decides what is shown, not what can be cleaned up
+    ds = Datasette(
+        memory=True,
+        config={"databases": {"data": {"tables": {"movies": {"m2m": m2m_config}}}}},
+    )
+    ds.root_enabled = True
+    db = ds.add_memory_database("test_m2m_delete_hidden", name="data")
+    await db.execute_write_script(DISPLAY_SCHEMA)
+    await ds.invoke_startup()
+    assert "movie_actors" not in await _displayed_names(ds, "movies")
     response = await _delete(
-        movies_ds, "/data/movies/1/-/delete", {"delete_links": True}
+        ds, "/data/movies/1/-/delete", {"delete_m2m": ["movie_actors"]}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {"ok": True, "m2m_deleted": {"movie_actors": 7}}
+    # Still needs delete-row on the junction table
+    token = _restricted_token(ds, ["vt"], {"movies": ["dr"]})
+    response = await _delete(
+        ds, "/data/movies/2/-/delete", {"delete_m2m": ["movie_actors"]}, token=token
+    )
+    assert response.status_code == 403
+    assert response.json()["errors"] == [
+        "Permission denied: need delete-row on movie_actors"
+    ]
+
+
+async def test_row_delete_m2m_every_relationship(movies_ds):
+    response = await _delete(
+        movies_ds,
+        "/data/movies/1/-/delete",
+        {"delete_m2m": MOVIE_RELATIONSHIPS.split(", ")},
     )
     assert response.status_code == 200, response.text
     assert response.json() == {
         "ok": True,
-        "links_deleted": {
+        "m2m_deleted": {
             "movie_actors": 7,
             "movie_awards": 0,
             "movie_genres": 1,
@@ -2966,7 +2993,6 @@ async def test_row_delete_links_true(movies_ds):
             "related_movies.related_id": 2,
             "related_movies.movie_id": 1,
         },
-        "links_skipped": [],
     }
     # Tables that are not junction tables are never touched
     assert await _counts(movies_ds) == {
@@ -2980,38 +3006,14 @@ async def test_row_delete_links_true(movies_ds):
     }
 
 
-async def test_row_delete_links_true_skips_what_it_cannot_delete(movies_ds):
-    token = _restricted_token(
-        movies_ds,
-        ["vt"],
-        {"movies": ["dr"], "movie_actors": ["dr"], "movie_genres": ["dr"]},
-    )
-    response = await _delete(
-        movies_ds, "/data/movies/1/-/delete", {"delete_links": True}, token=token
-    )
-    assert response.status_code == 200, response.text
-    assert response.json() == {
-        "ok": True,
-        "links_deleted": {"movie_actors": 7, "movie_genres": 1},
-        "links_skipped": [
-            "movie_awards",
-            "movie_studios",
-            "related_movies.related_id",
-            "related_movies.movie_id",
-        ],
-    }
-    counts = await _counts(movies_ds)
-    assert (counts["movie_actors"], counts["movie_studios"]) == (0, 1)
-
-
-async def test_row_delete_links_permission_denied(movies_ds):
+async def test_row_delete_m2m_permission_denied(movies_ds):
     token = _restricted_token(
         movies_ds, ["vt"], {"movies": ["dr"], "movie_actors": ["dr"]}
     )
     response = await _delete(
         movies_ds,
         "/data/movies/1/-/delete",
-        {"delete_links": ["movie_actors", "movie_genres"]},
+        {"delete_m2m": ["movie_actors", "movie_genres"]},
         token=token,
     )
     assert response.status_code == 403
@@ -3026,36 +3028,43 @@ async def test_row_delete_links_permission_denied(movies_ds):
     "body,error",
     (
         (
-            {"delete_links": ["movie_actors", "nope"]},
+            {"delete_m2m": ["movie_actors", "nope"]},
             "Not a many-to-many relationship of movies: nope. Use one of: "
             + MOVIE_RELATIONSHIPS,
         ),
         (
-            # ?_m2m.reviews= works, but it is not a displayed relationship
-            {"delete_links": ["reviews"]},
-            "Not a many-to-many relationship of movies: reviews. Use one of: "
-            + MOVIE_RELATIONSHIPS,
+            # ?_m2m.reviews= works, but links cannot be deleted through it
+            {"delete_m2m": ["reviews"]},
+            (
+                "Cannot delete links through reviews: not a simple junction "
+                "table. List the relationship in the m2m configuration for "
+                "movies to delete its links with the row, or delete those rows "
+                "directly"
+            ),
         ),
         (
-            {"delete_links": "movie_actors"},
-            "delete_links must be true or a list of relationship names",
+            {"delete_m2m": "movie_actors"},
+            "delete_m2m must be a list of relationship names",
         ),
         (
-            {"delete_links": [1]},
-            "delete_links must be a list of relationship names",
+            {"delete_m2m": [1]},
+            "delete_m2m must be a list of relationship names",
         ),
-        ({"delete_links": True, "other": 1}, "Invalid keys: other"),
+        ({"delete_m2m": True}, "delete_m2m must be a list of relationship names"),
+        ({"delete_m2m": False}, "delete_m2m must be a list of relationship names"),
+        ({"delete_m2m": None}, "delete_m2m must be a list of relationship names"),
+        ({"delete_m2m": [], "other": 1}, "Invalid keys: other"),
         ([], "JSON must be a dictionary"),
     ),
 )
-async def test_row_delete_links_errors(movies_ds, body, error):
+async def test_row_delete_m2m_errors(movies_ds, body, error):
     response = await _delete(movies_ds, "/data/movies/1/-/delete", body)
     assert response.status_code == 400
     assert response.json()["errors"] == [error]
     assert await _counts(movies_ds) == MOVIE_1
 
 
-async def test_row_delete_links_invalid_json(movies_ds):
+async def test_row_delete_m2m_invalid_json(movies_ds):
     response = await movies_ds.client.post(
         "/data/movies/1/-/delete",
         content=b"{nope",
@@ -3066,14 +3075,16 @@ async def test_row_delete_links_invalid_json(movies_ds):
     assert await _counts(movies_ds) == MOVIE_1
 
 
-async def test_row_delete_links_is_one_transaction(movies_ds):
+async def test_row_delete_m2m_is_one_transaction(movies_ds):
     db = movies_ds.get_database("data")
     await db.execute_write("""
         create trigger keep_alien before delete on movies when old.id = 1
         begin select raise(abort, 'Alien stays'); end
     """)
     response = await _delete(
-        movies_ds, "/data/movies/1/-/delete", {"delete_links": True}
+        movies_ds,
+        "/data/movies/1/-/delete",
+        {"delete_m2m": MOVIE_RELATIONSHIPS.split(", ")},
     )
     assert response.status_code == 400
     assert response.json()["errors"] == ["Alien stays"]
@@ -3081,7 +3092,7 @@ async def test_row_delete_links_is_one_transaction(movies_ds):
     assert await _counts(movies_ds) == MOVIE_1
 
 
-async def test_row_delete_links_events_and_redirect(movies_ds):
+async def test_row_delete_m2m_events_and_redirect(movies_ds):
     from datasette.events import DeleteRowEvent
 
     events = []
@@ -3093,11 +3104,11 @@ async def test_row_delete_links_events_and_redirect(movies_ds):
     response = await _delete(
         movies_ds,
         "/data/movies/1/-/delete?_redirect_to_table=1",
-        {"delete_links": ["movie_actors", "movie_awards", "movie_genres"]},
+        {"delete_m2m": ["movie_actors", "movie_awards", "movie_genres"]},
     )
     assert response.json() == {
         "ok": True,
-        "links_deleted": {"movie_actors": 7, "movie_awards": 0, "movie_genres": 1},
+        "m2m_deleted": {"movie_actors": 7, "movie_awards": 0, "movie_genres": 1},
         "redirect": "/data/movies",
     }
     # One event per junction row deleted, with its own primary key: both
@@ -3112,22 +3123,22 @@ async def test_row_delete_links_events_and_redirect(movies_ds):
     assert messages == [["Deleted row 1 (Alien) and 8 links", 1]]
 
 
-async def test_row_delete_links_with_extra_columns(extra_ds):
+async def test_row_delete_m2m_with_extra_columns(extra_ds):
     db = extra_ds.get_database("data")
     before = (
         await db.execute("select count(*) from film_crew where film_id = 1")
     ).first()[0]
     assert before
     response = await _delete(
-        extra_ds, "/data/films/1/-/delete", {"delete_links": ["film_crew"]}
+        extra_ds, "/data/films/1/-/delete", {"delete_m2m": ["film_crew"]}
     )
-    assert response.json()["links_deleted"] == {"film_crew": before}
+    assert response.json()["m2m_deleted"] == {"film_crew": before}
     assert (
         await db.execute("select count(*) from film_crew where film_id = 1")
     ).first()[0] == 0
 
 
-async def test_row_delete_links_configured_non_unique_relationship(extra_ds):
+async def test_row_delete_m2m_configured_non_unique_relationship(extra_ds):
     # reviews is configured as a relationship and can link a pair twice:
     # every junction row is deleted, and counted
     db = extra_ds.get_database("data")
@@ -3135,36 +3146,12 @@ async def test_row_delete_links_configured_non_unique_relationship(extra_ds):
         await db.execute("select count(*) from reviews where film_id = 1")
     ).first()[0]
     response = await _delete(
-        extra_ds, "/data/films/1/-/delete", {"delete_links": ["reviews"]}
+        extra_ds, "/data/films/1/-/delete", {"delete_m2m": ["reviews"]}
     )
-    assert response.json()["links_deleted"] == {"reviews": before}
+    assert response.json()["m2m_deleted"] == {"reviews": before}
 
 
-async def test_row_delete_links_true_skips_junction_tables_that_are_not_simple(
-    extra_ds,
-):
-    # reviews is configured, so its links can be deleted by name, but its
-    # rows hold data of their own, so true leaves them
-    db = extra_ds.get_database("data")
-    before = (
-        await db.execute("select count(*) from reviews where film_id = 1")
-    ).first()[0]
-    assert before
-    m2m = await _m2m_extra(extra_ds, "/data/films/1.json?_extra=m2m")
-    not_simple = [name for name, info in m2m.items() if not info["simple_junction"]]
-    assert "reviews" in not_simple
-    response = await _delete(extra_ds, "/data/films/1/-/delete", {"delete_links": True})
-    assert response.status_code == 200, response.text
-    data = response.json()
-    assert data["links_skipped"] == not_simple
-    assert set(data["links_deleted"]) == set(m2m) - set(not_simple)
-    after = (
-        await db.execute("select count(*) from reviews where film_id = 1")
-    ).first()[0]
-    assert after == before
-
-
-async def test_row_delete_links_many_rows(movies_ds):
+async def test_row_delete_m2m_many_rows(movies_ds):
     db = movies_ds.get_database("data")
     await db.execute_write_fn(
         lambda conn: conn.executemany(
@@ -3177,17 +3164,17 @@ async def test_row_delete_links_many_rows(movies_ds):
         "where id >= 100"
     )
     response = await _delete(
-        movies_ds, "/data/movies/2/-/delete", {"delete_links": ["movie_actors"]}
+        movies_ds, "/data/movies/2/-/delete", {"delete_m2m": ["movie_actors"]}
     )
-    assert response.json()["links_deleted"] == {"movie_actors": 3001}
+    assert response.json()["m2m_deleted"] == {"movie_actors": 3001}
 
 
-async def test_row_delete_links_immutable(movies_ds):
+async def test_row_delete_m2m_immutable(movies_ds):
     db = movies_ds.get_database("data")
     db.is_mutable = False
     try:
         response = await _delete(
-            movies_ds, "/data/movies/1/-/delete", {"delete_links": True}
+            movies_ds, "/data/movies/1/-/delete", {"delete_m2m": ["movie_actors"]}
         )
     finally:
         db.is_mutable = True
@@ -3464,9 +3451,11 @@ async def test_row_delete_clear_references_list(refs_ds):
     ]
 
 
-async def test_row_delete_clear_references_true(refs_ds):
+async def test_row_delete_clear_references_every_clearable(refs_ds):
     response = await _delete(
-        refs_ds, "/data/users/1/-/delete", {"clear_references": True}
+        refs_ds,
+        "/data/users/1/-/delete",
+        {"clear_references": ["notes.user_id", "posts.author_id", "posts.editor_id"]},
     )
     assert response.status_code == 200, response.text
     assert response.json() == {
@@ -3476,10 +3465,6 @@ async def test_row_delete_clear_references_true(refs_ds):
             "posts.author_id": 4,
             "posts.editor_id": 1,
         },
-        "references_skipped": [
-            {"reference": "badges.user_id", "reason": "not nullable"},
-            {"reference": "memberships.user_id", "reason": "part of primary key"},
-        ],
     }
     assert await _references(refs_ds) == {
         "users": 0,
@@ -3491,12 +3476,12 @@ async def test_row_delete_clear_references_true(refs_ds):
     }
 
 
-async def test_row_delete_clear_references_false_and_no_key(refs_ds):
+async def test_row_delete_clear_references_empty_and_no_key(refs_ds):
     response = await _delete(
-        refs_ds, "/data/users/2/-/delete", {"clear_references": False}
+        refs_ds, "/data/users/2/-/delete", {"clear_references": []}
     )
     assert response.json() == {"ok": True, "references_cleared": {}}
-    # Without the key: exactly the previous behaviour
+    # Without the key: just the row
     response = await _delete(refs_ds, "/data/users/1/-/delete")
     assert response.json() == {"ok": True}
     assert await _references(refs_ds) == {**USER_1, "users": 0}
@@ -3523,11 +3508,19 @@ async def test_row_delete_clear_references_false_and_no_key(refs_ds):
         ),
         (
             {"clear_references": "posts.author_id"},
-            "clear_references must be true or a list of table.column names",
+            "clear_references must be a list of table.column names",
         ),
         (
             {"clear_references": [1]},
-            "clear_references must be true or a list of table.column names",
+            "clear_references must be a list of table.column names",
+        ),
+        (
+            {"clear_references": True},
+            "clear_references must be a list of table.column names",
+        ),
+        (
+            {"clear_references": False},
+            "clear_references must be a list of table.column names",
         ),
     ),
 )
@@ -3551,16 +3544,6 @@ async def test_row_delete_clear_references_permission_denied(refs_ds):
     assert response.status_code == 403
     assert response.json()["errors"] == ["Permission denied: need update-row on posts"]
     assert await _references(refs_ds) == USER_1
-    # true clears what it can and says why it skipped the rest
-    response = await _delete(
-        refs_ds, "/data/users/1/-/delete", {"clear_references": True}, token=token
-    )
-    assert response.status_code == 200, response.text
-    data = response.json()
-    assert data["references_cleared"] == {"notes.user_id": 1}
-    assert {"reference": "posts.author_id", "reason": "permission"} in data[
-        "references_skipped"
-    ]
 
 
 async def test_row_delete_clear_references_is_one_transaction(refs_ds):
@@ -3570,7 +3553,9 @@ async def test_row_delete_clear_references_is_one_transaction(refs_ds):
         begin select raise(abort, 'Ada stays'); end
     """)
     response = await _delete(
-        refs_ds, "/data/users/1/-/delete", {"clear_references": True}
+        refs_ds,
+        "/data/users/1/-/delete",
+        {"clear_references": ["notes.user_id", "posts.author_id"]},
     )
     assert response.status_code == 400
     assert response.json()["errors"] == ["Ada stays"]
@@ -3633,7 +3618,7 @@ async def test_row_delete_clear_references_immutable(refs_ds):
     db.is_mutable = False
     try:
         response = await _delete(
-            refs_ds, "/data/users/1/-/delete", {"clear_references": True}
+            refs_ds, "/data/users/1/-/delete", {"clear_references": ["notes.user_id"]}
         )
     finally:
         db.is_mutable = True
@@ -3652,27 +3637,16 @@ async def test_row_delete_cannot_both_delete_and_clear(extra_ds):
     response = await _delete(
         extra_ds,
         "/data/films/1/-/delete",
-        {"delete_links": ["reviews"], "clear_references": ["reviews.film_id"]},
+        {"delete_m2m": ["reviews"], "clear_references": ["reviews.film_id"]},
     )
     assert response.status_code == 400
     assert response.json()["errors"] == [
-        "Cannot both delete and clear reviews.film_id: delete_links deletes reviews"
+        "Cannot both delete and clear reviews.film_id: delete_m2m deletes reviews"
     ]
     assert (await db.execute("select count(*) from films where id = 1")).first()[0]
-    # true leaves out the references that delete_links deletes
-    response = await _delete(
-        extra_ds,
-        "/data/films/1/-/delete",
-        {"delete_links": ["reviews"], "clear_references": True},
-    )
-    assert response.status_code == 200, response.text
-    data = response.json()
-    assert data["links_deleted"] == {"reviews": before}
-    assert "reviews.film_id" not in data["references_cleared"]
-    assert {
-        "reference": "reviews.film_id",
-        "reason": "deleted by delete_links",
-    } in data["references_skipped"]
+    assert (await db.execute("select count(*) from reviews where film_id = 1")).first()[
+        0
+    ] == before
 
 
 async def test_row_delete_clear_instead_of_delete(extra_ds):
@@ -3683,7 +3657,7 @@ async def test_row_delete_clear_instead_of_delete(extra_ds):
     response = await _delete(
         extra_ds,
         "/data/films/1/-/delete",
-        {"delete_links": ["film_crew"], "clear_references": ["reviews.film_id"]},
+        {"delete_m2m": ["film_crew"], "clear_references": ["reviews.film_id"]},
     )
     assert response.status_code == 200, response.text
     assert response.json()["references_cleared"] == {"reviews.film_id": before}

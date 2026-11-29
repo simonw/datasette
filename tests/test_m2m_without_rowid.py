@@ -172,14 +172,14 @@ async def test_row_update_with_m2m(ds):
     assert await _links(ds) == [(1, "Lead")]
 
 
-async def test_row_delete_with_delete_links(ds):
+async def test_row_delete_with_delete_m2m(ds):
     response = await ds.client.post(
         "/data/movies/1/-/delete",
-        json={"delete_links": ["movie_actors", "reviews"]},
+        json={"delete_m2m": ["movie_actors", "reviews"]},
         headers=_headers(ds),
     )
     assert response.status_code == 200, response.text
-    assert response.json()["links_deleted"] == {"movie_actors": 2, "reviews": 2}
+    assert response.json()["m2m_deleted"] == {"movie_actors": 2, "reviews": 2}
     assert await _links(ds) == []
     assert await _links(ds, 2) == [(1, "Cameo")]
 

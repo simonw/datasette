@@ -6646,7 +6646,7 @@ def test_row_delete_dialog_lists_links_and_deletes_them(page, m2m_server):
     with page.expect_request("**/1/-/delete") as request:
         dialog.locator(".row-delete-confirm").click()
     assert json.loads(request.value.post_data) == {
-        "delete_links": ["movie_genres", "movie_actors", "movie_crew"],
+        "delete_m2m": ["movie_genres", "movie_actors", "movie_crew"],
         "clear_references": ["reviews.movie_id", "trailers.movie_id"],
     }
     page.locator(
@@ -6695,7 +6695,7 @@ def test_row_delete_dialog_rows_with_their_own_data(page, m2m_server):
     assert confirm.inner_text() == "Delete row and 3 linked rows"
     with page.expect_request("**/1/-/delete") as request:
         dialog.locator(".row-delete-confirm").click()
-    assert json.loads(request.value.post_data) == {"delete_links": ["reviews"]}
+    assert json.loads(request.value.post_data) == {"delete_m2m": ["reviews"]}
     page.locator(
         ".row-mutation-status", has_text="Deleted row 1 and 3 links."
     ).wait_for()
@@ -6874,7 +6874,7 @@ def test_row_delete_dialog_counts_a_self_link_once(page, m2m_server):
     )
     with page.expect_response("**/5/-/delete") as response:
         dialog.locator(".row-delete-confirm").click()
-    assert response.value.json()["links_deleted"] == {
+    assert response.value.json()["m2m_deleted"] == {
         "movie_actors": 1,
         "follows.followed_id": 2,
         "follows.follower_id": 1,
@@ -6960,7 +6960,7 @@ def test_row_delete_dialog_lookup_failure_still_deletes(page, m2m_server):
     assert dialog.locator(".row-delete-confirm").inner_text() == "Delete"
     with page.expect_request("**/1/-/delete") as request:
         dialog.locator(".row-delete-confirm").click()
-    # Neither delete_links nor clear_references
+    # Neither delete_m2m nor clear_references
     assert request.value.post_data is None
     page.locator(".row-mutation-status", has_text="Deleted row 1.").wait_for()
     assert m2m_movie_references(m2m_server, 1) == {**MOVIE_1_REFERENCES, "movies": 0}
@@ -7021,7 +7021,7 @@ def test_row_delete_dialog_cannot_confirm_before_lookup(page, m2m_server, lookup
         # The documented behaviour when the lookup fails: no link options
         assert request.value.post_data is None
     else:
-        assert json.loads(request.value.post_data)["delete_links"] == [
+        assert json.loads(request.value.post_data)["delete_m2m"] == [
             "movie_genres",
             "movie_actors",
             "movie_crew",

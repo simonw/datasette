@@ -176,15 +176,15 @@ async def test_row_update_m2m_events(ds):
     ]
 
 
-async def test_row_delete_links_events(ds):
+async def test_row_delete_m2m_events(ds):
     events = _track(ds)
     response = await _post(
         ds,
         "/data/posts/1/-/delete",
-        {"delete_links": ["post_tags", "post_labels", "post_cats", "post_flags"]},
+        {"delete_m2m": ["post_tags", "post_labels", "post_cats", "post_flags"]},
     )
     assert response.status_code == 200, response.text
-    assert response.json()["links_deleted"] == {
+    assert response.json()["m2m_deleted"] == {
         "post_tags": 2,
         "post_labels": 3,
         "post_cats": 2,
@@ -214,7 +214,7 @@ async def test_no_events_when_row_delete_rolls_back(ds):
     """)
     events = _track(ds)
     response = await _post(
-        ds, "/data/posts/1/-/delete", {"delete_links": ["post_labels"]}
+        ds, "/data/posts/1/-/delete", {"delete_m2m": ["post_labels"]}
     )
     assert response.status_code == 400
     assert response.json()["errors"] == ["Post stays"]

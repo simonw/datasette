@@ -228,7 +228,9 @@ async def test_insert_row_and_links(ds):
     assert data["m2m"]["post_tags"]["added"] == 2
     assert data["m2m"]["post_tags"]["created"] == [{"value": 4, "label": "noir"}]
     assert data["m2m"]["post_tags"]["row_path"] == "3"
-    assert data["m2m"]["post_people"]["items"][0]["through"] == {"role": "Editor"}
+    assert data["m2m"]["post_people"]["items"][0]["links"][0]["through"] == {
+        "role": "Editor"
+    }
     state = await _state(ds)
     assert state["posts"][-1] == (3, "Three")
     assert [r for r in state["post_tags"] if r[0] == 3] == [(3, 1), (3, 4)]

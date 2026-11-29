@@ -4473,6 +4473,9 @@ function rowJsonUrl(row) {
   url.searchParams.set("_extra", "columns,column_types,column_details,m2m");
   // The first page of each many-to-many relationship, for its editor
   url.searchParams.set("_m2m_size", "20");
+  // Extra column values in full: the edit forms are filled from them, so a
+  // shortened value would be saved over the real one
+  url.searchParams.set("_m2m_full", "1");
   return url.toString();
 }
 
@@ -8618,7 +8621,8 @@ function m2mPluralize(count, singular, plural) {
 // Extra columns: the junction table's columns other than its two foreign
 // keys, such as a role. Each item carries their values as throughRows, a
 // list with one object per junction row (normally exactly one), and
-// junctionRows, the number of junction rows the link stands for.
+// junctionRows, the number of junction rows the link stands for, with
+// junctionRowsMore if there are more than that.
 
 // Longest value shown in a chip, and in the message about a removal
 var M2M_CHIP_VALUE_LENGTH = 28;
@@ -8692,11 +8696,16 @@ function m2mItemShownValues(editor, item, kind) {
   return edit ? Object.assign(values, edit) : values;
 }
 
+// "2", or "10+" when there are more junction rows than were fetched
+function m2mJunctionRowsText(item) {
+  return m2mNumberText(item.junctionRows) + (item.junctionRowsMore ? "+" : "");
+}
+
 // Shown in the chip after the label: "Lead", "Editor · Editorial", or
 // "2 rows" for a link that stands for more than one junction row
 function m2mChipExtraText(editor, item, kind) {
   if (item.junctionRows > 1) {
-    return m2mNumberText(item.junctionRows) + " rows";
+    return m2mJunctionRowsText(item) + " rows";
   }
   return m2mExtraValues(editor, m2mItemShownValues(editor, item, kind))
     .map(function (bit) {
@@ -8714,16 +8723,15 @@ function m2mExtraDescription(editor, item, max, kind) {
   }
   if (item.junctionRows > 1) {
     var lines = [
-      m2mNumberText(item.junctionRows) +
-        " " +
-        editor.relation.junction +
-        " rows:",
+      m2mJunctionRowsText(item) + " " + editor.relation.junction + " rows:",
     ];
     rows.forEach(function (row, index) {
       var text = m2mExtraValuesText(m2mExtraValues(editor, row), max);
       lines.push(index + 1 + ". " + (text || "no values"));
     });
-    if (rows.length < item.junctionRows) {
+    if (item.junctionRowsMore) {
+      lines.push("and more");
+    } else if (rows.length < item.junctionRows) {
       lines.push(
         "and " + m2mNumberText(item.junctionRows - rows.length) + " more",
       );
@@ -8739,7 +8747,7 @@ function m2mRemovalDetail(editor, item) {
   if (item.junctionRows > 1) {
     var text =
       ", deleting " +
-      m2mNumberText(item.junctionRows) +
+      m2mJunctionRowsText(item) +
       " " +
       editor.relation.junction +
       " rows";
@@ -8756,8 +8764,9 @@ function m2mRemovalDetail(editor, item) {
     });
     if (m2mItemHasExtraData(editor, item)) {
       text +=
-        (rows.length < item.junctionRows ? ", including " : ": ") +
-        parts.join(" ");
+        (rows.length < item.junctionRows || item.junctionRowsMore
+          ? ", including "
+          : ": ") + parts.join(" ");
     }
     return text;
   }
@@ -8905,14 +8914,21 @@ function m2mItemFromTableRow(editor, row) {
   };
 }
 
+// An item of the m2m extra, with one entry in links for each junction row.
+// Links have their extra column values as through, when there are any
 function m2mItemFromEntry(item) {
-  var through = m2mNormalizeThrough(item.through, item.junction_rows);
+  var through = m2mNormalizeThrough(
+    (item.links || []).map(function (link) {
+      return link.through;
+    }),
+  );
   return {
     value: item.value,
     label: m2mDisplayLabel(item.label, item.value),
     url: item.url || null,
     throughRows: through.throughRows,
     junctionRows: through.junctionRows,
+    junctionRowsMore: !!item.links_truncated,
   };
 }
 

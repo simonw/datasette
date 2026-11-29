@@ -332,8 +332,15 @@ class DisplayedM2M:
     # True if each pair of rows can be linked by at least one junction row,
     # see junction_pair_is_unique()
     unique_pair: bool = True
-    # Columns to order a pair's junction rows by, when it is not unique
+    # Columns to order a pair's junction rows by: the junction's primary
+    # key, or its rowid if it has none
     junction_order: list = field(default_factory=list)
+    # The junction's primary key columns, or [] for a rowid table without
+    # one, used to build the path and URL of each junction row
+    junction_pks: list = field(default_factory=list)
+    # Junction primary key columns that need typed key encoding in row URLs,
+    # see untyped_columns()
+    junction_untyped: frozenset = frozenset()
     # extra_column_info() for each of extra_columns
     extra_column_infos: list = field(default_factory=list)
     # True if the junction table meets the strict rule in
@@ -890,10 +897,10 @@ async def _displayed_from_relation(
         can_create=bool(can_create),
         pill_columns=pill_columns,
         pill_columns_error=pill_columns_error,
-        junction_order=(
-            []
-            if unique_pair or not extra_columns
-            else await _junction_order(db, relation)
+        junction_order=await _junction_order(db, relation),
+        junction_pks=await db.primary_keys(relation.junction),
+        junction_untyped=untyped_columns(
+            await db.table_column_details(relation.junction)
         ),
     )
 
@@ -1034,32 +1041,121 @@ def m2m_size_from_request(request, default):
     return min(size, M2M_MAX_SIZE)
 
 
-# Most junction rows listed for one link when the pair is not unique
-M2M_THROUGH_ROWS_LIMIT = 10
+# Most links (junction rows) listed for one related row, when the pair can
+# be linked more than once. One more is fetched, to tell if there are more
+M2M_LINKS_LIMIT = 10
+# Text values of extra columns longer than this many characters are cut to
+# this length on the table and row pages and in the JSON extras, unless
+# ?_m2m_full=1 asks for them in full
+M2M_VALUE_DISPLAY_LENGTH = 100
 
 
-def _extra_value_sql(alias, column):
-    # JSON cannot hold binary values, so describe them instead
+def m2m_full_from_request(request):
+    "True if ?_m2m_full=1 asks for the values of extra columns in full"
+    return bool(request is not None and request.args.get("_m2m_full"))
+
+
+def _extra_value_sql(alias, column, truncate=True):
+    """
+    SQL for one extra column value. JSON cannot hold binary values, so they
+    are described instead, and unless ``truncate`` is false text longer than
+    ``M2M_VALUE_DISPLAY_LENGTH`` characters is cut to that length.
+    """
     sql = f"{alias}.{escape_sqlite(column)}"
+    cut = (
+        f"when typeof({sql}) = 'text' and length({sql}) > "
+        f"{M2M_VALUE_DISPLAY_LENGTH} "
+        f"then substr({sql}, 1, {M2M_VALUE_DISPLAY_LENGTH}) "
+        if truncate
+        else ""
+    )
     return (
         f"case when typeof({sql}) = 'blob' "
-        f"then '<Binary: ' || length({sql}) || ' bytes>' else {sql} end"
+        f"then '<Binary: ' || length({sql}) || ' bytes>' {cut}else {sql} end"
     )
 
 
-def _through_object_sql(alias, columns):
+def _value_cut_sql(alias, column):
+    "SQL that is 1 if ``_extra_value_sql()`` cuts this value, otherwise 0"
+    sql = f"{alias}.{escape_sqlite(column)}"
+    return f"(typeof({sql}) = 'text' and length({sql}) > {M2M_VALUE_DISPLAY_LENGTH})"
+
+
+def _through_object_sql(alias, columns, truncate=True):
     return "json_object({})".format(
         ", ".join(
             "{}, {}".format(
                 "'" + column.name.replace("'", "''") + "'",
-                _extra_value_sql(alias, column.name),
+                _extra_value_sql(alias, column.name, truncate),
             )
             for column in columns
         )
     )
 
 
-async def fetch_m2m_items(datasette, db, displayed, keys, size, time_limit_ms=None):
+def _key_values_sql(alias, columns):
+    """
+    SQL for a JSON array of the type and value of each of ``columns``, the
+    junction row's primary key, so that its row path can be built. Blobs are
+    sent as hex and floats as text, so they come back exactly.
+    """
+    bits = []
+    for column in columns:
+        sql = f"{alias}.{escape_sqlite(column)}"
+        bits.append(
+            f"typeof({sql}), case typeof({sql}) when 'blob' then hex({sql}) "
+            f"when 'real' then printf('%!.17g', {sql}) else {sql} end"
+        )
+    return "json_array({})".format(", ".join(bits))
+
+
+def _decode_key_values(raw, columns):
+    "``{column: value}`` from the result of ``_key_values_sql()``"
+    values = {}
+    for i, column in enumerate(columns):
+        kind, value = raw[2 * i], raw[2 * i + 1]
+        if kind == "blob":
+            value = bytes.fromhex(value)
+        elif kind == "real":
+            value = float(value)
+        values[column] = value
+    return values
+
+
+def m2m_link(datasette, db, displayed, raw):
+    """
+    One entry of an item's ``links``: the ``path`` and ``url`` of a junction
+    row, its extra column values as ``through`` and, if any of them were
+    cut, the names of those columns as ``truncated``.
+    """
+    key_raw, through, cut = raw
+    relation = displayed.relation
+    pks = displayed.junction_pks
+    path = path_from_row_pks(
+        _decode_key_values(key_raw, pks or ["rowid"]),
+        pks,
+        not pks,
+        typed_columns=displayed.junction_untyped,
+    )
+    link = {
+        "path": path,
+        "url": str(datasette.urls.row(db.name, relation.junction, path)),
+    }
+    if through is not None:
+        link["through"] = through
+        truncated = [
+            column.name
+            for column, was_cut in zip(displayed.extra_columns, cut or [])
+            if was_cut
+        ]
+        if truncated:
+            link["truncated"] = truncated
+    return link
+
+
+async def fetch_m2m_items(
+    datasette, db, displayed, keys, size, time_limit_ms=None, full=False
+):
     """
     Fetch up to ``size`` related items, and a capped count, for each value in
     ``keys`` (values of the relation's ``table_column``), using one query.
@@ -1067,10 +1163,11 @@ async def fetch_m2m_items(datasette, db, displayed, keys, size, time_limit_ms=No
     Returns ``{key: {"total", "total_capped", "truncated", "items"}}``. Raises
     ``QueryInterrupted`` or ``sqlite3.Error`` on a timeout or error.
 
-    If the junction table has extra columns each item has their values as
-    ``through``: an object for a unique pair, or a list of objects (one per
-    junction row, up to ``M2M_THROUGH_ROWS_LIMIT``) plus a ``junction_rows``
-    count when the pair is not unique.
+    Each item has ``links``, one for each junction row that links the pair,
+    up to ``M2M_LINKS_LIMIT`` of them with ``"links_truncated": true`` if
+    there are more, see ``m2m_link()``. If the junction table has extra
+    columns each link has their values as ``through``, with long text cut to
+    ``M2M_VALUE_DISPLAY_LENGTH`` characters unless ``full`` is true.
     """
     relation = displayed.relation
     keys = [key for key in dict.fromkeys(keys) if _json_key(key)]
@@ -1087,51 +1184,44 @@ async def fetch_m2m_items(datasette, db, displayed, keys, size, time_limit_ms=No
     other = escape_sqlite(relation.other_table)
     other_column = escape_sqlite(relation.other_column)
     extra_columns = displayed.extra_columns
+    # Still one query: the junction rows for each of the (at most size)
+    # items shown, found through the junction's primary key or the index on
+    # the pair. A unique pair has at most one junction row, so it needs no
+    # order. The others are listed by the junction's primary key, or its
+    # rowid if it has none: a WITHOUT ROWID table has no rowid, but always
+    # has a primary key
+    order = (
+        ""
+        if displayed.unique_pair
+        else "order by "
+        + ", ".join(f"J2.{escape_sqlite(c)}" for c in displayed.junction_order)
+    )
+    through_sql = cut_sql = "null"
     if extra_columns:
-        # Still one query: the extra columns of the junction rows for each
-        # of the (at most size) items shown, found through the junction's
-        # primary key or the index on the pair
-        # A unique pair has at most one junction row, so it needs no order.
-        # The others are listed by the junction's primary key, or its rowid
-        # if it has none: a WITHOUT ROWID table has no rowid, but always
-        # has a primary key
-        order = (
-            ""
-            if displayed.unique_pair
-            else "order by "
-            + ", ".join(f"J2.{escape_sqlite(c)}" for c in displayed.junction_order)
-        )
-        limit = 1 if displayed.unique_pair else M2M_THROUGH_ROWS_LIMIT
-        through_select = f"""(select json_group_array(json(obj)) from (
-                select {_through_object_sql("J2", extra_columns)} as obj
-                from {junction} J2
-                where J2.{near} = page.id and J2.{far} = shown.far
-                {order} limit {limit}
-              ))"""
-        if displayed.unique_pair:
-            count_select = "1"
-        else:
-            count_select = f"""(select count(*) from {junction} J2
-                where J2.{near} = page.id and J2.{far} = shown.far)"""
-        items_select = f"""(select json_group_array(
-              json_array(far, label, json(through), junction_rows)) from (
-            select shown.far as far, shown.label as label,
-              {through_select} as through,
-              {count_select} as junction_rows
-            from (
-              select distinct J.{far} as far, {label_select} as label
-              from {junction} J left join {other} O on O.{other_column} = J.{far}
-              where J.{near} = page.id and J.{far} is not null
-              order by J.{far} desc limit :m2m_size
-            ) shown
-            order by shown.far desc
-          ))"""
-    else:
-        items_select = f"""(select json_group_array(json_array(far, label)) from (
+        through_sql = _through_object_sql("J2", extra_columns, truncate=not full)
+        if not full:
+            # Which values were cut, from the same row: no second query
+            cut_sql = "json_array({})".format(
+                ", ".join(_value_cut_sql("J2", c.name) for c in extra_columns)
+            )
+    key_sql = _key_values_sql("J2", displayed.junction_pks or ["rowid"])
+    links_select = f"""(select json_group_array(json(link)) from (
+              select json_array({key_sql}, {through_sql}, {cut_sql}) as link
+              from {junction} J2
+              where J2.{near} = page.id and J2.{far} = shown.far
+              {order} limit {M2M_LINKS_LIMIT + 1}
+            ))"""
+    items_select = f"""(select json_group_array(
+          json_array(far, label, json(links))) from (
+        select shown.far as far, shown.label as label,
+          {links_select} as links
+        from (
           select distinct J.{far} as far, {label_select} as label
           from {junction} J left join {other} O on O.{other_column} = J.{far}
           where J.{near} = page.id and J.{far} is not null
           order by J.{far} desc limit :m2m_size
+        ) shown
+        order by shown.far desc
       ))"""
     sql = f"""
     with page(id) as (select value from json_each(:m2m_ids))
@@ -1163,13 +1253,13 @@ async def fetch_m2m_items(datasette, db, displayed, keys, size, time_limit_ms=No
         items = []
         for raw in raw_items:
             item = m2m_item(datasette, db, displayed, raw[0], raw[1])
-            if extra_columns:
-                through = raw[2] or []
-                if displayed.unique_pair:
-                    item["through"] = through[0] if through else None
-                else:
-                    item["through"] = through
-                    item["junction_rows"] = raw[3]
+            raw_links = raw[2] or []
+            item["links"] = [
+                m2m_link(datasette, db, displayed, raw_link)
+                for raw_link in raw_links[:M2M_LINKS_LIMIT]
+            ]
+            if len(raw_links) > M2M_LINKS_LIMIT:
+                item["links_truncated"] = True
             items.append(item)
         fetched[row["id"]] = {
             "total": total,
@@ -1263,12 +1353,15 @@ async def m2m_data_for_rows(
     size,
     row_paths=None,
     displayed_relations=None,
+    full=False,
 ):
     """
     The data for the ``m2m`` extra: ``{name: {...relation info, "timed_out",
     "rows": {row_path: {...}}}}`` for the displayed relationships of
     ``table``, for the given rows. ``row_paths`` is a list of the row path
-    for each row - computed from ``pks`` if not provided.
+    for each row - computed from ``pks`` if not provided. Long text values
+    of extra columns are cut unless ``full`` is true, see
+    ``fetch_m2m_items()``.
     """
     if displayed_relations is None:
         displayed_relations = await displayed_m2m_relations_for_table(
@@ -1303,6 +1396,7 @@ async def m2m_data_for_rows(
                 list(keys_by_path.values()),
                 size,
                 time_limit_ms=datasette.setting("facet_time_limit_ms"),
+                full=full,
             )
         except QueryInterrupted:
             info["timed_out"] = True
@@ -1328,43 +1422,49 @@ def row_paths_for_rows(rows, pks, typed_pks):
     ]
 
 
-def pill_through(item, pill_columns, unique_pair):
+def pill_link(link, pill_columns):
     """
-    An item's ``through``, limited to ``pill_columns``: an object for a
-    unique pair, or a list of objects for a pair that can be linked more than
-    once.
+    ``link`` with its ``through`` limited to ``pill_columns``, and its
+    ``truncated`` to those of them that were cut. Without pill columns the
+    link has neither.
     """
-    through = item.get("through")
-    if unique_pair:
-        if through is None:
-            return None
-        return {name: through.get(name) for name in pill_columns}
-    return [{name: row.get(name) for name in pill_columns} for row in through or []]
+    pill = {"path": link["path"], "url": link["url"]}
+    if pill_columns:
+        through = link.get("through") or {}
+        pill["through"] = {name: through.get(name) for name in pill_columns}
+        truncated = [
+            name for name in link.get("truncated") or [] if name in pill_columns
+        ]
+        if truncated:
+            pill["truncated"] = truncated
+    return pill
 
 
 def m2m_inline_value(entry, info=None):
     """
     The value of a many-to-many virtual column in a row of the JSON API.
     ``info`` is the relationship's entry in the ``m2m`` extra: if it has
-    ``pill_columns``, each item has their values as ``through``.
+    ``pill_columns``, each link has their values as ``through``.
     """
+    info = info or {}
+    value = {"junction": info.get("junction"), "table": info.get("table")}
     if entry is None:
-        return {"total": 0, "truncated": False, "items": []}
-    pill_columns = (info or {}).get("pill_columns") or []
-    unique_pair = (info or {}).get("unique_pair", True)
+        value.update({"total": 0, "truncated": False, "items": []})
+        return value
+    pill_columns = info.get("pill_columns") or []
     items = []
     for item in entry["items"]:
-        inline = {"value": item["value"], "label": item["label"]}
-        if pill_columns:
-            inline["through"] = pill_through(item, pill_columns, unique_pair)
-            if not unique_pair:
-                inline["junction_rows"] = item.get("junction_rows", 0)
+        inline = {
+            "value": item["value"],
+            "label": item["label"],
+            "links": [pill_link(link, pill_columns) for link in item["links"]],
+        }
+        if item.get("links_truncated"):
+            inline["links_truncated"] = True
         items.append(inline)
-    value = {
-        "total": entry["total"],
-        "truncated": entry["truncated"],
-        "items": items,
-    }
+    value["total"] = entry["total"]
+    value["truncated"] = entry["truncated"]
+    value["items"] = items
     if entry["total_capped"]:
         value["total_capped"] = True
     return value

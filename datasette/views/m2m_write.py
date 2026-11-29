@@ -646,6 +646,8 @@ class M2MWritePlan:
             size,
             row_paths=[row_path],
             displayed_relations=[displayed],
+            # The edit dialog keeps these, so they must not be cut short
+            full=True,
         )
         info = m2m.get(displayed.name) or {}
         data = {

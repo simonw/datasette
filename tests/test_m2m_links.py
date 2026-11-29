@@ -1,0 +1,320 @@
+"""
+The ``links`` of each related item in the m2m extras - one for each junction
+row, with its path and URL - and how long extra column values are cut short
+for display.
+"""
+
+import time
+import uuid
+
+import pytest
+from bs4 import BeautifulSoup as Soup
+
+from datasette.app import Datasette
+from datasette.m2m import M2M_VALUE_DISPLAY_LENGTH
+
+SCHEMA = """
+create table posts (id integer primary key, title text);
+create table tags (tag text primary key);
+create table people (id integer primary key, name text);
+-- Compound primary key with a text column whose values need tilde-encoding
+create table post_tags (
+    post_id integer references posts(id),
+    tag text references tags(tag),
+    primary key (post_id, tag)
+);
+-- A text primary key of its own, WITHOUT ROWID
+create table post_notes (
+    code text primary key,
+    post_id integer references posts(id),
+    person_id integer references people(id),
+    note text
+) without rowid;
+create index post_notes_post on post_notes(post_id);
+-- No primary key: rows are found by rowid
+create table post_fans (
+    post_id integer references posts(id),
+    person_id integer references people(id)
+);
+-- An untyped primary key column needs typed key encoding
+create table post_votes (
+    post_id integer references posts(id),
+    person_id integer references people(id),
+    weight,
+    primary key (post_id, person_id, weight)
+);
+-- Long text, for truncation
+create table post_reviews (
+    id integer primary key,
+    post_id integer references posts(id),
+    person_id integer references people(id),
+    stars integer,
+    body text
+);
+create index post_reviews_post on post_reviews(post_id);
+insert into posts values (1, 'One');
+insert into tags values ('a/b.c'), ('plain');
+insert into people values (1, 'Ann'), (2, 'Bo'), (3, 'Cy');
+insert into post_tags values (1, 'a/b.c'), (1, 'plain');
+insert into post_notes values ('x.y z', 1, 1, 'hi'), ('n2', 1, 2, null);
+insert into post_fans (rowid, post_id, person_id) values (7, 1, 1);
+insert into post_votes values (1, 2, 3);
+"""
+
+M2M = [
+    "post_tags",
+    "post_notes",
+    "post_fans",
+    "post_votes",
+    {"name": "post_reviews", "pill_columns": ["stars", "body"]},
+]
+
+
+async def _ds(permissions=None):
+    config = {"databases": {"data": {"tables": {"posts": {"m2m": M2M}}}}}
+    if permissions:
+        config["databases"]["data"]["tables"].update(permissions)
+    ds = Datasette(memory=True, config=config)
+    ds.root_enabled = True
+    db = ds.add_memory_database("test_m2m_links_" + uuid.uuid4().hex, name="data")
+    await db.execute_write_script(SCHEMA)
+    await ds.invoke_startup()
+    return ds
+
+
+async def _m2m(ds, path="/data/posts/1.json?_extra=m2m"):
+    response = await ds.client.get(path)
+    assert response.status_code == 200, response.text
+    return response.json()["m2m"]
+
+
+def _links(m2m, name):
+    return {item["value"]: item["links"] for item in m2m[name]["rows"]["1"]["items"]}
+
+
+async def _assert_links_resolve(ds, links):
+    for link in links:
+        response = await ds.client.get(link["url"] + ".json")
+        assert response.status_code == 200, link
+        assert response.json()["ok"] is True
+
+
+async def test_link_paths_for_each_kind_of_primary_key():
+    ds = await _ds()
+    m2m = await _m2m(ds)
+    # Compound key, with a text value tilde-encoded
+    assert _links(m2m, "post_tags") == {
+        "plain": [{"path": "1,plain", "url": "/data/post_tags/1,plain"}],
+        "a/b.c": [{"path": "1,a~2Fb~2Ec", "url": "/data/post_tags/1,a~2Fb~2Ec"}],
+    }
+    # WITHOUT ROWID with a text key
+    notes = _links(m2m, "post_notes")
+    assert notes == {
+        2: [
+            {
+                "path": "n2",
+                "url": "/data/post_notes/n2",
+                "through": {"code": "n2", "note": None},
+            }
+        ],
+        1: [
+            {
+                "path": "x~2Ey+z",
+                "url": "/data/post_notes/x~2Ey+z",
+                "through": {"code": "x.y z", "note": "hi"},
+            }
+        ],
+    }
+    # No primary key: the rowid
+    assert _links(m2m, "post_fans") == {1: [{"path": "7", "url": "/data/post_fans/7"}]}
+    # An untyped key column gets typed encoding, so the URL finds the row
+    votes = _links(m2m, "post_votes")
+    assert votes[2][0]["path"] == "1,2,i:3"
+    for links in (
+        list(_links(m2m, "post_tags").values())
+        + list(notes.values())
+        + list(_links(m2m, "post_fans").values())
+        + list(votes.values())
+    ):
+        await _assert_links_resolve(ds, links)
+
+
+async def test_relationship_not_shown_without_view_table_on_junction():
+    # The relationship, and so every link path and URL, needs view-table on
+    # the junction table
+    ds = await _ds({"post_tags": {"allow": False}})
+    m2m = await _m2m(ds)
+    assert "post_tags" not in m2m
+    assert "post_fans" in m2m
+    html = (await ds.client.get("/data/posts/1")).text
+    assert 'data-m2m="post_tags"' not in html
+    assert "/data/post_tags/" not in html
+
+
+@pytest.mark.parametrize(
+    "length,cut",
+    (
+        (M2M_VALUE_DISPLAY_LENGTH - 1, False),
+        (M2M_VALUE_DISPLAY_LENGTH, False),
+        (M2M_VALUE_DISPLAY_LENGTH + 1, True),
+    ),
+)
+async def test_long_values_are_cut(length, cut):
+    assert M2M_VALUE_DISPLAY_LENGTH == 100
+    ds = await _ds()
+    db = ds.get_database("data")
+    body = ("é" * (length - 1)) + "z"
+    await db.execute_write(
+        "insert into post_reviews (post_id, person_id, stars, body) values (1, 1, 5, ?)",
+        [body],
+    )
+    m2m = await _m2m(ds)
+    (link,) = _links(m2m, "post_reviews")[1]
+    # Characters, not bytes
+    expected = body[:M2M_VALUE_DISPLAY_LENGTH]
+    assert link["through"] == {"stars": 5, "body": expected}
+    if cut:
+        assert link["truncated"] == ["body"]
+        assert len(link["through"]["body"]) == 100
+        assert link["through"]["body"].endswith("é")
+    else:
+        assert "truncated" not in link
+    # m2m_rows, with the pill columns
+    data = (await ds.client.get("/data/posts/1.json?_extra=m2m_rows")).json()
+    (item,) = data["row"]["post_reviews"]["items"]
+    assert item["links"][0]["through"]["body"] == expected
+    assert item["links"][0].get("truncated") == (["body"] if cut else None)
+    # ?_m2m_full=1 returns it in full
+    m2m = await _m2m(ds, "/data/posts/1.json?_extra=m2m&_m2m_full=1")
+    (link,) = _links(m2m, "post_reviews")[1]
+    assert link["through"]["body"] == body
+    assert "truncated" not in link
+
+
+async def test_only_long_text_is_cut():
+    ds = await _ds()
+    db = ds.get_database("data")
+    long_number = int("9" * 18)
+    await db.execute_write_script(f"""
+        insert into post_reviews (post_id, person_id, stars, body)
+            values (1, 1, {long_number}, x'{"00" * 200}');
+        insert into post_reviews (post_id, person_id, stars, body)
+            values (1, 2, 3, '{"b" * 150}');
+    """)
+    m2m = await _m2m(ds)
+    links = _links(m2m, "post_reviews")
+    # Numbers and blobs are untouched
+    assert links[1] == [
+        {
+            "path": "1",
+            "url": "/data/post_reviews/1",
+            "through": {"stars": long_number, "body": "<Binary: 200 bytes>"},
+        }
+    ]
+    assert links[2][0]["through"] == {"stars": 3, "body": "b" * 100}
+    assert links[2][0]["truncated"] == ["body"]
+
+
+async def test_labels_are_not_cut():
+    ds = await _ds()
+    db = ds.get_database("data")
+    name = "N" * 300
+    await db.execute_write("update people set name = ? where id = 1", [name])
+    await db.execute_write(
+        "insert into post_reviews (post_id, person_id, stars, body) values (1, 1, 1, ?)",
+        ["c" * 300],
+    )
+    m2m = await _m2m(ds)
+    (item,) = [i for i in m2m["post_reviews"]["rows"]["1"]["items"]]
+    assert item["label"] == name
+    assert item["links"][0]["truncated"] == ["body"]
+
+
+async def test_cut_values_in_html():
+    ds = await _ds()
+    db = ds.get_database("data")
+    await db.execute_write(
+        "insert into post_reviews (post_id, person_id, stars, body) values (1, 1, 4, ?)",
+        ["word " * 40],
+    )
+    for path in ("/data/posts", "/data/posts/1"):
+        html = (await ds.client.get(path)).text
+        soup = Soup(html, "html.parser")
+        extra = soup.select_one(
+            '[data-m2m="post_reviews"] .m2m-item-split .m2m-item-extra'
+        )
+        cut = ("word " * 20).rstrip() + "…"
+        assert extra.get_text() == "4 · " + cut
+        assert extra["title"] == f"post_reviews row: stars: 4, body: {cut}"
+        assert extra["href"] == "/data/post_reviews/1"
+        # The page never has the full value
+        assert "word " * 21 not in html
+
+
+def _token(ds):
+    return "dstok_{}".format(
+        ds.sign({"a": "root", "token": "dstok", "t": int(time.time())}, "token")
+    )
+
+
+async def test_editor_gets_full_values():
+    ds = await _ds()
+    db = ds.get_database("data")
+    body = "x" * 250
+    await db.execute_write(
+        "insert into post_reviews (post_id, person_id, stars, body) values (1, 1, 4, ?)",
+        [body],
+    )
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    # The URL the row edit dialog loads the row and its links from, see
+    # rowJsonUrl() in edit-tools.js
+    response = await ds.client.get(
+        "/data/posts/1.json?_extra=columns,column_types,column_details,m2m"
+        "&_m2m_size=20&_m2m_full=1",
+        cookies=cookies,
+    )
+    (link,) = response.json()["m2m"]["post_reviews"]["rows"]["1"]["items"][0]["links"]
+    assert link["through"]["body"] == body
+    assert "truncated" not in link
+    # Its "Show more" pages use the m2m_through extra, which is never cut
+    response = await ds.client.get(
+        "/data/people.json?_m2m.post_reviews=1&_extra=m2m_through&_nom2m=1",
+        cookies=cookies,
+    )
+    assert response.json()["rows"][0]["_m2m.post_reviews.through"] == [
+        {"stars": 4, "body": body}
+    ]
+    # The write API response, which the dialog shows after saving
+    headers = {
+        "Authorization": f"Bearer {_token(ds)}",
+        "Content-Type": "application/json",
+    }
+    response = await ds.client.post(
+        "/data/posts/1/-/m2m/post_notes",
+        json={"add": [{"value": 3, "through": {"code": "long", "note": body}}]},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    notes = {i["value"]: i["links"] for i in response.json()["items"]}
+    assert notes[3] == [
+        {
+            "path": "long",
+            "url": "/data/post_notes/long",
+            "through": {"code": "long", "note": body},
+        }
+    ]
+    # And the m2m key of the row update API
+    response = await ds.client.post(
+        "/data/posts/1/-/update",
+        json={"update": {"title": "One!"}, "m2m": {"post_reviews": {"add": [2]}}},
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    items = response.json()["m2m"]["post_reviews"]["items"]
+    assert [link["through"]["body"] for i in items for link in i["links"]] == [
+        None,
+        body,
+    ]
+    # In the JS, the row JSON URL asks for full values
+    js = (await ds.client.get("/-/static/edit-tools.js")).text
+    assert 'url.searchParams.set("_m2m_full", "1");' in js

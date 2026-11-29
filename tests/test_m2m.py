@@ -17,6 +17,7 @@ import datasette.m2m
 from datasette.app import Datasette
 from datasette.database import QueryInterrupted
 from datasette.m2m import displayed_m2m_relations_for_table
+from datasette.m2m_html import m2m_items_html
 from datasette.utils.sqlite import supports_generated_columns
 
 M2M = "_m2m.roadside_attraction_characteristics"
@@ -1062,7 +1063,13 @@ async def test_m2m_extra_table_json(movies_ds):
                 "value": i,
                 "label": label,
                 "url": f"/data/actors/{i}",
-                "through": {"role": None},
+                "links": [
+                    {
+                        "path": f"1,{i}",
+                        "url": f"/data/movie_actors/1,{i}",
+                        "through": {"role": None},
+                    }
+                ],
             }
             for i, label in ((7, "Gus"), (6, "Flo"), (5, "Ed"), (4, "Di"), (3, "Cy"))
         ],
@@ -1073,16 +1080,25 @@ async def test_m2m_extra_table_json(movies_ds):
             "value": 1,
             "label": "Ann",
             "url": "/data/actors/1",
-            "through": {"role": None},
+            "links": [
+                {
+                    "path": "2,1",
+                    "url": "/data/movie_actors/2,1",
+                    "through": {"role": None},
+                }
+            ],
         }
     ]
-    # A junction table with no extra columns: items have no "through"
+    # A junction table with no extra columns: links have no "through"
     genres = m2m["movie_genres"]
     assert genres["extra_columns"] == []
     assert genres["unique_pair"] is False
-    assert genres["rows"]["2"]["items"] == [
-        {"value": 2, "label": "Comedy", "url": "/data/genres/2"},
-        {"value": 1, "label": "Horror", "url": "/data/genres/1"},
+    assert [
+        (i["value"], i["label"], i["url"], [set(link) for link in i["links"]])
+        for i in genres["rows"]["2"]["items"]
+    ] == [
+        (2, "Comedy", "/data/genres/2", [{"path", "url"}]),
+        (1, "Horror", "/data/genres/1", [{"path", "url"}]),
     ]
     assert actors["rows"]["3"] == {
         "total": 0,
@@ -1245,11 +1261,11 @@ async def test_m2m_row_html(movies_ds):
     assert 'data-m2m-write-path="/data/movies/1/-/m2m/movie_actors"' in html
     # role is the junction table's only extra column, so its pill shows it
     assert (
-        '<a class="m2m-item m2m-item-has-extra" href="/data/actors/1" '
-        'data-value="1" title="Ann · role: lead">'
-        '<span class="m2m-item-label">Ann</span><span class="m2m-item-extra">'
-        '<span class="m2m-item-sep">·</span>'
-        '<span class="m2m-item-extra-value">lead</span></span></a>'
+        '<span class="m2m-item m2m-item-split" data-value="1">'
+        '<a class="m2m-item-label" href="/data/actors/1" title="Ann">Ann</a>'
+        '<a class="m2m-item-extra" href="/data/movie_actors/1,1" '
+        'title="movie_actors row: role: lead" '
+        'aria-label="movie_actors row: role: lead">lead</a></span>'
     ) in html
     # Actors with no role get a plain pill
     assert '<a class="m2m-item" href="/data/actors/2" data-value="2">Bo</a>' in html
@@ -1398,13 +1414,29 @@ async def test_m2m_rows_extra_shapes(movies_ds):
     first = data["rows"][0]
     assert list(first)[:2] == ["id", "title"]
     assert first["movie_actors"] == {
+        "junction": "movie_actors",
+        "table": "actors",
         "total": 7,
         "truncated": True,
         # role is shown in pills, so it is in through
-        "items": [{"value": 7, "label": "Gus", "through": {"role": None}}],
+        "items": [
+            {
+                "value": 7,
+                "label": "Gus",
+                "links": [
+                    {
+                        "path": "1,7",
+                        "url": "/data/movie_actors/1,7",
+                        "through": {"role": None},
+                    }
+                ],
+            }
+        ],
     }
     # A row with nothing related
     assert data["rows"][2]["movie_actors"] == {
+        "junction": "movie_actors",
+        "table": "actors",
         "total": 0,
         "truncated": False,
         "items": [],
@@ -1460,7 +1492,14 @@ async def test_m2m_rows_extra_name_collision():
     response = await ds.client.get("/data/posts.json?_extra=m2m_rows")
     row = response.json()["rows"][0]
     assert row["post_tags"] == "real column"
-    assert row["_m2m.post_tags"]["items"] == [{"value": 1, "label": "red"}]
+    # A rowid junction table: the path is the rowid
+    assert row["_m2m.post_tags"]["items"] == [
+        {
+            "value": 1,
+            "label": "red",
+            "links": [{"path": "1", "url": "/data/post_tags/1"}],
+        }
+    ]
 
 
 async def test_m2m_through_extra(movies_ds):
@@ -1667,35 +1706,94 @@ async def test_m2m_extra_columns_metadata(extra_ds):
     assert by_name["reviews"]["unique_pair"] is False
 
 
+def _through(item):
+    "The through of an item with exactly one link"
+    (link,) = item["links"]
+    return link.get("through")
+
+
+def _throughs(item):
+    "The through of each of an item's links"
+    return [link.get("through") for link in item["links"]]
+
+
 async def test_m2m_extra_columns_items(extra_ds):
     m2m = await _m2m_extra(extra_ds, "/data/films/1.json?_extra=m2m")
     actors = m2m["film_actors"]["rows"]["1"]["items"]
-    assert [(i["label"], i["through"]) for i in actors] == [
-        ("Grace", {"role": None}),
-        ("Ada", {"role": "Lead"}),
-    ]
-    assert "junction_rows" not in actors[0]
-    crew = m2m["film_crew"]["rows"]["1"]["items"]
-    assert [(i["label"], i["through"]) for i in crew] == [
-        ("Hedy", {"job": "Gaffer", "department": None, "credited": 0}),
-        ("Grace", {"job": "Editor", "department": "Editorial", "credited": 1}),
-    ]
-    # Not unique: a list of every junction row for the pair, and a count
-    reviews = m2m["reviews"]["rows"]["1"]
-    assert reviews["total"] == 2
-    assert [
-        (i["label"], i["junction_rows"], i["through"]) for i in reviews["items"]
-    ] == [
-        ("u2", 1, [{"stars": 4, "body": None}]),
+    assert [(i["label"], i["links"]) for i in actors] == [
         (
-            "u1",
-            2,
+            "Grace",
             [
-                {"stars": 2, "body": "First impression"},
-                {"stars": 5, "body": "Second viewing"},
+                {
+                    "path": "1,2",
+                    "url": "/data/film_actors/1,2",
+                    "through": {"role": None},
+                }
+            ],
+        ),
+        (
+            "Ada",
+            [
+                {
+                    "path": "1,1",
+                    "url": "/data/film_actors/1,1",
+                    "through": {"role": "Lead"},
+                }
             ],
         ),
     ]
+    assert "links_truncated" not in actors[0]
+    crew = m2m["film_crew"]["rows"]["1"]["items"]
+    assert [(i["label"], _through(i)) for i in crew] == [
+        ("Hedy", {"job": "Gaffer", "department": None, "credited": 0}),
+        ("Grace", {"job": "Editor", "department": "Editorial", "credited": 1}),
+    ]
+    # Unique through an index: the path is the junction's integer id
+    fans = m2m["film_fans"]["rows"]["1"]["items"]
+    assert fans[0]["links"] == [
+        {"path": "1", "url": "/data/film_fans/1", "through": {"since": "2020"}}
+    ]
+    # Not unique: a link for every junction row for the pair, in primary
+    # key order. total counts related rows, not links
+    reviews = m2m["reviews"]["rows"]["1"]
+    assert reviews["total"] == 2
+    assert reviews["truncated"] is False
+    assert [(i["label"], i["links"]) for i in reviews["items"]] == [
+        (
+            "u2",
+            [
+                {
+                    "path": "3",
+                    "url": "/data/reviews/3",
+                    "through": {"stars": 4, "body": None},
+                }
+            ],
+        ),
+        (
+            "u1",
+            [
+                {
+                    "path": "1",
+                    "url": "/data/reviews/1",
+                    "through": {"stars": 2, "body": "First impression"},
+                },
+                {
+                    "path": "2",
+                    "url": "/data/reviews/2",
+                    "through": {"stars": 5, "body": "Second viewing"},
+                },
+            ],
+        ),
+    ]
+    # ?_m2m_size= counts related rows, not links
+    m2m = await _m2m_extra(extra_ds, "/data/films/1.json?_extra=m2m&_m2m_size=1")
+    reviews = m2m["reviews"]["rows"]["1"]
+    assert [len(i["links"]) for i in reviews["items"]] == [1]
+    assert (reviews["total"], reviews["truncated"]) == (2, True)
+    m2m = await _m2m_extra(extra_ds, "/data/films/1.json?_extra=m2m&_m2m_size=2")
+    reviews = m2m["reviews"]["rows"]["1"]
+    assert [len(i["links"]) for i in reviews["items"]] == [1, 2]
+    assert reviews["truncated"] is False
     # Table page JSON has the same items. m2m_rows inline values have
     # through for the pill columns only: film_actors shows role
     response = await extra_ds.client.get(
@@ -1703,18 +1801,50 @@ async def test_m2m_extra_columns_items(extra_ds):
     )
     data = response.json()
     assert data["m2m"]["film_actors"]["rows"]["1"]["items"] == actors
-    assert data["rows"][0]["film_actors"]["items"] == [
-        {"value": 2, "label": "Grace", "through": {"role": None}},
-        {"value": 1, "label": "Ada", "through": {"role": "Lead"}},
-    ]
+    assert data["rows"][0]["film_actors"] == {
+        "junction": "film_actors",
+        "table": "people",
+        "total": 2,
+        "truncated": False,
+        "items": [
+            {
+                "value": 2,
+                "label": "Grace",
+                "links": [
+                    {
+                        "path": "1,2",
+                        "url": "/data/film_actors/1,2",
+                        "through": {"role": None},
+                    }
+                ],
+            },
+            {
+                "value": 1,
+                "label": "Ada",
+                "links": [
+                    {
+                        "path": "1,1",
+                        "url": "/data/film_actors/1,1",
+                        "through": {"role": "Lead"},
+                    }
+                ],
+            },
+        ],
+    }
 
 
-async def test_m2m_extra_columns_through_rows_limit(extra_ds, monkeypatch):
-    monkeypatch.setattr(datasette.m2m, "M2M_THROUGH_ROWS_LIMIT", 1)
-    m2m = await _m2m_extra(extra_ds, "/data/films/1.json?_extra=m2m")
-    u1 = m2m["reviews"]["rows"]["1"]["items"][1]
-    assert u1["junction_rows"] == 2
-    assert u1["through"] == [{"stars": 2, "body": "First impression"}]
+async def test_m2m_extra_columns_links_limit(extra_ds, monkeypatch):
+    monkeypatch.setattr(datasette.m2m, "M2M_LINKS_LIMIT", 1)
+    data = (await extra_ds.client.get("/data/films/1.json?_extra=m2m,m2m_rows")).json()
+    u2, u1 = data["m2m"]["reviews"]["rows"]["1"]["items"]
+    assert "links_truncated" not in u2
+    assert u1["links_truncated"] is True
+    assert _throughs(u1) == [{"stars": 2, "body": "First impression"}]
+    # m2m_rows says so too
+    inline = data["row"]["reviews"]["items"]
+    assert [i.get("links_truncated") for i in inline] == [None, True]
+    # The related row is still counted once
+    assert data["m2m"]["reviews"]["rows"]["1"]["total"] == 2
 
 
 async def test_m2m_extra_columns_editor_paging(extra_ds):
@@ -1770,8 +1900,13 @@ async def test_m2m_extra_columns_write_api(extra_ds):
             "value": 2,
             "label": "u2",
             "url": "/data/users/2",
-            "through": [{"stars": 4, "body": None}],
-            "junction_rows": 1,
+            "links": [
+                {
+                    "path": "3",
+                    "url": "/data/reviews/3",
+                    "through": {"stars": 4, "body": None},
+                }
+            ],
         }
     ]
 
@@ -1812,7 +1947,7 @@ async def test_m2m_write_add_with_extra_columns(extra_ds):
     assert response.status_code == 200, response.text
     data = response.json()
     assert data["added"] == 2
-    assert [(i["value"], i["through"]) for i in data["items"]] == [
+    assert [(i["value"], _through(i)) for i in data["items"]] == [
         (2, {"job": "Grip", "department": None, "credited": 0}),
         (1, {"job": "Writer", "department": None, "credited": 1}),
     ]
@@ -1832,7 +1967,7 @@ async def test_m2m_write_add_with_extra_columns(extra_ds):
         "/data/films/2/-/m2m/film_actors",
         {"add": [{"value": 2, "through": {"role": "Lead"}}, 3]},
     )
-    assert [(i["value"], i["through"]) for i in response.json()["items"]] == [
+    assert [(i["value"], _through(i)) for i in response.json()["items"]] == [
         (3, {"role": None}),
         (2, {"role": "Lead"}),
         (1, {"role": "Cameo"}),
@@ -1994,7 +2129,7 @@ async def test_m2m_write_is_one_transaction(extra_ds):
     )
     data = response.json()
     assert (data["removed"], data["updated"], data["added"]) == (1, 1, 1)
-    assert [(i["value"], i["through"]) for i in data["items"]] == [
+    assert [(i["value"], _through(i)) for i in data["items"]] == [
         (3, {"role": "Cameo"}),
         (1, {"role": "Narrator"}),
     ]
@@ -3382,15 +3517,30 @@ async def _pill_ds(entries=None):
     return ds
 
 
-def _pills(html, name):
-    "(text, title, href) of each pill in the films row 1 cell for name"
+def _pill_cell(html, name):
     soup = Soup(html, "html.parser")
     cell = soup.select_one(f'td.col-m2m[data-m2m="{name}"][data-row-path="1"]')
     if cell is None:
         cell = soup.select_one(f'.row-m2m-items[data-m2m="{name}"]')
-    return [
-        (a.get_text(), a.get("title"), a["href"]) for a in cell.select("a.m2m-item")
-    ]
+    return cell
+
+
+def _pills(html, name):
+    """
+    ``(label, href)`` for each plain pill in the films row 1 cell for name,
+    and ``(label, href, values, junction row href)`` for each split pill
+    """
+    pills = []
+    for pill in _pill_cell(html, name).select(".m2m-item"):
+        if "m2m-item-split" not in pill["class"]:
+            pills.append((pill.get_text(), pill["href"]))
+            continue
+        label = pill.select_one(".m2m-item-label")
+        extra = pill.select_one(".m2m-item-extra")
+        pills.append(
+            (label.get_text(), label["href"], extra.get_text(), extra.get("href"))
+        )
+    return pills
 
 
 async def test_m2m_pill_columns_default_rule():
@@ -3417,50 +3567,71 @@ async def test_m2m_pill_columns_default_rule():
 async def test_m2m_pill_html_table_page():
     ds = await _pill_ds()
     html = (await ds.client.get("/data/films")).text
-    # Highest key first. An empty string or null adds nothing
+    # Highest key first. An empty string or null adds nothing, so those
+    # links get a plain pill
     assert _pills(html, "film_actors") == [
-        ("Cy", None, "/data/people/3"),
-        ("Bo", None, "/data/people/2"),
-        ("Ann·Lead", "Ann · role: Lead", "/data/people/1"),
+        ("Cy", "/data/people/3"),
+        ("Bo", "/data/people/2"),
+        ("Ann", "/data/people/1", "Lead", "/data/film_actors/1,1"),
     ]
+    # Values joined by a middle dot, empty ones skipped
     assert _pills(html, "film_jobs") == [
-        ("Bo·3.0", "Bo · hours: 3.0", "/data/people/2"),
-        ("Ann·Editor·12.5", "Ann · job: Editor · hours: 12.5", "/data/people/1"),
+        ("Bo", "/data/people/2", "3.0", "/data/film_jobs/1,2"),
+        ("Ann", "/data/people/1", "Editor · 12.5", "/data/film_jobs/1,1"),
     ]
-    assert _pills(html, "film_crew") == [("Ann", None, "/data/people/1")]
-    assert _pills(html, "film_fans") == [("Ann", None, "/data/people/1")]
+    assert _pills(html, "film_crew") == [("Ann", "/data/people/1")]
+    assert _pills(html, "film_fans") == [("Ann", "/data/people/1")]
     assert _pills(html, "film_scores") == [
-        ("Ann·7", "Ann · score: 7", "/data/people/1")
+        ("Ann", "/data/people/1", "7", "/data/film_scores/1,1")
     ]
-    # A pair linked more than once: one pill, distinct values joined
+    # A pair linked more than once: one split pill for each junction row
+    # with a value, in primary key order, and one plain pill for those
+    # without
     assert _pills(html, "film_credits") == [
-        ("Bo", None, "/data/people/2"),
-        (
-            "Ann·Editor, Producer",
-            "Ann · job: Editor, Producer",
-            "/data/people/1",
-        ),
+        ("Bo", "/data/people/2"),
+        ("Ann", "/data/people/1", "Editor", "/data/film_credits/1"),
+        ("Ann", "/data/people/1", "Producer", "/data/film_credits/2"),
+        ("Ann", "/data/people/1", "Editor", "/data/film_credits/3"),
+        ("Ann", "/data/people/1"),
     ]
-    # The separator and each value are their own elements
+    # Each half has its own title, and the right half its own accessible
+    # name, which includes its visible text
     soup = Soup(html, "html.parser")
     pill = soup.select_one(
-        'td[data-m2m="film_jobs"][data-row-path="1"] a.m2m-item-has-extra[data-value="1"]'
+        'td[data-m2m="film_jobs"][data-row-path="1"] .m2m-item-split[data-value="1"]'
     )
-    assert pill.select_one(".m2m-item-label").get_text() == "Ann"
-    assert [s.get_text() for s in pill.select(".m2m-item-sep")] == ["·", "·"]
-    assert [s.get_text() for s in pill.select(".m2m-item-extra-value")] == [
-        "Editor",
-        "12.5",
-    ]
+    assert pill.name == "span"
+    label, extra = pill.find_all(recursive=False)
+    assert (label.name, label["class"], label["title"]) == (
+        "a",
+        ["m2m-item-label"],
+        "Ann",
+    )
+    assert (extra.name, extra["class"], extra["title"], extra["aria-label"]) == (
+        "a",
+        ["m2m-item-extra"],
+        "film_jobs row: job: Editor, hours: 12.5",
+        "film_jobs row: job: Editor, hours: 12.5",
+    )
+    # The pills of a relationship with pill columns are in an
+    # m2m-items-split list, the others in a plain one
+    cell = _pill_cell(html, "film_jobs")
+    assert cell.select_one(".m2m-items")["class"] == ["m2m-items", "m2m-items-split"]
+    cell = _pill_cell(html, "film_fans")
+    assert cell.select_one(".m2m-items")["class"] == ["m2m-items"]
 
 
 async def test_m2m_pill_html_row_page():
     ds = await _pill_ds()
     html = (await ds.client.get("/data/films/1")).text
-    assert ("Ann·Lead", "Ann · role: Lead", "/data/people/1") in _pills(
+    assert ("Ann", "/data/people/1", "Lead", "/data/film_actors/1,1") in _pills(
         html, "film_actors"
     )
-    assert _pills(html, "film_credits")[1][0] == "Ann·Editor, Producer"
+    assert [p[2] for p in _pills(html, "film_credits") if len(p) == 4] == [
+        "Editor",
+        "Producer",
+        "Editor",
+    ]
 
 
 async def test_m2m_pill_values_are_escaped():
@@ -3475,15 +3646,45 @@ async def test_m2m_pill_values_are_escaped():
     assert "<script>alert" not in html
     assert "<b>Ann</b>" not in html
     assert (
-        '<span class="m2m-item-extra-value">&lt;script&gt;alert(&#34;x&#34;)'
-        "&lt;/script&gt; &amp; &#34;quotes&#34;</span>"
+        '<a class="m2m-item-label" href="/data/people/1" '
+        'title="&lt;b&gt;Ann&lt;/b&gt;">&lt;b&gt;Ann&lt;/b&gt;</a>'
     ) in html
+    escaped = "&lt;script&gt;alert(&#34;x&#34;)&lt;/script&gt; &amp; &#34;quotes&#34;"
     assert (
-        'title="&lt;b&gt;Ann&lt;/b&gt; · role: &lt;script&gt;alert(&#34;x&#34;)'
-        '&lt;/script&gt; &amp; &#34;quotes&#34;"'
+        f'<a class="m2m-item-extra" href="/data/film_actors/1,1" '
+        f'title="film_actors row: role: {escaped}" '
+        f'aria-label="film_actors row: role: {escaped}">{escaped}</a>'
     ) in html
-    assert _pills(html, "film_actors")[-1][0] == (
-        '<b>Ann</b>·<script>alert("x")</script> & "quotes"'
+    assert _pills(html, "film_actors")[-1] == (
+        "<b>Ann</b>",
+        "/data/people/1",
+        '<script>alert("x")</script> & "quotes"',
+        "/data/film_actors/1,1",
+    )
+
+
+def test_m2m_pill_html_without_junction_url():
+    # A link without a URL for its junction row gets a right half that is
+    # plain text, not a link
+    entry = {
+        "items": [
+            {
+                "value": 1,
+                "label": "Ann & <Bo>",
+                "url": "/data/people/1",
+                "links": [{"through": {"role": "<Lead>"}}],
+            }
+        ],
+        "truncated": False,
+    }
+    html = str(m2m_items_html(entry, info={"pill_columns": ["role"], "junction": "j"}))
+    assert html == (
+        '<span class="m2m-items m2m-items-split">'
+        '<span class="m2m-item m2m-item-split" data-value="1">'
+        '<a class="m2m-item-label" href="/data/people/1" '
+        'title="Ann &amp; &lt;Bo&gt;">Ann &amp; &lt;Bo&gt;</a>'
+        '<span class="m2m-item-extra" title="j row: role: &lt;Lead&gt;" '
+        'aria-label="j row: role: &lt;Lead&gt;">&lt;Lead&gt;</span></span></span>'
     )
 
 
@@ -3513,22 +3714,18 @@ async def test_m2m_pill_columns_config():
     }
     html = (await ds.client.get("/data/films")).text
     assert _pills(html, "film_crew") == [
-        (
-            "Ann·Editor·Editing",
-            "Ann · job: Editor · department: Editing",
-            "/data/people/1",
-        )
+        ("Ann", "/data/people/1", "Editor · Editing", "/data/film_crew/1,1")
     ]
-    assert _pills(html, "film_actors")[-1] == ("Ann", None, "/data/people/1")
+    assert _pills(html, "film_actors")[-1] == ("Ann", "/data/people/1")
     assert _pills(html, "film_photos") == [
-        ("Ann·Smiling", "Ann · caption: Smiling", "/data/people/1")
+        ("Ann", "/data/people/1", "Smiling", "/data/film_photos/1,1")
     ]
     # Up to three
     ds = await _pill_ds(
         [{"name": "film_crew", "pill_columns": ["job", "department", "credited"]}]
     )
     html = (await ds.client.get("/data/films")).text
-    assert _pills(html, "film_crew")[0][0] == "Ann·Editor·Editing·1"
+    assert _pills(html, "film_crew")[0][2] == "Editor · Editing · 1"
 
 
 @pytest.mark.parametrize(
@@ -3583,7 +3780,7 @@ async def test_m2m_pill_columns_config_errors(entry, error):
     soup = Soup(response.text, "html.parser")
     th = soup.select_one(f'th[data-m2m="{name}"]')
     assert th["title"].endswith(" " + error)
-    assert not soup.select("a.m2m-item-has-extra")
+    assert not soup.select(".m2m-item-split")
 
 
 async def test_m2m_pill_through_in_table_json():
@@ -3593,35 +3790,68 @@ async def test_m2m_pill_through_in_table_json():
     data = (
         await ds.client.get("/data/films.json?_extra=m2m,m2m_rows&_shape=objects")
     ).json()
-    # The m2m extra is unchanged: through has every extra column
-    assert data["m2m"]["film_crew"]["rows"]["1"]["items"][0]["through"] == {
-        "job": "Editor",
-        "department": "Editing",
-        "credited": 1,
-    }
+    # The m2m extra: through has every extra column
+    assert data["m2m"]["film_crew"]["rows"]["1"]["items"][0]["links"] == [
+        {
+            "path": "1,1",
+            "url": "/data/film_crew/1,1",
+            "through": {"job": "Editor", "department": "Editing", "credited": 1},
+        }
+    ]
     assert data["m2m"]["film_crew"]["pill_columns"] == ["job"]
     row = data["rows"][0]
     # m2m_rows: through has the pill columns only
-    assert row["film_crew"]["items"] == [
-        {"value": 1, "label": "Ann", "through": {"job": "Editor"}}
-    ]
-    # A pair that can be linked more than once: a list, as in the m2m extra
+    assert row["film_crew"] == {
+        "junction": "film_crew",
+        "table": "people",
+        "total": 1,
+        "truncated": False,
+        "items": [
+            {
+                "value": 1,
+                "label": "Ann",
+                "links": [
+                    {
+                        "path": "1,1",
+                        "url": "/data/film_crew/1,1",
+                        "through": {"job": "Editor"},
+                    }
+                ],
+            }
+        ],
+    }
+    # A pair that can be linked more than once: a link for each junction
+    # row, in primary key order. total counts related rows, not links
+    assert row["film_credits"]["total"] == 2
     assert row["film_credits"]["items"] == [
-        {"value": 2, "label": "Bo", "through": [{"job": None}], "junction_rows": 1},
+        {
+            "value": 2,
+            "label": "Bo",
+            "links": [
+                {"path": "5", "url": "/data/film_credits/5", "through": {"job": None}}
+            ],
+        },
         {
             "value": 1,
             "label": "Ann",
-            "through": [
-                {"job": "Editor"},
-                {"job": "Producer"},
-                {"job": "Editor"},
-                {"job": ""},
+            "links": [
+                {
+                    "path": str(i),
+                    "url": f"/data/film_credits/{i}",
+                    "through": {"job": job},
+                }
+                for i, job in ((1, "Editor"), (2, "Producer"), (3, "Editor"), (4, ""))
             ],
-            "junction_rows": 4,
         },
     ]
-    # No pill columns: no through
-    assert row["film_fans"]["items"] == [{"value": 1, "label": "Ann"}]
+    # No pill columns: links have no through
+    assert row["film_fans"]["items"] == [
+        {
+            "value": 1,
+            "label": "Ann",
+            "links": [{"path": "1,1", "url": "/data/film_fans/1,1"}],
+        }
+    ]
 
 
 async def test_m2m_pill_row_page_json_unchanged():
@@ -3633,7 +3863,17 @@ async def test_m2m_pill_row_page_json_unchanged():
             "value": 1,
             "label": "Ann",
             "url": "/data/people/1",
-            "through": {"job": "Editor", "department": "Editing", "credited": 1},
+            "links": [
+                {
+                    "path": "1,1",
+                    "url": "/data/film_crew/1,1",
+                    "through": {
+                        "job": "Editor",
+                        "department": "Editing",
+                        "credited": 1,
+                    },
+                }
+            ],
         }
     ]
 

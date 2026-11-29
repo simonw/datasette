@@ -15,6 +15,7 @@ from datasette.m2m import (
     inline_m2m_through,
     m2m_data_for_rows,
     m2m_filter_ui,
+    m2m_full_from_request,
     m2m_size_from_request,
     row_paths_for_rows,
 )
@@ -1376,8 +1377,10 @@ class M2MExtra(Extra):
         "``simple_junction``, ``pill_columns`` and ``timed_out`` "
         "keys, plus ``rows`` mapping each row path to ``total``, "
         "``total_capped``, ``truncated``, ``url`` and up to ``?_m2m_size=`` "
-        "related ``items``. If the junction table has extra columns each item "
-        "has their values as ``through``."
+        "related ``items``. Each item has ``links``, one for each junction "
+        "row, with its ``path`` and ``url`` and the values of the junction "
+        "table's extra columns as ``through``, text cut to 100 characters "
+        "unless ``?_m2m_full=1``."
     )
     example = ExtraExample(
         "/fixtures/roadside_attractions.json?_extra=m2m&_size=1",
@@ -1406,6 +1409,7 @@ class M2MExtra(Extra):
             context.rows,
             context.pks,
             m2m_size_from_request(context.request, default_size),
+            full=m2m_full_from_request(context.request),
         )
 
 
@@ -1414,10 +1418,12 @@ class M2MRowsExtra(Extra):
     description = (
         "Adds the data from the ``m2m`` extra to each row as virtual columns, "
         "one per many-to-many relationship, at the end of the row. Each value "
-        'is an object like ``{"total": 315, "truncated": true, "items": '
-        '[{"value": 7, "label": "Ada"}]}``, with ``"total_capped": true`` if '
-        "the count stopped at 10,000. If the relationship has "
-        "``pill_columns``, each item has their values as ``through``. A "
+        'is an object like ``{"junction": "movie_actors", "table": "people", '
+        '"total": 315, "truncated": true, "items": [{"value": 7, "label": '
+        '"Ada", "links": [{"path": "1,7", "url": "/db/movie_actors/1,7"}]}]}``, '
+        'with ``"total_capped": true`` if the count stopped at 10,000. If the '
+        "relationship has ``pill_columns``, each link has their values as "
+        "``through``. A "
         "relationship with the same name as a column is called "
         "``_m2m.NAME``. Works with every ``?_shape=``."
     )
@@ -1428,11 +1434,31 @@ class M2MRowsExtra(Extra):
                     "pk": 4,
                     "name": "Bigfoot Discovery Museum",
                     "roadside_attraction_characteristics": {
+                        "junction": "roadside_attraction_characteristics",
+                        "table": "attraction_characteristic",
                         "total": 2,
                         "truncated": False,
                         "items": [
-                            {"value": 2, "label": "Paranormal"},
-                            {"value": 1, "label": "Museum"},
+                            {
+                                "value": 2,
+                                "label": "Paranormal",
+                                "links": [
+                                    {
+                                        "path": "3",
+                                        "url": "/fixtures/roadside_attraction_characteristics/3",
+                                    }
+                                ],
+                            },
+                            {
+                                "value": 1,
+                                "label": "Museum",
+                                "links": [
+                                    {
+                                        "path": "5",
+                                        "url": "/fixtures/roadside_attraction_characteristics/5",
+                                    }
+                                ],
+                            },
                         ],
                     },
                 }

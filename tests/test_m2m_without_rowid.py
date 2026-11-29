@@ -60,6 +60,11 @@ def _headers(ds):
     return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
 
+def _through(item):
+    (link,) = item["links"]
+    return link["through"]
+
+
 async def _links(ds, movie_id=1):
     return [
         tuple(r)
@@ -79,17 +84,36 @@ async def test_m2m_extra(ds):
     assert actors["error"] is None
     assert actors["timed_out"] is False
     assert actors["unique_pair"] is True
-    assert [(i["label"], i["through"]) for i in actors["rows"]["1"]["items"]] == [
+    assert [(i["label"], _through(i)) for i in actors["rows"]["1"]["items"]] == [
         ("Bo", {"role": None}),
         ("Ann", {"role": "Lead"}),
+    ]
+    # Each link has the path and URL of its junction row
+    assert [i["links"][0]["url"] for i in actors["rows"]["1"]["items"]] == [
+        "/data/movie_actors/1,2",
+        "/data/movie_actors/1,1",
     ]
     reviews = data["reviews"]
     assert reviews["error"] is None
     assert reviews["unique_pair"] is False
     item = reviews["rows"]["1"]["items"][0]
-    # Ordered by the junction's primary key
-    assert item["through"] == [{"code": "a", "stars": 2}, {"code": "b", "stars": 5}]
-    assert item["junction_rows"] == 2
+    # Ordered by the junction's primary key, a text column
+    assert item["links"] == [
+        {
+            "path": "a",
+            "url": "/data/reviews/a",
+            "through": {"code": "a", "stars": 2},
+        },
+        {
+            "path": "b",
+            "url": "/data/reviews/b",
+            "through": {"code": "b", "stars": 5},
+        },
+    ]
+    # The links lead to the junction rows
+    for link in item["links"]:
+        response = await ds.client.get(link["url"] + ".json")
+        assert response.status_code == 200, link
 
 
 async def test_m2m_through_extra(ds):
@@ -108,7 +132,11 @@ async def test_table_page_html(ds):
     response = await ds.client.get("/data/movies")
     assert response.status_code == 200
     assert "timed out" not in response.text
-    assert '<span class="m2m-item-extra-value">Lead</span>' in response.text
+    assert (
+        '<a class="m2m-item-extra" href="/data/movie_actors/1,1" '
+        'title="movie_actors row: role: Lead" '
+        'aria-label="movie_actors row: role: Lead">Lead</a>'
+    ) in response.text
 
 
 async def test_write_api(ds):
@@ -124,7 +152,7 @@ async def test_write_api(ds):
     assert response.status_code == 200, response.text
     data = response.json()
     assert (data["added"], data["updated"], data["removed"]) == (1, 1, 1)
-    assert [(i["label"], i["through"]) for i in data["items"]] == [
+    assert [(i["label"], _through(i)) for i in data["items"]] == [
         ("Cy", {"role": "Extra"}),
         ("Bo", {"role": "Narrator"}),
     ]

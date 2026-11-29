@@ -7554,47 +7554,93 @@ a.m2m-item:hover {
     border-color: #7fa8dc;
     text-decoration: none;
 }
-/* A pill that also shows values from the junction table's extra columns:
-   "The Electric Carnival · Editor". The values are cut first, so the label
-   keeps as much room as it can */
-a.m2m-item.m2m-item-has-extra:is(:link, :visited) {
+/* A split pill, for one link that has values in the junction table's extra
+   columns: "Guido Lee 175 | Lead". The left half links to the related row,
+   the right half to the junction row. The values are cut first, so the
+   label keeps as much room as it can */
+.m2m-item-split {
     display: inline-flex;
     max-width: min(24rem, 100%);
     min-width: 0;
+    border: 1px solid #c5d9f2;
+    border-radius: 999px;
+    /* Clips the two halves to the rounded outline */
+    overflow: hidden;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    white-space: nowrap;
+    vertical-align: top;
 }
-.m2m-item-has-extra .m2m-item-label {
+.m2m-item-split > .m2m-item-label,
+.m2m-item-split > .m2m-item-extra {
+    display: block;
+    padding: 0 0.45rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-decoration: none;
+}
+.m2m-item-split > .m2m-item-label {
     flex: 0 1 auto;
     min-width: 2.5em;
     max-width: 16rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    background: #eef5fd;
 }
-.m2m-item-extra {
-    display: inline-flex;
+.m2m-item-split > .m2m-item-extra {
     /* Shrinks long before the label does */
     flex: 0 1000 auto;
     min-width: 2.2em;
-    overflow: hidden;
+    background: #f8fbff;
+    border-left: 1px solid #c5d9f2;
 }
-/* #526d8f on the pill background (#eef5fd) is 4.85:1. Set on the span, so
-   it is the same on visited pills */
-a.m2m-item .m2m-item-extra {
-    color: #526d8f;
+/* #1e4f8f is 7.4:1 on #eef5fd. #4a6585 is 5.8:1 on #f8fbff, and 4.9:1 on
+   the #dbe9fb hover background. These out-rank the visited link colours
+   for table cells and row fields, as for plain pills */
+.m2m-item-split > a.m2m-item-label:is(:link, :visited),
+table.rows-and-columns td .m2m-item-split > a.m2m-item-label:is(:link, :visited),
+.row-m2m .m2m-item-split > a.m2m-item-label:is(:link, :visited) {
+    color: #1e4f8f;
+    text-decoration: none;
 }
-.m2m-item-sep {
-    flex: 0 0 auto;
-    padding: 0 0.3em;
+.m2m-item-split > .m2m-item-extra,
+table.rows-and-columns td .m2m-item-split > a.m2m-item-extra:is(:link, :visited),
+.row-m2m .m2m-item-split > a.m2m-item-extra:is(:link, :visited) {
+    color: #4a6585;
+    text-decoration: none;
 }
-.m2m-item-extra-value {
-    flex: 0 1 auto;
-    min-width: 0;
-    max-width: 10rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
+/* Each half highlights on its own */
+.m2m-item-split > a.m2m-item-label:is(:link, :visited):is(:hover, :focus-visible),
+.m2m-item-split > a.m2m-item-extra:is(:link, :visited):is(:hover, :focus-visible),
+table.rows-and-columns td .m2m-item-split > a:is(.m2m-item-label, .m2m-item-extra):is(:link, :visited):is(:hover, :focus-visible),
+.row-m2m .m2m-item-split > a:is(.m2m-item-label, .m2m-item-extra):is(:link, :visited):is(:hover, :focus-visible) {
+    background: #dbe9fb;
+    text-decoration: underline;
+}
+/* Inside the half, since the pill clips anything outside its outline */
+.m2m-item-split > a:focus-visible {
+    outline: 2px solid #1e4f8f;
+    outline-offset: -2px;
+}
+.m2m-item-split > .m2m-item-label:focus-visible {
+    border-radius: 999px 0 0 999px;
+}
+.m2m-item-split > .m2m-item-extra:focus-visible {
+    border-radius: 0 999px 999px 0;
+}
+@media (max-width: 576px) {
+    /* Taller pills, so each half of a split pill is an easier tap target */
+    .m2m-items-split a.m2m-item:is(:link, :visited),
+    .m2m-items-split .m2m-item-split > .m2m-item-label,
+    .m2m-items-split .m2m-item-split > .m2m-item-extra {
+        padding-top: 0.4rem;
+        padding-bottom: 0.4rem;
+    }
 }
 @media (forced-colors: active) {
-    a.m2m-item .m2m-item-extra {
-        color: inherit;
+    .m2m-item-split > .m2m-item-extra {
+        border-left-color: CanvasText;
+    }
+    .m2m-item-split > a:focus-visible {
+        outline-color: Highlight;
     }
 }
 a.m2m-total:is(:link, :visited) {

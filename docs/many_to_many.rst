@@ -152,7 +152,7 @@ Use ``pill_columns`` in the :ref:`m2m table configuration <table_configuration_m
 
 Here ``movie_actors`` shows its ``role`` column by default, ``movie_crew``, which has three extra columns, shows ``job``, and ``reviews`` shows nothing. ``pill_columns: []`` also shows nothing. A list can name any extra columns that hold text or numbers, whatever the number of extra columns. If it names a column that is not an extra column of the junction table, or a ``BLOB`` column, or more than three columns, the pills for that relationship show no values, and the error is given as ``pill_columns_error`` in the :ref:`m2m extra <json_api_m2m_extra>` and in the tooltip of the relationship's column heading on the table page, for example "Unknown column in pill_columns for movie_crew on movies: jobb. Its extra columns are: job, department, credited".
 
-The :ref:`m2m extra <json_api_m2m_extra>` says which columns are shown as ``pill_columns``, and the :ref:`m2m_rows extra <json_api_m2m_rows>` includes their values. ``?_nom2m=1`` turns the pills off along with the rest of the relationship.
+The :ref:`m2m extra <json_api_m2m_extra>` says which columns are shown as ``pill_columns``, and the :ref:`m2m_rows extra <json_api_m2m_rows>` includes their values. ``?_nom2m=1`` removes the pills along with the rest of the relationship columns and sections.
 
 .. _many_to_many_names:
 
@@ -198,7 +198,7 @@ Related rows are counted up to 10,000. A row with more than that shows "10,000+ 
 
 Add ``?_m2m_size=N`` to the URL to show a different number of related rows in each cell, up to a maximum of 100. ``?_m2m_size=0`` shows just the "N total" links.
 
-Add ``?_nom2m=1`` to the URL to turn the relationship columns off.
+Add ``?_nom2m=1`` to the URL to turn the relationship columns off, which also skips their queries. ``?_m2m.`` filters, the filter form and ``?_facet_m2m=`` facets still work with it. Table and row JSON only include many-to-many data when one of the :ref:`m2m extras <json_api_m2m>` is requested, so ``?_nom2m=1`` is not needed there; with it, ``?_extra=m2m`` returns ``{}`` and ``?_extra=m2m_rows`` adds nothing, while ``?_extra=m2m_through`` is unaffected.
 
 .. _many_to_many_filter_form:
 
@@ -225,7 +225,7 @@ Without JavaScript, the value box shows the key, for example ``5972``, and "has"
 On the row page
 ---------------
 
-The row page shows a "Related rows" section, before the "Referenced by" section, with a heading for each relationship. Each heading is followed by up to 20 of the related rows, shown as pills in the same way as on the table page, or "None" if there are no related rows. If there are any, the heading includes an "N total" link to the full list of related rows. ``?_m2m_size=`` and ``?_nom2m=1`` work on the row page too.
+The row page shows a "Related rows" section, before the "Referenced by" section, with a heading for each relationship. Each heading is followed by up to 20 of the related rows, shown as pills in the same way as on the table page, or "None" if there are no related rows. If there are any, the heading includes an "N total" link to the full list of related rows. ``?_m2m_size=`` works on the row page too, and ``?_nom2m=1`` removes the "Related rows" section and skips its queries.
 
 .. _many_to_many_csv:
 
@@ -312,7 +312,7 @@ These queries look up rows in the junction table using its foreign key columns, 
 
 Without these indexes, large junction tables are likely to time out.
 
-Use ``?_nom2m=1`` or the :ref:`m2m table configuration <table_configuration_m2m>` to turn the extra queries off.
+These queries only run for the HTML table and row pages, and for JSON that asks for the ``m2m`` or ``m2m_rows`` :ref:`extras <json_api_m2m>`. Use ``?_nom2m=1`` or the :ref:`m2m table configuration <table_configuration_m2m>` to turn them off for the HTML pages.
 
 .. _many_to_many_configuration:
 

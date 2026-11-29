@@ -3656,3 +3656,69 @@ async def test_m2m_pills_one_query_per_relationship(monkeypatch):
     response = await ds.client.get("/data/films")
     assert response.status_code == 200
     assert len(queries) == len(PILL_JUNCTIONS)
+
+
+async def test_nom2m_scope(movies_ds, monkeypatch):
+    db = movies_ds.get_database("data")
+    prefetches = []
+    original = db.execute
+
+    async def execute(sql, *args, **kwargs):
+        # The prefetch for m2m and m2m_rows
+        if ":m2m_count_cap" in sql:
+            prefetches.append(sql)
+        return await original(sql, *args, **kwargs)
+
+    monkeypatch.setattr(db, "execute", execute)
+    # Plain JSON has no many-to-many data and runs no m2m queries, without
+    # needing ?_nom2m=1
+    for path in ("/data/movies.json", "/data/movies/1.json"):
+        data = (await movies_ds.client.get(path)).json()
+        assert "m2m" not in data
+        rows = [data["row"]] if "row" in data else data["rows"]
+        assert not any("movie_actors" in row for row in rows)
+    assert prefetches == []
+    # ?_nom2m=1 empties the m2m extra and m2m_rows adds nothing
+    data = (
+        await movies_ds.client.get(
+            "/data/movies.json?_extra=m2m,m2m_rows&_nom2m=1&_shape=objects"
+        )
+    ).json()
+    assert data["m2m"] == {}
+    assert list(data["rows"][0]) == ["id", "title"]
+    assert prefetches == []
+    # m2m_through is not affected
+    data = (
+        await movies_ds.client.get(
+            "/data/actors.json?_m2m.movie_actors=1&_extra=m2m_through"
+            "&_nom2m=1&_sort=id&_size=1"
+        )
+    ).json()
+    assert data["rows"] == [
+        {"id": 1, "name": "Ann", "_m2m.movie_actors.through": {"role": "lead"}}
+    ]
+    # Nor are ?_m2m. filters and ?_facet_m2m=
+    with_nom2m = (
+        await movies_ds.client.get(
+            "/data/actors.json?_m2m.movie_actors=1&_facet_m2m=movie_actors"
+            "&_nom2m=1&_extra=facet_results"
+        )
+    ).json()
+    without = (
+        await movies_ds.client.get(
+            "/data/actors.json?_m2m.movie_actors=1&_facet_m2m=movie_actors"
+            "&_extra=facet_results"
+        )
+    ).json()
+    assert len(with_nom2m["rows"]) == 7
+    assert with_nom2m["rows"] == without["rows"]
+
+    def counts(data):
+        return [
+            (r["value"], r["count"])
+            for r in data["facet_results"]["results"]["movie_actors"]["results"]
+        ]
+
+    assert counts(with_nom2m) == counts(without)
+    assert counts(with_nom2m)
+    assert prefetches == []

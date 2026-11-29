@@ -75,7 +75,7 @@ from page
 - Items are ordered by the far key, descending. The label comes from `db.label_column_for_table(other)`, falling back to `str(value)`.
 - The query runs with `facet_time_limit_ms`. A `QueryInterrupted` sets `timed_out: true` and a `sqlite3.Error` sets `error`. Either way the page still renders, with the cell showing "timed out".
 - Integer and text keys go through JSON with their own types, and SQLite affinity handles the comparisons. A text primary key `'1'` works (tested). Blob keys are skipped.
-- `?_nom2m=1` turns all of this off, for both HTML and the extras.
+- `?_nom2m=1` turns this off: the HTML columns and row page section go, the `m2m` extra returns `{}` and `m2m_rows` adds nothing. Plain JSON never runs these queries anyway (only with `?_extra=m2m`/`m2m_rows`). Documented behaviour: `?_nom2m=1` does not affect `?_extra=m2m_through` (only computed when requested, from the `?_m2m.` filter's junction rows; the link editor uses it together with `_nom2m=1`), `?_m2m.` filters or `?_facet_m2m=` (`m2m_disabled()` is only checked by the `m2m` extra and the row page). Pinned by `test_nom2m_scope`.
 - Performance depends on an index on the junction's near column. A compound primary key `(a, b)` covers `a`. In the demo, movie 41 has 10,000 actors and the row page renders in a few ms.
 
 ## JSON
@@ -299,7 +299,7 @@ Always present (`[]` for plain junctions). Per item, only when `extra_columns` i
 
 The shape is decided per relationship by `unique_pair`, so a client branches once. Plain junctions are unchanged. The values come from the same single prefetch query: the `items` subquery now selects the shown far keys first (`limit :m2m_size`), then for each one a correlated `json_group_array(json_object(...))` over the junction rows for (near, far), plus `count(*)` for non-unique pairs. That is one indexed lookup per shown item, no extra queries. Blob values become `'<Binary: N bytes>'` strings (JSON cannot hold blobs). (Since "Extra column values in pills" below, pills and `m2m_rows` show the `pill_columns` subset.) The write API response includes it (it reuses `m2m_data_for_rows`).
 
-`?_extra=m2m_through` follows the same rule: an object for unique pairs, a list of objects (all junction rows, primary key order) for non-unique pairs. Previously "first one wins". It still ignores `?_nom2m=1`, which the editor relies on.
+`?_extra=m2m_through` follows the same rule: an object for unique pairs, a list of objects (all junction rows, primary key order) for non-unique pairs. Previously "first one wins". It is not affected by `?_nom2m=1` (documented), which the editor relies on.
 
 ### Editor
 

@@ -1629,7 +1629,7 @@ Many-to-many relationships
 
 The :ref:`many-to-many relationships <many_to_many>` that Datasette shows on table and row pages are available in table and row JSON using three extras. All three run extra queries, so they are only included when requested.
 
-Add ``?_m2m_size=N`` to change how many related rows are returned for each row, up to 100. The default is 5 for table JSON and 20 for row JSON, and a value that is not an integer returns a ``400`` error. ``?_nom2m=1`` turns off the ``m2m`` and ``m2m_rows`` extras.
+Add ``?_m2m_size=N`` to change how many related rows are returned for each row, up to 100. The default is 5 for table JSON and 20 for row JSON, and a value that is not an integer returns a ``400`` error. Plain table and row JSON never includes many-to-many data, and runs no queries for it, so ``?_nom2m=1`` is not needed to keep JSON lean. With ``?_nom2m=1`` the ``m2m`` extra returns ``{}`` and the ``m2m_rows`` extra adds nothing to the rows. The ``m2m_through`` extra is not affected: it is only computed when requested, using the junction rows that the ``?_m2m.`` filter already matches.
 
 These extras are ignored by :ref:`CSV and TSV exports <csv_export>`, which only include the table's own columns.
 
@@ -2126,7 +2126,7 @@ Special table arguments
     The number of related rows to show for each :ref:`many-to-many relationship <many_to_many>`, up to 100. Defaults to 5 on the table page and 20 on the row page. Also applies to the :ref:`m2m and m2m_rows extras <json_api_m2m>`.
 
 ``?_nom2m=1``
-    Turn off :ref:`many-to-many relationships <many_to_many>` for this page, skipping the queries used to fetch them.
+    Remove the :ref:`many-to-many relationship <many_to_many>` columns from the HTML table page and the "Related rows" section from the row page, skipping the queries used to fetch them. In JSON, the ``m2m`` extra returns ``{}`` and the ``m2m_rows`` extra adds nothing; JSON without those extras has no many-to-many data anyway. ``?_extra=m2m_through``, ``?_m2m.`` filters and ``?_facet_m2m=`` are not affected. See :ref:`json_api_m2m`.
 
 .. _expand_foreign_keys:
 

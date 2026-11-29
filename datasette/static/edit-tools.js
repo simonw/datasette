@@ -9217,23 +9217,23 @@ function m2mEditorVisibleItems(editor) {
 function m2mEditorRender(editor, focus) {
   var list = editor.chips;
   list.textContent = "";
-  var filter = editor.filterText.toLowerCase();
+  // Every staged change is shown, whatever the filter
   editor.added.forEach(function (item) {
-    if (filter && item.label.toLowerCase().indexOf(filter) === -1) {
-      return;
-    }
     list.appendChild(m2mCreateChip(editor, item, "new"));
   });
-  m2mEditorVisibleItems(editor).forEach(function (item) {
-    var key = m2mValueKey(item.value);
-    // A staged removal wins over a staged edit, which comes back on undo
-    var kind = editor.removed.has(key)
-      ? "removed"
-      : editor.edited.has(key)
-        ? "edited"
-        : "linked";
-    list.appendChild(m2mCreateChip(editor, item, kind));
-  });
+  var visible = m2mEditorVisibleItems(editor);
+  m2mEditorStagedNotVisible(editor, visible)
+    .concat(visible)
+    .forEach(function (item) {
+      var key = m2mValueKey(item.value);
+      // A staged removal wins over a staged edit, which comes back on undo
+      var kind = editor.removed.has(key)
+        ? "removed"
+        : editor.edited.has(key)
+          ? "edited"
+          : "linked";
+      list.appendChild(m2mCreateChip(editor, item, kind));
+    });
   if (editor.form) {
     // The form for one link goes directly after its chip
     var formChip = null;
@@ -9316,7 +9316,28 @@ function m2mEditorFindItem(editor, key) {
       return items[i];
     }
   }
-  return null;
+  return (editor.stagedItems && editor.stagedItems.get(key)) || null;
+}
+
+// Links with a staged removal or edit that the filter or paging would
+// not show: they are shown anyway, after the links to add, so everything
+// Save will send is in view and the summary matches the chips
+function m2mEditorStagedNotVisible(editor, visible) {
+  var shown = new Set(
+    visible.map(function (item) {
+      return m2mValueKey(item.value);
+    }),
+  );
+  var items = [];
+  editor.stagedItems.forEach(function (item, key) {
+    if (
+      !shown.has(key) &&
+      (editor.removed.has(key) || editor.edited.has(key))
+    ) {
+      items.push(item);
+    }
+  });
+  return items;
 }
 
 function m2mEditorHandleChipAction(editor, button) {
@@ -9353,6 +9374,7 @@ function m2mEditorHandleChipAction(editor, button) {
       return;
     }
     editor.removed.set(key, item);
+    editor.stagedItems.set(key, item);
     m2mEditorSetMessage(
       editor,
       m2mSentence(
@@ -9904,6 +9926,10 @@ function m2mEditorApplyForm(editor, options) {
     );
   } else if (Object.keys(result.values).length) {
     editor.edited.set(form.key, result.values);
+    var editedLink = m2mEditorFindItem(editor, form.key);
+    if (editedLink) {
+      editor.stagedItems.set(form.key, editedLink);
+    }
     m2mEditorSetMessage(
       editor,
       m2mSentence(
@@ -10146,6 +10172,9 @@ function m2mEditorReset(editor, entry) {
   editor.removed = new Map();
   // key -> {column: value} for links whose extra columns will be updated
   editor.edited = new Map();
+  // key -> item for every link with a staged removal or edit, so it is
+  // shown whatever the filter and paging show
+  editor.stagedItems = new Map();
   editor.form = null;
   editor.filterText = "";
   editor.filterItems = null;

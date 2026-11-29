@@ -633,3 +633,7 @@ Fixes for R1 to R6 of the independent code review, plus the `?_through=` redirec
 ## Names ending in a lookup suffix (review R10)
 
 - Every `?_m2m.` key Datasette builds goes through `m2m_filter_key(name, lookup)` in `datasette/m2m.py`: the "N total" / see-all URLs (`m2m_see_all_url()`), the `?_facet_m2m=` toggle URLs, the filter form redirect (`_filter_redirect_key()`) and the `?_through=` redirect. For `exact` it appends `__exact` when the name would otherwise parse as a lookup (a junction such as `tags__in`, or a far column such as `tag__not`) or itself ends in `__exact`; `parse_m2m_key()` already accepted `__exact`. Facets treat `_m2m.NAME` and `_m2m.NAME__exact` as the same selected filter. Tests: `tests/test_m2m_lookup_suffix_names.py`.
+
+## Staged changes stay visible (guide 7.2 item 1)
+
+- A link removed or edited while "Filter linked" showed it (for example one only found by filtering, not in the loaded pages) used to vanish when the filter was cleared or changed, while the summary still said "1 to remove" and Save still sent it. `editor.stagedItems` (key -> item) now keeps every link with a staged removal or edit, and `m2mEditorRender()` shows those that the current list does not include (`m2mEditorStagedNotVisible()`) after the links to add, so they are visible whatever the filter or paging state. Links to add are no longer hidden by the filter either. Test: `test_m2m_editor_filter_keeps_staged_changes_visible`.

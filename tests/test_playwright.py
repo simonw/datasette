@@ -5313,6 +5313,64 @@ def test_m2m_row_edit_dialog_saves_row_and_links(page, m2m_server):
 
 
 @pytest.mark.playwright
+def test_m2m_editor_filter_keeps_staged_changes_visible(page, m2m_server):
+    # Movie 2 has 300 actors, shown from Person 300 down. Persons 250 and 251
+    # are only found by filtering; changes staged on them stay in view once
+    # the filter is cleared, and the summary matches what is shown
+    page.goto(f"{m2m_server}m2m/movies")
+    page.locator('tr[data-row="2"] button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    actors.locator(".m2m-chip").first.wait_for()
+    assert actors.locator(".m2m-chip[data-key='250']").count() == 0
+    filter_input = actors.locator(".m2m-editor-filter-input")
+    filter_input.fill("Person 25")
+    filter_input.press("Enter")
+    actors.locator(".m2m-chip[data-key='250']").wait_for()
+    actors.locator(".m2m-chip[data-key='250'] .m2m-chip-remove").click()
+    actors.locator(".m2m-chip[data-key='251'] .m2m-chip-edit").click()
+    actors.locator(".m2m-chip-form input[name=role]").fill("Cameo")
+    page.keyboard.press("Enter")
+    actors.locator(".m2m-chip-edited[data-key='251']").wait_for()
+    summary = actors.locator(".m2m-editor-summary")
+    assert "1 to remove, 1 to change" in summary.inner_text()
+
+    # A filter that matches neither of them
+    filter_input.fill("Person 30")
+    filter_input.press("Enter")
+    actors.locator(".m2m-chip[data-key='252']").wait_for(state="detached")
+    for state in ("filtered", "cleared"):
+        if state == "cleared":
+            filter_input.fill("")
+            filter_input.press("Enter")
+            actors.locator(".m2m-chip[data-key='300']").wait_for()
+        removed = actors.locator(".m2m-chip[data-key='250']")
+        edited = actors.locator(".m2m-chip[data-key='251']")
+        assert removed.is_visible(), state
+        assert "m2m-chip-removed" in removed.get_attribute("class"), state
+        assert edited.is_visible(), state
+        assert "m2m-chip-edited" in edited.get_attribute("class"), state
+        assert "1 to remove, 1 to change" in summary.inner_text(), state
+        # Each shown once
+        assert actors.locator(".m2m-chip[data-key='250']").count() == 1
+    # Undo still works on a chip that is only shown because it is staged
+    actors.locator(".m2m-chip[data-key='251'] .m2m-chip-unedit").click()
+    assert actors.locator(".m2m-chip[data-key='251']").count() == 0
+    assert "1 to remove" in summary.inner_text()
+    assert "to change" not in summary.inner_text()
+
+    posted = []
+    page.on(
+        "request",
+        lambda request: request.method == "POST"
+        and posted.append(json.loads(request.post_data)),
+    )
+    dialog.locator(".row-edit-save").click()
+    dialog.wait_for(state="hidden")
+    assert posted == [{"return": True, "m2m": {"movie_actors": {"remove": [250]}}}]
+
+
+@pytest.mark.playwright
 def test_m2m_row_edit_dialog_failure_saves_nothing(page, m2m_server):
     page.goto(f"{m2m_server}m2m/movies")
     page.locator('tr[data-row="1"] button[data-row-action="edit"]').click()

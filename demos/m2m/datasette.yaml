@@ -34,6 +34,22 @@ databases:
       audit_log:
         permissions:
           update-row: false
+  # An empty database where every visitor can do anything
+  scratch:
+    permissions:
+      execute-write-sql: true
+      create-table: true
+      create-view: true
+      store-query: true
+      insert-row: true
+      update-row: true
+      delete-row: true
+      alter-table: true
+      set-column-type: true
+      drop-table: true
+      drop-view: true
+      update-query: true
+      delete-query: true
   simonwillisonblog:
     permissions:
       insert-row: true

@@ -1175,6 +1175,46 @@ def _row_key_value(row, column):
     return value
 
 
+def _row_has_column(row, column):
+    try:
+        row[column]
+    except (KeyError, IndexError):
+        return False
+    return True
+
+
+async def _linking_values_for_rows(db, table, rows, pks, columns):
+    """
+    ``{column: [value for each row]}`` for linking columns that ``rows``
+    does not include, read from ``table`` by primary key. Relationships are
+    only shown for tables with a single-column primary key, which the rows
+    always include.
+    """
+    if not columns or len(pks) != 1:
+        return {}
+    pk = pks[0]
+    pk_values = [_row_key_value(row, pk) for row in rows]
+    columns = sorted(columns)
+    sql = (
+        "select {pk} as m2m_pk, {columns} from {table} where {pk} in ({params})".format(
+            pk=escape_sqlite(pk),
+            columns=", ".join(escape_sqlite(column) for column in columns),
+            table=escape_sqlite(table),
+            params=", ".join(f":p{i}" for i in range(len(pk_values))),
+        )
+    )
+    results = await db.execute(
+        sql, {f"p{i}": value for i, value in enumerate(pk_values)}
+    )
+    by_pk = {row["m2m_pk"]: row for row in results.rows}
+    return {
+        column: [
+            by_pk[value][column] if value in by_pk else None for value in pk_values
+        ]
+        for column in columns
+    }
+
+
 def _json_key(value):
     # Values that can be passed through json_each() and compared with the
     # junction table's near column
@@ -1543,6 +1583,19 @@ async def m2m_data_for_rows(
             for row in rows
         ]
     data = {}
+    # Linking columns that the rows do not include, such as a slug hidden
+    # by ?_nocol=, read by primary key: {column: [value for each row]}
+    hidden_columns = await _linking_values_for_rows(
+        db,
+        table,
+        rows,
+        pks,
+        {
+            displayed.relation.table_column
+            for displayed in displayed_relations
+            if rows and not _row_has_column(rows[0], displayed.relation.table_column)
+        },
+    )
     for displayed in displayed_relations:
         relation = displayed.relation
         info = m2m_relation_metadata(datasette, db, displayed)
@@ -1550,8 +1603,12 @@ async def m2m_data_for_rows(
         info["error"] = None
         info["rows"] = {}
         keys_by_path = {}
-        for row, row_path in zip(rows, row_paths):
-            key = _row_key_value(row, relation.table_column)
+        hidden_values = hidden_columns.get(relation.table_column)
+        for i, (row, row_path) in enumerate(zip(rows, row_paths)):
+            if hidden_values is not None:
+                key = hidden_values[i]
+            else:
+                key = _row_key_value(row, relation.table_column)
             if key is not None and _json_key(key):
                 keys_by_path[row_path] = key
         fetched = {}

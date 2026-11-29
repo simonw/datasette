@@ -1801,7 +1801,7 @@ Each relationship is keyed by its :ref:`name <many_to_many_names>` and has the f
 
 If the relationships themselves cannot be worked out, for example because reading the database schema failed, the ``m2m`` extra is an empty object and the response has a top-level ``m2m_error`` key with the message, such as ``"Could not detect many-to-many relationships: ..."``. Responses without that problem have no ``m2m_error`` key. The table and row pages are then shown without relationship columns or "Related tables" filters, and the error is logged. The write APIs still fail with an error in this case.
 ``rows``
-    The related rows for each row on the page, keyed by that row's path - the same key that is used for :ref:`?_shape=object <json_api_shapes>`. Every row on the page is included, even if it has no related rows, apart from rows whose linking column (usually the primary key, possibly another unique column) is ``null``, which cannot have any.
+    The related rows for each row on the page, keyed by that row's path - the same key that is used for :ref:`?_shape=object <json_api_shapes>`. Every row on the page is included, even if it has no related rows, apart from rows whose linking column (usually the primary key, possibly another unique column) is ``null``, which cannot have any. The linking column is read for every row even if it is left out of the page with ``?_col=`` or ``?_nocol=``.
 
 Each item in ``rows`` has these keys:
 

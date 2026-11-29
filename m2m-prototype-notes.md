@@ -220,8 +220,9 @@ Decision: m2m data is never included in CSV or TSV export, streaming or not, wha
 
 ## Known gaps
 
+- Accepted (review R15): relationships staged in the create table dialog's manual mode are dropped without a word when the table is created from data.
 - `?_stream=1` and the m2m extras: the JSON renderer does not stream, so `?_stream=1` is ignored for `.json` and every row of the page has its m2m data. The gap only affects a plugin output format that streams and reads the extras: pages after the first are fetched without extras, so it would get m2m data for the first page only.
-- Display only works when T has a single-column primary key (and the near foreign key references a column present in the row).
+- Display only works when T has a single-column primary key. A near foreign key that references a column hidden from the page (`?_nocol=slug`, `?_col=`) used to give every row `total: 0` and an empty cell; decision (review R9): `_linking_values_for_rows()` reads that column by primary key for the page's rows (one query), so the relationship still works. Test: `tests/test_m2m_hidden_linking_column.py`.
 - A junction without an index on the near column scans the junction once per row on the page. The time limit protects the page, but large junctions without indexes will show "timed out".
 - The delete event is approximate: junction rows often have no single pk, so the event carries the near value.
 - For untyped (no affinity) far columns, the duplicate check on add compares the canonical value, so an existing `'2'` text value would not stop `2` being inserted.

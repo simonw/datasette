@@ -2479,6 +2479,10 @@ function clearRowDeleteDialogError(state) {
 function showRowDeleteDialogError(state, message) {
   state.error.hidden = false;
   state.error.textContent = message;
+  // It is at the end of the scrolling body, which may be out of view
+  if (state.error.scrollIntoView) {
+    state.error.scrollIntoView({ block: "nearest" });
+  }
 }
 
 function rowMutationRequestError(response, data) {
@@ -4569,18 +4573,19 @@ function ensureRowDeleteDialog(manager) {
         <div class="row-delete-references" aria-live="polite" hidden></div>
         <p>This can't be undone.</p>
       </div>
-    </div>
-    <div class="row-delete-options">
-      <div class="row-delete-links-option" hidden>
-        <label class="row-delete-links-choice">
-          <input type="checkbox" class="row-delete-links-checkbox" checked aria-describedby="row-delete-links-note">
-          <span class="row-delete-links-checkbox-label"></span>
-        </label>
-        <p class="row-delete-links-note" id="row-delete-links-note"></p>
+      <div class="row-delete-options">
+        <p class="row-delete-options-intro" id="row-delete-options-intro" hidden></p>
+        <div class="row-delete-links-option" hidden>
+          <label class="row-delete-links-choice">
+            <input type="checkbox" class="row-delete-links-checkbox" checked aria-describedby="row-delete-options-intro row-delete-links-note">
+            <span class="row-delete-links-checkbox-label"></span>
+          </label>
+          <p class="row-delete-links-note" id="row-delete-links-note"></p>
+        </div>
+        <div class="row-delete-data-options" hidden></div>
+        <div class="row-delete-clear-options" hidden></div>
+        <p class="row-delete-error" role="alert" hidden></p>
       </div>
-      <div class="row-delete-data-options" hidden></div>
-      <div class="row-delete-clear-options" hidden></div>
-      <p class="row-delete-error" role="alert" hidden></p>
     </div>
     <div class="modal-footer">
       <button type="button" class="modal-btn modal-btn-ghost row-delete-cancel">Cancel</button>
@@ -4597,6 +4602,8 @@ function ensureRowDeleteDialog(manager) {
     message: dialog.querySelector(".row-delete-message"),
     label: dialog.querySelector(".row-delete-label"),
     referencesBox: dialog.querySelector(".row-delete-references"),
+    // "Anything left unticked stays behind, ...", once, above the options
+    optionsIntro: dialog.querySelector(".row-delete-options-intro"),
     linksOption: dialog.querySelector(
       ".row-delete-links-option:not(.row-delete-data-option)",
     ),
@@ -5192,6 +5199,8 @@ function renderRowDeleteReferences(state, references) {
   state.clearOptions.hidden = true;
   state.clearGroups = [];
   state.outcome.textContent = "";
+  state.optionsIntro.textContent = "";
+  state.optionsIntro.hidden = true;
   box.classList.remove("row-delete-references-loading");
   if (references.loading) {
     box.hidden = false;
@@ -5222,14 +5231,22 @@ function renderRowDeleteReferences(state, references) {
     references.warnings.length
   );
   if (removable.length) {
-    appendRowDeleteParagraph(box, "row-delete-intro", "This row is linked to:");
+    // One line, "Linked to 19 rows via 6 tables", that opens to a line per
+    // relationship. What can be deleted is in the options below it.
+    var details = document.createElement("details");
+    details.className = "row-delete-linked";
+    var summary = document.createElement("summary");
+    summary.className = "row-delete-linked-summary";
+    summary.textContent = rowDeleteLinkedSummaryText(removable);
+    details.appendChild(summary);
     appendRowDeleteList(
-      box,
+      details,
       "row-delete-links",
       removable.map(function (link) {
         return rowDeleteLinkText(link, removable);
       }),
     );
+    box.appendChild(details);
   }
   if (references.leftBehind.length) {
     appendRowDeleteParagraph(
@@ -5278,6 +5295,75 @@ function renderRowDeleteReferences(state, references) {
     );
   });
   state.clearOptions.hidden = !state.clearGroups.length;
+  var intro = rowDeleteOptionsIntroText(state, references);
+  state.optionsIntro.textContent = intro;
+  state.optionsIntro.hidden = !intro;
+}
+
+// "Linked to 19 rows via 6 tables": the related rows of every listed
+// relationship, and the junction tables they are linked through. "10,000+
+// rows" when a count stopped at its limit, and no number when one could
+// not be counted.
+function rowDeleteLinkedSummaryText(links) {
+  var junctions = {};
+  var total = 0;
+  var capped = false;
+  var uncounted = false;
+  links.forEach(function (link) {
+    junctions[link.junction] = true;
+    if (!link.counted) {
+      uncounted = true;
+    } else {
+      total += link.total;
+      capped = capped || link.totalCapped;
+    }
+  });
+  var tables = Object.keys(junctions).length;
+  var rows = uncounted
+    ? "rows"
+    : rowDeleteCountText(total, capped) +
+      (total === 1 && !capped ? " row" : " rows");
+  return (
+    "Linked to " +
+    rows +
+    " via " +
+    m2mNumberText(tables) +
+    (tables === 1 ? " table" : " tables") +
+    (uncounted ? " (some could not be counted)" : "")
+  );
+}
+
+// Said once, above the options, what happens to rows whose checkbox is
+// left unticked: "Anything left unticked stays behind, pointing at this
+// deleted row's old ID." A radio group says it in its own last choice, so
+// with no checkboxes there is nothing to say.
+function rowDeleteOptionsIntroText(state, references) {
+  var checkboxes = [];
+  if (!state.linksOption.hidden) {
+    checkboxes.push(
+      rowDeleteLinksCount(references.removable, references.selfLinks),
+    );
+  }
+  state.clearGroups.forEach(function (group) {
+    checkboxes.push(group.count);
+  });
+  if (!checkboxes.length) {
+    return "";
+  }
+  if (checkboxes.length > 1) {
+    return (
+      "Anything left unticked stays behind, pointing at " +
+      ROW_DELETE_OLD_ID +
+      "."
+    );
+  }
+  return (
+    "If the box below is left unticked, " +
+    (checkboxes[0] === 1 ? "that row keeps" : "those rows keep") +
+    " pointing at " +
+    ROW_DELETE_OLD_ID +
+    "."
+  );
 }
 
 // "4 reviews rows reference this row through user_id, which can't be
@@ -5325,7 +5411,10 @@ function appendRowDeleteClearOption(state, item, index, tableName) {
   checkbox.className = "row-delete-clear-checkbox";
   checkbox.checked = true;
   checkbox.value = item.reference;
-  checkbox.setAttribute("aria-describedby", noteId);
+  checkbox.setAttribute(
+    "aria-describedby",
+    "row-delete-options-intro " + noteId,
+  );
   label.appendChild(checkbox);
   var known = item.count !== null && !item.countCapped;
   var one = known && item.count === 1;
@@ -5345,14 +5434,10 @@ function appendRowDeleteClearOption(state, item, index, tableName) {
   note.textContent = one
     ? "The row is kept, but will no longer say which " +
       tableName +
-      " row it belonged to. Left unticked, it keeps pointing at " +
-      ROW_DELETE_OLD_ID +
-      "."
+      " row it belonged to."
     : "The rows are kept, but will no longer say which " +
       tableName +
-      " row they belonged to. Left unticked, they keep pointing at " +
-      ROW_DELETE_OLD_ID +
-      ".";
+      " row they belonged to.";
   option.appendChild(note);
   state.clearOptions.appendChild(option);
   return {
@@ -5433,29 +5518,15 @@ function rowDeleteDataChoice(group) {
   return "leave";
 }
 
-// " Left unticked, they stay behind, ...", for count rows
-function rowDeleteLeftBehindText(count) {
-  return (
-    " Left unticked, " +
-    (count === 1 ? "it stays" : "they stay") +
-    " behind, pointing at " +
-    ROW_DELETE_OLD_ID +
-    "."
-  );
-}
-
-// "9 movie_actors rows and 1 movie_crew row. Left unticked, they stay
-// behind, pointing at this deleted row's old ID." The same whether or not
-// the checkbox is ticked.
+// "9 movie_actors rows and 1 movie_crew row." The same whether or not the
+// checkbox is ticked: what leaving it unticked does is said once, above
+// the options, by rowDeleteOptionsIntroText().
 function rowDeleteLinksNoteText(references) {
-  var links = references.removable;
-  var text = rowDeleteJunctionRowsText(links, references.selfLinks);
-  return (
-    text.charAt(0).toUpperCase() +
-    text.slice(1) +
-    "." +
-    rowDeleteLeftBehindText(rowDeleteLinksCount(links, references.selfLinks))
+  var text = rowDeleteJunctionRowsText(
+    references.removable,
+    references.selfLinks,
   );
+  return text.charAt(0).toUpperCase() + text.slice(1) + ".";
 }
 
 // What the ticked options would do with the row: {deleted, cleared}, the

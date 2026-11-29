@@ -5720,6 +5720,16 @@ def test_row_delete_dialog_lists_links_and_deletes_them(page, m2m_server):
     assert m2m_movie_references(m2m_server, 1) == MOVIE_1_REFERENCES
     dialog = open_m2m_delete_dialog(page, m2m_server, 1)
     wait_for_delete_references(page)
+    # One line, collapsed, that opens to a line per relationship
+    linked = dialog.locator("details.row-delete-linked")
+    assert linked.locator("summary").inner_text() == "Linked to 6 rows via 4 tables"
+    assert linked.get_attribute("open") is None
+    # Focus stays on the Delete button while it loads, which says what it
+    # will do
+    assert page.evaluate("document.activeElement.textContent") == (
+        MOVIE_1_DEFAULT_LABEL
+    )
+    linked.locator("summary").click()
     assert dialog.locator(".row-delete-links li").all_inner_texts() == [
         "1 genres row via movie_genres",
         "2 people rows via movie_actors, including role",
@@ -5746,11 +5756,17 @@ def test_row_delete_dialog_lists_links_and_deletes_them(page, m2m_server):
         == "/m2m/screenings?movie_id=1"
     )
     assert warnings.nth(1).locator("code").inner_text() == "movie_id"
+    # What leaving a checkbox unticked does is said once, above them all
+    assert dialog.locator("#row-delete-options-intro").inner_text() == (
+        "Anything left unticked stays behind, pointing at this deleted row's " "old ID."
+    )
     checkbox = dialog.get_by_role("checkbox", name="Also delete 4 linked rows")
     assert checkbox.is_checked()
+    assert checkbox.get_attribute("aria-describedby") == (
+        "row-delete-options-intro row-delete-links-note"
+    )
     assert dialog.locator("#row-delete-links-note").inner_text() == (
-        "1 movie_genres row, 2 movie_actors rows and 1 movie_crew row. Left "
-        "unticked, they stay behind, pointing at this deleted row's old ID."
+        "1 movie_genres row, 2 movie_actors rows and 1 movie_crew row."
     )
     # reviews is configured, but its rows hold data of their own: a choice,
     # keeping them and clearing their movie_id by default
@@ -5771,18 +5787,13 @@ def test_row_delete_dialog_lists_links_and_deletes_them(page, m2m_server):
     assert clear.is_checked()
     assert dialog.locator("#row-delete-clear-note-0").inner_text() == (
         "The rows are kept, but will no longer say which movies row they "
-        "belonged to. Left unticked, they keep pointing at this deleted "
-        "row's old ID."
+        "belonged to."
     )
     # The notes are not live regions: they never change
     assert dialog.locator(".row-delete-links-note[aria-live]").count() == 0
-    # The warning is part of the dialog's description, and focus stays on
-    # the Delete button while it loads, which says what it will do
+    # The warning is part of the dialog's description
     assert dialog.get_attribute("aria-describedby") == "row-delete-message"
     assert dialog.locator("#row-delete-message .row-delete-links").count() == 1
-    assert page.evaluate("document.activeElement.textContent") == (
-        MOVIE_1_DEFAULT_LABEL
-    )
 
     with page.expect_request("**/1/-/delete") as request:
         dialog.locator(".row-delete-confirm").click()
@@ -5894,38 +5905,84 @@ def test_row_delete_dialog_row_page_deletes_links(page, m2m_server):
 
 
 @pytest.mark.playwright
-def test_row_delete_dialog_options_stay_in_view_on_a_phone(page, m2m_server):
-    page.set_viewport_size({"width": 390, "height": 600})
+def test_row_delete_dialog_linked_list_collapsed_by_default(page, m2m_server):
+    dialog = open_m2m_delete_dialog(page, m2m_server, 1)
+    wait_for_delete_references(page)
+    linked = dialog.locator("details.row-delete-linked")
+    summary = linked.locator("summary")
+    # Inside the dialog's description, collapsed, the lines not shown
+    assert dialog.locator("#row-delete-message details.row-delete-linked").count() == 1
+    assert linked.get_attribute("open") is None
+    assert dialog.locator(".row-delete-links li").first.is_hidden()
+    # The warnings about rows left dangling are never collapsed
+    assert dialog.locator(".row-delete-warnings li").first.is_visible()
+    # Opens with a click, or from the keyboard
+    summary.click()
+    assert linked.get_attribute("open") == ""
+    assert dialog.locator(".row-delete-links li").nth(3).is_visible()
+    summary.click()
+    assert linked.get_attribute("open") is None
+    summary.focus()
+    page.keyboard.press("Enter")
+    assert linked.get_attribute("open") == ""
+    # Opening it changes nothing that would be deleted
+    assert dialog.locator(".row-delete-confirm").inner_text() == (MOVIE_1_DEFAULT_LABEL)
+
+
+def scrollable_regions_in_delete_dialog(page):
+    return page.evaluate(
+        """() => [...document.querySelectorAll('#row-delete-dialog, #row-delete-dialog *')]
+        .filter(el => {
+            const style = getComputedStyle(el);
+            return /(auto|scroll)/.test(style.overflowY)
+                && el.scrollHeight > el.clientHeight + 1;
+        })
+        .map(el => el.className)"""
+    )
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("height", [844, 600])
+def test_row_delete_dialog_options_scroll_into_view_on_a_phone(
+    page, m2m_server, height
+):
+    page.set_viewport_size({"width": 390, "height": height})
     dialog = open_m2m_delete_dialog(page, m2m_server, 1)
     wait_for_delete_references(page)
     # Measure after the dialog's opening animation
     dialog.evaluate(
         "d => Promise.all(d.getAnimations({subtree: true}).map(a => a.finished))"
     )
-    footer = dialog.locator(".modal-footer").bounding_box()
+    # Open the list too, so there is the most to scroll past
+    dialog.locator(".row-delete-linked-summary").click()
+    # One scrolling area at most: the body, with the options inside it
+    regions = scrollable_regions_in_delete_dialog(page)
+    assert regions in ([], ["row-delete-body"])
+    if height == 600:
+        assert regions == ["row-delete-body"]
+    assert dialog.locator(".row-delete-body .row-delete-options").count() == 1
     body = dialog.locator(".row-delete-body").bounding_box()
-    options = dialog.locator(".row-delete-options").bounding_box()
-    assert options["y"] >= body["y"] + body["height"] - 1
-    assert options["y"] + options["height"] <= footer["y"] + 1
-    assert page.evaluate(
-        "(() => { const b = document.querySelector('.row-delete-body');"
-        " return b.scrollHeight > b.clientHeight; })()"
-    )
-    # Every control and note can be scrolled into view between the list and
-    # the buttons, and none is cut off at the sides
+    footer = dialog.locator(".modal-footer").bounding_box()
     dialog_box = dialog.bounding_box()
+    assert footer["y"] + footer["height"] <= height
+    # Every control and note can be scrolled into view above the buttons,
+    # and none is cut off at the sides
     for selector in (
+        "#row-delete-options-intro",
         "#row-delete-links-note",
         ".row-delete-data-option label >> nth=2",
+        ".row-delete-clear-checkbox",
         "#row-delete-clear-note-0",
     ):
         locator = dialog.locator(selector)
         locator.evaluate("el => el.scrollIntoView({block: 'nearest'})")
         box = locator.bounding_box()
-        assert box["y"] >= options["y"] - 1
-        assert box["y"] + box["height"] <= footer["y"] + 1
+        assert box["y"] >= body["y"] - 1
+        assert box["y"] + box["height"] <= body["y"] + body["height"] + 1
         assert box["x"] >= dialog_box["x"]
         assert box["x"] + box["width"] <= dialog_box["x"] + dialog_box["width"]
+        # The buttons have not moved
+        assert dialog.locator(".modal-footer").bounding_box() == footer
     # The longest Delete label fits, with Cancel, inside the dialog
     dialog.get_by_role("radio", name="Delete them").check()
     assert dialog.locator(".row-delete-confirm").inner_text() == (
@@ -5949,6 +6006,9 @@ def test_row_delete_dialog_counts_a_self_link_once(page, m2m_server):
     page.locator('tr[data-row="5"] button[data-row-action="delete"]').click()
     dialog = page.locator("#row-delete-dialog")
     wait_for_delete_references(page)
+    summary = dialog.locator(".row-delete-linked-summary")
+    assert summary.inner_text() == "Linked to 5 rows via 2 tables"
+    summary.click()
     assert dialog.locator(".row-delete-links li").all_inner_texts() == [
         "2 people rows via follows (followed_id)",
         "2 people rows via follows (follower_id)",
@@ -5958,8 +6018,7 @@ def test_row_delete_dialog_counts_a_self_link_once(page, m2m_server):
     checkbox = dialog.get_by_role("checkbox", name="Also delete 4 linked rows")
     assert checkbox.is_checked()
     assert dialog.locator("#row-delete-links-note").inner_text() == (
-        "3 follows rows and 1 movie_actors row. Left unticked, they stay "
-        "behind, pointing at this deleted row's old ID."
+        "3 follows rows and 1 movie_actors row."
     )
     assert (
         dialog.locator(".row-delete-confirm").inner_text()
@@ -5997,9 +6056,12 @@ def test_m2m_relationship_that_is_not_simple_is_read_only(page, m2m_server):
     clear = dialog.get_by_role("checkbox", name="Clear user_id in 2 reviews rows")
     assert clear.is_checked()
     assert dialog.locator("#row-delete-clear-note-0").inner_text() == (
-        "The rows are kept, but will no longer say which users row they "
-        "belonged to. Left unticked, they keep pointing at this deleted "
-        "row's old ID."
+        "The rows are kept, but will no longer say which users row they " "belonged to."
+    )
+    # With only one checkbox, the sentence above it is about that one
+    assert dialog.locator("#row-delete-options-intro").inner_text() == (
+        "If the box below is left unticked, those rows keep pointing at this "
+        "deleted row's old ID."
     )
     confirm = dialog.locator(".row-delete-confirm")
     assert confirm.inner_text() == "Delete row, clear 2 references"
@@ -6029,6 +6091,7 @@ def test_row_delete_dialog_with_nothing_pointing_at_the_row(page, m2m_server):
     wait_for_delete_references(page)
     assert dialog.locator(".row-delete-references").is_hidden()
     assert visible_delete_options(dialog) == 0
+    assert dialog.locator(".row-delete-options-intro").is_hidden()
     assert dialog.locator(".row-delete-message").inner_text() == (
         "Cube\n\nThis can't be undone."
     )

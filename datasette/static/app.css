@@ -3852,22 +3852,22 @@ dialog.row-delete-dialog {
     color: #fff;
 }
 
-/* The message and the list of links scroll, so a long list never pushes
-   the checkboxes or the buttons off a small screen. The checkboxes, their
-   notes and the error stay in view below it, in .row-delete-options. The
-   space under the last line is padding, so it scrolls into view with the
-   content, and the backgrounds draw a shadow at an edge while there is
-   more to scroll to. */
+/* Everything between the title and the buttons scrolls as one column:
+   the message, what links to the row, the warnings and the options, so
+   the buttons always stay in view below it. The space under the last
+   line is padding, so it scrolls into view with the content, and the
+   backgrounds draw a shadow at an edge while there is more to scroll to. */
 .row-delete-body {
     flex: 1 1 auto;
     min-height: 5rem;
     overflow: auto;
+    overscroll-behavior: contain;
     padding-bottom: 18px;
     background:
-        linear-gradient(#fff 30%, rgba(255, 255, 255, 0)) top / 100% 24px no-repeat local,
-        linear-gradient(rgba(255, 255, 255, 0), #fff 70%) bottom / 100% 24px no-repeat local,
-        radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, 0.14), transparent) top / 100% 10px no-repeat scroll,
-        radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, 0.14), transparent) bottom / 100% 10px no-repeat scroll;
+        linear-gradient(#fff 50%, rgba(255, 255, 255, 0)) top / 100% 28px no-repeat local,
+        linear-gradient(rgba(255, 255, 255, 0), #fff 50%) bottom / 100% 28px no-repeat local,
+        radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, 0.18), transparent) top / 100% 14px no-repeat scroll,
+        radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, 0.18), transparent) bottom / 100% 14px no-repeat scroll;
     background-color: var(--card, #fff);
 }
 
@@ -3882,6 +3882,33 @@ dialog.row-delete-dialog {
 
 .row-delete-message .row-delete-checking {
     color: var(--muted);
+}
+
+/* "Linked to 19 rows via 6 tables", which opens to a line per
+   relationship */
+.row-delete-message .row-delete-linked {
+    margin: 0 0 0.6rem;
+}
+
+.row-delete-message .row-delete-linked-summary {
+    padding: 2px 8px;
+    border-left: 3px solid #c5d9f2;
+    background: #eef5fd;
+    color: #1e4f8f;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.row-delete-message .row-delete-linked-summary:hover {
+    background: #e1edfb;
+}
+
+.row-delete-message .row-delete-linked[open] .row-delete-linked-summary {
+    margin-bottom: 2px;
+}
+
+.row-delete-message .row-delete-linked .row-delete-list {
+    margin: 0;
 }
 
 .row-delete-message .row-delete-intro {
@@ -3920,26 +3947,22 @@ dialog.row-delete-dialog {
     margin: 0 0 0.25rem;
 }
 
-/* At most 45% of the screen's height: past that it scrolls too, with the
-   same shadows as .row-delete-body at an edge with more to scroll to */
-.row-delete-options {
-    /* Shrinks, down to a few lines, on a short screen where the list, the
-       options and the stacked buttons would not otherwise fit */
-    flex: 0 1 auto;
-    min-height: 0;
-    max-height: 45vh;
-    overflow: auto;
-    background:
-        linear-gradient(#fff 30%, rgba(255, 255, 255, 0)) top / 100% 24px no-repeat local,
-        linear-gradient(rgba(255, 255, 255, 0), #fff 70%) bottom / 100% 24px no-repeat local,
-        radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, 0.14), transparent) top / 100% 10px no-repeat scroll,
-        radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, 0.14), transparent) bottom / 100% 10px no-repeat scroll;
-    background-color: var(--card, #fff);
+/* The options, below a rule, in the same scrolling column as the message */
+.row-delete-options:has(> :not([hidden])) {
+    margin-top: 16px;
+    border-top: 1px solid var(--rule);
 }
 
-.row-delete-options:has(> :not([hidden])) {
-    padding-bottom: 18px;
-    border-top: 1px solid var(--rule);
+/* What leaving a checkbox unticked does, said once for all of them */
+.row-delete-options-intro {
+    margin: 0;
+    padding: 12px 24px 0;
+    color: var(--muted);
+    font-size: 0.9rem;
+}
+
+.row-delete-options-intro[hidden] {
+    display: none;
 }
 
 .row-delete-links-option {
@@ -5682,14 +5705,18 @@ dialog.table-alter-dialog {
         padding-right: 18px;
     }
 
+    /* Nearly the screen's full height: the body scrolls, and the more of
+       it that shows, the less there is to scroll past to reach the
+       options */
     dialog.row-delete-dialog {
         width: 95vw;
-        max-height: 85vh;
+        max-height: calc(100dvh - 24px);
         border-radius: 0.5rem;
     }
 
     .row-delete-dialog .modal-header,
     .row-delete-message,
+    .row-delete-options-intro,
     .row-delete-links-option,
     .row-delete-error {
         padding-left: 18px;

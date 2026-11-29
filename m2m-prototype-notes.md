@@ -297,7 +297,7 @@ Always present (`[]` for plain junctions). Per item, only when `extra_columns` i
 - unique pair: `"through": {"role": "Lead"}` (the object, values can be null)
 - non-unique pair: `"through": [{...}, {...}]` (one object per junction row, primary key order, at most `M2M_THROUGH_ROWS_LIMIT` = 10) plus `"junction_rows": 2` (the uncapped count)
 
-The shape is decided per relationship by `unique_pair`, so a client branches once. Plain junctions are unchanged. The values come from the same single prefetch query: the `items` subquery now selects the shown far keys first (`limit :m2m_size`), then for each one a correlated `json_group_array(json_object(...))` over the junction rows for (near, far), plus `count(*)` for non-unique pairs. That is one indexed lookup per shown item, no extra queries. Blob values become `'<Binary: N bytes>'` strings (JSON cannot hold blobs). Table-page HTML pills, `m2m_rows` inline values and the row page "Related rows" section ignore `through`. The write API response includes it (it reuses `m2m_data_for_rows`).
+The shape is decided per relationship by `unique_pair`, so a client branches once. Plain junctions are unchanged. The values come from the same single prefetch query: the `items` subquery now selects the shown far keys first (`limit :m2m_size`), then for each one a correlated `json_group_array(json_object(...))` over the junction rows for (near, far), plus `count(*)` for non-unique pairs. That is one indexed lookup per shown item, no extra queries. Blob values become `'<Binary: N bytes>'` strings (JSON cannot hold blobs). (Since "Extra column values in pills" below, pills and `m2m_rows` show the `pill_columns` subset.) The write API response includes it (it reuses `m2m_data_for_rows`).
 
 `?_extra=m2m_through` follows the same rule: an object for unique pairs, a list of objects (all junction rows, primary key order) for non-unique pairs. Previously "first one wins". It still ignores `?_nom2m=1`, which the editor relies on.
 
@@ -533,3 +533,34 @@ Decision: Datasette does not edit configuration. A table whose config has an `m2
 - The table picker lists only tables with a single-column primary key, so a compound-pk table is never offered (the hint says so); the API error covers direct calls.
 - A relationship created for a table whose other side has an explicit `m2m` list is not shown there either; only this table's side is reported.
 - No way to remove a non-simple junction from this UI (by design: drop the table itself).
+
+## Extra column values in pills
+
+Pills on the table page (and mobile cards) and in the row page "Related rows" section show junction extra column values after the label: `The Electric Carnival · Editor`, `Title · Editor · Editing`, still one `a.m2m-item` link to the related row.
+
+### Rule (`pill_columns_for()` in `m2m.py`)
+
+- Default (no `pill_columns` key): the junction's extra columns (`junction_extra_columns()`) minus any junction primary key columns. If there are 1 or 2 of them and every one has text/integer/real/numeric affinity or no declared type (`_can_show_in_pill()`; declared `BLOB` excluded), all are shown; otherwise none. Decision: a `BLOB` among two extras means none are shown (the brief said "they hold text or numbers"), not "show the other one". `movie_actors` → `[role]`, `movie_crew` → `[]`, `reviews` (id pk, stars, body) → `[stars, body]`.
+- Config: `{name: movie_crew, pill_columns: [job]}` in the table's `m2m` list. `false` or `[]` → none. Any extra columns with non-blob affinity, max 3 (`M2M_MAX_PILL_COLUMNS`), duplicates dropped. Plain string entries and auto-detected relationships use the default.
+- Invalid config (not a list/false, more than 3, unknown column, blob column): decision, the page still renders, that relationship shows no values, and the message (`Unknown column in pill_columns for movie_crew on movies: jobb. Its extra columns are: job, department, credited`) is `pill_columns_error` in the metadata and is appended to the table page column header's `title`. Not a startup error because it depends on the schema, which the alter dialog can change at runtime, and raising would break every m2m page and the write APIs.
+
+### Rendering (`m2m_html.py`)
+
+`<a class="m2m-item m2m-item-has-extra" href data-value title="Ann · job: Editor, Producer · department: Editing"><span class="m2m-item-label">Ann</span><span class="m2m-item-extra"><span class="m2m-item-sep">·</span><span class="m2m-item-extra-value">Editor, Producer</span>...</span></a>`. Null, non-scalar or blank values are skipped with their separator; a column with no values is skipped; pills without values keep the old exact HTML (no title). Non-unique pairs: one pill, each column's distinct values joined with ", " (from the up to 10 junction rows the prefetch returns). Everything is escaped via `Markup.format`.
+
+CSS (end of the m2m block in `app.css`): `inline-flex` pill up to `min(24rem, 100%)`, label max 16rem, extras `flex-shrink: 1000` (cut first, min 2.2em so "· …" stays), each value max 10rem with ellipsis. Extra colour `#526d8f` on `#eef5fd` = 4.85:1 (AA); set on the span, so visited pills are the same. `forced-colors` inherits.
+
+### JSON
+
+- `pill_columns` and `pill_columns_error` added to relationship metadata (`m2m` extra, `datasette-m2m-columns`, `/-/m2m`).
+- `m2m_rows` items gain `through` limited to `pill_columns` (object, or list + `junction_rows` for non-unique pairs), on table and row pages; no `through` when `pill_columns` is empty.
+- The `m2m` extra is unchanged: it already returned `through` with every extra column on table and row pages (since "Extra columns step 1"), so it was not shrunk to pill columns.
+
+### Cost
+
+No query change: the values come from the `through` subquery that the prefetch already ran (one query per relationship per page). Timings in the report / commit.
+
+### Gaps
+
+- An untyped column holding a blob value shows `<Binary: N bytes>` (the prefetch's JSON placeholder).
+- The editor's chip text formatting (`stars: 4` for numbers) differs from pills, which show bare values with column names only in the title.

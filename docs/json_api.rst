@@ -935,7 +935,7 @@ The available table extras are listed below.
         ]
 
 ``m2m``
-    Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to its ``junction``, other ``table``, ``column``, ``label_column``, ``can_add``, ``can_remove``, ``can_update``, ``extra_columns``, ``unique_pair``, ``simple_junction`` and ``timed_out`` keys, plus ``rows`` mapping each row path to ``total``, ``total_capped``, ``truncated``, ``url`` and up to ``?_m2m_size=`` related ``items``. If the junction table has extra columns each item has their values as ``through``. (May execute additional queries.)
+    Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to its ``junction``, other ``table``, ``column``, ``label_column``, ``can_add``, ``can_remove``, ``can_update``, ``extra_columns``, ``unique_pair``, ``simple_junction``, ``pill_columns`` and ``timed_out`` keys, plus ``rows`` mapping each row path to ``total``, ``total_capped``, ``truncated``, ``url`` and up to ``?_m2m_size=`` related ``items``. If the junction table has extra columns each item has their values as ``through``. (May execute additional queries.)
 
     ``GET /fixtures/roadside_attractions.json?_extra=m2m&_size=1``
 
@@ -954,9 +954,13 @@ The available table extras are listed below.
             "can_add": false,
             "can_remove": false,
             "can_update": false,
+            "can_create": false,
+            "create_label_column": null,
             "extra_columns": [],
             "unique_pair": false,
             "simple_junction": true,
+            "pill_columns": [],
+            "pill_columns_error": null,
             "other_column_is_pk": true,
             "autocomplete_url": "/fixtures/attraction_characteristic/-/autocomplete",
             "timed_out": false,
@@ -980,7 +984,7 @@ The available table extras are listed below.
         }
 
 ``m2m_rows``
-    Adds the data from the ``m2m`` extra to each row as virtual columns, one per many-to-many relationship, at the end of the row. Each value is an object like ``{"total": 315, "truncated": true, "items": [{"value": 7, "label": "Ada"}]}``, with ``"total_capped": true`` if the count stopped at 10,000. A relationship with the same name as a column is called ``_m2m.NAME``. Works with every ``?_shape=``. (May execute additional queries.)
+    Adds the data from the ``m2m`` extra to each row as virtual columns, one per many-to-many relationship, at the end of the row. Each value is an object like ``{"total": 315, "truncated": true, "items": [{"value": 7, "label": "Ada"}]}``, with ``"total_capped": true`` if the count stopped at 10,000. If the relationship has ``pill_columns``, each item has their values as ``through``. A relationship with the same name as a column is called ``_m2m.NAME``. Works with every ``?_shape=``. (May execute additional queries.)
 
     Shape abbreviated from /fixtures/roadside_attractions.json?_extra=m2m_rows - this extra adds keys to the rows rather than a key of its own.
 
@@ -1359,7 +1363,7 @@ The following extras are available for row JSON responses.
         ]
 
 ``m2m``
-    Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to its ``junction``, other ``table``, ``column``, ``label_column``, ``can_add``, ``can_remove``, ``can_update``, ``extra_columns``, ``unique_pair``, ``simple_junction`` and ``timed_out`` keys, plus ``rows`` mapping each row path to ``total``, ``total_capped``, ``truncated``, ``url`` and up to ``?_m2m_size=`` related ``items``. If the junction table has extra columns each item has their values as ``through``. (May execute additional queries.)
+    Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to its ``junction``, other ``table``, ``column``, ``label_column``, ``can_add``, ``can_remove``, ``can_update``, ``extra_columns``, ``unique_pair``, ``simple_junction``, ``pill_columns`` and ``timed_out`` keys, plus ``rows`` mapping each row path to ``total``, ``total_capped``, ``truncated``, ``url`` and up to ``?_m2m_size=`` related ``items``. If the junction table has extra columns each item has their values as ``through``. (May execute additional queries.)
 
     ``GET /fixtures/roadside_attractions/4.json?_extra=m2m``
 
@@ -1378,9 +1382,13 @@ The following extras are available for row JSON responses.
             "can_add": false,
             "can_remove": false,
             "can_update": false,
+            "can_create": false,
+            "create_label_column": null,
             "extra_columns": [],
             "unique_pair": false,
             "simple_junction": true,
+            "pill_columns": [],
+            "pill_columns_error": null,
             "other_column_is_pk": true,
             "autocomplete_url": "/fixtures/attraction_characteristic/-/autocomplete",
             "timed_out": false,
@@ -1409,7 +1417,7 @@ The following extras are available for row JSON responses.
         }
 
 ``m2m_rows``
-    Adds the data from the ``m2m`` extra to each row as virtual columns, one per many-to-many relationship, at the end of the row. Each value is an object like ``{"total": 315, "truncated": true, "items": [{"value": 7, "label": "Ada"}]}``, with ``"total_capped": true`` if the count stopped at 10,000. A relationship with the same name as a column is called ``_m2m.NAME``. Works with every ``?_shape=``. (May execute additional queries.)
+    Adds the data from the ``m2m`` extra to each row as virtual columns, one per many-to-many relationship, at the end of the row. Each value is an object like ``{"total": 315, "truncated": true, "items": [{"value": 7, "label": "Ada"}]}``, with ``"total_capped": true`` if the count stopped at 10,000. If the relationship has ``pill_columns``, each item has their values as ``through``. A relationship with the same name as a column is called ``_m2m.NAME``. Works with every ``?_shape=``. (May execute additional queries.)
 
     Shape abbreviated from /fixtures/roadside_attractions.json?_extra=m2m_rows - this extra adds keys to the rows rather than a key of its own.
 
@@ -1653,6 +1661,8 @@ The m2m extra
           "extra_columns": [],
           "unique_pair": false,
           "simple_junction": true,
+          "pill_columns": [],
+          "pill_columns_error": null,
           "other_column_is_pk": true,
           "autocomplete_url": "/m2m/tags/-/autocomplete",
           "timed_out": false,
@@ -1718,6 +1728,8 @@ Each relationship is keyed by its :ref:`name <many_to_many_names>` and has the f
     ``true`` if the junction table is a :ref:`simple junction table <many_to_many_detection>`: its primary key is exactly its two foreign key columns, or it has no other columns apart from an ``INTEGER`` primary key. Relationships through other junction tables, whose rows hold data of their own, are read-only unless they are configured.
 ``unique_pair``
     ``true`` if the junction table can link a pair of rows only once: its primary key, or a unique index without a ``where`` clause, is exactly the two foreign key columns, in either order. If it is ``false`` the same pair can be linked by more than one junction row, and removing that link using the write API deletes all of them.
+``pill_columns`` and ``pill_columns_error``
+    The names of the extra columns whose values are shown in each related row's pill on the table and row pages, after its label, as described in :ref:`many_to_many_pill_columns`. These are also the columns included in ``through`` by the :ref:`m2m_rows extra <json_api_m2m_rows>`. An empty list if none are shown. ``pill_columns_error`` is a message saying why the ``pill_columns`` :ref:`configuration <table_configuration_m2m>` of the relationship could not be used, such as an unknown column name, in which case ``pill_columns`` is empty, otherwise ``null``.
 ``timed_out`` and ``error``
     ``timed_out`` is ``true`` if the query for this relationship took longer than :ref:`setting_facet_time_limit_ms`, and ``error`` is an error message if the query failed. In both cases ``rows`` is an empty object.
 ``rows``
@@ -1792,7 +1804,10 @@ The m2m_rows extra
             "items": [
               {
                 "value": 181,
-                "label": "Ada Perlman 181"
+                "label": "Ada Perlman 181",
+                "through": {
+                  "role": "Supporting"
+                }
               }
             ]
           },
@@ -1805,7 +1820,7 @@ The m2m_rows extra
       ]
     }
 
-The value is always an object with ``total``, ``truncated`` and ``items`` keys, even for a row with no related rows. The items do not include a ``url`` or the values of extra columns. ``"total_capped": true`` is added if the count stopped at 10,000. The value is ``null`` for every row if the query for that relationship timed out or failed.
+The value is always an object with ``total``, ``truncated`` and ``items`` keys, even for a row with no related rows. The items do not include a ``url``. If the relationship has ``pill_columns`` (see the :ref:`m2m extra <json_api_m2m_extra>`), each item has the values of those columns, and only those, as ``through``, in the same shape as the ``m2m`` extra: an object, or for a relationship whose ``unique_pair`` is ``false`` a list with an object for each junction row plus ``junction_rows``. Above, ``movie_actors`` shows its one extra column, ``role``. Relationships with no ``pill_columns`` have no ``through``. ``"total_capped": true`` is added if the count stopped at 10,000. The value is ``null`` for every row if the query for that relationship timed out or failed.
 
 If a relationship has the same name as a column in the table, its key is ``_m2m.NAME`` instead.
 

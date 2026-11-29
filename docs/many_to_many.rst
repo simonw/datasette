@@ -66,11 +66,93 @@ Extra columns
 
 A junction table can have columns of its own that describe each link, such as the ``role`` column in ``movie_actors``, which records the part each actor played in each movie. These are called extra columns: all of the junction table's columns apart from its two foreign keys, an ``INTEGER`` primary key and generated columns.
 
-The values of extra columns are shown, and can be edited, in the :ref:`row edit dialog <many_to_many_editing>`. They are available from the JSON API, in the ``through`` key of each item of the :ref:`m2m extra <json_api_m2m_extra>` and from the :ref:`m2m_through extra <json_api_m2m_through>`. They are not shown on the table page or in the "Related rows" section of the row page.
+The values of extra columns are shown, and can be edited, in the :ref:`row edit dialog <many_to_many_editing>`. The values of one or two of them can also be :ref:`shown in each related row's pill <many_to_many_pill_columns>` on the table and row pages. They are available from the JSON API, in the ``through`` key of each item of the :ref:`m2m extra <json_api_m2m_extra>` and from the :ref:`m2m_through extra <json_api_m2m_through>`.
 
 Values for extra columns can be set when a link is added. Columns that are not given a value are left empty, or set to their default values. A column that is ``NOT NULL`` and has no default, such as ``job text not null``, must be given a value. Removing a link deletes its junction table row, so it also deletes the values of its extra columns.
 
 Some junction tables can link the same pair of rows more than once. ``reviews (id, movie_id, user_id, stars, body)``, :ref:`configured <table_configuration_m2m>` as a relationship, has one row for each review, and a user can review a movie twice. The relationship shows that user once, and removing them removes every one of their reviews of that movie. A pair of rows can only be linked once if the junction table's primary key, or a unique index, is exactly its two foreign key columns. The extra columns of a junction table that can link a pair more than once cannot be edited through the relationship, since a link does not identify a single junction row: edit them in the junction table itself.
+
+.. _many_to_many_pill_columns:
+
+Extra columns in pills
+~~~~~~~~~~~~~~~~~~~~~~
+
+On the table page, in the narrow card layout and in the "Related rows" section of the row page, each related row is shown as a pill that links to its row page. If the junction table has one or two extra columns, not counting columns of its primary key, and every one of them holds text or numbers, each pill also shows that link's values after the label, separated by a middle dot and in a lighter colour, for example ``The Electric Carnival · Editor``, or ``The Electric Carnival · Editor · Editing`` for two columns. A column holds text or numbers if its declared type has text, integer, real or numeric `affinity <https://www.sqlite.org/datatype3.html#type_affinity>`__, or it has no declared type. A junction table with a ``BLOB`` extra column, or with three or more extra columns, shows none of them unless it is configured.
+
+- Empty values, ``null`` or an empty string, are left out, along with their separator.
+- If a pair of rows is linked by more than one junction row, the pill shows each column's different values, separated by commas, such as ``The Electric Carnival · Editor, Producer``. Up to 10 junction rows are used for each pair.
+- Long values are shortened with an ellipsis before the label is, so the label stays readable. Hovering over the pill shows the label and every value in full, with column names, such as ``The Electric Carnival · job: Editor``.
+
+Use ``pill_columns`` in the :ref:`m2m table configuration <table_configuration_m2m>` to choose which extra columns are shown for a relationship, up to three of them, or to show none:
+
+.. [[[cog
+    from metadata_doc import config_example
+    import textwrap
+    config_example(cog, textwrap.dedent(
+      """
+        databases:
+          m2m:
+            tables:
+              movies:
+                m2m:
+                - movie_actors
+                - name: movie_crew
+                  pill_columns:
+                  - job
+                - name: reviews
+                  pill_columns: false
+      """).strip()
+    )
+.. ]]]
+
+.. tab:: datasette.yaml
+
+    .. code-block:: yaml
+
+        databases:
+          m2m:
+            tables:
+              movies:
+                m2m:
+                - movie_actors
+                - name: movie_crew
+                  pill_columns:
+                  - job
+                - name: reviews
+                  pill_columns: false
+
+.. tab:: datasette.json
+
+    .. code-block:: json
+
+        {
+          "databases": {
+            "m2m": {
+              "tables": {
+                "movies": {
+                  "m2m": [
+                    "movie_actors",
+                    {
+                      "name": "movie_crew",
+                      "pill_columns": [
+                        "job"
+                      ]
+                    },
+                    {
+                      "name": "reviews",
+                      "pill_columns": false
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+.. [[[end]]]
+
+Here ``movie_actors`` shows its ``role`` column by default, ``movie_crew``, which has three extra columns, shows ``job``, and ``reviews`` shows nothing. ``pill_columns: []`` also shows nothing. A list can name any extra columns that hold text or numbers, whatever the number of extra columns. If it names a column that is not an extra column of the junction table, or a ``BLOB`` column, or more than three columns, the pills for that relationship show no values, and the error is given as ``pill_columns_error`` in the :ref:`m2m extra <json_api_m2m_extra>` and in the tooltip of the relationship's column heading on the table page, for example "Unknown column in pill_columns for movie_crew on movies: jobb. Its extra columns are: job, department, credited".
+
+The :ref:`m2m extra <json_api_m2m_extra>` says which columns are shown as ``pill_columns``, and the :ref:`m2m_rows extra <json_api_m2m_rows>` includes their values. ``?_nom2m=1`` turns the pills off along with the rest of the relationship.
 
 .. _many_to_many_names:
 
@@ -110,7 +192,7 @@ On the table page
 
 Each relationship is shown as an extra column at the end of the table, after the table's own columns. The column heading is the name of the related table followed by the name of the junction table, for example "people via movie_actors". These are not columns of the table, so they do not have the column options menu used for sorting and faceting.
 
-Each cell shows up to 5 related rows, linking to their row pages. If a row has more related rows than that, the cell ends with an "N total" link to the related table filtered to just the rows related to this one, for example ``/m2m/people?_m2m.movie_actors=41``.
+Each cell shows up to 5 related rows as pills linking to their row pages, with the values of :ref:`extra columns <many_to_many_pill_columns>` where there are any to show. If a row has more related rows than that, the cell ends with an "N total" link to the related table filtered to just the rows related to this one, for example ``/m2m/people?_m2m.movie_actors=41``.
 
 Related rows are counted up to 10,000. A row with more than that shows "10,000+ total".
 
@@ -143,7 +225,7 @@ Without JavaScript, the value box shows the key, for example ``5972``, and "has"
 On the row page
 ---------------
 
-The row page shows a "Related rows" section, before the "Referenced by" section, with a heading for each relationship. Each heading is followed by up to 20 of the related rows, or "None" if there are no related rows. If there are any, the heading includes an "N total" link to the full list of related rows. ``?_m2m_size=`` and ``?_nom2m=1`` work on the row page too.
+The row page shows a "Related rows" section, before the "Referenced by" section, with a heading for each relationship. Each heading is followed by up to 20 of the related rows, shown as pills in the same way as on the table page, or "None" if there are no related rows. If there are any, the heading includes an "N total" link to the full list of related rows. ``?_m2m_size=`` and ``?_nom2m=1`` work on the row page too.
 
 .. _many_to_many_csv:
 

@@ -1147,6 +1147,68 @@ Or set it to a list to show exactly those relationships, in that order. Each ite
 
 A list can include relationships through tables that are not detected as junction tables automatically, such as a table with three foreign keys. Listing a relationship also makes it editable when its junction table is not a :ref:`simple junction table <many_to_many_detection>`, such as a ``reviews`` table with a foreign key to ``movies``, a foreign key to ``users`` and columns of its own: such relationships are detected, but read-only, unless they are listed here. Use ``junction.column`` to name the foreign key column that points at the related table when the junction table has more than one foreign key to other tables. Names that do not match a many-to-many relationship are ignored.
 
+An object item can also have a ``pill_columns`` key, a list of up to three of the junction table's :ref:`extra columns <many_to_many_extra_columns>` whose values are shown in each related row's pill, such as ``The Electric Carnival · Editor``, or ``false`` (or an empty list) to show none. Without it, the pills show the extra columns of junction tables that have one or two of them. See :ref:`many_to_many_pill_columns`:
+
+.. [[[cog
+    config_example(cog, textwrap.dedent(
+      """
+        databases:
+          mydatabase:
+            tables:
+              movies:
+                m2m:
+                - name: movie_crew
+                  pill_columns:
+                  - job
+                - name: movie_actors
+                  pill_columns: false
+      """).strip()
+    )
+.. ]]]
+
+.. tab:: datasette.yaml
+
+    .. code-block:: yaml
+
+        databases:
+          mydatabase:
+            tables:
+              movies:
+                m2m:
+                - name: movie_crew
+                  pill_columns:
+                  - job
+                - name: movie_actors
+                  pill_columns: false
+
+.. tab:: datasette.json
+
+    .. code-block:: json
+
+        {
+          "databases": {
+            "mydatabase": {
+              "tables": {
+                "movies": {
+                  "m2m": [
+                    {
+                      "name": "movie_crew",
+                      "pill_columns": [
+                        "job"
+                      ]
+                    },
+                    {
+                      "name": "movie_actors",
+                      "pill_columns": false
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+.. [[[end]]]
+
 .. _table_configuration_fts:
 
 ``fts_table`` / ``fts_pk`` / ``searchmode``

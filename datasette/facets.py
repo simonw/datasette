@@ -15,6 +15,7 @@ from datasette.utils import (
     sqlite3,
     tilde_encode,
 )
+from datasette.utils.asgi import BadRequest
 
 # Suggesting facets for a page can take at most this many multiples of
 # the facet_suggest_time_limit_ms setting in total, see #862
@@ -721,7 +722,19 @@ class M2MFacet(Facet):
                     config_name += "." + tilde_encode(config["column"])
             else:
                 config_name = config["simple"]
-            relation = await self._relation(config_name)
+            try:
+                relation = await self._relation(config_name)
+            except BadRequest:
+                if source == "metadata":
+                    # A facet from the configuration that this actor cannot
+                    # use, most often because they cannot view its junction
+                    # table, is left out rather than failing the page. It
+                    # must not reveal whether the table exists.
+                    continue
+                # One asked for in the query string gives the same error as
+                # a ?_m2m. filter, the same for a missing table and one the
+                # actor cannot view
+                raise
             name = relation.name
             filter_key = f"_m2m.{name}"
             try:

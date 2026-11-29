@@ -658,6 +658,81 @@ async def test_m2m_facet_from_config():
     assert [(v["label"], v["count"]) for v in facet["results"]] == [("red", 2)]
 
 
+async def _restricted_junction_ds(facets):
+    # A public posts table whose configured facet goes through a junction
+    # table that only root can view
+    ds = Datasette(
+        memory=True,
+        config={
+            "databases": {
+                "data": {
+                    "tables": {
+                        "posts": {"facets": facets},
+                        "post_tags": {"allow": {"id": "root"}},
+                    }
+                }
+            }
+        },
+    )
+    db = ds.add_memory_database(f"restricted_{uuid.uuid4().hex}", name="data")
+    await db.execute_write_script("""
+        create table posts (id integer primary key, title text);
+        create table tags (id integer primary key, name text);
+        create table post_tags (
+            post_id integer not null references posts(id),
+            tag_id integer not null references tags(id),
+            primary key (post_id, tag_id)
+        );
+        insert into posts values (1, 'One'), (2, 'Two');
+        insert into tags values (1, 'red'), (2, 'green');
+        insert into post_tags values (1, 1), (1, 2), (2, 1);
+    """)
+    await ds.invoke_startup()
+    return ds
+
+
+async def test_m2m_configured_facet_through_junction_actor_cannot_view():
+    ds = await _restricted_junction_ds([{"m2m": "post_tags"}, {"m2m": "no_such_table"}])
+    root = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    # Root sees the facet. The one through a missing table is left out.
+    response = await ds.client.get(
+        "/data/posts.json?_extra=facet_results", cookies=root
+    )
+    assert response.status_code == 200
+    assert list(response.json()["facet_results"]["results"]) == ["post_tags"]
+    # Anonymous visitors get the page, without the facet or any mention of
+    # the junction table
+    for path in (
+        "/data/posts.json?_extra=facet_results,suggested_facets,facets_timed_out",
+        "/data/posts",
+    ):
+        response = await ds.client.get(path)
+        assert response.status_code == 200, response.text
+        assert "post_tags" not in response.text
+        assert "no_such_table" not in response.text
+    data = (
+        await ds.client.get("/data/posts.json?_extra=facet_results,suggested_facets")
+    ).json()
+    assert data["facet_results"]["results"] == {}
+    assert data["suggested_facets"] == []
+    # Asking for it in the query string is exactly like asking for a table
+    # that does not exist
+    denied = await ds.client.get("/data/posts.json?_facet_m2m=post_tags")
+    missing = await ds.client.get("/data/posts.json?_facet_m2m=no_such_table")
+    assert denied.status_code == missing.status_code == 400
+    assert denied.json()["error"] == missing.json()["error"].replace(
+        "no_such_table", "post_tags"
+    )
+    # ?_m2m. filters keep their existing behaviour: the same 400 as a
+    # missing table
+    denied = await ds.client.get("/data/posts.json?_m2m.post_tags=1")
+    missing = await ds.client.get("/data/posts.json?_m2m.no_such_table=1")
+    assert denied.status_code == missing.status_code == 400
+    assert denied.json()["error"] == missing.json()["error"].replace(
+        "no_such_table", "post_tags"
+    )
+
+
 async def test_m2m_facet_suggested(ds_client):
     response = await ds_client.get(
         "/fixtures/roadside_attractions.json?_extra=suggested_facets"

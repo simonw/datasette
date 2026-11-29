@@ -616,3 +616,9 @@ The row edit and insert dialogs save the row and every relationship's changes wi
 - Editor: `m2mItemFromEntry()` reads `links[i].through`; `junctionRowsMore` from `links_truncated` shows "10+ rows". Non-unique pairs still one chip, update still refused.
 - Demo: `build_demo.py` adds a >100 character review on movie 40 (the live `m2m.db` was not changed; screenshots `split-pill-*` were taken from a copy with that row added).
 
+
+## Review fixes
+
+Fixes for R1 to R6 of the independent code review, plus the `?_through=` redirect.
+
+- R1: a facet from the table's configuration (`facets: [{"m2m": ...}]`) whose relationship cannot be resolved for the actor, most often because they cannot view the junction table, is skipped in `M2MFacet.facet_results()`; the page renders without it and the junction's name appears nowhere (facet results, suggested facets, errors). Decision: any `BadRequest` from a configured facet is skipped, including a misconfiguration that root would also hit, since the page should not fail for visitors who did not ask for the facet. `?_facet_m2m=` in the query string keeps the 400, identical for a missing and a denied table; `?_m2m.` filters unchanged. Test: `test_m2m_configured_facet_through_junction_actor_cannot_view`.

@@ -311,6 +311,8 @@ In configuration, use ``m2m`` as the facet type:
             facets:
             - m2m: roadside_attraction_characteristics
 
+A configured ``m2m`` facet is left out for actors who cannot view its junction table, and the rest of the page is shown as normal. Asking for it with ``?_facet_m2m=`` returns the same ``400`` error as naming a table that does not exist.
+
 Example here: `latest.datasette.io/fixtures/roadside_attractions?_facet_m2m=roadside_attraction_characteristics <https://latest.datasette.io/fixtures/roadside_attractions?_facet_m2m=roadside_attraction_characteristics>`__
 
 .. _facet_by_date:

@@ -5079,9 +5079,9 @@ function rowDeleteLinksCount(links, selfLinks) {
 function rowDeleteLinksPhrase(links, selfLinks) {
   var count = rowDeleteLinksCount(links, selfLinks);
   if (count === null) {
-    return "all its links";
+    return "all linked rows";
   }
-  return "its " + (count === 1 ? "link" : m2mNumberText(count) + " links");
+  return count === 1 ? "1 linked row" : m2mNumberText(count) + " linked rows";
 }
 
 // "9 movie_actors rows, 2 movie_crew rows and 1 related_movies row", with

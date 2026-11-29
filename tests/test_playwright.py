@@ -5701,7 +5701,7 @@ def test_row_delete_dialog_lists_links_and_deletes_them(page, m2m_server):
         "a row that no longer exists."
     )
     assert warning.locator("a").get_attribute("href") == "/m2m/trailers?movie_id=1"
-    checkbox = dialog.get_by_role("checkbox", name="Also delete its 4 links")
+    checkbox = dialog.get_by_role("checkbox", name="Also delete 4 linked rows")
     assert checkbox.is_checked()
     assert dialog.locator("#row-delete-links-note").inner_text() == (
         "Deletes 1 movie_genres row, 2 movie_actors rows and 1 movie_crew "
@@ -5749,7 +5749,7 @@ def test_row_delete_dialog_lists_links_and_deletes_them(page, m2m_server):
 def test_row_delete_dialog_deletes_rows_with_their_own_data(page, m2m_server):
     dialog = open_m2m_delete_dialog(page, m2m_server, 1)
     wait_for_delete_references(page)
-    dialog.get_by_role("checkbox", name="Also delete its 4 links").uncheck()
+    dialog.get_by_role("checkbox", name="Also delete 4 linked rows").uncheck()
     data_checkbox = dialog.get_by_role(
         "checkbox",
         name="Also delete 3 reviews rows, which hold data of their own",
@@ -5780,7 +5780,7 @@ def test_row_delete_dialog_unchecked_leaves_links(page, m2m_server):
     dialog = page.locator("#row-delete-dialog")
     dialog.wait_for()
     wait_for_delete_references(page)
-    checkbox = dialog.get_by_role("checkbox", name="Also delete its 4 links")
+    checkbox = dialog.get_by_role("checkbox", name="Also delete 4 linked rows")
     checkbox.uncheck()
     assert dialog.locator("#row-delete-links-note").inner_text() == (
         "Its 4 links will be left behind in movie_genres, movie_actors and "
@@ -5841,7 +5841,7 @@ def test_row_delete_dialog_counts_a_self_link_once(page, m2m_server):
         "1 movies row via movie_actors, including role",
     ]
     # (5, 5), (5, 6) and (7, 5): three follows rows, not four
-    checkbox = dialog.get_by_role("checkbox", name="Also delete its 4 links")
+    checkbox = dialog.get_by_role("checkbox", name="Also delete 4 linked rows")
     assert checkbox.is_checked()
     assert dialog.locator("#row-delete-links-note").inner_text() == (
         "Deletes 3 follows rows and 1 movie_actors row, along with the row."

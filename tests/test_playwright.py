@@ -6153,8 +6153,32 @@ def m2m_names(server, table):
     return list(httpx2.get(f"{server}m2m/{table}.json?_extra=m2m").json()["m2m"])
 
 
+def m2m_table_names(server):
+    return {
+        row[0]
+        for row in httpx2.get(
+            f"{server}m2m/-/query.json",
+            params={"sql": "select name from sqlite_master", "_shape": "arrays"},
+        ).json()["rows"]
+    }
+
+
+def expect(locator):
+    from playwright.sync_api import expect
+
+    return expect(locator)
+
+
+def review_lines(dialog):
+    return [
+        " ".join(text.split())
+        for text in dialog.locator(".table-alter-review-list > li").all_inner_texts()
+    ]
+
+
 @pytest.mark.playwright
-def test_m2m_alter_dialog_lists_and_adds_relationship(page, m2m_schema_server):
+def test_m2m_alter_dialog_stages_added_relationship(page, m2m_schema_server):
+    names_before = m2m_table_names(m2m_schema_server)
     dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
     section = dialog.locator(".m2m-schema-section")
     items = section.locator(".m2m-schema-item")
@@ -6165,7 +6189,9 @@ def test_m2m_alter_dialog_lists_and_adds_relationship(page, m2m_schema_server):
     assert "Extra columns: role." in actors.inner_text()
     reviews = section.locator('.m2m-schema-item[data-junction="reviews"]')
     assert "Read-only. Not a simple junction table" in reviews.inner_text()
-    assert reviews.locator(".m2m-schema-remove").count() == 0
+    assert reviews.locator("button").count() == 0
+    save = dialog.locator(".table-alter-save")
+    assert save.is_disabled()
 
     section.locator(".m2m-schema-add").click()
     other = dialog.locator("#table-alter-m2m-other")
@@ -6182,29 +6208,69 @@ def test_m2m_alter_dialog_lists_and_adds_relationship(page, m2m_schema_server):
         "movies_id and tags_id"
         in dialog.locator(".m2m-schema-junction-hint").inner_text()
     )
-    # A name that exists is refused before anything is sent
+    # A name that exists is refused
     junction.fill("movie_actors")
-    dialog.locator(".table-alter-m2m-create").click()
+    section.locator(".m2m-schema-inline-add").click()
     assert (
         "movie_actors already exists"
         in dialog.locator(".m2m-schema-field-error").inner_text()
     )
+    section.locator(".m2m-schema-inline-add").click()
     junction.fill("movie_tag_links")
-    dialog.locator(".table-alter-m2m-create").click()
-    status = section.locator(".m2m-schema-status")
-    status.filter(has_text="Created movie_tag_links").wait_for()
-    assert "shown on this table's page" in status.inner_text()
-    section.locator('.m2m-schema-item[data-junction="movie_tag_links"]').wait_for()
-    assert "movie_tag_links" in m2m_names(m2m_schema_server, "movies")
-    # Closing the dialog reloads the page, which shows the new column
-    with page.expect_navigation():
-        dialog.locator(".table-alter-cancel").click()
-    page.locator('th[data-m2m="movie_tag_links"]').wait_for()
+    section.locator(".m2m-schema-inline-add").click()
+    added = section.locator('.m2m-schema-item[data-junction="movie_tag_links"]')
+    assert " ".join(added.locator(".m2m-schema-item-main").text_content().split()) == (
+        "tags via movie_tag_links New"
+    )
+    assert "It is created when you apply the changes" in (
+        section.locator(".m2m-schema-status").inner_text()
+    )
+    assert save.is_enabled()
+    # Nothing has been created yet
+    assert m2m_table_names(m2m_schema_server) == names_before
+
+    # A second one: its suggested name avoids the one already added
+    section.locator(".m2m-schema-add").click()
+    other.select_option("tags")
+    assert junction.input_value() == "movies_tags_2"
+    junction.fill("movie_tag_links")
+    section.locator(".m2m-schema-inline-add").click()
+    assert "movie_tag_links already exists" in (
+        dialog.locator(".m2m-schema-field-error").inner_text()
+    )
+    section.locator(".m2m-schema-inline-cancel").click()
+
+    # Undo takes it off the list
+    added.locator(".m2m-schema-undo").click()
+    assert added.count() == 0
+    assert save.is_disabled()
+    # Cancel discards everything
+    section.locator(".m2m-schema-add").click()
+    other.select_option("genres")
+    section.locator(".m2m-schema-inline-add").click()
+    dialog.locator(".table-alter-cancel").click()
+    expect(dialog).to_be_hidden()
+    assert m2m_table_names(m2m_schema_server) == names_before
+    # And it is gone when the dialog is opened again
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
+    assert dialog.locator(".m2m-schema-item").count() == 2
+    assert dialog.locator(".table-alter-save").is_disabled()
 
 
 @pytest.mark.playwright
-def test_m2m_alter_dialog_adds_relationship_to_new_table(page, m2m_schema_server):
+def test_m2m_alter_dialog_applies_relationship_with_column_change(
+    page, m2m_schema_server
+):
     dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
+    requests = []
+    page.on(
+        "request",
+        lambda request: (
+            requests.append(request.url) if request.method == "POST" else None
+        ),
+    )
+    dialog.locator(".table-alter-add-column").click()
+    dialog.locator(".table-alter-column-name").last.fill("year")
     dialog.locator(".m2m-schema-add").click()
     dialog.locator("#table-alter-m2m-other").select_option("__m2m_new_table__")
     new_table = dialog.locator("#table-alter-m2m-new-table")
@@ -6215,13 +6281,34 @@ def test_m2m_alter_dialog_adds_relationship_to_new_table(page, m2m_schema_server
         "awards_movies"
     )
     assert "text award column" in dialog.locator(".m2m-schema-new-hint").inner_text()
-    # Enter in a field creates it
+    # Enter in a field adds it, it does not submit the dialog
     dialog.locator("#table-alter-m2m-junction").press("Enter")
-    status = dialog.locator(".m2m-schema-status")
-    status.filter(has_text="Created awards and awards_movies").wait_for()
+    item = dialog.locator('.m2m-schema-item[data-junction="awards_movies"]')
+    assert " ".join(item.locator(".m2m-schema-item-main").text_content().split()) == (
+        "awards via awards_movies new table New"
+    )
+    dialog.locator(".table-alter-save").click()
+    lines = review_lines(dialog)
+    assert lines[-2:] == [
+        "Create table awards with columns id, award.",
+        "Create junction table awards_movies linking movies to awards.",
+    ]
+    assert any(line.startswith("Add column year") for line in lines)
+    assert "If one of them fails, none of them are" in (
+        dialog.locator(".table-alter-review-intro").inner_text()
+    )
+    assert requests == []
+    with page.expect_navigation():
+        dialog.locator(".table-alter-save").click()
+    # One request did everything
+    assert [url for url in requests if "/-/alter" in url] == requests
+    assert len(requests) == 1
+    page.locator('th[data-m2m="awards_movies"]').wait_for()
     assert "awards_movies" in m2m_names(m2m_schema_server, "movies")
     data = httpx2.get(f"{m2m_schema_server}m2m/awards.json?_extra=columns").json()
     assert data["columns"] == ["id", "award"]
+    data = httpx2.get(f"{m2m_schema_server}m2m/movies.json?_extra=columns").json()
+    assert "year" in data["columns"]
 
 
 @pytest.mark.playwright
@@ -6230,54 +6317,97 @@ def test_m2m_alter_dialog_explicit_config_says_not_shown(page, m2m_schema_server
     note = dialog.locator(".m2m-schema-note")
     assert "lists the relationships its pages show" in note.inner_text()
     dialog.locator(".m2m-schema-add").click()
+    save = dialog.locator(".table-alter-save")
+    assert save.is_disabled()
     dialog.locator("#table-alter-m2m-other").select_option("tags")
-    dialog.locator(".table-alter-m2m-create").click()
-    status = dialog.locator(".m2m-schema-status")
-    status.filter(has_text="Created people_tags").wait_for()
-    assert "It is not shown on this table's pages" in status.inner_text()
-    assert "add people_tags to that list" in status.inner_text()
+    # Chosen but not added yet: Review changes adds it
+    assert save.is_enabled()
+    dialog.locator(".m2m-schema-inline-cancel").click()
+    assert save.is_disabled()
+    dialog.locator(".m2m-schema-add").click()
+    dialog.locator("#table-alter-m2m-other").select_option("tags")
+    dialog.locator(".m2m-schema-inline-add").click()
     item = dialog.locator('.m2m-schema-item[data-junction="people_tags"]')
-    assert "Not shown on this table's pages." in item.inner_text()
+    expected = (
+        "Not shown on this table's pages, because its m2m configuration "
+        "lists the relationships to show: add people_tags to that list to "
+        "show it."
+    )
+    assert expected in item.inner_text()
+    dialog.locator(".table-alter-save").click()
+    assert review_lines(dialog) == [
+        "Create junction table people_tags linking people to tags. " + expected
+    ]
+    with page.expect_navigation():
+        dialog.locator(".table-alter-save").click()
+    assert "people_tags" in m2m_table_names(m2m_schema_server)
+    # Not shown, because people lists its relationships
+    assert m2m_names(m2m_schema_server, "people") == ["movie_actors"]
 
 
 @pytest.mark.playwright
 def test_m2m_alter_dialog_removes_relationship(page, m2m_schema_server):
     dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
-    dialog.locator(
-        '.m2m-schema-item[data-junction="movie_actors"] .m2m-schema-remove'
-    ).click()
+    item = dialog.locator('.m2m-schema-item[data-junction="movie_actors"]')
+    item.locator(".m2m-schema-remove").click()
+    assert "Will be removed" in item.text_content()
+    undo = item.locator(".m2m-schema-undo")
+    assert undo.evaluate("node => document.activeElement === node")
+    # Undo puts it back
+    undo.click()
+    assert "Will be removed" not in item.text_content()
+    assert dialog.locator(".table-alter-save").is_disabled()
+    item.locator(".m2m-schema-remove").click()
+    save = dialog.locator(".table-alter-save")
+    save.click()
     checkbox = dialog.locator(".m2m-schema-confirm-input")
-    checkbox.wait_for()
-    warning = dialog.locator(".table-alter-review-warning")
-    assert "deleting all 3 links between movies and people rows" in (
-        warning.inner_text()
+    confirm = dialog.locator(".m2m-schema-confirm")
+    expect(confirm).to_have_text("Delete movie_actors and its 3 links")
+    assert review_lines(dialog)[0].startswith(
+        "Drop junction table movie_actors, deleting 3 links and its role data."
     )
-    assert "The data in its role column will be lost too." in warning.inner_text()
-    assert dialog.locator(".m2m-schema-confirm").inner_text() == (
-        "Delete movie_actors and its 3 links"
+    assert "Removing a relationship drops its junction table" in (
+        dialog.locator(".table-alter-review-warning").inner_text()
     )
-    remove = dialog.locator(".table-alter-m2m-remove")
     # Nothing is ticked or enabled until the user says so
     assert not checkbox.is_checked()
-    assert remove.is_disabled()
+    assert save.is_disabled()
     # Back leaves it alone
     dialog.locator(".table-alter-back").click()
     assert "movie_actors" in m2m_names(m2m_schema_server, "movies")
+    assert "Will be removed" in item.text_content()
+    save.click()
+    expect(confirm).to_have_text("Delete movie_actors and its 3 links")
+    assert save.is_disabled()
+    checkbox.check()
+    assert save.is_enabled()
+    checkbox.uncheck()
+    assert save.is_disabled()
+    checkbox.check()
+    with page.expect_navigation():
+        save.click()
+    assert page.locator('th[data-m2m="movie_actors"]').count() == 0
+    assert "movie_actors" not in m2m_names(m2m_schema_server, "movies")
+    assert "movie_actors" not in m2m_table_names(m2m_schema_server)
+    assert (
+        "dropped the table and its 3 links"
+        in page.locator(".message-warning").inner_text()
+    )
+
+
+@pytest.mark.playwright
+def test_m2m_alter_dialog_cancel_keeps_staged_removal_unapplied(
+    page, m2m_schema_server
+):
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
     dialog.locator(
         '.m2m-schema-item[data-junction="movie_actors"] .m2m-schema-remove'
     ).click()
-    checkbox = dialog.locator(".m2m-schema-confirm-input")
-    checkbox.check()
-    assert remove.is_enabled()
-    remove.click()
-    status = dialog.locator(".m2m-schema-status")
-    status.filter(has_text="Removed the relationship with people").wait_for()
-    assert "dropped movie_actors and its 3 links" in status.inner_text()
-    assert dialog.locator('.m2m-schema-item[data-junction="movie_actors"]').count() == 0
-    assert "movie_actors" not in m2m_names(m2m_schema_server, "movies")
-    with page.expect_navigation():
-        dialog.locator(".table-alter-cancel").click()
-    assert page.locator('th[data-m2m="movie_actors"]').count() == 0
+    dialog.locator(".table-alter-save").click()
+    dialog.locator(".m2m-schema-confirm-input").check()
+    dialog.locator(".table-alter-cancel").click()
+    expect(dialog).to_be_hidden()
+    assert "movie_actors" in m2m_table_names(m2m_schema_server)
 
 
 @pytest.mark.playwright

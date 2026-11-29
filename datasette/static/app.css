@@ -8106,10 +8106,6 @@ select.m2m-schema-input {
     margin: 0;
     padding-left: 8px;
 }
-.m2m-schema-remove-body {
-    display: grid;
-    gap: 12px;
-}
 .m2m-schema-confirm {
     display: flex;
     align-items: flex-start;
@@ -8122,4 +8118,86 @@ select.m2m-schema-input {
 .m2m-schema-confirm-input {
     flex: 0 0 auto;
     margin-top: 0.2rem;
+}
+/* Relationships added or removed in the alter table dialog, applied with
+   the dialog's other changes */
+.m2m-schema-badge {
+    display: inline-block;
+    margin-left: 0.25rem;
+    padding: 0 0.4rem;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    line-height: 1.6;
+    text-transform: uppercase;
+    white-space: nowrap;
+    vertical-align: 1px;
+}
+.m2m-schema-item-new {
+    border-style: dashed;
+    border-color: #1a56db;
+    background: #fff;
+}
+.m2m-schema-item-new .m2m-schema-badge {
+    background: #1a56db;
+    color: #fff;
+}
+.m2m-schema-item-removed {
+    border-style: dashed;
+    border-color: #e2bcbc;
+    background: #fff;
+}
+.m2m-schema-item-removed .m2m-schema-item-main {
+    color: #6b7280;
+}
+.m2m-schema-item-removed .m2m-schema-item-main .m2m-schema-pill,
+.m2m-schema-item-removed .m2m-schema-item-main .m2m-schema-code {
+    text-decoration: line-through;
+    text-decoration-color: rgba(185, 28, 28, 0.6);
+}
+.m2m-schema-item-removed .m2m-schema-badge {
+    background: #fde8e8;
+    color: #9b1c1c;
+}
+.m2m-schema-undo {
+    appearance: none;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    background: #fff;
+    color: var(--accent);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.85rem;
+    line-height: 1.3;
+    padding: 5px 10px;
+}
+.m2m-schema-undo:hover,
+.m2m-schema-undo:focus {
+    background: #f8fafc;
+}
+.m2m-schema-undo:focus {
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+    outline-offset: 1px;
+}
+.m2m-schema-undo:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+:where(dialog.table-alter-dialog) .table-alter-review-m2m {
+    overflow-wrap: anywhere;
+}
+:where(dialog.table-alter-dialog) .table-alter-review-m2m .table-alter-review-name {
+    white-space: normal;
+}
+:where(dialog.table-alter-dialog) .table-alter-review-m2m .m2m-schema-confirm {
+    margin-top: 6px;
+    font-weight: normal;
+}
+:where(dialog.table-alter-dialog) .table-alter-review-note {
+    color: var(--muted);
+    font-size: 0.85rem;
+    font-weight: normal;
+    line-height: 1.4;
+    margin: 4px 0 0;
 }

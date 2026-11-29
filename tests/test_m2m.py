@@ -4325,3 +4325,36 @@ async def test_m2m_extra_reports_detection_failure(ds_client, broken_detection, 
 async def test_no_m2m_error_key_when_detection_works(ds_client):
     response = await ds_client.get("/fixtures/roadside_attractions.json?_extra=m2m")
     assert "m2m_error" not in response.json()
+
+
+@pytest.mark.asyncio
+async def test_relationships_resolved_once_per_request(movies_ds, monkeypatch):
+    # The m2m extra, the filter form and facet suggestions all need the
+    # table's relationships: each is worked out once per request
+    resolved = []
+    original = datasette.m2m._resolve_m2m_relation
+
+    async def counting(ds, request, database, table, junction, far_column):
+        resolved.append((database, table, junction, far_column))
+        return await original(ds, request, database, table, junction, far_column)
+
+    monkeypatch.setattr(datasette.m2m, "_resolve_m2m_relation", counting)
+    displayed = []
+    original_displayed = datasette.m2m._displayed_m2m_relations_for_table
+
+    async def counting_displayed(*args):
+        displayed.append(args[2:])
+        return await original_displayed(*args)
+
+    monkeypatch.setattr(
+        datasette.m2m, "_displayed_m2m_relations_for_table", counting_displayed
+    )
+    response = await movies_ds.client.get("/data/movies?_m2m.movie_actors=1")
+    assert response.status_code == 200
+    assert resolved
+    assert len(resolved) == len(set(resolved)), resolved
+    assert displayed == [("data", "movies")]
+    # A second request works them out again
+    before = len(resolved)
+    await movies_ds.client.get("/data/movies")
+    assert len(resolved) > before

@@ -14,6 +14,7 @@ given, the "near" column is the one remaining foreign key in J that points
 at T, which also covers junction tables that connect a table to itself.
 """
 
+import asyncio
 import json
 import logging
 import math
@@ -294,6 +295,47 @@ async def resolve_m2m_relation(
     datasette, request, database, table, junction, far_column
 ):
     """
+    See ``_resolve_m2m_relation()``: the same, worked out once per request.
+    """
+    return await _memoized(
+        datasette,
+        request,
+        database,
+        ("resolve", table, junction, far_column),
+        lambda: _resolve_m2m_relation(
+            datasette, request, database, table, junction, far_column
+        ),
+    )
+
+
+async def _memoized(datasette, request, database, key, fn):
+    """
+    The result of ``await fn()``, worked out once per request for ``key``
+    and the database's schema version: the table page asks for the same
+    relationships for the m2m extra, the filter form and facet
+    suggestions, and each one takes several permission checks. An
+    exception such as ``BadRequest`` is raised again. Without a request,
+    ``fn`` is called every time.
+    """
+    scope = getattr(request, "scope", None)
+    if not isinstance(scope, dict):
+        return await fn()
+    memo = scope.setdefault("datasette_m2m_memo", {})
+    db = datasette.get_database(database)
+    full_key = (database, await db._schema_version(), key)
+    if full_key not in memo:
+        # A task, so that callers running at the same time, such as the
+        # extras of one page, share one result
+        memo[full_key] = asyncio.ensure_future(fn())
+    result = await asyncio.shield(memo[full_key])
+    # Callers get their own list, so one cannot change another's
+    return list(result) if isinstance(result, list) else result
+
+
+async def _resolve_m2m_relation(
+    datasette, request, database, table, junction, far_column
+):
+    """
     Return the ``M2MRelation`` for ``table`` through ``junction``, or raise
     ``BadRequest`` explaining why there is no such relationship.
 
@@ -389,6 +431,17 @@ async def resolve_m2m_relation(
 
 
 async def m2m_relations_for_table(datasette, request, database, table):
+    "See ``_m2m_relations_for_table()``, worked out once per request"
+    return await _memoized(
+        datasette,
+        request,
+        database,
+        ("relations", table),
+        lambda: _m2m_relations_for_table(datasette, request, database, table),
+    )
+
+
+async def _m2m_relations_for_table(datasette, request, database, table):
     """
     All the many-to-many relationships for ``table`` that the actor can see,
     used for suggesting facets. Junction tables that need a far column to be
@@ -1060,6 +1113,17 @@ async def _displayed_from_relation(
 
 
 async def displayed_m2m_relations_for_table(datasette, request, database, table):
+    "See ``_displayed_m2m_relations_for_table()``, worked out once per request"
+    return await _memoized(
+        datasette,
+        request,
+        database,
+        ("displayed", table),
+        lambda: _displayed_m2m_relations_for_table(datasette, request, database, table),
+    )
+
+
+async def _displayed_m2m_relations_for_table(datasette, request, database, table):
     """
     The many-to-many relationships to show automatically on the table and
     row pages for ``table``.

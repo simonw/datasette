@@ -22,7 +22,7 @@ The strict rule ("simple junction", `junction_is_simple()` / `_is_junction_shape
 - Auto-detected relationships that do not (`reviews(id, movie_id, user_id, stars, body)`) are shown (cells, row page, extras, facets) and filter as normal, but are read-only: `can_add`/`can_remove`/`can_update` are false without checking permissions, so the edit and insert dialogs have no field for them; `POST .../-/m2m/NAME` gives 400 `Cannot edit links through reviews: it is not a simple junction table, ... list reviews in the m2m configuration for movies to edit links through it here`; `delete_links: ["reviews"]` gives 400 `Cannot delete links through reviews: not a simple junction table...`. The write API refuses these for names that are not displayed too (previously any name `resolve_m2m_relation` accepted was writable, including a three-foreign-key table).
 - Relationships listed in the `m2m` config are editable whatever the shape (config is the opt-in), subject to permissions. `DisplayedM2M.configured`, `.simple_junction`, `.editable`.
 - `simple_junction` is in the `m2m` extra, the `datasette-m2m-columns` JSON and `m2m_sections`.
-- Decision: a non-simple table is only auto-detected if the near column is indexed (first column of a non-partial index, or the table's single primary key: `_column_is_indexed()`, one cached `pragma_index_list` query per junction). Without it the blog demo's `blog_entry` page went from 40 ms to 230-300 ms and showed a "timed out" column, because `blog_entry_comprehend_entities` (67,086 rows, no indexes) was scanned for each row until `facet_time_limit_ms` stopped it. Configured relationships are shown regardless.
+- Decision: a non-simple table is only auto-detected if the near column is indexed (first column of a non-partial index, or the table's single primary key: `_column_is_indexed()`, cached `PRAGMA index_list` / `PRAGMA index_info` statements per junction). Without it the blog demo's `blog_entry` page went from 40 ms to 230-300 ms and showed a "timed out" column, because `blog_entry_comprehend_entities` (67,086 rows, no indexes) was scanned for each row until `facet_time_limit_ms` stopped it. Configured relationships are shown regardless.
 - Decision: a non-simple table with a foreign key to itself (`categories(id, parent_id -> categories, movie_id -> movies)`) is a tree, not a junction, and is skipped. Simple ones are detected as before.
 - Three or more foreign keys: still not detected.
 
@@ -51,7 +51,7 @@ tables:
 
 Names that do not resolve are skipped silently.
 
-The foreign key scan runs one `sqlite_master` + `pragma_foreign_key_list` query and is cached with `db._cached_schema_lookup(("m2m_foreign_keys",))`. The existing `m2m_relations_for_table` (used to suggest facets) now uses the same cache.
+Detection never uses the `pragma_foreign_key_list(...)`-style table-valued functions: those resolve like ordinary relation names, so a user table or view called `pragma_foreign_key_list` shadowed them (every table page in the database was a 500, and the fake rows could spoof relationships). The `PRAGMA` statement form cannot be shadowed. On a generated database with 2,000 tables (2,498 foreign key columns) the uncached scan went from 6.3 ms to 13.6 ms; it runs once per schema change. The foreign key scan lists the tables in `sqlite_master` and runs a `PRAGMA foreign_key_list("name")` statement for each, and is cached with `db._cached_schema_lookup(("m2m_foreign_keys",))`. The existing `m2m_relations_for_table` (used to suggest facets) now uses the same cache.
 
 ## Prefetch
 
@@ -279,7 +279,7 @@ Code: the "Many-to-many link editor" section near the end of `datasette/static/e
 "Extra columns" is the user-facing name (UI text and docs) for a junction table's columns other than its two foreign keys, an `INTEGER` primary key (rowid) and generated columns. Code that predates this keeps `through` (`m2m_through`, `_m2m.J.through`); internal helpers in `datasette/m2m.py`:
 
 - `junction_extra_columns(db, relation)` returns the `Column` objects; shared by `_displayed_from_relation`, `inline_m2m_through` and the write view's "required column" check (`extra_column_required()`). Generated columns are now excluded from `m2m_through` too.
-- `junction_pair_is_unique(db, relation)`: the junction's primary key is exactly the two foreign key columns, or a non-partial unique index is exactly those two, in either order. The index lookup is one `pragma_index_list`/`pragma_index_info` query, cached with `_cached_schema_lookup(("m2m_unique_indexes", junction))`.
+- `junction_pair_is_unique(db, relation)`: the junction's primary key is exactly the two foreign key columns, or a non-partial unique index is exactly those two, in either order. The index lookup runs the `PRAGMA index_list` / `PRAGMA index_info` statements, cached with `_cached_schema_lookup(("m2m_unique_indexes", junction))`.
 - `DisplayedM2M` gained `extra_columns`, `unique_pair` and `junction_order` (the junction's pks, or `rowid`, used to order a non-unique pair's rows).
 
 ### JSON

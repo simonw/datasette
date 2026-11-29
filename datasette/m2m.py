@@ -27,6 +27,7 @@ from datasette.utils import (
     encode_key_value,
     escape_sqlite,
     path_from_row_pks,
+    refresh_schema,
     tilde_decode,
     tilde_encode,
     untyped_columns,
@@ -200,16 +201,44 @@ def _same_table(a, b):
     return a is not None and b is not None and a.lower() == b.lower()
 
 
+def _pragma_rows(conn, pragma, name):
+    """
+    Rows from the ``PRAGMA pragma("name")`` statement. Datasette never uses
+    the ``pragma_foreign_key_list(...)`` style table-valued functions here:
+    those are resolved like ordinary relation names, so a table or view
+    called ``pragma_foreign_key_list`` would shadow them. The statement form
+    always runs SQLite's own pragma. Statements cannot take parameters, so
+    the name is quoted as an identifier.
+    """
+    return [
+        tuple(row)
+        for row in conn.execute(f"PRAGMA {pragma}({_quote_identifier(name)})")
+    ]
+
+
+def _quote_identifier(name):
+    return '"{}"'.format(name.replace('"', '""'))
+
+
 def _all_foreign_keys_fn(conn):
-    return tuple(tuple(row) for row in conn.execute("""
-        select m.name as junction, f.id as id, f."from" as column,
-          f."table" as other_table,
-          (select count(*) from pragma_foreign_key_list(m.name) f2
-           where f2.id = f.id) as size
-        from sqlite_master m, pragma_foreign_key_list(m.name) f
-        where m.type = 'table'
-        order by m.name, f.id, f.seq
-    """).fetchall())
+    tables = [
+        row[0]
+        for row in conn.execute(
+            "select name from sqlite_master where type = 'table' order by name"
+        )
+    ]
+    result = []
+    for table in tables:
+        # (id, seq, table, from, to, on_update, on_delete, match)
+        rows = sorted(
+            _pragma_rows(conn, "foreign_key_list", table), key=lambda r: r[:2]
+        )
+        sizes = {}
+        for row in rows:
+            sizes[row[0]] = sizes.get(row[0], 0) + 1
+        for fk_id, _seq, other_table, column, *_ in rows:
+            result.append((table, fk_id, column, other_table, sizes[fk_id]))
+    return tuple(result)
 
 
 async def _all_foreign_keys(db):
@@ -696,19 +725,42 @@ def extra_column_required(column):
     return bool(column.notnull) and column.default_value is None
 
 
+def _index_list(conn, table):
+    """
+    ``[(index_name, unique, partial)]`` for the indexes on ``table``, sorted
+    by name, using the ``PRAGMA`` statement (see ``_pragma_rows()``)
+    """
+    refresh_schema(conn)
+    cursor = conn.execute(f"PRAGMA index_list({_quote_identifier(table)})")
+    names = [d[0] for d in cursor.description or ()]
+    indexes = []
+    for row in cursor.fetchall():
+        record = dict(zip(names, tuple(row)))
+        # "partial" was added to the pragma in SQLite 3.8.9
+        indexes.append(
+            (record["name"], bool(record["unique"]), bool(record.get("partial")))
+        )
+    return sorted(indexes)
+
+
+def _index_columns(conn, index_name):
+    """
+    The columns of an index in order, ``None`` for an expression. An index
+    is named with its own quoted name, so the index belongs to the table it
+    was listed for: index names are unique across a database.
+    """
+    # (seqno, cid, name)
+    rows = sorted(_pragma_rows(conn, "index_info", index_name), key=lambda r: r[0])
+    return [row[2] for row in rows]
+
+
 def _unique_indexes_fn(junction):
     def fn(conn):
         return tuple(
-            tuple(row)
-            for row in conn.execute(
-                """
-                select il.name, ii.name from pragma_index_list(:t) il,
-                  pragma_index_info(il.name) ii
-                where il."unique" and not il.partial
-                order by il.name, ii.seqno
-                """,
-                {"t": junction},
-            ).fetchall()
+            (index_name, column)
+            for index_name, unique, partial in _index_list(conn, junction)
+            if unique and not partial
+            for column in _index_columns(conn, index_name)
         )
 
     return fn
@@ -804,15 +856,11 @@ async def junction_is_simple(db, junction):
 def _index_first_columns_fn(table):
     def fn(conn):
         return tuple(
-            row[0]
-            for row in conn.execute(
-                """
-                select ii.name from pragma_index_list(:t) il,
-                  pragma_index_info(il.name) ii
-                where not il.partial and ii.seqno = 0
-                """,
-                {"t": table},
-            ).fetchall()
+            columns[0]
+            for index_name, _unique, partial in _index_list(conn, table)
+            if not partial
+            for columns in [_index_columns(conn, index_name)]
+            if columns
         )
 
     return fn

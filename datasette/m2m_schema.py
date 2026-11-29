@@ -22,7 +22,7 @@ in the same transaction.
 import re
 from dataclasses import dataclass, field
 
-from datasette.utils import escape_sqlite
+from datasette.utils import escape_sqlite, table_column_details
 from datasette.utils.sqlite import normalize_declared_type, sqlite_table_type
 
 # Same rule as the create table API
@@ -173,9 +173,12 @@ def junction_column_names(table, other_table):
 
 
 def _table_info(conn, table):
-    return conn.execute(
-        "select name, type, pk from pragma_table_info(?)", [table]
-    ).fetchall()
+    # The PRAGMA statement, not the pragma_table_info() table-valued
+    # function, which a table or view of that name would shadow
+    return [
+        (column.name, column.type or "", column.pk_position)
+        for column in table_column_details(conn, table)
+    ]
 
 
 def single_primary_key(conn, table, role="table"):

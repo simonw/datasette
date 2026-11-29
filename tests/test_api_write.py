@@ -3592,3 +3592,49 @@ async def test_delete_row_body_that_is_not_json(ds_write, content_type, body, st
     assert response.status_code == status, response.text
     remaining = (await db.execute("select count(*) from delete_bodies")).first()[0]
     assert remaining == (0 if status == 200 else 1)
+
+
+@pytest.mark.parametrize(
+    "args,rebuilds",
+    (
+        ({"name": "a"}, False),
+        ({"name": "a", "type": "integer"}, False),
+        ({"name": "a", "not_null": True, "default": 5}, False),
+        # SQLite's ALTER TABLE ADD COLUMN cannot be used for these
+        ({"name": "a", "default": 5}, True),
+        ({"name": "a", "default_expr": "current_timestamp"}, True),
+    ),
+)
+async def test_alter_add_column_rebuilds_only_for_defaults(tmp_path, args, rebuilds):
+    # As described in docs/json_api.rst: add_column alters the table in
+    # place unless it needs a rebuild to set a default
+    from datasette.utils.sqlite import sqlite_version
+
+    path = str(tmp_path / "data.db")
+    conn = sqlite3.connect(path)
+    conn.execute("create table t (id integer primary key, x text)")
+    conn.execute("insert into t values (1, 'one')")
+    conn.execute("create view v as select * from t")
+    conn.commit()
+    conn.close()
+    ds = Datasette([path])
+    ds.root_enabled = True
+    db = ds.get_database("data")
+    statements = []
+    await db.execute_write_fn(lambda conn: conn.set_trace_callback(statements.append))
+    response = await ds.client.post(
+        "/data/t/-/alter",
+        json={"operations": [{"op": "add_column", "args": args}]},
+        headers=_headers(write_token(ds)),
+    )
+    rebuilt = any(
+        statement.lower().startswith("create table") for statement in statements
+    )
+    if rebuilds and sqlite_version() < (3, 26, 0):
+        # A table that a view refers to cannot be rebuilt
+        assert response.status_code == 400, response.text
+        assert "error in view v" in response.json()["errors"][0]
+    else:
+        assert response.status_code == 200, response.text
+        assert rebuilt is rebuilds
+    ds.close()

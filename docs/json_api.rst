@@ -3758,9 +3758,11 @@ Supported operations:
 
 For foreign key operations that omit ``fk_column``, the referenced ``fk_table`` must have a single-column primary key. Datasette will return an error if it cannot identify a single primary key column for that table.
 
-Changes other than ``add_column``, ``rename_table`` and the many-to-many operations rebuild the table: a new table is created, the rows are copied into it, the old table is dropped and the new one is renamed. Two of these steps depend on the version of SQLite:
+``add_column``, ``rename_table`` and the many-to-many operations change the table in place, using ``ALTER TABLE``. Every other change rebuilds the table: a new table is created, the rows are copied into it, the old table is dropped and the new one is renamed. ``add_column`` also rebuilds the table if the column has a ``default`` or ``default_expr`` and is not ``not_null``: the column is added in place and the rebuild then sets its default. An ``add_column`` with ``not_null`` and a literal ``default`` is done in place. One with ``not_null`` and a ``default_expr`` cannot be done at all, because SQLite cannot add a column whose default is not a constant, such as ``CURRENT_TIMESTAMP``, to a table that has rows (or, in older versions of SQLite, to any table): the request fails with ``Cannot add a column with non-constant default``. A request that combines operations is rebuilt once if any of them needs it.
 
-- Before SQLite 3.26.0 a table that a view refers to cannot be rebuilt. The request fails with an error such as ``error in view movies_view: no such table: main.movies`` and nothing is changed.
+Two of these steps depend on the version of SQLite:
+
+- Before SQLite 3.26.0 a table that a view refers to cannot be rebuilt. A request that needs a rebuild, including an ``add_column`` with a default as described above, fails with an error such as ``error in view movies_view: no such table: main.movies`` and nothing is changed. Changes made in place, such as an ``add_column`` without a default, still work.
 - Before SQLite 3.26.0 ``rename_table`` only updates the foreign keys in other tables that reference the table if ``PRAGMA foreign_keys`` is on. Otherwise they are left pointing at the old name.
 
 A successful response returns the new schema and the previous schema. If the request used ``rename_table``, ``table``, ``table_url`` and ``table_api_url`` will use the new table name. Renaming a table through this endpoint triggers the :class:`~datasette.events.RenameTableEvent` event.

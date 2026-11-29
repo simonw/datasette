@@ -1871,6 +1871,48 @@ async def test_foreign_key_targets(ds_write):
     )
 
 
+@pytest.mark.parametrize("kind", ("table", "view"))
+async def test_foreign_key_targets_not_shadowed_by_pragma_table_info(tmp_path, kind):
+    # A table or view called pragma_table_info shadows the pragma_table_info()
+    # table-valued function: it made this endpoint a 500, or could spoof
+    # the reported primary keys
+    path = str(tmp_path / "data.db")
+    conn = sqlite3.connect(path)
+    conn.execute("create table owners (id integer primary key, name text)")
+    conn.execute("create table no_pk (name text)")
+    select = (
+        "select 0 as cid, 'name' as name, 'TEXT' as type, 0 as \"notnull\", "
+        "null as dflt_value, 1 as pk"
+    )
+    if kind == "view":
+        conn.execute(f"create view pragma_table_info as {select}")
+    else:
+        conn.execute(
+            "create table pragma_table_info "
+            '(cid, name, type, "notnull", dflt_value, pk)'
+        )
+        conn.execute(f"insert into pragma_table_info {select}")
+    conn.commit()
+    conn.close()
+    ds = Datasette([path])
+    ds.root_enabled = True
+    try:
+        response = await ds.client.get(
+            "/data/-/foreign-key-targets",
+            headers=_headers(
+                write_token(ds, permissions=["create-table", "view-table"])
+            ),
+        )
+        assert response.status_code == 200, response.text
+        targets = [
+            (t["fk_table"], t["fk_column"], t["type"])
+            for t in response.json()["targets"]
+        ]
+        assert targets == [("owners", "id", "integer")]
+    finally:
+        ds.close()
+
+
 async def test_foreign_key_targets_permission_denied(ds_write):
     token = write_token(ds_write, permissions=["ir"])
     response = await ds_write.client.get(

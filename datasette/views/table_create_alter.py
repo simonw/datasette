@@ -77,34 +77,37 @@ ALTER_TABLE_TYPE_FOR_SQLITE_TYPE = {
 FOREIGN_KEY_SUGGESTION_ROW_LIMIT = 500
 FOREIGN_KEY_SUGGESTION_TIME_LIMIT_MS = 50
 FOREIGN_KEY_SUGGESTION_TOTAL_TIME_LIMIT_MS = 200
-FOREIGN_KEY_TARGETS_SQL = """
-select
-  m.name as fk_table,
-  p.name as fk_column,
-  case
-    when upper(coalesce(p.type, '')) like '%INT%' then 'integer'
-    when upper(coalesce(p.type, '')) like '%CHAR%'
-      or upper(coalesce(p.type, '')) like '%CLOB%'
-      or upper(coalesce(p.type, '')) like '%TEXT%' then 'text'
-    when upper(coalesce(p.type, '')) like '%BLOB%'
-      or coalesce(p.type, '') = '' then 'blob'
-    when upper(coalesce(p.type, '')) like '%REAL%'
-      or upper(coalesce(p.type, '')) like '%FLOA%'
-      or upper(coalesce(p.type, '')) like '%' || 'DOU' || 'B' || '%' then 'real'
-    else 'numeric'
-  end as type
-from sqlite_master as m
-cross join pragma_table_info(m.name) as p
-where m.type = 'table'
-  and m.name not like 'sqlite_%'
-  and p.pk > 0
-  and (
-    select count(*)
-    from pragma_table_info(m.name) as p2
-    where p2.pk > 0
-  ) = 1
-order by m.name
-"""
+
+
+def _foreign_key_targets(conn):
+    """
+    ``[{"fk_table", "fk_column", "type"}]`` for every table with a
+    single-column primary key, ``type`` being that column's affinity.
+
+    This runs ``PRAGMA table_info`` statements rather than joining to the
+    ``pragma_table_info()`` table-valued function: that is resolved like an
+    ordinary relation name, so a table or view called ``pragma_table_info``
+    would shadow it, breaking this or spoofing the primary keys it reports.
+    """
+    targets = []
+    for (table,) in conn.execute(
+        "select name from sqlite_master where type = 'table' "
+        "and name not like 'sqlite_%' order by name"
+    ).fetchall():
+        pks = [
+            column
+            for column in table_column_details(conn, table)
+            if column.pk_position and not (column.hidden or column.generated)
+        ]
+        if len(pks) == 1:
+            targets.append(
+                {
+                    "fk_table": table,
+                    "fk_column": pks[0].name,
+                    "type": _sqlite_type_affinity(pks[0].type),
+                }
+            )
+    return targets
 
 
 class ForeignKeySuggestionTimedOut(Exception):
@@ -1207,7 +1210,7 @@ class DatabaseForeignKeyTargetsView(BaseView):
         )
         targets = [
             target
-            for target in (await db.execute(FOREIGN_KEY_TARGETS_SQL)).dicts()
+            for target in await db.execute_fn(_foreign_key_targets)
             if target["fk_table"] not in hidden_tables
         ]
         targets = await _filter_visible_foreign_key_targets(

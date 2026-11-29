@@ -318,3 +318,34 @@ async def test_editor_gets_full_values():
     # In the JS, the row JSON URL asks for full values
     js = (await ds.client.get("/-/static/edit-tools.js")).text
     assert 'url.searchParams.set("_m2m_full", "1");' in js
+
+
+@pytest.mark.parametrize(
+    "qs,full",
+    (
+        ("", False),
+        ("&_m2m_full=1", True),
+        ("&_m2m_full=0", False),
+        ("&_m2m_full=", False),
+        ("&_m2m_full=false", False),
+    ),
+)
+async def test_m2m_full_same_on_table_and_row_pages(qs, full):
+    ds = await _ds()
+    db = ds.get_database("data")
+    body = "word " * 40
+    await db.execute_write(
+        "insert into post_reviews (post_id, person_id, stars, body) values (1, 1, 4, ?)",
+        [body],
+    )
+    for path in ("/data/posts.json?_extra=m2m", "/data/posts/1.json?_extra=m2m"):
+        m2m = await _m2m(ds, path + qs)
+        (link,) = _links(m2m, "post_reviews")[1]
+        assert (link["through"]["body"] == body) is full, path
+        assert ("truncated" in link) is not full
+    data = (await ds.client.get("/data/posts.json?_extra=m2m_rows" + qs)).json()
+    (item,) = data["rows"][0]["post_reviews"]["items"]
+    assert (item["links"][0]["through"]["body"] == body) is full
+    for path in ("/data/posts?", "/data/posts/1?"):
+        html = (await ds.client.get(path + qs.lstrip("&"))).text
+        assert (body.rstrip() in html) is full, path

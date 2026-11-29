@@ -1205,8 +1205,14 @@ M2M_VALUE_DISPLAY_LENGTH = 100
 
 
 def m2m_full_from_request(request):
-    "True if ?_m2m_full=1 asks for the values of extra columns in full"
-    return bool(request is not None and request.args.get("_m2m_full"))
+    """
+    True if ?_m2m_full=1 asks for the values of extra columns in full.
+    ``?_m2m_full=0``, ``false`` or an empty value mean not in full.
+    """
+    if request is None:
+        return False
+    value = (request.args.get("_m2m_full") or "").strip().lower()
+    return value not in ("", "0", "false", "off", "no")
 
 
 def _extra_value_sql(alias, column, truncate=True):

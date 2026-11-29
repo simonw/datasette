@@ -16,6 +16,7 @@ from datasette.m2m import (
     displayed_m2m_relations_for_table,
     m2m_data_for_rows,
     m2m_failed,
+    m2m_full_from_request,
     m2m_size_from_request,
 )
 from datasette.m2m_html import row_m2m_sections
@@ -584,6 +585,7 @@ class RowView(BaseView):
                         pks,
                         size,
                         row_paths=[row_path],
+                        full=m2m_full_from_request(request),
                     )
                 except Exception as e:  # noqa: BLE001
                     # The page renders without its related tables sections

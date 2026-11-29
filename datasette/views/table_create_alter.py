@@ -1409,9 +1409,25 @@ class TableAlterView(BaseView):
                         rename_table_to is not None
                         and rename_table_to != current_table_name
                     ):
-                        operation_conn.execute(
-                            f"alter table {escape_sqlite(current_table_name)} rename to {escape_sqlite(rename_table_to)}"
-                        )
+                        # With PRAGMA legacy_alter_table on, which is the default
+                        # in some builds of SQLite including the one that ships
+                        # with macOS, a rename only updates the foreign keys that
+                        # reference the table if PRAGMA foreign_keys is on too.
+                        # Turn it off for the rename so they always follow it.
+                        legacy_alter_table = operation_conn.execute(
+                            "PRAGMA legacy_alter_table"
+                        ).fetchone()[0]
+                        if legacy_alter_table:
+                            operation_conn.execute("PRAGMA legacy_alter_table = OFF")
+                        try:
+                            operation_conn.execute(
+                                f"alter table {escape_sqlite(current_table_name)} rename to {escape_sqlite(rename_table_to)}"
+                            )
+                        finally:
+                            if legacy_alter_table:
+                                operation_conn.execute(
+                                    "PRAGMA legacy_alter_table = ON"
+                                )
                         current_table_name = rename_table_to
 
                 return current_table_name, _table_schema_from_conn(

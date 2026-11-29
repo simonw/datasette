@@ -10,6 +10,7 @@ Unreleased
 ----------
 
 - Arbitrary SQL queries can now use ``explain`` and ``explain query plan`` with ``insert``, ``update``, ``delete`` and ``replace`` statements.
+- Renaming a table using the :ref:`alter table API <TableAlterView>` or the alter table dialog now updates the foreign keys in other tables that reference it on every build of SQLite. Previously those foreign keys were left pointing at the old name on builds where ``PRAGMA legacy_alter_table`` is on by default, including the SQLite that ships with macOS.
 
 .. _v1_0_a44:
 

@@ -1501,6 +1501,40 @@ async def test_alter_table_integer_default_expr(
     assert row[1] == "integer"
 
 
+@pytest.mark.parametrize("legacy_alter_table", (False, True))
+async def test_alter_table_rename_table_updates_foreign_keys(
+    ds_write, legacy_alter_table
+):
+    # https://www.sqlite.org/pragma.html#pragma_legacy_alter_table is on by
+    # default in the SQLite that ships with macOS, where a rename used to
+    # leave foreign keys in other tables pointing at the old name
+    token = write_token(ds_write, permissions=["at"])
+    db = ds_write.get_database("data")
+    await db.execute_write(
+        "create table comments (id integer primary key, doc_id integer references docs(id))"
+    )
+    await db.execute_write(
+        "PRAGMA legacy_alter_table = {}".format("ON" if legacy_alter_table else "OFF")
+    )
+
+    response = await ds_write.client.post(
+        "/data/docs/-/alter",
+        json={"operations": [{"op": "rename_table", "args": {"to": "documents"}}]},
+        headers=_headers(token),
+    )
+    assert response.status_code == 200, response.text
+
+    foreign_keys = await db.foreign_keys_for_table("comments")
+    assert [(fk["column"], fk["other_table"]) for fk in foreign_keys] == [
+        ("doc_id", "documents")
+    ]
+    # The setting is put back the way it was
+    setting = await db.execute_write_fn(
+        lambda conn: conn.execute("PRAGMA legacy_alter_table").fetchone()[0]
+    )
+    assert bool(setting) is legacy_alter_table
+
+
 async def test_alter_table_rename_table(ds_write):
     token = write_token(ds_write, permissions=["at"])
     db = ds_write.get_database("data")

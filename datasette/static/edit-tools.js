@@ -11563,22 +11563,23 @@ function tableAlterM2MReviewItems(state, m2m) {
       var extra = preview
         ? preview.extra_columns || []
         : junction.extra_columns || [];
-      var linksText =
+      // Rows, not links: "deleting 21,466 rows and its role data"
+      var rowsText =
         count === null
-          ? "its links"
-          : m2mNumberText(count) + (count === 1 ? " link" : " links");
+          ? "all its rows"
+          : m2mNumberText(count) + (count === 1 ? " row" : " rows");
       var deletes;
       if (count === 0) {
         deletes = extra.length
-          ? ", which has no links, and its " +
+          ? ", which has no rows, and its " +
             m2mJoinNames(extra) +
             " column" +
             (extra.length === 1 ? "" : "s")
-          : ", which has no links";
+          : ", which has no rows";
       } else {
         deletes =
           ", deleting " +
-          linksText +
+          rowsText +
           (extra.length ? " and its " + m2mJoinNames(extra) + " data" : "");
       }
       appendTableAlterReviewText(
@@ -11596,17 +11597,19 @@ function tableAlterM2MReviewItems(state, m2m) {
       if (error) {
         text.appendChild(
           document.createTextNode(
-            " Could not count its links: " + error.message,
+            " Could not count its rows: " + error.message,
           ),
         );
       }
+      // "Confirm: delete movie_actors and its 21,466 rows", or just
+      // "Confirm: delete movie_actors" when it has no rows
       checkText.textContent =
-        "Delete " +
+        "Confirm: delete " +
         junction.junction +
         (count === null
-          ? " and all its links"
+          ? " and all its rows"
           : count
-            ? " and its " + linksText
+            ? " and its " + rowsText
             : "");
       delete checkbox.dataset.loading;
       checkbox.disabled = state.isSaving;

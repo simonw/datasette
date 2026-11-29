@@ -6425,9 +6425,9 @@ def test_m2m_alter_dialog_removes_relationship(page, m2m_schema_server):
     save.click()
     checkbox = dialog.locator(".m2m-schema-confirm-input")
     confirm = dialog.locator(".m2m-schema-confirm")
-    expect(confirm).to_have_text("Delete movie_actors and its 3 links")
+    expect(confirm).to_have_text("Confirm: delete movie_actors and its 3 rows")
     assert review_lines(dialog)[0].startswith(
-        "Drop junction table movie_actors, deleting 3 links and its role data."
+        "Drop junction table movie_actors, deleting 3 rows and its role data."
     )
     assert "Removing a relationship drops its junction table" in (
         dialog.locator(".table-alter-review-warning").inner_text()
@@ -6440,7 +6440,7 @@ def test_m2m_alter_dialog_removes_relationship(page, m2m_schema_server):
     assert "movie_actors" in m2m_names(m2m_schema_server, "movies")
     assert "Will be removed" in item.text_content()
     save.click()
-    expect(confirm).to_have_text("Delete movie_actors and its 3 links")
+    expect(confirm).to_have_text("Confirm: delete movie_actors and its 3 rows")
     assert save.is_disabled()
     checkbox.check()
     assert save.is_enabled()

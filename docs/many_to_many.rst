@@ -419,6 +419,6 @@ Each other table that references the row through a column that can be cleared ge
 
 The notes say the same whatever is chosen. The Delete button says what will happen: "Delete row", "Delete row and 20 linked rows", "Delete row, clear 4 references" or "Delete row and 20 linked rows, clear 4 references". Rows deleted through the choice for a junction table that is not simple count as linked rows. Clearing, deleting the links and deleting the row happen in one transaction.
 
-A row that nothing points at gets the plain dialog. If the dialog cannot find out what points at the row, it says so, and the row can still be deleted, without deleting links or clearing references.
+A row that nothing points at gets the plain dialog. While the dialog is finding out what points at the row it says "Checking what links to this row…", and the Delete button keeps focus but does nothing, so pressing Enter straight away cannot delete the row without its links. If the dialog cannot find out what points at the row, it says so, and the row can then be deleted, without deleting links or clearing references.
 
 The dialog uses the ``delete_links`` and ``clear_references`` keys of the :ref:`row delete API <RowDeleteView_delete_links>`, which can also be used directly.

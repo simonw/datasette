@@ -1969,6 +1969,11 @@ def test_delete_row_flow_removes_row(page, datasette_server):
     dialog.wait_for()
     assert dialog.locator(".modal-title").inner_text() == "Delete row 1 from projects?"
     assert dialog.locator(".row-delete-label").inner_text() == "Build Datasette"
+    # Enter does nothing until the lookup of what links to the row is done
+    page.wait_for_function(
+        "!document.querySelector('.row-delete-confirm')"
+        ".hasAttribute('aria-disabled')"
+    )
     dialog.locator(".row-delete-confirm").press("Enter")
 
     page.locator(".row-mutation-status", has_text="Deleted row 1").wait_for()
@@ -6590,6 +6595,69 @@ def test_row_delete_dialog_lookup_failure_still_deletes(page, m2m_server):
     assert request.value.post_data is None
     page.locator(".row-mutation-status", has_text="Deleted row 1.").wait_for()
     assert m2m_movie_references(m2m_server, 1) == {**MOVIE_1_REFERENCES, "movies": 0}
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("lookup", ("succeeds", "fails"))
+def test_row_delete_dialog_cannot_confirm_before_lookup(page, m2m_server, lookup):
+    # Confirming before the lookup returns would send no body, deleting the
+    # row and leaving its links behind
+    held = []
+    page.route("**/m2m/movies/1.json?*", lambda route: held.append(route))
+    deletes = []
+    page.on(
+        "request",
+        lambda request: deletes.append(request) if "/-/delete" in request.url else None,
+    )
+    dialog = open_m2m_delete_dialog(page, m2m_server, 1)
+    while not held:
+        page.wait_for_timeout(20)
+    confirm = dialog.locator(".row-delete-confirm")
+    # The loading state, with the Delete button focused but unavailable
+    dialog.locator(".row-delete-references-loading").wait_for()
+    assert confirm.get_attribute("aria-disabled") == "true"
+    assert page.evaluate(
+        "document.activeElement === document.querySelector('.row-delete-confirm')"
+    )
+    page.keyboard.press("Enter")
+    # Playwright's click() waits for an aria-disabled button to be enabled
+    confirm.dispatch_event("click")
+    page.wait_for_timeout(300)
+    assert deletes == []
+    assert dialog.is_visible()
+    assert m2m_movie_references(m2m_server, 1) == MOVIE_1_REFERENCES
+    # Cancel still works while it loads
+    assert dialog.locator(".row-delete-cancel").is_enabled()
+    if lookup == "fails":
+        held[0].abort()
+        dialog.locator(".row-delete-warning").wait_for()
+        expected_label = "Delete"
+    else:
+        held[0].continue_()
+        wait_for_delete_references(page)
+        expected_label = MOVIE_1_DEFAULT_LABEL
+    page.wait_for_function(
+        "!document.querySelector('.row-delete-confirm')"
+        ".hasAttribute('aria-disabled')"
+    )
+    # Focus has not moved, and screen readers are told it can now be used
+    assert page.evaluate(
+        "document.activeElement === document.querySelector('.row-delete-confirm')"
+    )
+    assert confirm.inner_text() == expected_label
+    assert dialog.locator(".row-delete-outcome").inner_text() == expected_label + "."
+    with page.expect_request("**/1/-/delete*") as request:
+        page.keyboard.press("Enter")
+    if lookup == "fails":
+        # The documented behaviour when the lookup fails: no link options
+        assert request.value.post_data is None
+    else:
+        assert json.loads(request.value.post_data)["delete_links"] == [
+            "movie_genres",
+            "movie_actors",
+            "movie_crew",
+        ]
+    assert len(deletes) == 1
 
 
 @pytest.fixture

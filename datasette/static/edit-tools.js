@@ -4661,7 +4661,10 @@ function ensureRowDeleteDialog(manager) {
       document.activeElement === rowDeleteDialogState.confirmButton
     ) {
       ev.preventDefault();
-      if (!rowDeleteDialogState.isBusy) {
+      if (
+        !rowDeleteDialogState.isBusy &&
+        !rowDeleteWaitingForReferences(rowDeleteDialogState)
+      ) {
         rowDeleteDialogState.confirmButton.click();
       }
     }
@@ -4677,6 +4680,11 @@ function ensureRowDeleteDialog(manager) {
     "click",
     async function () {
       var state = rowDeleteDialogState;
+      // Until the lookup has finished or failed, the dialog does not know
+      // what deleting the row would leave behind
+      if (state.isBusy || rowDeleteWaitingForReferences(state)) {
+        return;
+      }
       clearRowDeleteDialogError(state);
       setRowDeleteDialogBusy(state, true);
 
@@ -4786,6 +4794,22 @@ function openRowDeleteDialog(button, manager) {
   loadRowDeleteReferences(state, row);
 }
 
+// True while the references lookup is running. The Delete button keeps
+// focus but is aria-disabled and does nothing: confirming before the
+// lookup returns would send no delete_links or clear_references, deleting
+// the row and leaving its links behind.
+function rowDeleteWaitingForReferences(state) {
+  return state.references === null;
+}
+
+function setRowDeleteConfirmWaiting(state, waiting) {
+  if (waiting) {
+    state.confirmButton.setAttribute("aria-disabled", "true");
+  } else {
+    state.confirmButton.removeAttribute("aria-disabled");
+  }
+}
+
 // What points at a row: its many-to-many links, and rows in other tables
 // with a foreign key to it. Counts stop at 10,000 and are time limited.
 function rowDeleteReferencesUrl(row) {
@@ -4805,6 +4829,7 @@ var ROW_DELETE_REFERENCES_TIMEOUT_MS = 15000;
 async function loadRowDeleteReferences(state, row) {
   var lookup = ++state.referencesLookup;
   state.references = null;
+  setRowDeleteConfirmWaiting(state, true);
   renderRowDeleteReferences(state, { loading: true });
   updateRowDeleteConfirmLabel(state);
   var url = rowDeleteReferencesUrl(row);
@@ -4842,6 +4867,10 @@ async function loadRowDeleteReferences(state, row) {
   state.references = references;
   renderRowDeleteReferences(state, references);
   updateRowDeleteConfirmLabel(state);
+  setRowDeleteConfirmWaiting(state, false);
+  // Focus is normally still on the Delete button: say that it can now be
+  // used, and what it will do
+  state.outcome.textContent = state.confirmButton.textContent + ".";
 }
 
 // A junction row that links a row to itself, such as related_movies

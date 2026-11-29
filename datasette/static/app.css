@@ -4034,9 +4034,16 @@ dialog.row-delete-dialog {
 }
 
 .row-delete-dialog .modal-btn-danger:disabled,
-.row-delete-dialog .modal-btn-danger:disabled:hover {
+.row-delete-dialog .modal-btn-danger:disabled:hover,
+.row-delete-dialog .modal-btn-danger[aria-disabled="true"],
+.row-delete-dialog .modal-btn-danger[aria-disabled="true"]:hover {
     background: #d98c8c;
     color: #fff;
+}
+
+/* Waiting for the references lookup: focusable, but does nothing yet */
+.row-delete-dialog .modal-btn-danger[aria-disabled="true"] {
+    cursor: progress;
 }
 
 dialog.row-edit-dialog {

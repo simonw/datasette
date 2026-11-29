@@ -259,10 +259,19 @@ def write_wrapper(datasette, database, request, transaction):
                 " where type='table' and rootpage != 0"
             ).fetchall()
         }
-        # Detect renames: same rootpage, different name
+        # Detect renames: same rootpage, different name. A table dropped in
+        # the same write can free a page that another table then uses, so
+        # the old name must be gone and the new name must be new
+        before_names = set(before.values())
+        after_names = set(after.values())
         for rootpage, old_name in before.items():
             new_name = after.get(rootpage)
-            if new_name and new_name != old_name:
+            if (
+                new_name
+                and new_name != old_name
+                and old_name not in after_names
+                and new_name not in before_names
+            ):
                 track_event(
                     RenameTableEvent(
                         actor=request.actor if request else None,

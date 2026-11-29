@@ -1236,6 +1236,7 @@ class RowUpdateView(BaseView):
             M2MWriteError,
             check_row_m2m_update,
             prepare_row_m2m,
+            reread_row,
             row_m2m_events_and_response,
             write_row_m2m,
         )
@@ -1332,8 +1333,13 @@ class RowUpdateView(BaseView):
                 sqlite_utils.Database(conn)[resolved.table].update(
                     resolved.pk_values, update, alter=alter
                 )
-            # In the same transaction, so a failure here undoes the update
-            return write_row_m2m(conn, plans, resolved.row)
+            if not plans:
+                return []
+            # In the same transaction, so a failure here undoes the update.
+            # The row is read again: it may have been deleted since it was
+            # read, which the update alone would not notice if only links
+            # change
+            return write_row_m2m(conn, plans, reread_row(conn, resolved))
 
         try:
             m2m_done = await resolved.db.execute_write_fn(update_row, request=request)

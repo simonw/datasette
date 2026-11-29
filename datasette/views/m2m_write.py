@@ -46,6 +46,9 @@ M2M_MAX_WRITE_VALUES = 1000
 # Most add, update and remove items in all, across every relationship, in
 # the m2m key of one row update or row insert request
 M2M_MAX_REQUEST_VALUES = 1000
+# Values to add checked per query: one bound parameter each, below the 999
+# that SQLite before 3.32 allows
+_ADD_CHECK_CHUNK = 500
 
 
 class M2MWriteError(Exception):
@@ -394,7 +397,6 @@ class M2MWritePlan:
                             ),
                         )
                     )
-            missing = []
             seen = set()
             for value, through, create in add_items:
                 if create is not None:
@@ -406,26 +408,9 @@ class M2MWritePlan:
                 if json.dumps(value) in seen:
                     continue
                 seen.add(json.dumps(value))
-                rows = await db.execute(
-                    "select {col} from {other} where {col} = :value limit 1".format(
-                        col=escape_sqlite(relation.other_column),
-                        other=escape_sqlite(relation.other_table),
-                    ),
-                    {"value": value},
-                )
-                row = rows.first()
-                if row is None:
-                    missing.append(value)
-                else:
-                    plan.to_add.append((row[0], through, None))
-            if missing:
-                raise M2MWriteError(
-                    "Values not found in {}.{}: {}".format(
-                        relation.other_table,
-                        relation.other_column,
-                        ", ".join(json.dumps(v) for v in missing),
-                    )
-                )
+                # Checked against the other table inside the write, see
+                # resolve_add_values()
+                plan.to_add.append((value, through, None))
 
         plan.junction_pks = await db.primary_keys(relation.junction) or ["rowid"]
         # A new row is only created if no row has that label already, when
@@ -434,6 +419,52 @@ class M2MWritePlan:
             db, relation.other_table, displayed.create_label_column
         )
         return plan
+
+    def resolve_add_values(self, conn):
+        """
+        Inside the write transaction: check that the values to add exist in
+        the other table, a chunk of values per query, and swap each one for
+        the other table's own value, so "3" sent for an integer key is
+        stored as 3. Raises ``M2MWriteError`` naming every missing value.
+        """
+        if getattr(self, "_add_values_resolved", False):
+            return
+        relation = self.relation
+        pending = [
+            (i, value)
+            for i, (value, _, create_label) in enumerate(self.to_add)
+            if create_label is None
+        ]
+        found = {}
+        for start in range(0, len(pending), _ADD_CHECK_CHUNK):
+            chunk = pending[start : start + _ADD_CHECK_CHUNK]
+            # An = comparison applies the column's affinity, as a single
+            # "where col = :value" would
+            sql = (
+                "with v(i, value) as (values {}) select v.i, (select {col} "
+                "from {other} where {col} = v.value limit 1) from v"
+            ).format(
+                ", ".join(f"({i}, ?)" for i, _ in chunk),
+                col=escape_sqlite(relation.other_column),
+                other=escape_sqlite(relation.other_table),
+            )
+            for i, stored in conn.execute(sql, [value for _, value in chunk]):
+                found[i] = stored
+        missing = [value for i, value in pending if found.get(i) is None]
+        if missing:
+            raise M2MWriteError(
+                "Values not found in {}.{}: {}".format(
+                    relation.other_table,
+                    relation.other_column,
+                    ", ".join(json.dumps(v) for v in missing),
+                )
+            )
+        self.to_add = [
+            (found[i], through, None) if create_label is None else item
+            for i, item in enumerate(self.to_add)
+            for _value, through, create_label in [item]
+        ]
+        self._add_values_resolved = True
 
     def write(self, conn, near_value):
         """
@@ -450,6 +481,7 @@ class M2MWritePlan:
             raise M2MWriteError(
                 f"Row has no value in {relation.table_column} to link from"
             )
+        self.resolve_add_values(conn)
         junction_sql = escape_sqlite(relation.junction)
         near_sql = escape_sqlite(relation.near_column)
         far_sql = escape_sqlite(relation.far_column)
@@ -674,6 +706,28 @@ class M2MWritePlan:
         return data
 
 
+def reread_row(conn, resolved):
+    """
+    The row that ``resolved`` was read as, read again by its primary key
+    inside the write transaction that ``conn`` is in, as a dictionary.
+    Raises a 404 ``M2MWriteError`` if it has been deleted since.
+    """
+    cursor = conn.execute(resolved.sql, resolved.params)
+    row = cursor.fetchone()
+    if row is None:
+        raise M2MWriteError(
+            "Row not found: it was deleted before the links were written", 404
+        )
+    return dict(zip([d[0] for d in cursor.description], tuple(row)))
+
+
+def _near_value(row, relation):
+    try:
+        return row[relation.table_column]
+    except (KeyError, IndexError):
+        raise M2MWriteError(f"Row has no {relation.table_column} column to link with")
+
+
 class M2MWriteView(BaseView):
     name = "row-m2m"
 
@@ -709,17 +763,14 @@ class M2MWriteView(BaseView):
         except M2MWriteError as e:
             return Response.error(e.errors, e.status)
 
-        try:
-            near_value = resolved.row[relation.table_column]
-        except (KeyError, IndexError):
-            return Response.error(
-                [f"Row has no {relation.table_column} column to link with"], 400
-            )
+        def write(conn):
+            # The row as it is now, inside the transaction: it may have been
+            # deleted, or its linking column changed, since it was read
+            near_value = _near_value(reread_row(conn, resolved), relation)
+            return near_value, plan.write(conn, near_value)
 
         try:
-            result = await db.execute_write_fn(
-                lambda conn: plan.write(conn, near_value), request=request
-            )
+            near_value, result = await db.execute_write_fn(write, request=request)
         except M2MWriteError as e:
             # Nothing was written: the whole request is one transaction
             return Response.error(e.errors, e.status)
@@ -814,18 +865,25 @@ def check_row_m2m_update(plans, update, row):
 def write_row_m2m(conn, plans, row):
     """
     Carry out ``plans`` for ``row``, inside the transaction that ``conn`` is
-    in. Returns ``[(plan, near_value, result)]``. Any error is raised as an
+    in. ``row`` must have been read in that transaction, see
+    ``reread_row()``. Returns ``[(plan, near_value, result)]``. Any error is raised as an
     ``M2MWriteError`` naming the relationship, for the caller to roll back.
     """
+    errors = []
+    for plan in plans:
+        # Every missing value of every relationship, before writing any
+        try:
+            plan.resolve_add_values(conn)
+        except M2MWriteError as e:
+            errors.append(_prefixed(plan.name, e))
+    if errors:
+        raise M2MWriteError([m for error in errors for m in error.errors])
     done = []
     for plan in plans:
-        column = plan.relation.table_column
         try:
-            near_value = row[column]
-        except (KeyError, IndexError):
-            raise M2MWriteError(
-                f"m2m.{plan.name}: Row has no {column} column to link with"
-            )
+            near_value = _near_value(row, plan.relation)
+        except M2MWriteError as e:
+            raise _prefixed(plan.name, e)
         try:
             result = plan.write(conn, near_value)
         except M2MWriteError as e:

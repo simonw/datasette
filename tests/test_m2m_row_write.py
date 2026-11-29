@@ -650,3 +650,116 @@ async def test_null_linking_value_row_has_no_editor_entry(slug_ds):
     # The link editor only offers a field for rows with an entry
     assert "1" in m2m["slug_tags"]["rows"]
     assert "2" not in m2m["slug_tags"]["rows"]
+
+
+def _after_prepare(monkeypatch, sql):
+    "Run ``sql`` once the links have been checked, before they are written"
+    from datasette.views.m2m_write import M2MWritePlan
+
+    original = M2MWritePlan.prepare.__func__
+
+    async def prepare(cls, datasette, request, db, *args, **kwargs):
+        plan = await original(cls, datasette, request, db, *args, **kwargs)
+        await db.execute_write(sql)
+        return plan
+
+    monkeypatch.setattr(M2MWritePlan, "prepare", classmethod(prepare))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path,body,error",
+    (
+        (
+            "/data/posts/1/-/m2m/post_tags",
+            {"add": [3]},
+            "Row not found: it was deleted before the links were written",
+        ),
+        (
+            "/data/posts/1/-/update",
+            {"m2m": {"post_tags": {"add": [3]}}},
+            "Row not found: it was deleted before the links were written",
+        ),
+    ),
+)
+async def test_row_deleted_before_links_written(ds, monkeypatch, path, body, error):
+    _after_prepare(monkeypatch, "delete from posts where id = 1")
+    response = await _post(ds, path, body)
+    assert response.status_code == 404, response.text
+    assert response.json()["errors"] == [error]
+    rows = (await ds.get_database("data").execute("select * from post_tags")).rows
+    assert [tuple(r) for r in rows] == [(1, 1), (1, 2)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path,body,error",
+    (
+        (
+            "/data/posts/1/-/m2m/post_tags",
+            {"add": [3]},
+            "Values not found in tags.id: 3",
+        ),
+        (
+            "/data/posts/1/-/update",
+            {"update": {"title": "x"}, "m2m": {"post_tags": {"add": [3]}}},
+            "m2m.post_tags: Values not found in tags.id: 3",
+        ),
+    ),
+)
+async def test_added_value_deleted_before_write(ds, monkeypatch, path, body, error):
+    _after_prepare(monkeypatch, "delete from tags where id = 3")
+    before = await _state(ds)
+    response = await _post(ds, path, body)
+    assert response.status_code == 400, response.text
+    assert response.json()["errors"] == [error]
+    after = await _state(ds)
+    assert after["post_tags"] == before["post_tags"]
+    assert after["posts"] == before["posts"]
+
+
+@pytest.mark.asyncio
+async def test_added_values_checked_in_batches_inside_transaction(ds):
+    db = ds.get_database("data")
+    await db.execute_write_script(
+        "insert into tags (id, name) select value, 'tag' || value from "
+        "(with recursive n(value) as (select 10 union all select value + 1 "
+        "from n where value < 709) select value from n)"
+    )
+    read_queries = []
+    original_execute = db.execute
+
+    async def execute(sql, *args, **kwargs):
+        read_queries.append(sql)
+        return await original_execute(sql, *args, **kwargs)
+
+    db.execute = execute
+    statements = []
+    await db.execute_write_fn(lambda conn: conn.set_trace_callback(statements.append))
+    try:
+        values = list(range(10, 710)) + [9999, 8888]
+        response = await _post(
+            ds, "/data/posts/2/-/m2m/post_tags", {"add": [str(v) for v in values]}
+        )
+        assert response.status_code == 400, response.text
+        assert response.json()["errors"] == [
+            'Values not found in tags.id: "9999", "8888"'
+        ]
+        checks = [s for s in statements if "with v(i, value)" in s]
+        # 702 values, 500 per query
+        assert len(checks) == 2
+        assert not [q for q in read_queries if "from tags" in q.lower()]
+        statements.clear()
+        response = await _post(
+            ds, "/data/posts/2/-/m2m/post_tags", {"add": [str(v) for v in values[:-2]]}
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["added"] == 700
+    finally:
+        await db.execute_write_fn(lambda conn: conn.set_trace_callback(None))
+        del db.execute
+    # Stored as the tags table's own integer values
+    rows = await db.execute(
+        "select count(*) from post_tags where post_id = 2 and typeof(tag_id) = 'integer'"
+    )
+    assert rows.first()[0] == 700

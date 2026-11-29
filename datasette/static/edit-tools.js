@@ -9,18 +9,53 @@ var TABLE_CREATE_AUTOMATIC_PK = "__datasette_automatic_pk__";
 var TABLE_ALTER_DIALOG_ID = "table-alter-dialog";
 var tableAlterDialogState = null;
 
+// Create an element. props sets: class (className), text (textContent),
+// attrs (setAttribute for each), dataset (dataset[key] for each), on
+// (addEventListener for each) and any other key as a property, such as
+// type, id, value, hidden or disabled - applied in the order given. Each
+// further argument is appended as a child: a node, or a string as text.
+function el(tag, props) {
+  var node = document.createElement(tag);
+  Object.keys(props || {}).forEach(function (key) {
+    var value = props[key];
+    if (key === "class") {
+      node.className = value;
+    } else if (key === "text") {
+      node.textContent = value;
+    } else if (key === "attrs" || key === "dataset" || key === "on") {
+      Object.keys(value).forEach(function (name) {
+        if (key === "attrs") {
+          node.setAttribute(name, value[name]);
+        } else if (key === "dataset") {
+          node.dataset[name] = value[name];
+        } else {
+          node.addEventListener(name, value[name]);
+        }
+      });
+    } else {
+      node[key] = value;
+    }
+  });
+  for (var i = 2; i < arguments.length; i += 1) {
+    var child = arguments[i];
+    node.appendChild(
+      typeof child === "string" ? document.createTextNode(child) : child,
+    );
+  }
+  return node;
+}
+
 function ensureRowMutationStatus(manager) {
   var status = document.querySelector(".row-mutation-status");
   if (status) {
     return status;
   }
 
-  status = document.createElement("p");
-  status.className = "row-mutation-status";
-  status.hidden = true;
-  status.setAttribute("role", "status");
-  status.setAttribute("aria-live", "polite");
-  status.setAttribute("tabindex", "-1");
+  status = el("p", {
+    class: "row-mutation-status",
+    hidden: true,
+    attrs: { role: "status", "aria-live": "polite", tabindex: "-1" },
+  });
 
   var tableWrapper = document.querySelector(manager.selectors.tableWrapper);
   if (tableWrapper && tableWrapper.parentNode) {
@@ -79,9 +114,10 @@ function sqliteColumnTypeLabel(type) {
 
 function populateSqliteColumnTypeSelect(select, type, options) {
   options.forEach(function (option) {
-    var optionElement = document.createElement("option");
-    optionElement.value = option;
-    optionElement.textContent = sqliteColumnTypeLabel(option);
+    var optionElement = el("option", {
+      value: option,
+      text: sqliteColumnTypeLabel(option),
+    });
     select.appendChild(optionElement);
   });
   select.value = options.indexOf(type) === -1 ? options[0] : type;
@@ -92,19 +128,19 @@ function updateSelectPlaceholder(select, placeholderClass) {
 }
 
 function createCustomColumnTypeSelect(options, className, placeholderClass) {
-  var select = document.createElement("select");
-  select.className = className;
-  select.setAttribute("aria-label", "Custom column type");
-  var blankOption = document.createElement("option");
-  blankOption.value = "";
-  blankOption.textContent = "- custom type -";
+  var select = el("select", {
+    class: className,
+    attrs: { "aria-label": "Custom column type" },
+  });
+  var blankOption = el("option", { value: "", text: "- custom type -" });
   select.appendChild(blankOption);
   options.forEach(function (option) {
-    var optionElement = document.createElement("option");
-    optionElement.value = option.name;
-    optionElement.textContent = option.description
-      ? option.description + " (" + option.name + ")"
-      : option.name;
+    var optionElement = el("option", {
+      value: option.name,
+      text: option.description
+        ? option.description + " (" + option.name + ")"
+        : option.name,
+    });
     select.appendChild(optionElement);
   });
   updateSelectPlaceholder(select, placeholderClass);
@@ -177,20 +213,18 @@ function createDefaultExpressionSelect(
   placeholderClass,
   value,
 ) {
-  var select = document.createElement("select");
-  select.className = className;
-  var blankOption = document.createElement("option");
-  blankOption.value = "";
-  blankOption.textContent = "- default expr -";
+  var select = el("select", { class: className });
+  var blankOption = el("option", { value: "", text: "- default expr -" });
   select.appendChild(blankOption);
   options.forEach(function (option) {
     var normalized = normalizeDefaultExpressionOption(option);
     if (!normalized.value) {
       return;
     }
-    var optionElement = document.createElement("option");
-    optionElement.value = normalized.value;
-    optionElement.textContent = normalized.label;
+    var optionElement = el("option", {
+      value: normalized.value,
+      text: normalized.label,
+    });
     select.appendChild(optionElement);
   });
   select.value = value || "";
@@ -199,26 +233,22 @@ function createDefaultExpressionSelect(
 }
 
 function createSchemaDialogDefaultControls(prefix, index, expressions, column) {
-  var defaultDetails = document.createElement("details");
-  defaultDetails.className = prefix + "-default-options";
-  defaultDetails.open = !!(
-    column &&
-    (column.defaultValue || column.defaultExpr)
-  );
-  var summary = document.createElement("summary");
-  summary.textContent = "Set a default value";
+  var defaultDetails = el("details", {
+    class: prefix + "-default-options",
+    open: !!(column && (column.defaultValue || column.defaultExpr)),
+  });
+  var summary = el("summary", { text: "Set a default value" });
   defaultDetails.appendChild(summary);
 
-  var defaultGrid = document.createElement("div");
-  defaultGrid.className = prefix + "-default-grid";
+  var defaultGrid = el("div", { class: prefix + "-default-grid" });
 
   var defaultExprId = prefix + "-column-default-expr-" + index;
-  var defaultExprField = document.createElement("div");
-  defaultExprField.className = prefix + "-detail-field";
-  var defaultExprLabel = document.createElement("label");
-  defaultExprLabel.className = prefix + "-detail-label";
-  defaultExprLabel.setAttribute("for", defaultExprId);
-  defaultExprLabel.textContent = "Default expression";
+  var defaultExprField = el("div", { class: prefix + "-detail-field" });
+  var defaultExprLabel = el("label", {
+    class: prefix + "-detail-label",
+    attrs: { for: defaultExprId },
+    text: "Default expression",
+  });
   var defaultExprSelect = createDefaultExpressionSelect(
     expressions,
     prefix + "-input " + prefix + "-default-expr",
@@ -231,20 +261,21 @@ function createSchemaDialogDefaultControls(prefix, index, expressions, column) {
   defaultExprField.appendChild(defaultExprSelect);
 
   var defaultId = prefix + "-column-default-" + index;
-  var defaultField = document.createElement("div");
-  defaultField.className = prefix + "-detail-field";
-  var defaultLabel = document.createElement("label");
-  defaultLabel.className = prefix + "-detail-label";
-  defaultLabel.setAttribute("for", defaultId);
-  defaultLabel.textContent = "or default to a specific value";
-  var defaultInput = document.createElement("input");
-  defaultInput.id = defaultId;
-  defaultInput.className = prefix + "-input " + prefix + "-default";
-  defaultInput.type = "text";
-  defaultInput.autocomplete = "off";
-  defaultInput.placeholder = "default";
-  defaultInput.setAttribute("aria-label", "or default to a specific value");
-  defaultInput.value = column && column.defaultValue ? column.defaultValue : "";
+  var defaultField = el("div", { class: prefix + "-detail-field" });
+  var defaultLabel = el("label", {
+    class: prefix + "-detail-label",
+    attrs: { for: defaultId },
+    text: "or default to a specific value",
+  });
+  var defaultInput = el("input", {
+    id: defaultId,
+    class: prefix + "-input " + prefix + "-default",
+    type: "text",
+    autocomplete: "off",
+    placeholder: "default",
+    attrs: { "aria-label": "or default to a specific value" },
+    value: column && column.defaultValue ? column.defaultValue : "",
+  });
   defaultField.appendChild(defaultLabel);
   defaultField.appendChild(defaultInput);
 
@@ -282,19 +313,19 @@ var COLUMN_MOVE_ICONS = {
 };
 
 function createSchemaDialogIconButton(prefix, modifier, ariaLabel, title, svg) {
-  var button = document.createElement("button");
-  button.type = "button";
-  button.className = prefix + "-icon-button " + prefix + "-" + modifier;
-  button.setAttribute("aria-label", ariaLabel);
-  button.title = title;
-  button.dataset.defaultTitle = title;
-  button.innerHTML = svg;
+  var button = el("button", {
+    type: "button",
+    class: prefix + "-icon-button " + prefix + "-" + modifier,
+    attrs: { "aria-label": ariaLabel },
+    title: title,
+    dataset: { defaultTitle: title },
+    innerHTML: svg,
+  });
   return button;
 }
 
 function createSchemaDialogMoveControls(prefix) {
-  var moveControls = document.createElement("div");
-  moveControls.className = prefix + "-move-controls";
+  var moveControls = el("div", { class: prefix + "-move-controls" });
 
   var moveTopButton = createSchemaDialogIconButton(
     prefix,
@@ -340,12 +371,15 @@ function createSchemaDialogMoveControls(prefix) {
 }
 
 function createSchemaDialogMoreOptionsButton(prefix, details) {
-  var expandButton = document.createElement("button");
-  expandButton.type = "button";
-  expandButton.className = prefix + "-more-options";
-  expandButton.setAttribute("aria-label", "Toggle column settings");
-  expandButton.setAttribute("aria-controls", details.id);
-  expandButton.setAttribute("aria-expanded", details.hidden ? "false" : "true");
+  var expandButton = el("button", {
+    type: "button",
+    class: prefix + "-more-options",
+    attrs: {
+      "aria-label": "Toggle column settings",
+      "aria-controls": details.id,
+      "aria-expanded": details.hidden ? "false" : "true",
+    },
+  });
   updateSchemaDialogMoreOptionsButton(expandButton);
   return expandButton;
 }
@@ -520,12 +554,15 @@ function foreignKeyTargetLabel(target) {
 }
 
 function appendForeignKeyTargetOption(select, target) {
-  var optionElement = document.createElement("option");
-  optionElement.value = foreignKeyTargetKey(target);
-  optionElement.dataset.fkTable = target.fk_table;
-  optionElement.dataset.fkColumn = target.fk_column;
-  optionElement.dataset.fkType = target.type;
-  optionElement.textContent = foreignKeyTargetLabel(target);
+  var optionElement = el("option", {
+    value: foreignKeyTargetKey(target),
+    dataset: {
+      fkTable: target.fk_table,
+      fkColumn: target.fk_column,
+      fkType: target.type,
+    },
+    text: foreignKeyTargetLabel(target),
+  });
   select.appendChild(optionElement);
   return optionElement;
 }
@@ -589,22 +626,22 @@ function populateSchemaDialogForeignKeySelect(
   var previousKey = select.value || select.dataset.selectedKey || "";
   select.textContent = "";
 
-  var blankOption = document.createElement("option");
-  blankOption.value = "";
-  blankOption.textContent = "- no foreign key -";
+  var blankOption = el("option", { value: "", text: "- no foreign key -" });
   select.appendChild(blankOption);
 
   if (state.foreignKeyTargetsLoading) {
-    var loadingOption = document.createElement("option");
-    loadingOption.value = "";
-    loadingOption.disabled = true;
-    loadingOption.textContent = "Loading foreign keys...";
+    var loadingOption = el("option", {
+      value: "",
+      disabled: true,
+      text: "Loading foreign keys...",
+    });
     select.appendChild(loadingOption);
   } else if (state.foreignKeyTargetsError) {
-    var errorOption = document.createElement("option");
-    errorOption.value = "";
-    errorOption.disabled = true;
-    errorOption.textContent = "Could not load foreign keys";
+    var errorOption = el("option", {
+      value: "",
+      disabled: true,
+      text: "Could not load foreign keys",
+    });
     select.appendChild(errorOption);
   } else {
     var sourceAffinity = schemaDialogTypeAffinity(sourceType);
@@ -983,16 +1020,15 @@ function createTableColumnRow(state, column) {
   var index = state.nextColumnIndex;
   state.nextColumnIndex += 1;
 
-  var row = document.createElement("div");
-  row.className = "table-create-column-row";
+  var row = el("div", { class: "table-create-column-row" });
 
-  var main = document.createElement("div");
-  main.className = "table-create-column-main";
+  var main = el("div", { class: "table-create-column-main" });
 
-  var details = document.createElement("div");
-  details.className = "table-create-column-details";
-  details.id = "table-create-column-details-" + index;
-  details.hidden = !(column && column.expanded);
+  var details = el("div", {
+    class: "table-create-column-details",
+    id: "table-create-column-details-" + index,
+    hidden: !(column && column.expanded),
+  });
 
   var expandButton = createSchemaDialogMoreOptionsButton(
     "table-create",
@@ -1000,42 +1036,46 @@ function createTableColumnRow(state, column) {
   );
 
   var nameId = "table-create-column-name-" + index;
-  var nameLabel = document.createElement("label");
-  nameLabel.className = "table-create-column-label";
-  nameLabel.setAttribute("for", nameId);
-  nameLabel.textContent = "Column";
+  var nameLabel = el("label", {
+    class: "table-create-column-label",
+    attrs: { for: nameId },
+    text: "Column",
+  });
 
-  var nameInput = document.createElement("input");
-  nameInput.id = nameId;
-  nameInput.className = "table-create-input table-create-column-name";
-  nameInput.type = "text";
-  nameInput.required = true;
-  nameInput.autocomplete = "off";
-  nameInput.placeholder = "column name";
-  nameInput.value = column && column.name ? column.name : "";
+  var nameInput = el("input", {
+    id: nameId,
+    class: "table-create-input table-create-column-name",
+    type: "text",
+    required: true,
+    autocomplete: "off",
+    placeholder: "column name",
+    value: column && column.name ? column.name : "",
+  });
 
-  var typeSelect = document.createElement("select");
-  typeSelect.className = "table-create-input table-create-column-type";
-  typeSelect.setAttribute("aria-label", "Column type");
+  var typeSelect = el("select", {
+    class: "table-create-input table-create-column-type",
+    attrs: { "aria-label": "Column type" },
+  });
   tableCreateSelectTypeValue(typeSelect, column && column.type);
 
   var customTypeSelect = null;
   var customTypeField = null;
   if (tableCreateCustomColumnTypes().length) {
     var customTypeId = "table-create-column-custom-type-" + index;
-    customTypeField = document.createElement("div");
-    customTypeField.className =
-      "table-create-detail-field table-create-custom-type-field";
-    var customTypeLabel = document.createElement("label");
-    customTypeLabel.className = "table-create-detail-label";
-    customTypeLabel.setAttribute("for", customTypeId);
-    customTypeLabel.textContent = "Custom type";
+    customTypeField = el("div", {
+      class: "table-create-detail-field table-create-custom-type-field",
+    });
+    var customTypeLabel = el("label", {
+      class: "table-create-detail-label",
+      attrs: { for: customTypeId },
+      text: "Custom type",
+    });
     var customTypeHelpId = "table-create-column-custom-type-help-" + index;
-    var customTypeHelp = document.createElement("p");
-    customTypeHelp.id = customTypeHelpId;
-    customTypeHelp.className = "table-create-detail-help";
-    customTypeHelp.textContent =
-      "Controls how Datasette displays and edits this column";
+    var customTypeHelp = el("p", {
+      id: customTypeHelpId,
+      class: "table-create-detail-help",
+      text: "Controls how Datasette displays and edits this column",
+    });
     customTypeSelect = createTableCustomColumnTypeSelect();
     customTypeSelect.id = customTypeId;
     customTypeSelect.setAttribute("aria-describedby", customTypeHelpId);
@@ -1047,15 +1087,16 @@ function createTableColumnRow(state, column) {
     customTypeField.appendChild(customTypeSelect);
   }
 
-  var pkLabel = document.createElement("label");
-  pkLabel.className = "table-create-detail-check table-create-primary-key";
-  var pkInput = document.createElement("input");
-  pkInput.type = "checkbox";
-  pkInput.className = "table-create-primary-key-input";
-  pkInput.checked = !!(column && column.primaryKey);
-  var pkText = document.createElement("span");
-  var pkStrong = document.createElement("strong");
-  pkStrong.textContent = "Primary key";
+  var pkLabel = el("label", {
+    class: "table-create-detail-check table-create-primary-key",
+  });
+  var pkInput = el("input", {
+    type: "checkbox",
+    class: "table-create-primary-key-input",
+    checked: !!(column && column.primaryKey),
+  });
+  var pkText = el("span");
+  var pkStrong = el("strong", { text: "Primary key" });
   pkText.appendChild(pkStrong);
   pkText.appendChild(
     document.createTextNode(" This ID uniquely identifies the record"),
@@ -1065,36 +1106,41 @@ function createTableColumnRow(state, column) {
 
   var foreignKeyId = "table-create-column-foreign-key-" + index;
   var foreignKeyHelpId = "table-create-column-foreign-key-help-" + index;
-  var foreignKeyField = document.createElement("div");
-  foreignKeyField.className =
-    "table-create-detail-field table-create-foreign-key-field";
-  var foreignKeyLabel = document.createElement("label");
-  foreignKeyLabel.className = "table-create-detail-label";
-  foreignKeyLabel.setAttribute("for", foreignKeyId);
-  foreignKeyLabel.textContent = "Foreign key";
-  var foreignKeyHelp = document.createElement("p");
-  foreignKeyHelp.id = foreignKeyHelpId;
-  foreignKeyHelp.className = "table-create-detail-help";
-  foreignKeyHelp.textContent = "Link this column to another table.";
-  var foreignKeySelect = document.createElement("select");
-  foreignKeySelect.id = foreignKeyId;
-  foreignKeySelect.className =
-    "table-create-input table-create-foreign-key-target";
-  foreignKeySelect.setAttribute("aria-label", "Foreign key target");
-  foreignKeySelect.setAttribute("aria-describedby", foreignKeyHelpId);
+  var foreignKeyField = el("div", {
+    class: "table-create-detail-field table-create-foreign-key-field",
+  });
+  var foreignKeyLabel = el("label", {
+    class: "table-create-detail-label",
+    attrs: { for: foreignKeyId },
+    text: "Foreign key",
+  });
+  var foreignKeyHelp = el("p", {
+    id: foreignKeyHelpId,
+    class: "table-create-detail-help",
+    text: "Link this column to another table.",
+  });
+  var foreignKeySelect = el("select", {
+    id: foreignKeyId,
+    class: "table-create-input table-create-foreign-key-target",
+    attrs: {
+      "aria-label": "Foreign key target",
+      "aria-describedby": foreignKeyHelpId,
+    },
+  });
   foreignKeyField.appendChild(foreignKeyLabel);
   foreignKeyField.appendChild(foreignKeyHelp);
   foreignKeyField.appendChild(foreignKeySelect);
 
-  var notNullLabel = document.createElement("label");
-  notNullLabel.className = "table-create-detail-check table-create-not-null";
-  var notNullInput = document.createElement("input");
-  notNullInput.type = "checkbox";
-  notNullInput.className = "table-create-not-null-input";
-  notNullInput.checked = !!(column && column.notNull);
-  var notNullText = document.createElement("span");
-  var notNullStrong = document.createElement("strong");
-  notNullStrong.textContent = "Not null";
+  var notNullLabel = el("label", {
+    class: "table-create-detail-check table-create-not-null",
+  });
+  var notNullInput = el("input", {
+    type: "checkbox",
+    class: "table-create-not-null-input",
+    checked: !!(column && column.notNull),
+  });
+  var notNullText = el("span");
+  var notNullStrong = el("strong", { text: "Not null" });
   notNullText.appendChild(notNullStrong);
   notNullText.appendChild(
     document.createTextNode(" This value cannot be left unset"),
@@ -1787,32 +1833,33 @@ function tableCreateDataRecommendedPrimaryKey(columns, rows) {
 function renderTableCreateDataPreview(state, preview) {
   state.dataPreview.textContent = "";
 
-  var summary = document.createElement("p");
-  summary.className = "table-create-data-preview-summary";
-  summary.textContent =
-    "Previewing " +
-    preview.rows.length +
-    " row" +
-    (preview.rows.length === 1 ? "." : "s.");
+  var summary = el("p", {
+    class: "table-create-data-preview-summary",
+    text:
+      "Previewing " +
+      preview.rows.length +
+      " row" +
+      (preview.rows.length === 1 ? "." : "s."),
+  });
   state.dataPreview.appendChild(summary);
 
-  var pkField = document.createElement("div");
-  pkField.className = "table-create-data-pk-field";
-  var pkLabel = document.createElement("label");
-  pkLabel.className = "table-create-data-label";
-  pkLabel.setAttribute("for", "table-create-data-primary-key");
-  pkLabel.textContent = "Primary key";
-  var pkSelect = document.createElement("select");
-  pkSelect.id = "table-create-data-primary-key";
-  pkSelect.className = "table-create-input table-create-data-primary-key";
-  var automaticOption = document.createElement("option");
-  automaticOption.value = TABLE_CREATE_AUTOMATIC_PK;
-  automaticOption.textContent = "Automatic ID column";
+  var pkField = el("div", { class: "table-create-data-pk-field" });
+  var pkLabel = el("label", {
+    class: "table-create-data-label",
+    attrs: { for: "table-create-data-primary-key" },
+    text: "Primary key",
+  });
+  var pkSelect = el("select", {
+    id: "table-create-data-primary-key",
+    class: "table-create-input table-create-data-primary-key",
+  });
+  var automaticOption = el("option", {
+    value: TABLE_CREATE_AUTOMATIC_PK,
+    text: "Automatic ID column",
+  });
   pkSelect.appendChild(automaticOption);
   preview.columns.forEach(function (column) {
-    var option = document.createElement("option");
-    option.value = column.name;
-    option.textContent = column.name;
+    var option = el("option", { value: column.name, text: column.name });
     pkSelect.appendChild(option);
   });
   pkSelect.value = tableCreateDataRecommendedPrimaryKey(
@@ -1827,26 +1874,22 @@ function renderTableCreateDataPreview(state, preview) {
   pkField.appendChild(pkSelect);
   state.dataPreview.appendChild(pkField);
 
-  var tableWrap = document.createElement("div");
-  tableWrap.className = "table-create-data-preview-table-wrap";
-  var table = document.createElement("table");
-  table.className = "table-create-data-preview-table";
-  var thead = document.createElement("thead");
-  var headerRow = document.createElement("tr");
+  var tableWrap = el("div", { class: "table-create-data-preview-table-wrap" });
+  var table = el("table", { class: "table-create-data-preview-table" });
+  var thead = el("thead");
+  var headerRow = el("tr");
   preview.columns.forEach(function (column) {
-    var th = document.createElement("th");
-    th.scope = "col";
-    th.textContent = column.name;
+    var th = el("th", { scope: "col", text: column.name });
     headerRow.appendChild(th);
   });
   thead.appendChild(headerRow);
   table.appendChild(thead);
 
-  var tbody = document.createElement("tbody");
+  var tbody = el("tbody");
   preview.rows.forEach(function (row) {
-    var tr = document.createElement("tr");
+    var tr = el("tr");
     preview.columns.forEach(function (column) {
-      var td = document.createElement("td");
+      var td = el("td");
       var value = row[column.name];
       td.textContent = bulkInsertPreviewValue(value);
       if (value === null) {
@@ -2839,26 +2882,29 @@ function createTableAlterColumnRow(state, column) {
       ? foreignKeyTargetKey(column.foreign_key)
       : "";
 
-  var row = document.createElement("div");
-  row.className = "table-alter-column-row";
-  row.dataset.existing = existing ? "1" : "0";
-  row.dataset.originalName = originalName;
-  row.dataset.originalType = existing ? column.type || "text" : "";
-  row.dataset.originalNotNull = existing && column.notnull ? "1" : "0";
-  row.dataset.originalHasDefault = existing && column.has_default ? "1" : "0";
-  row.dataset.originalDefault = originalDefault;
-  row.dataset.originalDefaultExpr = originalDefaultExpr;
-  row.dataset.originalPk = existing && column.is_pk ? "1" : "0";
-  row.dataset.originalCustomType = originalCustomType;
-  row.dataset.originalForeignKey = originalForeignKey;
+  var row = el("div", {
+    class: "table-alter-column-row",
+    dataset: {
+      existing: existing ? "1" : "0",
+      originalName: originalName,
+      originalType: existing ? column.type || "text" : "",
+      originalNotNull: existing && column.notnull ? "1" : "0",
+      originalHasDefault: existing && column.has_default ? "1" : "0",
+      originalDefault: originalDefault,
+      originalDefaultExpr: originalDefaultExpr,
+      originalPk: existing && column.is_pk ? "1" : "0",
+      originalCustomType: originalCustomType,
+      originalForeignKey: originalForeignKey,
+    },
+  });
 
-  var main = document.createElement("div");
-  main.className = "table-alter-column-main";
+  var main = el("div", { class: "table-alter-column-main" });
 
-  var details = document.createElement("div");
-  details.className = "table-alter-column-details";
-  details.id = "table-alter-column-details-" + index;
-  details.hidden = !(column && column.expanded);
+  var details = el("div", {
+    class: "table-alter-column-details",
+    id: "table-alter-column-details-" + index,
+    hidden: !(column && column.expanded),
+  });
 
   var expandButton = createSchemaDialogMoreOptionsButton(
     "table-alter",
@@ -2866,42 +2912,46 @@ function createTableAlterColumnRow(state, column) {
   );
 
   var nameId = "table-alter-column-name-" + index;
-  var nameLabel = document.createElement("label");
-  nameLabel.className = "table-alter-column-label";
-  nameLabel.setAttribute("for", nameId);
-  nameLabel.textContent = "Column";
+  var nameLabel = el("label", {
+    class: "table-alter-column-label",
+    attrs: { for: nameId },
+    text: "Column",
+  });
 
-  var nameInput = document.createElement("input");
-  nameInput.id = nameId;
-  nameInput.className = "table-alter-input table-alter-column-name";
-  nameInput.type = "text";
-  nameInput.required = true;
-  nameInput.autocomplete = "off";
-  nameInput.placeholder = "column name";
-  nameInput.value = column && column.name ? column.name : "";
+  var nameInput = el("input", {
+    id: nameId,
+    class: "table-alter-input table-alter-column-name",
+    type: "text",
+    required: true,
+    autocomplete: "off",
+    placeholder: "column name",
+    value: column && column.name ? column.name : "",
+  });
 
-  var typeSelect = document.createElement("select");
-  typeSelect.className = "table-alter-input table-alter-column-type";
-  typeSelect.setAttribute("aria-label", "Column type");
+  var typeSelect = el("select", {
+    class: "table-alter-input table-alter-column-type",
+    attrs: { "aria-label": "Column type" },
+  });
   tableAlterSelectTypeValue(typeSelect, column && column.type);
 
   var customTypeSelect = null;
   var customTypeField = null;
   if (tableAlterCustomColumnTypes().length) {
     var customTypeId = "table-alter-column-custom-type-" + index;
-    customTypeField = document.createElement("div");
-    customTypeField.className =
-      "table-alter-detail-field table-alter-custom-type-field";
-    var customTypeLabel = document.createElement("label");
-    customTypeLabel.className = "table-alter-detail-label";
-    customTypeLabel.setAttribute("for", customTypeId);
-    customTypeLabel.textContent = "Custom type";
+    customTypeField = el("div", {
+      class: "table-alter-detail-field table-alter-custom-type-field",
+    });
+    var customTypeLabel = el("label", {
+      class: "table-alter-detail-label",
+      attrs: { for: customTypeId },
+      text: "Custom type",
+    });
     var customTypeHelpId = "table-alter-column-custom-type-help-" + index;
-    var customTypeHelp = document.createElement("p");
-    customTypeHelp.id = customTypeHelpId;
-    customTypeHelp.className = "table-alter-detail-help";
-    customTypeHelp.textContent =
-      "Controls how Datasette displays and edits this column";
+    var customTypeHelp = el("p", {
+      id: customTypeHelpId,
+      class: "table-alter-detail-help",
+      text: "Controls how Datasette displays and edits this column",
+    });
     customTypeSelect = createTableAlterCustomColumnTypeSelect();
     customTypeSelect.id = customTypeId;
     customTypeSelect.setAttribute("aria-describedby", customTypeHelpId);
@@ -2912,15 +2962,16 @@ function createTableAlterColumnRow(state, column) {
     customTypeField.appendChild(customTypeSelect);
   }
 
-  var notNullLabel = document.createElement("label");
-  notNullLabel.className = "table-alter-detail-check table-alter-not-null";
-  var notNullInput = document.createElement("input");
-  notNullInput.type = "checkbox";
-  notNullInput.className = "table-alter-not-null-input";
-  notNullInput.checked = !!(column && column.notnull);
-  var notNullText = document.createElement("span");
-  var notNullStrong = document.createElement("strong");
-  notNullStrong.textContent = "Not null";
+  var notNullLabel = el("label", {
+    class: "table-alter-detail-check table-alter-not-null",
+  });
+  var notNullInput = el("input", {
+    type: "checkbox",
+    class: "table-alter-not-null-input",
+    checked: !!(column && column.notnull),
+  });
+  var notNullText = el("span");
+  var notNullStrong = el("strong", { text: "Not null" });
   notNullText.appendChild(notNullStrong);
   notNullText.appendChild(
     document.createTextNode(" This value cannot be left unset"),
@@ -2942,24 +2993,28 @@ function createTableAlterColumnRow(state, column) {
 
   var foreignKeyId = "table-alter-column-foreign-key-" + index;
   var foreignKeyHelpId = "table-alter-column-foreign-key-help-" + index;
-  var foreignKeyField = document.createElement("div");
-  foreignKeyField.className =
-    "table-alter-detail-field table-alter-foreign-key-field";
-  var foreignKeyLabel = document.createElement("label");
-  foreignKeyLabel.className = "table-alter-detail-label";
-  foreignKeyLabel.setAttribute("for", foreignKeyId);
-  foreignKeyLabel.textContent = "Foreign key";
-  var foreignKeyHelp = document.createElement("p");
-  foreignKeyHelp.id = foreignKeyHelpId;
-  foreignKeyHelp.className = "table-alter-detail-help";
-  foreignKeyHelp.textContent = "Link this column to another table.";
-  var foreignKeySelect = document.createElement("select");
-  foreignKeySelect.id = foreignKeyId;
-  foreignKeySelect.className =
-    "table-alter-input table-alter-foreign-key-target";
-  foreignKeySelect.setAttribute("aria-label", "Foreign key target");
-  foreignKeySelect.setAttribute("aria-describedby", foreignKeyHelpId);
-  foreignKeySelect.dataset.selectedKey = originalForeignKey;
+  var foreignKeyField = el("div", {
+    class: "table-alter-detail-field table-alter-foreign-key-field",
+  });
+  var foreignKeyLabel = el("label", {
+    class: "table-alter-detail-label",
+    attrs: { for: foreignKeyId },
+    text: "Foreign key",
+  });
+  var foreignKeyHelp = el("p", {
+    id: foreignKeyHelpId,
+    class: "table-alter-detail-help",
+    text: "Link this column to another table.",
+  });
+  var foreignKeySelect = el("select", {
+    id: foreignKeyId,
+    class: "table-alter-input table-alter-foreign-key-target",
+    attrs: {
+      "aria-label": "Foreign key target",
+      "aria-describedby": foreignKeyHelpId,
+    },
+    dataset: { selectedKey: originalForeignKey },
+  });
   if (column && column.foreign_key) {
     foreignKeySelect.dataset.currentFkTable = column.foreign_key.fk_table;
     foreignKeySelect.dataset.currentFkColumn = column.foreign_key.fk_column;
@@ -2974,15 +3029,16 @@ function createTableAlterColumnRow(state, column) {
   foreignKeyField.appendChild(foreignKeyHelp);
   foreignKeyField.appendChild(foreignKeySelect);
 
-  var pkLabel = document.createElement("label");
-  pkLabel.className = "table-alter-detail-check table-alter-primary-key";
-  var pkInput = document.createElement("input");
-  pkInput.type = "checkbox";
-  pkInput.className = "table-alter-primary-key-input";
-  pkInput.checked = !!(column && column.is_pk);
-  var pkText = document.createElement("span");
-  var pkStrong = document.createElement("strong");
-  pkStrong.textContent = "Primary key";
+  var pkLabel = el("label", {
+    class: "table-alter-detail-check table-alter-primary-key",
+  });
+  var pkInput = el("input", {
+    type: "checkbox",
+    class: "table-alter-primary-key-input",
+    checked: !!(column && column.is_pk),
+  });
+  var pkText = el("span");
+  var pkStrong = el("strong", { text: "Primary key" });
   pkText.appendChild(pkStrong);
   pkText.appendChild(
     document.createTextNode(" This ID uniquely identifies the record"),
@@ -3716,9 +3772,10 @@ function appendTableAlterReviewText(element, text) {
       return;
     }
     if (part.charAt(0) === '"' && part.charAt(part.length - 1) === '"') {
-      var name = document.createElement("code");
-      name.className = "table-alter-review-name";
-      name.textContent = part.slice(1, -1);
+      var name = el("code", {
+        class: "table-alter-review-name",
+        text: part.slice(1, -1),
+      });
       element.appendChild(name);
     } else {
       element.appendChild(document.createTextNode(part));
@@ -3827,19 +3884,21 @@ function showTableAlterDropConfirmation(state) {
   state.saveButton.hidden = true;
   state.dropConfirmButton.hidden = false;
 
-  var heading = document.createElement("h3");
-  heading.className = "table-alter-review-title";
-  heading.tabIndex = -1;
-  heading.textContent = "Drop table";
+  var heading = el("h3", {
+    class: "table-alter-review-title",
+    tabIndex: -1,
+    text: "Drop table",
+  });
   state.review.appendChild(heading);
 
-  var warning = document.createElement("p");
-  warning.className = "table-alter-review-warning";
-  warning.setAttribute("role", "alert");
-  warning.textContent =
-    'Permanently delete the table "' +
-    data.tableName +
-    '"? This will delete all of its data and cannot be undone.';
+  var warning = el("p", {
+    class: "table-alter-review-warning",
+    attrs: { role: "alert" },
+    text:
+      'Permanently delete the table "' +
+      data.tableName +
+      '"? This will delete all of its data and cannot be undone.',
+  });
   state.review.appendChild(warning);
   heading.focus();
 }
@@ -3857,19 +3916,21 @@ function showTableAlterReview(state, result) {
   state.saveButton.textContent = tableAlterSaveButtonText(state);
   updateTableAlterSaveButtonState(state);
 
-  var heading = document.createElement("h3");
-  heading.className = "table-alter-review-title";
-  heading.tabIndex = -1;
-  heading.textContent = "Review changes";
+  var heading = el("h3", {
+    class: "table-alter-review-title",
+    tabIndex: -1,
+    text: "Review changes",
+  });
   state.review.appendChild(heading);
 
   var m2m = result.m2m || { additions: [], removals: [] };
   var hasM2M = m2m.additions.length + m2m.removals.length > 0;
-  var intro = document.createElement("p");
-  intro.className = "table-alter-review-intro";
-  intro.textContent = hasM2M
-    ? "These changes will be applied together. If one of them fails, none of them are."
-    : "These changes will be applied to the table.";
+  var intro = el("p", {
+    class: "table-alter-review-intro",
+    text: hasM2M
+      ? "These changes will be applied together. If one of them fails, none of them are."
+      : "These changes will be applied to the table.",
+  });
   state.review.appendChild(intro);
 
   var warnings = [];
@@ -3883,17 +3944,17 @@ function showTableAlterReview(state, result) {
     );
   }
   if (warnings.length) {
-    var warning = document.createElement("p");
-    warning.className = "table-alter-review-warning";
-    warning.setAttribute("role", "alert");
-    warning.textContent = warnings.join(" ");
+    var warning = el("p", {
+      class: "table-alter-review-warning",
+      attrs: { role: "alert" },
+      text: warnings.join(" "),
+    });
     state.review.appendChild(warning);
   }
 
-  var list = document.createElement("ol");
-  list.className = "table-alter-review-list";
+  var list = el("ol", { class: "table-alter-review-list" });
   items.forEach(function (item) {
-    var listItem = document.createElement("li");
+    var listItem = el("li");
     appendTableAlterReviewText(listItem, item.text);
     if (item.damaging) {
       listItem.className = "table-alter-review-damaging";
@@ -4751,8 +4812,7 @@ function setRowDeleteDialogTitle(title, rowId, tableName) {
   title.textContent = "";
   if (rowId) {
     title.appendChild(document.createTextNode("Delete row "));
-    var code = document.createElement("code");
-    code.textContent = rowId;
+    var code = el("code", { text: rowId });
     title.appendChild(code);
   } else {
     title.appendChild(document.createTextNode("Delete this row"));
@@ -5174,10 +5234,9 @@ function rowDeleteJunctionRowsText(links, selfLinks) {
 }
 
 function appendRowDeleteList(container, className, items) {
-  var list = document.createElement("ul");
-  list.className = "row-delete-list " + className;
+  var list = el("ul", { class: "row-delete-list " + className });
   items.forEach(function (item) {
-    var li = document.createElement("li");
+    var li = el("li");
     if (typeof item === "string") {
       li.textContent = item;
     } else {
@@ -5190,9 +5249,7 @@ function appendRowDeleteList(container, className, items) {
 }
 
 function appendRowDeleteParagraph(container, className, text) {
-  var p = document.createElement("p");
-  p.className = className;
-  p.textContent = text;
+  var p = el("p", { class: className, text: text });
   container.appendChild(p);
   return p;
 }
@@ -5207,12 +5264,10 @@ function rowDeleteAppendParts(element, parts) {
     if (typeof part === "string") {
       element.appendChild(document.createTextNode(part));
     } else if (part.code !== undefined) {
-      var code = document.createElement("code");
-      code.textContent = part.code;
+      var code = el("code", { text: part.code });
       element.appendChild(code);
     } else if (part.strong !== undefined) {
-      var strong = document.createElement("strong");
-      strong.textContent = part.strong;
+      var strong = el("strong", { text: part.strong });
       element.appendChild(strong);
     }
   });
@@ -5265,11 +5320,11 @@ function renderRowDeleteReferences(state, references) {
   if (removable.length) {
     // One line, "Linked to 19 rows via 6 tables", that opens to a line per
     // relationship. What can be deleted is in the options below it.
-    var details = document.createElement("details");
-    details.className = "row-delete-linked";
-    var summary = document.createElement("summary");
-    summary.className = "row-delete-linked-summary";
-    summary.textContent = rowDeleteLinkedSummaryText(removable);
+    var details = el("details", { class: "row-delete-linked" });
+    var summary = el("summary", {
+      class: "row-delete-linked-summary",
+      text: rowDeleteLinkedSummaryText(removable),
+    });
     details.appendChild(summary);
     appendRowDeleteList(
       details,
@@ -5402,8 +5457,7 @@ function rowDeleteOptionsIntroText(state, references) {
 // blank, and will be left pointing at this deleted row's old ID."
 function rowDeleteWarningFragment(warning) {
   var fragment = document.createDocumentFragment();
-  var a = document.createElement("a");
-  a.href = warning.url;
+  var a = el("a", { href: warning.url });
   var uncounted = warning.count === null;
   var one = !uncounted && warning.count === 1 && !warning.countCapped;
   a.textContent = uncounted
@@ -5433,25 +5487,23 @@ function rowDeleteWarningFragment(warning) {
 // A ticked checkbox for rows that reference the row through a column that
 // can be set to null: "Clear user_id in 4 reviews rows"
 function appendRowDeleteClearOption(state, item, index, tableName) {
-  var option = document.createElement("div");
-  option.className = "row-delete-links-option row-delete-clear-option";
+  var option = el("div", {
+    class: "row-delete-links-option row-delete-clear-option",
+  });
   var noteId = "row-delete-clear-note-" + index;
-  var label = document.createElement("label");
-  label.className = "row-delete-links-choice";
-  var checkbox = document.createElement("input");
-  checkbox.type = "checkbox";
-  checkbox.className = "row-delete-clear-checkbox";
-  checkbox.checked = true;
-  checkbox.value = item.reference;
-  checkbox.setAttribute(
-    "aria-describedby",
-    "row-delete-options-intro " + noteId,
-  );
+  var label = el("label", { class: "row-delete-links-choice" });
+  var checkbox = el("input", {
+    type: "checkbox",
+    class: "row-delete-clear-checkbox",
+    checked: true,
+    value: item.reference,
+    attrs: { "aria-describedby": "row-delete-options-intro " + noteId },
+  });
   label.appendChild(checkbox);
   var known = item.count !== null && !item.countCapped;
   var one = known && item.count === 1;
   label.appendChild(
-    rowDeleteAppendParts(document.createElement("span"), [
+    rowDeleteAppendParts(el("span"), [
       "Clear ",
       { code: item.column },
       known
@@ -5460,16 +5512,17 @@ function appendRowDeleteClearOption(state, item, index, tableName) {
     ]),
   );
   option.appendChild(label);
-  var note = document.createElement("p");
-  note.className = "row-delete-links-note";
-  note.id = noteId;
-  note.textContent = one
-    ? "The row is kept, but will no longer say which " +
-      tableName +
-      " row it belonged to."
-    : "The rows are kept, but will no longer say which " +
-      tableName +
-      " row they belonged to.";
+  var note = el("p", {
+    class: "row-delete-links-note",
+    id: noteId,
+    text: one
+      ? "The row is kept, but will no longer say which " +
+        tableName +
+        " row it belonged to."
+      : "The rows are kept, but will no longer say which " +
+        tableName +
+        " row they belonged to.",
+  });
   option.appendChild(note);
   state.clearOptions.appendChild(option);
   return {
@@ -5486,10 +5539,10 @@ function appendRowDeleteClearOption(state, item, index, tableName) {
 function appendRowDeleteDataGroup(state, link, index, selfLinks) {
   var count = rowDeleteLinksCount([link], selfLinks);
   var one = count === 1;
-  var fieldset = document.createElement("fieldset");
-  fieldset.className = "row-delete-links-option row-delete-data-option";
-  var legend = document.createElement("legend");
-  legend.className = "row-delete-data-legend";
+  var fieldset = el("fieldset", {
+    class: "row-delete-links-option row-delete-data-option",
+  });
+  var legend = el("legend", { class: "row-delete-data-legend" });
   var rowsText = rowDeleteJunctionRowsText([link], selfLinks);
   var detail = link.extraColumns.length
     ? (one ? "it has its own " : "each has its own ") +
@@ -5522,17 +5575,17 @@ function appendRowDeleteDataGroup(state, link, index, selfLinks) {
     link.onDelete === "CASCADE" ? "delete" : link.canClear ? "clear" : "leave";
   var inputs = {};
   choices.forEach(function (choice) {
-    var label = document.createElement("label");
-    label.className = "row-delete-links-choice row-delete-radio-choice";
-    var input = document.createElement("input");
-    input.type = "radio";
-    input.name = name;
-    input.value = choice[0];
-    input.checked = choice[0] === selected;
+    var label = el("label", {
+      class: "row-delete-links-choice row-delete-radio-choice",
+    });
+    var input = el("input", {
+      type: "radio",
+      name: name,
+      value: choice[0],
+      checked: choice[0] === selected,
+    });
     label.appendChild(input);
-    label.appendChild(
-      rowDeleteAppendParts(document.createElement("span"), choice[1]),
-    );
+    label.appendChild(rowDeleteAppendParts(el("span"), choice[1]));
     fieldset.appendChild(label);
     inputs[choice[0]] = input;
   });
@@ -5886,10 +5939,11 @@ function rowEditControlElement(control, autocompleteUrl) {
   if (!autocompleteUrl || control.nodeName !== "INPUT") {
     return control;
   }
-  var autocomplete = document.createElement("datasette-autocomplete");
-  autocomplete.setAttribute("src", autocompleteUrl);
-  autocomplete.setAttribute("suggest-on-focus", "");
-  autocomplete.appendChild(control);
+  var autocomplete = el(
+    "datasette-autocomplete",
+    { attrs: { src: autocompleteUrl, "suggest-on-focus": "" } },
+    control,
+  );
   return autocomplete;
 }
 
@@ -5930,8 +5984,7 @@ function updateRowEditBinaryPreview(wrapper, encoded, byteLength) {
     return;
   }
 
-  var image = document.createElement("img");
-  image.alt = "";
+  var image = el("img", { alt: "" });
   var objectUrl = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
   wrapper._rowEditBinaryPreviewUrl = objectUrl;
 
@@ -6055,56 +6108,56 @@ function handleRowEditBinaryFile(control, file) {
 }
 
 function createRowEditBinaryControlElement(control, value, options, labelId) {
-  var wrapper = document.createElement("div");
-  wrapper.className = "row-edit-binary-control";
-  wrapper.dataset.column = control.name;
-  wrapper.setAttribute("role", "group");
-  wrapper.setAttribute("tabindex", "0");
-  wrapper.setAttribute("aria-labelledby", labelId);
+  var wrapper = el("div", {
+    class: "row-edit-binary-control",
+    dataset: { column: control.name },
+    attrs: { role: "group", tabindex: "0", "aria-labelledby": labelId },
+  });
 
-  var preview = document.createElement("div");
-  preview.className = "row-edit-binary-preview";
-  preview.hidden = true;
+  var preview = el("div", { class: "row-edit-binary-preview", hidden: true });
 
-  var status = document.createElement("div");
-  status.className = "row-edit-binary-status";
-  var size = document.createElement("span");
-  size.className = "row-edit-binary-size";
-  var name = document.createElement("span");
-  name.className = "row-edit-binary-name";
-  name.hidden = true;
+  var status = el("div", { class: "row-edit-binary-status" });
+  var size = el("span", { class: "row-edit-binary-size" });
+  var name = el("span", { class: "row-edit-binary-name", hidden: true });
   status.appendChild(size);
   status.appendChild(name);
 
-  var actions = document.createElement("div");
-  actions.className = "row-edit-binary-actions";
-  var fileLabel = document.createElement("label");
-  fileLabel.className = "row-edit-binary-file-button";
-  fileLabel.textContent = "Attach file";
-  var fileInput = document.createElement("input");
-  fileInput.type = "file";
-  fileInput.setAttribute("aria-label", "Attach file for " + control.name);
-  fileInput.addEventListener("change", function () {
-    if (fileInput.files && fileInput.files.length) {
-      handleRowEditBinaryFile(control, fileInput.files[0]);
-    }
+  var actions = el("div", { class: "row-edit-binary-actions" });
+  var fileLabel = el("label", {
+    class: "row-edit-binary-file-button",
+    text: "Attach file",
+  });
+  var fileInput = el("input", {
+    type: "file",
+    attrs: { "aria-label": "Attach file for " + control.name },
+    on: {
+      change: function () {
+        if (fileInput.files && fileInput.files.length) {
+          handleRowEditBinaryFile(control, fileInput.files[0]);
+        }
+      },
+    },
   });
   fileLabel.appendChild(fileInput);
   actions.appendChild(fileLabel);
 
-  var clearButton = document.createElement("button");
-  clearButton.type = "button";
-  clearButton.className = "row-edit-binary-clear";
-  clearButton.textContent = "Set NULL";
-  clearButton.addEventListener("click", function () {
-    clearRowEditBinaryControlValue(control);
-    wrapper.focus();
+  var clearButton = el("button", {
+    type: "button",
+    class: "row-edit-binary-clear",
+    text: "Set NULL",
+    on: {
+      click: function () {
+        clearRowEditBinaryControlValue(control);
+        wrapper.focus();
+      },
+    },
   });
   actions.appendChild(clearButton);
 
-  var dropTarget = document.createElement("div");
-  dropTarget.className = "row-edit-binary-drop-target";
-  dropTarget.textContent = "Drop or paste file contents";
+  var dropTarget = el("div", {
+    class: "row-edit-binary-drop-target",
+    text: "Drop or paste file contents",
+  });
   ["dragenter", "dragover"].forEach(function (eventName) {
     wrapper.addEventListener(eventName, function (ev) {
       ev.preventDefault();
@@ -6294,11 +6347,12 @@ function ensureColumnFieldValidationMessage(field) {
   if (!field.meta) {
     return null;
   }
-  var validationMessage = document.createElement("span");
-  validationMessage.id = field.id + "-validation-error";
-  validationMessage.className = "row-edit-field-validation-error";
-  validationMessage.hidden = true;
-  validationMessage.setAttribute("role", "alert");
+  var validationMessage = el("span", {
+    id: field.id + "-validation-error",
+    class: "row-edit-field-validation-error",
+    hidden: true,
+    attrs: { role: "alert" },
+  });
   field.meta.appendChild(validationMessage);
   field.validationMessageElement = validationMessage;
   return validationMessage;
@@ -6308,10 +6362,13 @@ function renderColumnField(pluginControl, fieldApi) {
   if (!pluginControl || !pluginControl.render) {
     return null;
   }
-  var pluginWrap = document.createElement("div");
-  pluginWrap.className = "row-edit-plugin-control";
-  pluginWrap.dataset.pluginName = pluginControl.pluginName || "";
-  pluginWrap.dataset.column = fieldApi.context.column;
+  var pluginWrap = el("div", {
+    class: "row-edit-plugin-control",
+    dataset: {
+      pluginName: pluginControl.pluginName || "",
+      column: fieldApi.context.column,
+    },
+  });
   if (fieldApi.context.columnType && fieldApi.context.columnType.type) {
     pluginWrap.dataset.columnType = fieldApi.context.columnType.type;
   }
@@ -6402,8 +6459,7 @@ function destroyRowEditFields(state) {
 
 function createRowEditField(column, value, isPk, columnType, index, options) {
   options = options || {};
-  var field = document.createElement("div");
-  field.className = "row-edit-field";
+  var field = el("div", { class: "row-edit-field" });
   var defaultExpression = defaultExpressionForContext(
     options.defaultExpression,
   );
@@ -6413,14 +6469,14 @@ function createRowEditField(column, value, isPk, columnType, index, options) {
   var fieldId = "row-edit-field-" + index;
   var metaId = "row-edit-field-meta-" + index;
   var labelId = "row-edit-field-label-" + index;
-  var label = document.createElement("label");
-  label.className = "row-edit-label";
-  label.id = labelId;
-  label.setAttribute("for", fieldId);
-  label.textContent = column;
+  var label = el("label", {
+    class: "row-edit-label",
+    id: labelId,
+    attrs: { for: fieldId },
+    text: column,
+  });
 
-  var controlWrap = document.createElement("div");
-  controlWrap.className = "row-edit-control-wrap";
+  var controlWrap = el("div", { class: "row-edit-control-wrap" });
 
   var context = columnFormControlContext(column, isPk, columnType, options);
   var isBinaryField = shouldUseBinaryControl(value, options);
@@ -6431,9 +6487,7 @@ function createRowEditField(column, value, isPk, columnType, index, options) {
     !isBinaryField &&
     ((pluginControl && pluginControl.useTextarea === true) ||
       shouldUseTextarea(value, columnType));
-  var control = useTextarea
-    ? document.createElement("textarea")
-    : document.createElement("input");
+  var control = useTextarea ? el("textarea") : el("input");
   var initialValue = isBinaryField
     ? binaryEncodedValue(value)
     : valueToEditText(value);
@@ -6476,9 +6530,7 @@ function createRowEditField(column, value, isPk, columnType, index, options) {
     control.readOnly = true;
   }
 
-  var meta = document.createElement("span");
-  meta.id = metaId;
-  meta.className = "row-edit-field-meta";
+  var meta = el("span", { id: metaId, class: "row-edit-field-meta" });
   if (options.autocompleteUrl) {
     meta.classList.add("row-edit-field-meta-autocomplete");
     meta.dataset.reserveSpace = "1";
@@ -6501,27 +6553,30 @@ function createRowEditField(column, value, isPk, columnType, index, options) {
     metaParts.push("Custom type: " + columnType.type);
   }
   meta.dataset.baseMeta = metaParts.join(" · ");
-  var baseMeta = document.createElement("span");
-  baseMeta.className = "row-edit-base-meta";
-  baseMeta.textContent = meta.dataset.baseMeta;
+  var baseMeta = el("span", {
+    class: "row-edit-base-meta",
+    text: meta.dataset.baseMeta,
+  });
   meta.appendChild(baseMeta);
   if (options.autocompleteUrl) {
-    var foreignKeyLinkWrap = document.createElement("span");
-    foreignKeyLinkWrap.className = "row-edit-fk-link-wrap";
-    foreignKeyLinkWrap.hidden = true;
-    var foreignKeySeparator = document.createElement("span");
-    foreignKeySeparator.className = "row-edit-fk-separator";
-    foreignKeySeparator.textContent = meta.dataset.baseMeta ? " · " : "";
-    foreignKeySeparator.hidden = !meta.dataset.baseMeta;
+    var foreignKeyLinkWrap = el("span", {
+      class: "row-edit-fk-link-wrap",
+      hidden: true,
+    });
+    var foreignKeySeparator = el("span", {
+      class: "row-edit-fk-separator",
+      text: meta.dataset.baseMeta ? " · " : "",
+      hidden: !meta.dataset.baseMeta,
+    });
     foreignKeyLinkWrap.appendChild(foreignKeySeparator);
-    var foreignKeyPk = document.createElement("span");
-    foreignKeyPk.className = "row-edit-fk-pk";
+    var foreignKeyPk = el("span", { class: "row-edit-fk-pk" });
     foreignKeyLinkWrap.appendChild(foreignKeyPk);
     foreignKeyLinkWrap.appendChild(document.createTextNode(" "));
-    var foreignKeyLink = document.createElement("a");
-    foreignKeyLink.className = "row-edit-fk-link";
-    foreignKeyLink.target = "_blank";
-    foreignKeyLink.rel = "noopener noreferrer";
+    var foreignKeyLink = el("a", {
+      class: "row-edit-fk-link",
+      target: "_blank",
+      rel: "noopener noreferrer",
+    });
     foreignKeyLinkWrap.appendChild(foreignKeyLink);
     meta.appendChild(foreignKeyLinkWrap);
     updateRowEditFieldMetaHidden(meta);
@@ -6565,37 +6620,40 @@ function createRowEditField(column, value, isPk, columnType, index, options) {
   }
 
   if (hasDefaultExpression) {
-    var defaultBlock = document.createElement("div");
-    defaultBlock.className = "row-edit-default";
-    defaultBlock.setAttribute("aria-describedby", metaId);
+    var defaultBlock = el("div", {
+      class: "row-edit-default",
+      attrs: { "aria-describedby": metaId },
+    });
 
-    var defaultText = document.createElement("span");
-    defaultText.className = "row-edit-default-text";
-    defaultText.appendChild(document.createTextNode("default "));
-    var defaultCode = document.createElement("code");
-    defaultCode.className = "row-edit-default-code";
-    defaultCode.textContent = defaultExpression;
+    var defaultText = el(
+      "span",
+      { class: "row-edit-default-text" },
+      document.createTextNode("default "),
+    );
+    var defaultCode = el("code", {
+      class: "row-edit-default-code",
+      text: defaultExpression,
+    });
     defaultText.appendChild(defaultCode);
 
-    var setValueButton = document.createElement("button");
-    setValueButton.type = "button";
-    setValueButton.className =
-      "row-edit-default-button row-edit-default-set-value";
-    setValueButton.textContent = "Set value";
-    setValueButton.setAttribute("aria-label", "Set value for " + column);
+    var setValueButton = el("button", {
+      type: "button",
+      class: "row-edit-default-button row-edit-default-set-value",
+      text: "Set value",
+      attrs: { "aria-label": "Set value for " + column },
+    });
 
-    var customWrap = document.createElement("div");
-    customWrap.className = "row-edit-custom-value";
-    customWrap.hidden = true;
+    var customWrap = el("div", {
+      class: "row-edit-custom-value",
+      hidden: true,
+    });
 
-    var useSqliteDefaultButton = document.createElement("button");
-    useSqliteDefaultButton.type = "button";
-    useSqliteDefaultButton.className = "row-edit-default-button";
-    useSqliteDefaultButton.textContent = "Use default";
-    useSqliteDefaultButton.setAttribute(
-      "aria-label",
-      "Use SQLite default for " + column,
-    );
+    var useSqliteDefaultButton = el("button", {
+      type: "button",
+      class: "row-edit-default-button",
+      text: "Use default",
+      attrs: { "aria-label": "Use SQLite default for " + column },
+    });
 
     setValueButton.addEventListener("click", function () {
       fieldApi.stopUsingSqliteDefault();
@@ -7075,9 +7133,7 @@ async function copyTextToClipboard(text) {
     await navigator.clipboard.writeText(text);
     return;
   }
-  var textarea = document.createElement("textarea");
-  textarea.value = text;
-  textarea.setAttribute("readonly", "");
+  var textarea = el("textarea", { value: text, attrs: { readonly: "" } });
   textarea.style.position = "fixed";
   textarea.style.top = "-1000px";
   textarea.style.left = "-1000px";
@@ -7092,13 +7148,15 @@ async function copyTextToClipboard(text) {
 
 function setBulkInsertCopyButtonReady(state) {
   state.copyTemplateButton.textContent = "";
-  var wideLabel = document.createElement("span");
-  wideLabel.className = "row-edit-copy-template-label-wide";
-  wideLabel.textContent = "Copy spreadsheet template";
+  var wideLabel = el("span", {
+    class: "row-edit-copy-template-label-wide",
+    text: "Copy spreadsheet template",
+  });
   state.copyTemplateButton.appendChild(wideLabel);
-  var narrowLabel = document.createElement("span");
-  narrowLabel.className = "row-edit-copy-template-label-narrow";
-  narrowLabel.textContent = "Copy template";
+  var narrowLabel = el("span", {
+    class: "row-edit-copy-template-label-narrow",
+    text: "Copy template",
+  });
   state.copyTemplateButton.appendChild(narrowLabel);
 }
 
@@ -7514,32 +7572,29 @@ function bulkInsertPreviewCell(column, hasValue, value) {
 
 function renderBulkInsertPreview(state, rows) {
   state.bulkInsertPreview.textContent = "";
-  var summary = document.createElement("p");
-  summary.className = "row-edit-bulk-preview-summary";
-  summary.textContent =
-    "Previewing " + rows.length + " row" + (rows.length === 1 ? "." : "s.");
+  var summary = el("p", {
+    class: "row-edit-bulk-preview-summary",
+    text:
+      "Previewing " + rows.length + " row" + (rows.length === 1 ? "." : "s."),
+  });
   state.bulkInsertPreview.appendChild(summary);
 
-  var tableWrap = document.createElement("div");
-  tableWrap.className = "row-edit-bulk-preview-table-wrap";
-  var table = document.createElement("table");
-  table.className = "row-edit-bulk-preview-table";
-  var thead = document.createElement("thead");
-  var headerRow = document.createElement("tr");
+  var tableWrap = el("div", { class: "row-edit-bulk-preview-table-wrap" });
+  var table = el("table", { class: "row-edit-bulk-preview-table" });
+  var thead = el("thead");
+  var headerRow = el("tr");
   state.bulkInsertColumnDetails.forEach(function (column) {
-    var th = document.createElement("th");
-    th.scope = "col";
-    th.textContent = column.name;
+    var th = el("th", { scope: "col", text: column.name });
     headerRow.appendChild(th);
   });
   thead.appendChild(headerRow);
   table.appendChild(thead);
 
-  var tbody = document.createElement("tbody");
+  var tbody = el("tbody");
   rows.forEach(function (row) {
-    var tr = document.createElement("tr");
+    var tr = el("tr");
     state.bulkInsertColumnDetails.forEach(function (column) {
-      var td = document.createElement("td");
+      var td = el("td");
       var hasValue = Object.prototype.hasOwnProperty.call(row, column.name);
       var value = hasValue ? row[column.name] : "";
       var cell = bulkInsertPreviewCell(column, hasValue, value);
@@ -8131,9 +8186,10 @@ function renderRowInsertFields(state, data) {
   });
 
   if (!columns.length) {
-    var emptyMessage = document.createElement("p");
-    emptyMessage.className = "row-edit-empty";
-    emptyMessage.textContent = "This row will use the table defaults.";
+    var emptyMessage = el("p", {
+      class: "row-edit-empty",
+      text: "This row will use the table defaults.",
+    });
     state.fields.appendChild(emptyMessage);
   }
   renderRowInsertM2MFields(state);
@@ -8153,22 +8209,17 @@ function renderRowInsertFields(state, data) {
 
 function setRowDialogTitle(title, text, codeText, labelText) {
   title.textContent = "";
-  var action = document.createElement("span");
-  action.className = "row-dialog-action";
-  action.textContent = text;
+  var action = el("span", { class: "row-dialog-action", text: text });
   title.appendChild(action);
   if (!codeText) {
     return;
   }
   title.appendChild(document.createTextNode(" "));
-  var code = document.createElement("code");
-  code.textContent = codeText;
+  var code = el("code", { text: codeText });
   title.appendChild(code);
   if (labelText && labelText !== codeText) {
     title.appendChild(document.createTextNode(" "));
-    var label = document.createElement("span");
-    label.className = "row-dialog-label";
-    label.textContent = labelText;
+    var label = el("span", { class: "row-dialog-label", text: labelText });
     title.appendChild(label);
   }
 }
@@ -8849,7 +8900,7 @@ function m2mJoinNames(names) {
 // "the movie_crew table", linking to it
 function m2mJunctionTableLink(editor) {
   var junctionUrl = m2mJunctionTableUrl(editor);
-  var link = document.createElement(junctionUrl ? "a" : "span");
+  var link = el(junctionUrl ? "a" : "span");
   if (junctionUrl) {
     link.href = junctionUrl;
     link.target = "_blank";
@@ -9096,8 +9147,7 @@ function m2mEditLabel(editor, label) {
 function m2mCreateChip(editor, item, kind) {
   var key = m2mItemKey(item);
   var label = m2mDisplayLabel(item.label, item.value);
-  var chip = document.createElement("li");
-  chip.className = "m2m-chip";
+  var chip = el("li", { class: "m2m-chip" });
   if (kind !== "linked") {
     chip.classList.add("m2m-chip-" + kind);
   }
@@ -9107,16 +9157,16 @@ function m2mCreateChip(editor, item, kind) {
   chip.dataset.key = key;
 
   // The name links to the related row; the values after it open the form
-  var text = document.createElement(kind === "removed" ? "s" : "span");
-  text.className = "m2m-chip-label";
+  var text = el(kind === "removed" ? "s" : "span", { class: "m2m-chip-label" });
   var name;
   if (item.url && kind !== "removed") {
-    name = document.createElement("a");
-    name.href = item.url;
-    name.target = "_blank";
-    name.rel = "noopener noreferrer";
+    name = el("a", {
+      href: item.url,
+      target: "_blank",
+      rel: "noopener noreferrer",
+    });
   } else {
-    name = document.createElement("span");
+    name = el("span");
   }
   name.className = "m2m-chip-name";
   name.textContent = label;
@@ -9127,9 +9177,10 @@ function m2mCreateChip(editor, item, kind) {
   if (editor.extraColumns.length) {
     var extraText = m2mChipExtraText(editor, item, kind);
     if (extraText) {
-      var extra = document.createElement("span");
-      extra.className = "m2m-chip-extra";
-      extra.textContent = " · " + extraText;
+      var extra = el("span", {
+        class: "m2m-chip-extra",
+        text: " · " + extraText,
+      });
       // The description below is read instead
       extra.setAttribute("aria-hidden", "true");
       if (editable) {
@@ -9141,8 +9192,7 @@ function m2mCreateChip(editor, item, kind) {
     var description = m2mExtraDescription(editor, item, null, kind);
     if (description) {
       title += "\n" + description;
-      var hidden = document.createElement("span");
-      hidden.className = "m2m-visually-hidden";
+      var hidden = el("span", { class: "m2m-visually-hidden" });
       m2mEditorCount += 1;
       hidden.id = "m2m-chip-extra-" + m2mEditorCount;
       hidden.textContent = description.replace(/\n/g, "; ");
@@ -9170,9 +9220,7 @@ function m2mCreateChip(editor, item, kind) {
   chip.appendChild(text);
 
   if (kind !== "linked") {
-    var badge = document.createElement("span");
-    badge.className = "m2m-chip-badge";
-    badge.textContent = kind;
+    var badge = el("span", { class: "m2m-chip-badge", text: kind });
     chip.appendChild(badge);
   }
 
@@ -9204,12 +9252,13 @@ function m2mCreateChip(editor, item, kind) {
     actions.push({ name: "remove", text: "×", label: "Remove " + label });
   }
   actions.forEach(function (action) {
-    var button = document.createElement("button");
-    button.type = "button";
-    button.className = "m2m-chip-button m2m-chip-" + action.name;
-    button.dataset.chipAction = action.name;
-    button.setAttribute("aria-label", action.label);
-    button.title = action.label;
+    var button = el("button", {
+      type: "button",
+      class: "m2m-chip-button m2m-chip-" + action.name,
+      dataset: { chipAction: action.name },
+      attrs: { "aria-label": action.label },
+      title: action.label,
+    });
     if (describedBy) {
       button.setAttribute("aria-describedby", describedBy);
     }
@@ -9219,9 +9268,10 @@ function m2mCreateChip(editor, item, kind) {
         editor.form && editor.form.key === key ? "true" : "false",
       );
     }
-    var glyph = document.createElement("span");
-    glyph.setAttribute("aria-hidden", "true");
-    glyph.textContent = action.text;
+    var glyph = el("span", {
+      attrs: { "aria-hidden": "true" },
+      text: action.text,
+    });
     button.appendChild(glyph);
     chip.appendChild(button);
   });
@@ -9712,18 +9762,17 @@ function m2mEditorOpenForm(editor, key) {
   var staged = isNew ? item.through || {} : editor.edited.get(key) || {};
   m2mEditorCount += 1;
   var idPrefix = "m2m-form-" + m2mEditorCount;
-  var element = document.createElement("li");
-  element.className = "m2m-chip-form";
-  element.setAttribute("role", "group");
-  var heading = document.createElement("p");
-  heading.className = "m2m-chip-form-heading";
-  heading.id = idPrefix + "-heading";
-  heading.textContent =
-    (item.create !== undefined
-      ? "New " + editor.relation.table + " row "
-      : isNew
-        ? "New link to "
-        : "") + m2mDisplayLabel(item.label, item.value);
+  var element = el("li", { class: "m2m-chip-form", attrs: { role: "group" } });
+  var heading = el("p", {
+    class: "m2m-chip-form-heading",
+    id: idPrefix + "-heading",
+    text:
+      (item.create !== undefined
+        ? "New " + editor.relation.table + " row "
+        : isNew
+          ? "New link to "
+          : "") + m2mDisplayLabel(item.label, item.value),
+  });
   element.setAttribute("aria-labelledby", heading.id);
   element.appendChild(heading);
   var fields = [];
@@ -9770,16 +9819,17 @@ function m2mEditorOpenForm(editor, key) {
     });
     element.appendChild(field);
   });
-  var buttons = document.createElement("div");
-  buttons.className = "m2m-chip-form-buttons";
-  var done = document.createElement("button");
-  done.type = "button";
-  done.className = "m2m-chip-form-done";
-  done.textContent = "Done";
-  var cancel = document.createElement("button");
-  cancel.type = "button";
-  cancel.className = "m2m-chip-form-cancel";
-  cancel.textContent = "Cancel";
+  var buttons = el("div", { class: "m2m-chip-form-buttons" });
+  var done = el("button", {
+    type: "button",
+    class: "m2m-chip-form-done",
+    text: "Done",
+  });
+  var cancel = el("button", {
+    type: "button",
+    class: "m2m-chip-form-cancel",
+    text: "Cancel",
+  });
   buttons.appendChild(done);
   buttons.appendChild(cancel);
   element.appendChild(buttons);
@@ -10288,36 +10338,36 @@ function createM2MLinkEditor(relation, entry, options) {
     editor.canAdd = false;
   }
 
-  var element = document.createElement("div");
-  element.className = "m2m-editor";
+  var element = el("div", { class: "m2m-editor" });
   editor.element = element;
 
   if (editor.canAdd) {
-    var autocomplete = document.createElement("datasette-autocomplete");
-    autocomplete.className = "m2m-editor-add";
-    autocomplete.setAttribute("src", relation.autocomplete_url);
-    autocomplete.setAttribute("suggest-on-focus", "");
-    autocomplete.setAttribute(
-      "empty-message",
-      "No matching " + relation.table + " rows",
-    );
-    var input = document.createElement("input");
-    input.type = "text";
-    input.className = "m2m-editor-input";
-    input.id = idPrefix + "-add";
-    input.placeholder = "Add " + relation.table + "...";
-    input.setAttribute(
-      "aria-label",
-      "Search " + relation.table + " to link" + (options.labelSuffix || ""),
-    );
+    var autocomplete = el("datasette-autocomplete", {
+      class: "m2m-editor-add",
+      attrs: {
+        src: relation.autocomplete_url,
+        "suggest-on-focus": "",
+        "empty-message": "No matching " + relation.table + " rows",
+      },
+    });
+    var input = el("input", {
+      type: "text",
+      class: "m2m-editor-input",
+      id: idPrefix + "-add",
+      placeholder: "Add " + relation.table + "...",
+      attrs: {
+        "aria-label":
+          "Search " + relation.table + " to link" + (options.labelSuffix || ""),
+      },
+    });
     autocomplete.appendChild(input);
     // Shown when the dialog is saved with text left in the box
-    var inputError = document.createElement("p");
-    inputError.className =
-      "row-edit-field-validation-error m2m-editor-input-error";
-    inputError.id = idPrefix + "-add-error";
-    inputError.setAttribute("role", "alert");
-    inputError.hidden = true;
+    var inputError = el("p", {
+      class: "row-edit-field-validation-error m2m-editor-input-error",
+      id: idPrefix + "-add-error",
+      attrs: { role: "alert" },
+      hidden: true,
+    });
     editor.inputError = inputError;
     input.setAttribute("aria-describedby", inputError.id);
     autocomplete.prepareResults = async function (rows) {
@@ -10404,18 +10454,19 @@ function createM2MLinkEditor(relation, entry, options) {
     editor.autocomplete = autocomplete;
     var newLinksNote = m2mExtraEditable(editor) ? "" : m2mNewLinksNote(editor);
     if (newLinksNote) {
-      var addNote = document.createElement("p");
-      addNote.className = "m2m-editor-note m2m-editor-new-links-note";
-      addNote.textContent = newLinksNote;
-      addNote.hidden = true;
+      var addNote = el("p", {
+        class: "m2m-editor-note m2m-editor-new-links-note",
+        text: newLinksNote,
+        hidden: true,
+      });
       editor.newLinksNote = addNote;
     }
   }
   if (editor.extraColumns.length && !editor.uniquePair) {
     // Values cannot be edited when a pair can be linked more than once
-    var pairNote = document.createElement("p");
-    pairNote.className = "m2m-editor-note m2m-editor-pair-note";
-    pairNote.appendChild(
+    var pairNote = el(
+      "p",
+      { class: "m2m-editor-note m2m-editor-pair-note" },
       document.createTextNode(
         m2mJoinNames(
           editor.extraColumns.map(function (column) {
@@ -10426,17 +10477,18 @@ function createM2MLinkEditor(relation, entry, options) {
           relation.junction +
           " can link the same rows more than once. Edit them in ",
       ),
+      m2mJunctionTableLink(editor),
+      document.createTextNode("."),
     );
-    pairNote.appendChild(m2mJunctionTableLink(editor));
-    pairNote.appendChild(document.createTextNode("."));
     element.appendChild(pairNote);
   }
   if (editor.canAdd) {
     // (the add box is above)
   } else if (relation.can_add && editor.requiredExtraColumns.length) {
     // The write API cannot fill these in, so do not offer to add links
-    var requiredNote = document.createElement("p");
-    requiredNote.className = "m2m-editor-note m2m-editor-required-note";
+    var requiredNote = el("p", {
+      class: "m2m-editor-note m2m-editor-required-note",
+    });
     var names = editor.requiredExtraColumns.map(function (column) {
       return column.name;
     });
@@ -10453,32 +10505,31 @@ function createM2MLinkEditor(relation, entry, options) {
     requiredNote.appendChild(document.createTextNode(" instead."));
     element.appendChild(requiredNote);
   } else if (relation.can_add && !relation.autocomplete_url) {
-    var note = document.createElement("p");
-    note.className = "m2m-editor-note";
-    note.textContent =
-      "Links can only be added here when they point at the primary key of " +
-      relation.table +
-      ".";
+    var note = el("p", {
+      class: "m2m-editor-note",
+      text:
+        "Links can only be added here when they point at the primary key of " +
+        relation.table +
+        ".",
+    });
     element.appendChild(note);
   }
 
-  var bar = document.createElement("div");
-  bar.className = "m2m-editor-bar";
-  var summary = document.createElement("span");
-  summary.className = "m2m-editor-summary";
+  var bar = el("div", { class: "m2m-editor-bar" });
+  var summary = el("span", { class: "m2m-editor-summary" });
   bar.appendChild(summary);
   editor.summary = summary;
   if (!editor.insertMode) {
-    var filterWrap = document.createElement("span");
-    filterWrap.className = "m2m-editor-filter";
-    var filterInput = document.createElement("input");
-    filterInput.type = "search";
-    filterInput.className = "m2m-editor-filter-input";
-    filterInput.placeholder = "Filter linked";
-    filterInput.setAttribute(
-      "aria-label",
-      "Filter linked " + relation.table + (options.labelSuffix || ""),
-    );
+    var filterWrap = el("span", { class: "m2m-editor-filter" });
+    var filterInput = el("input", {
+      type: "search",
+      class: "m2m-editor-filter-input",
+      placeholder: "Filter linked",
+      attrs: {
+        "aria-label":
+          "Filter linked " + relation.table + (options.labelSuffix || ""),
+      },
+    });
     filterWrap.appendChild(filterInput);
     bar.appendChild(filterWrap);
     editor.filterWrap = filterWrap;
@@ -10509,29 +10560,34 @@ function createM2MLinkEditor(relation, entry, options) {
   }
   element.appendChild(bar);
 
-  var chips = document.createElement("ul");
-  chips.className = "m2m-editor-chips";
-  chips.setAttribute(
-    "aria-label",
-    "Linked " + relation.table + (options.labelSuffix || ""),
-  );
-  chips.addEventListener("click", function (ev) {
-    // The × and ✎ buttons, or the extra column values on an editable chip
-    var button = ev.target.closest(
-      ".m2m-chip-button, .m2m-chip-extra-editable",
-    );
-    if (button && !ev.target.closest(".m2m-chip-form")) {
-      m2mEditorHandleChipAction(editor, button);
-    }
+  var chips = el("ul", {
+    class: "m2m-editor-chips",
+    attrs: {
+      "aria-label": "Linked " + relation.table + (options.labelSuffix || ""),
+    },
+    on: {
+      click: function (ev) {
+        // The × and ✎ buttons, or the extra column values on an editable chip
+        var button = ev.target.closest(
+          ".m2m-chip-button, .m2m-chip-extra-editable",
+        );
+        if (button && !ev.target.closest(".m2m-chip-form")) {
+          m2mEditorHandleChipAction(editor, button);
+        }
+      },
+    },
   });
   element.appendChild(chips);
   editor.chips = chips;
 
-  var more = document.createElement("button");
-  more.type = "button";
-  more.className = "m2m-editor-more button-as-link";
-  more.addEventListener("click", function () {
-    m2mEditorLoadMore(editor);
+  var more = el("button", {
+    type: "button",
+    class: "m2m-editor-more button-as-link",
+    on: {
+      click: function () {
+        m2mEditorLoadMore(editor);
+      },
+    },
   });
   element.appendChild(more);
   editor.moreButton = more;
@@ -10540,11 +10596,11 @@ function createM2MLinkEditor(relation, entry, options) {
     element.appendChild(editor.newLinksNote);
   }
 
-  var message = document.createElement("p");
-  message.className = "m2m-editor-message";
-  message.setAttribute("role", "status");
-  message.setAttribute("aria-live", "polite");
-  message.hidden = true;
+  var message = el("p", {
+    class: "m2m-editor-message",
+    attrs: { role: "status", "aria-live": "polite" },
+    hidden: true,
+  });
   element.appendChild(message);
   editor.message = message;
 
@@ -10579,28 +10635,31 @@ function m2mSaveResultText(relation, result) {
 
 function createRowEditM2MField(state, relation, entry, options) {
   options = options || {};
-  var field = document.createElement("div");
-  field.className = "row-edit-field row-edit-m2m-field";
-  field.setAttribute("role", "group");
+  var field = el("div", {
+    class: "row-edit-field row-edit-m2m-field",
+    attrs: { role: "group" },
+  });
   m2mEditorCount += 1;
   var labelId = "row-edit-m2m-label-" + m2mEditorCount;
   field.setAttribute("aria-labelledby", labelId);
   field.dataset.m2m = relation.name;
 
-  var label = document.createElement("div");
-  label.className = "row-edit-label row-edit-m2m-label";
-  label.id = labelId;
-  var labelName = document.createElement("span");
-  labelName.className = "row-edit-m2m-name";
-  labelName.textContent = relation.label;
+  var label = el("div", {
+    class: "row-edit-label row-edit-m2m-label",
+    id: labelId,
+  });
+  var labelName = el("span", {
+    class: "row-edit-m2m-name",
+    text: relation.label,
+  });
   label.appendChild(labelName);
-  var via = document.createElement("span");
-  via.className = "row-edit-m2m-via";
-  via.textContent = "via " + relation.junction;
+  var via = el("span", {
+    class: "row-edit-m2m-via",
+    text: "via " + relation.junction,
+  });
   label.appendChild(via);
 
-  var controlWrap = document.createElement("div");
-  controlWrap.className = "row-edit-control-wrap";
+  var controlWrap = el("div", { class: "row-edit-control-wrap" });
   var editor = createM2MLinkEditor(relation, entry, {
     insertMode: options.insertMode,
     manager: state.manager,
@@ -10621,9 +10680,10 @@ function createRowEditM2MField(state, relation, entry, options) {
 }
 
 function appendRowEditM2MHeading(state) {
-  var heading = document.createElement("h3");
-  heading.className = "row-edit-m2m-heading";
-  heading.textContent = "Related rows";
+  var heading = el("h3", {
+    class: "row-edit-m2m-heading",
+    text: "Related rows",
+  });
   state.fields.appendChild(heading);
 }
 
@@ -10953,17 +11013,12 @@ function m2mSchemaLinksText(junction) {
 }
 
 function m2mSchemaCode(text) {
-  var code = document.createElement("code");
-  code.className = "m2m-schema-code";
-  code.textContent = text;
+  var code = el("code", { class: "m2m-schema-code", text: text });
   return code;
 }
 
 function m2mSchemaPill(text) {
-  var pill = document.createElement("span");
-  pill.className = "m2m-schema-pill";
-  pill.textContent = text;
-  pill.title = text;
+  var pill = el("span", { class: "m2m-schema-pill", text: text, title: text });
   return pill;
 }
 
@@ -10990,9 +11045,9 @@ function m2mSchemaAppendText(element, parts) {
 //   or null
 function createM2MSchemaForm(options) {
   var p = options.idPrefix;
-  var root = document.createElement("div");
-  root.className = "m2m-schema-form";
-  root.innerHTML = `
+  var root = el("div", {
+    class: "m2m-schema-form",
+    innerHTML: `
     <div class="m2m-schema-field">
       <label class="m2m-schema-label" for="${p}-other">Link each row to rows in</label>
       <select class="m2m-schema-input m2m-schema-other" id="${p}-other" aria-describedby="${p}-other-hint"></select>
@@ -11015,7 +11070,8 @@ function createM2MSchemaForm(options) {
       <p class="m2m-schema-hint m2m-schema-junction-hint" id="${p}-junction-hint"></p>
       <p class="m2m-schema-field-error" id="${p}-junction-error" hidden></p>
     </div>
-  `;
+  `,
+  });
   var form = {
     element: root,
     other: root.querySelector(".m2m-schema-other"),
@@ -11111,16 +11167,16 @@ function createM2MSchemaForm(options) {
     var selected = form.other.value;
     var table = thisTableName() || options.tableName();
     form.other.textContent = "";
-    var placeholder = document.createElement("option");
-    placeholder.value = "";
-    placeholder.textContent = options.targetsLoading()
-      ? "Loading tables…"
-      : "Choose a table";
+    var placeholder = el("option", {
+      value: "",
+      text: options.targetsLoading() ? "Loading tables…" : "Choose a table",
+    });
     form.other.appendChild(placeholder);
     if (options.newTableOption) {
-      var self = document.createElement("option");
-      self.value = M2M_SCHEMA_THIS_TABLE;
-      self.textContent = options.newTableOption();
+      var self = el("option", {
+        value: M2M_SCHEMA_THIS_TABLE,
+        text: options.newTableOption(),
+      });
       form.other.appendChild(self);
     }
     var seen = {};
@@ -11134,16 +11190,18 @@ function createM2MSchemaForm(options) {
           return;
         }
         seen[target.fk_table.toLowerCase()] = true;
-        var option = document.createElement("option");
-        option.value = target.fk_table;
-        option.textContent = m2mSchemaSameName(target.fk_table, table)
-          ? target.fk_table + " (this table)"
-          : target.fk_table;
+        var option = el("option", {
+          value: target.fk_table,
+          text: m2mSchemaSameName(target.fk_table, table)
+            ? target.fk_table + " (this table)"
+            : target.fk_table,
+        });
         form.other.appendChild(option);
       });
-    var newOption = document.createElement("option");
-    newOption.value = M2M_SCHEMA_NEW_TABLE;
-    newOption.textContent = "A new table…";
+    var newOption = el("option", {
+      value: M2M_SCHEMA_NEW_TABLE,
+      text: "A new table…",
+    });
     form.other.appendChild(newOption);
     if (
       selected &&
@@ -11290,10 +11348,10 @@ function createM2MSchemaForm(options) {
 }
 
 function createM2MSchemaSection(idPrefix, intro) {
-  var section = document.createElement("section");
-  section.className = "m2m-schema-section";
-  section.setAttribute("aria-labelledby", idPrefix + "-title");
-  section.innerHTML = `
+  var section = el("section", {
+    class: "m2m-schema-section",
+    attrs: { "aria-labelledby": idPrefix + "-title" },
+    innerHTML: `
     <h3 class="m2m-schema-title" id="${idPrefix}-title">Relationships</h3>
     <p class="m2m-schema-intro"></p>
     <p class="m2m-schema-status" role="status"></p>
@@ -11301,7 +11359,8 @@ function createM2MSchemaSection(idPrefix, intro) {
     <p class="m2m-schema-note" hidden></p>
     <div class="m2m-schema-inline" hidden></div>
     <button type="button" class="m2m-schema-add">${M2M_SCHEMA_PLUS_ICON}<span>Add relationship…</span></button>
-  `;
+  `,
+  });
   section.querySelector(".m2m-schema-intro").textContent = intro;
   return {
     element: section,
@@ -11327,52 +11386,51 @@ function m2mSchemaSetStatus(section, message, isError) {
 // - details: sentences shown under it
 // - action: {text, label, className, onClick} for its button
 function createM2MSchemaItem(options) {
-  var item = document.createElement("li");
-  item.className = "m2m-schema-item";
-  item.dataset.junction = options.junction;
+  var item = el("li", {
+    class: "m2m-schema-item",
+    dataset: { junction: options.junction },
+  });
   if (options.kind) {
     item.classList.add("m2m-schema-item-" + options.kind);
     item.dataset.m2mChange = options.kind;
   }
-  var main = document.createElement("div");
-  main.className = "m2m-schema-item-main";
+  var main = el("div", { class: "m2m-schema-item-main" });
   var name = m2mSchemaCode(options.junction);
   if (options.junctionUrl) {
-    var link = document.createElement("a");
-    link.href = options.junctionUrl;
-    link.className = "m2m-schema-junction-link";
-    link.appendChild(name);
+    var link = el(
+      "a",
+      { href: options.junctionUrl, class: "m2m-schema-junction-link" },
+      name,
+    );
     name = link;
   }
   m2mSchemaAppendText(main, [m2mSchemaPill(options.otherLabel), " via ", name]);
   (options.tags || []).forEach(function (text) {
-    var tag = document.createElement("span");
-    tag.className = "m2m-schema-count";
-    tag.textContent = text;
+    var tag = el("span", { class: "m2m-schema-count", text: text });
     main.appendChild(document.createTextNode(" "));
     main.appendChild(tag);
   });
   if (options.badge) {
-    var badge = document.createElement("span");
-    badge.className = "m2m-schema-badge";
-    badge.textContent = options.badge;
+    var badge = el("span", { class: "m2m-schema-badge", text: options.badge });
     main.appendChild(document.createTextNode(" "));
     main.appendChild(badge);
   }
   item.appendChild(main);
   if (options.details && options.details.length) {
-    var detail = document.createElement("p");
-    detail.className = "m2m-schema-item-detail";
-    detail.textContent = options.details.join(" ");
+    var detail = el("p", {
+      class: "m2m-schema-item-detail",
+      text: options.details.join(" "),
+    });
     item.appendChild(detail);
   }
   if (options.action) {
-    var button = document.createElement("button");
-    button.type = "button";
-    button.className = options.action.className;
-    button.textContent = options.action.text;
-    button.setAttribute("aria-label", options.action.label);
-    button.addEventListener("click", options.action.onClick);
+    var button = el("button", {
+      type: "button",
+      class: options.action.className,
+      text: options.action.text,
+      attrs: { "aria-label": options.action.label },
+      on: { click: options.action.onClick },
+    });
     item.appendChild(button);
   }
   return item;
@@ -11489,12 +11547,13 @@ function ensureM2MSchemaInlineForm(state, formOptions, onAdd) {
   var form = createM2MSchemaForm(formOptions);
   state.m2mForm = form;
   state.m2mOnAdd = onAdd;
-  var buttons = document.createElement("div");
-  buttons.className = "m2m-schema-inline-buttons";
-  buttons.innerHTML = `
+  var buttons = el("div", {
+    class: "m2m-schema-inline-buttons",
+    innerHTML: `
     <button type="button" class="modal-btn modal-btn-ghost m2m-schema-inline-cancel">Cancel</button>
     <button type="button" class="modal-btn modal-btn-primary m2m-schema-inline-add">Add relationship</button>
-  `;
+  `,
+  });
   state.m2mSection.inline.appendChild(form.element);
   state.m2mSection.inline.appendChild(buttons);
   buttons
@@ -11940,7 +11999,7 @@ function tableAlterM2MReviewItems(state, m2m) {
   var items = [];
   m2m.additions.forEach(function (planned) {
     if (planned.item.isNew) {
-      var create = document.createElement("li");
+      var create = el("li");
       appendTableAlterReviewText(
         create,
         "Create table " +
@@ -11953,9 +12012,10 @@ function tableAlterM2MReviewItems(state, m2m) {
       );
       items.push({ element: create, damaging: false });
     }
-    var li = document.createElement("li");
-    li.className = "table-alter-review-m2m";
-    li.dataset.junction = planned.junction;
+    var li = el("li", {
+      class: "table-alter-review-m2m",
+      dataset: { junction: planned.junction },
+    });
     appendTableAlterReviewText(
       li,
       "Create junction table " +
@@ -11971,28 +12031,29 @@ function tableAlterM2MReviewItems(state, m2m) {
       m2mSchemaPlannedNames(planned, m2m.table),
     );
     if (note) {
-      var noteElement = document.createElement("p");
-      noteElement.className = "table-alter-review-note";
-      noteElement.textContent = note;
+      var noteElement = el("p", {
+        class: "table-alter-review-note",
+        text: note,
+      });
       li.appendChild(noteElement);
     }
     items.push({ element: li, damaging: false });
   });
   m2m.removals.forEach(function (junction) {
-    var li = document.createElement("li");
-    li.className = "table-alter-review-damaging table-alter-review-m2m";
-    li.dataset.junction = junction.junction;
-    var text = document.createElement("span");
-    text.className = "table-alter-review-m2m-text";
+    var li = el("li", {
+      class: "table-alter-review-damaging table-alter-review-m2m",
+      dataset: { junction: junction.junction },
+    });
+    var text = el("span", { class: "table-alter-review-m2m-text" });
     li.appendChild(text);
-    var check = document.createElement("label");
-    check.className = "m2m-schema-confirm";
-    var checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.className = "m2m-schema-confirm-input";
-    checkbox.disabled = true;
-    checkbox.dataset.loading = "1";
-    var checkText = document.createElement("span");
+    var check = el("label", { class: "m2m-schema-confirm" });
+    var checkbox = el("input", {
+      type: "checkbox",
+      class: "m2m-schema-confirm-input",
+      disabled: true,
+      dataset: { loading: "1" },
+    });
+    var checkText = el("span");
     check.appendChild(checkbox);
     check.appendChild(checkText);
     li.appendChild(check);

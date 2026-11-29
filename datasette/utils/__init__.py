@@ -1200,11 +1200,14 @@ _M2M_FILTER_REDIRECT_LOOKUPS = ("not", "in", "notin")
 
 def _filter_redirect_key(column, op):
     if column.startswith("_m2m."):
+        from datasette.m2m import M2M_PREFIX, m2m_filter_key
+
         # ?_m2m.NAME=value for "has", ?_m2m.NAME__not=value and so on
+        name = column[len(M2M_PREFIX) :]
         if op in ("", "exact"):
-            return column
+            return m2m_filter_key(name)
         if op in _M2M_FILTER_REDIRECT_LOOKUPS:
-            return f"{column}__{op}"
+            return m2m_filter_key(name, op)
         from datasette.utils.asgi import BadRequest
 
         raise BadRequest(

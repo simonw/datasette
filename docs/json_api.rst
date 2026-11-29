@@ -2221,6 +2221,8 @@ Special table arguments
 
     Table and column names that contain a full stop must be :ref:`tilde encoded <internals_tilde_encoding>`, so ``.`` is written as ``~2E``.
 
+    A table or column name that itself ends in ``__not``, ``__in``, ``__notin`` or ``__exact``, such as a junction table called ``tags__in``, would be read as that lookup, so add ``__exact`` to filter by it: ``?_m2m.tags__in__exact=1``, or ``?_m2m.tags__in__not=1`` for the other lookups. The URLs that Datasette builds for these filters, such as the "N total" links, facet links and the filter form, do this for you.
+
     The actor must have permission to view the junction table. A junction table the actor cannot view returns the same ``400`` error as one that does not exist.
 
     Use :ref:`facet_by_m2m` to show counts for each related value, with links that apply these filters. The filter form on the HTML table page shows these filters as rows alongside the column filters, and can add them, see :ref:`many_to_many_filter_form`.

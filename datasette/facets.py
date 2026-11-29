@@ -6,7 +6,9 @@ from datasette import hookimpl
 from datasette.database import QueryInterrupted
 from datasette.m2m import (
     m2m_failed,
+    m2m_filter_key,
     m2m_relations_for_table,
+    parse_m2m_key,
     parse_m2m_name,
     resolve_m2m_relation,
 )
@@ -772,7 +774,15 @@ class M2MFacet(Facet):
                 # actor cannot view
                 raise
             name = relation.name
-            filter_key = f"_m2m.{name}"
+            filter_key = m2m_filter_key(name)
+            # The keys in this request that are this relationship's "has"
+            # filter: _m2m.NAME or _m2m.NAME__exact
+            parsed_name = (
+                relation.junction,
+                relation.far_column if relation.far_column_explicit else None,
+                "exact",
+            )
+            exact_keys = {key for key, _ in pairs if parse_m2m_key(key) == parsed_name}
             try:
                 facet_rows_results = await self.ds.execute(
                     self.database,
@@ -807,10 +817,12 @@ class M2MFacet(Facet):
             )
             for row in facet_rows:
                 value = str(row["value"])
-                selected = (filter_key, value) in pairs
+                selected_keys = [key for key in exact_keys if (key, value) in pairs]
+                selected = bool(selected_keys)
                 if selected:
                     toggle_path = self.ds.urls.modify(
-                        self.request, remove=[(filter_key, value), "_next"]
+                        self.request,
+                        remove=[(key, value) for key in selected_keys] + ["_next"],
                     )
                 else:
                     toggle_path = self.ds.urls.modify(

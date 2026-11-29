@@ -115,6 +115,24 @@ def parse_m2m_key(key):
     return junction, far_column, lookup
 
 
+def m2m_filter_key(name, lookup="exact"):
+    """
+    The query string key for filtering by the relationship ``name`` (its
+    tilde-encoded ``junction`` or ``junction.column``) with ``lookup``:
+    ``_m2m.NAME`` or ``_m2m.NAME__lookup``. Every ``?_m2m.`` URL that
+    Datasette builds uses this. Tilde-encoding leaves underscores alone, so
+    a name ending in a lookup suffix, such as a junction table called
+    ``tags__in``, gets an explicit ``__exact`` that ``parse_m2m_key()``
+    strips again.
+    """
+    key = f"{M2M_PREFIX}{name}"
+    if lookup != "exact":
+        return f"{key}__{lookup}"
+    if parse_m2m_key(key)[2] != "exact" or name.rsplit("__", 1)[-1] == "exact":
+        key += "__exact"
+    return key
+
+
 def parse_m2m_name(name):
     """
     Parse a relationship name, ``junction`` or ``junction.column``, with each
@@ -170,11 +188,7 @@ def m2m_key_for_through(raw):
     if isinstance(value, float) and value.is_integer():
         value = int(value)
     table, column = through["table"], through["column"]
-    key = f"{M2M_PREFIX}{tilde_encode(table)}.{tilde_encode(column)}"
-    # Tilde-encoding leaves underscores alone, so a column such as tag__in
-    # would be read as the __in lookup: say __exact explicitly
-    if parse_m2m_key(key) != (table, column, "exact"):
-        key += "__exact"
+    key = m2m_filter_key(f"{tilde_encode(table)}.{tilde_encode(column)}")
     if parse_m2m_key(key) != (table, column, "exact"):
         raise _through_error(raw, "?_m2m. cannot name that table and column")
     return key, str(value)
@@ -1431,10 +1445,7 @@ def m2m_item(datasette, db, displayed, value, label):
 
 
 def m2m_see_all_url(datasette, db, displayed, key):
-    return "{}?{}".format(
-        datasette.urls.table(db.name, displayed.relation.other_table),
-        urllib.parse.urlencode({f"{M2M_PREFIX}{displayed.reverse_name}": str(key)}),
-    )
+    return f"{datasette.urls.table(db.name, displayed.relation.other_table)}?{urllib.parse.urlencode({m2m_filter_key(displayed.reverse_name): str(key)})}"
 
 
 def m2m_relation_info(displayed):

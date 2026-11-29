@@ -21,17 +21,79 @@ def total_text(entry):
     return f"{total} total"
 
 
-def m2m_items_html(entry, include_total=True):
-    "Links to the related rows, followed by a 'N total' link when truncated"
-    bits = []
-    for item in entry["items"]:
-        bits.append(
-            '<a class="m2m-item" href="{url}" data-value="{value}">{label}</a>'.format(
-                url=markupsafe.escape(item["url"]),
-                value=_json_attr(item["value"]),
-                label=markupsafe.escape(item["label"]),
-            )
+def _pill_text(value):
+    "Text for one extra column value in a pill, or None for an empty value"
+    if value is None or isinstance(value, (dict, list)):
+        return None
+    if isinstance(value, bool):
+        value = int(value)
+    text = str(value)
+    return text if text.strip() else None
+
+
+def pill_extra_values(item, pill_columns, unique_pair=True):
+    """
+    ``[(column, [values...])]`` for the extra column values shown in an item's
+    pill. Empty values (null or blank) are left out, and so are columns with
+    no values. When the pair is linked by more than one junction row each
+    column has its distinct values, in order.
+    """
+    through = item.get("through")
+    if not pill_columns or through is None:
+        return []
+    rows = [through] if unique_pair else list(through)
+    shown = []
+    for column in pill_columns:
+        values = []
+        for row in rows:
+            text = _pill_text((row or {}).get(column))
+            if text is not None and text not in values:
+                values.append(text)
+        if values:
+            shown.append((column, values))
+    return shown
+
+
+def _pill_html(item, pill_columns, unique_pair):
+    """
+    The HTML for one related row's pill: its label, then the values of the
+    pill columns, each after a middle dot, in a lighter colour. Labels and
+    values are user data, so everything is escaped.
+    """
+    escape = markupsafe.escape
+    label = item["label"]
+    extras = pill_extra_values(item, pill_columns, unique_pair)
+    url = escape(item["url"])
+    value = _json_attr(item["value"])
+    if not extras:
+        return (
+            f'<a class="m2m-item" href="{url}" data-value="{value}">{escape(label)}</a>'
         )
+    title = " · ".join(
+        [label]
+        + ["{}: {}".format(column, ", ".join(values)) for column, values in extras]
+    )
+    extra = "".join(
+        '<span class="m2m-item-sep">·</span>'
+        '<span class="m2m-item-extra-value">{}</span>'.format(escape(", ".join(values)))
+        for _, values in extras
+    )
+    return (
+        f'<a class="m2m-item m2m-item-has-extra" href="{url}" data-value="{value}" '
+        f'title="{escape(title)}"><span class="m2m-item-label">{escape(label)}</span>'
+        f'<span class="m2m-item-extra">{extra}</span></a>'
+    )
+
+
+def m2m_items_html(entry, include_total=True, info=None):
+    """
+    Links to the related rows, followed by a 'N total' link when truncated.
+    ``info`` is the relationship's entry in the ``m2m`` extra: the values of
+    its ``pill_columns`` are shown in each pill, after the label.
+    """
+    pill_columns = (info or {}).get("pill_columns") or []
+    unique_pair = (info or {}).get("unique_pair", True)
+    bits = [_pill_html(item, pill_columns, unique_pair) for item in entry["items"]]
     html = ""
     if bits:
         html = '<span class="m2m-items">{}</span>'.format("".join(bits))
@@ -66,10 +128,20 @@ def m2m_column_header(name, info, table_url):
         "extra_columns": info.get("extra_columns", []),
         "unique_pair": info.get("unique_pair", True),
         "simple_junction": info.get("simple_junction", True),
+        "pill_columns": info.get("pill_columns", []),
+        "pill_columns_error": info.get("pill_columns_error"),
         "timed_out": info["timed_out"] or bool(info["error"]),
         "title": (
-            "Related {} rows, through the {} junction table. This is not a column of this table."
-        ).format(info["table"], info["junction"]),
+            "Related {} rows, through the {} junction table. This is not a column of this table.{}"
+        ).format(
+            info["table"],
+            info["junction"],
+            (
+                " " + info["pill_columns_error"]
+                if info.get("pill_columns_error")
+                else ""
+            ),
+        ),
     }
 
 
@@ -92,7 +164,7 @@ def attach_m2m_cells(m2m, display_rows, table_url):
             elif entry is None:
                 html = markupsafe.Markup("")
             else:
-                html = m2m_items_html(entry)
+                html = m2m_items_html(entry, info=info)
             cells.append(
                 {
                     "name": header["name"],
@@ -120,7 +192,7 @@ def row_m2m_sections(m2m, row_path, table_url):
         elif entry is None or not entry["items"]:
             html = markupsafe.Markup('<span class="m2m-none">None</span>')
         else:
-            html = m2m_items_html(entry, include_total=False)
+            html = m2m_items_html(entry, include_total=False, info=info)
         sections.append(
             {
                 **header,

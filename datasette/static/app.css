@@ -7554,6 +7554,49 @@ a.m2m-item:hover {
     border-color: #7fa8dc;
     text-decoration: none;
 }
+/* A pill that also shows values from the junction table's extra columns:
+   "The Electric Carnival · Editor". The values are cut first, so the label
+   keeps as much room as it can */
+a.m2m-item.m2m-item-has-extra:is(:link, :visited) {
+    display: inline-flex;
+    max-width: min(24rem, 100%);
+    min-width: 0;
+}
+.m2m-item-has-extra .m2m-item-label {
+    flex: 0 1 auto;
+    min-width: 2.5em;
+    max-width: 16rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.m2m-item-extra {
+    display: inline-flex;
+    /* Shrinks long before the label does */
+    flex: 0 1000 auto;
+    min-width: 2.2em;
+    overflow: hidden;
+}
+/* #526d8f on the pill background (#eef5fd) is 4.85:1. Set on the span, so
+   it is the same on visited pills */
+a.m2m-item .m2m-item-extra {
+    color: #526d8f;
+}
+.m2m-item-sep {
+    flex: 0 0 auto;
+    padding: 0 0.3em;
+}
+.m2m-item-extra-value {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 10rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+@media (forced-colors: active) {
+    a.m2m-item .m2m-item-extra {
+        color: inherit;
+    }
+}
 a.m2m-total:is(:link, :visited) {
     color: var(--muted, #6b6b6b);
     font-size: 0.75rem;

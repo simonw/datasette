@@ -349,6 +349,11 @@ class DisplayedM2M:
     # create_label_column is set, and the actor can insert rows into the
     # other table as well as the junction table
     can_create: bool = False
+    # Names of the extra columns whose values are shown inside each related
+    # row's pill, after its label, see pill_columns_for()
+    pill_columns: list = field(default_factory=list)
+    # Why the pill_columns configuration for this relationship was not used
+    pill_columns_error: str | None = None
 
     @property
     def name(self):
@@ -382,6 +387,83 @@ async def junction_extra_columns(db, relation):
             pks == [column.name] and (column.type or "").strip().upper() == "INTEGER"
         )
     ]
+
+
+# Most extra columns shown in pills, when they are chosen with pill_columns
+M2M_MAX_PILL_COLUMNS = 3
+# Without configuration, pills show the extra columns of junction tables with
+# at least one and at most this many of them
+M2M_DEFAULT_PILL_COLUMNS = 2
+# Sentinel for "no pill_columns key in the configuration"
+_NOT_CONFIGURED = object()
+
+
+def _can_show_in_pill(column):
+    """
+    Columns that hold text or numbers: declared with text, integer, real or
+    numeric affinity, or with no type at all. Never ``BLOB``.
+    """
+    from datasette.column_types import SQLiteType
+
+    declared = (column.type or "").strip()
+    if not declared:
+        return True
+    return SQLiteType.from_declared_type(declared) != SQLiteType.BLOB
+
+
+def pill_columns_for(relation, extra_columns, junction_pks, configured):
+    """
+    The extra columns to show in each pill for a relationship, and an error
+    message if the ``pill_columns`` configuration could not be used.
+
+    ``configured`` is the value of ``pill_columns`` in the relationship's
+    ``m2m`` configuration entry, or ``_NOT_CONFIGURED``. Without it, pills
+    show the extra columns of junction tables that have one or two of them
+    (not counting primary key columns), as long as every one holds text or
+    numbers. ``false`` or ``[]`` shows none. A list shows those columns, which
+    must be extra columns that hold text or numbers, at most three.
+
+    Returns ``(names, error)``. On an error no columns are shown.
+    """
+    by_name = {column.name: column for column in extra_columns}
+    if configured is _NOT_CONFIGURED or configured is None:
+        candidates = [c for c in extra_columns if c.name not in junction_pks]
+        if 1 <= len(candidates) <= M2M_DEFAULT_PILL_COLUMNS and all(
+            _can_show_in_pill(c) for c in candidates
+        ):
+            return [c.name for c in candidates], None
+        return [], None
+    where = f"pill_columns for {relation.name} on {relation.table}"
+    if configured is False:
+        return [], None
+    if not isinstance(configured, list) or not all(
+        isinstance(name, str) for name in configured
+    ):
+        return [], f"{where} must be a list of column names, or false"
+    names = list(dict.fromkeys(configured))
+    if len(names) > M2M_MAX_PILL_COLUMNS:
+        return [], f"{where} can list at most {M2M_MAX_PILL_COLUMNS} columns"
+    unknown = [name for name in names if name not in by_name]
+    if unknown:
+        if by_name:
+            choices = "Its extra columns are: {}".format(", ".join(by_name))
+        else:
+            choices = f"{relation.junction} has no extra columns"
+        return [], "Unknown {} in {}: {}. {}".format(
+            "column" if len(unknown) == 1 else "columns",
+            where,
+            ", ".join(unknown),
+            choices,
+        )
+    blobs = [name for name in names if not _can_show_in_pill(by_name[name])]
+    if blobs:
+        return (
+            [],
+            "{} cannot show {}: only text and number columns can be shown".format(
+                where, ", ".join(blobs)
+            ),
+        )
+    return names, None
 
 
 def extra_column_info(column, column_type=None, autocomplete_url=None):
@@ -708,7 +790,13 @@ async def _junction_candidates(db, table):
 
 
 async def _displayed_from_relation(
-    datasette, request, db, relation, label=None, configured=False
+    datasette,
+    request,
+    db,
+    relation,
+    label=None,
+    configured=False,
+    pill_config=_NOT_CONFIGURED,
 ):
     """
     Return a DisplayedM2M for relation, or None if it cannot be displayed.
@@ -717,6 +805,9 @@ async def _displayed_from_relation(
     configuration. Unless it is, a relationship whose junction table is not
     simple (see ``junction_is_simple()``) is read-only: ``can_add``,
     ``can_remove`` and ``can_update`` are all False.
+
+    ``pill_config`` is the ``pill_columns`` key of the relationship's
+    configuration entry, if it has one, see ``pill_columns_for()``.
     """
     if relation.other_column is None:
         return None
@@ -759,6 +850,12 @@ async def _displayed_from_relation(
         can_remove = bool(permissions.get("delete-row"))
         can_update = bool(permissions.get("update-row"))
     label_column = await db.label_column_for_table(relation.other_table)
+    pill_columns, pill_columns_error = pill_columns_for(
+        relation,
+        extra_columns,
+        await db.primary_keys(relation.junction) if extra_columns else [],
+        pill_config,
+    )
     create_label_column, create_reason = await other_table_create_rule(
         db, relation, label_column
     )
@@ -789,6 +886,8 @@ async def _displayed_from_relation(
         create_label_column=create_label_column,
         create_reason=create_reason,
         can_create=bool(can_create),
+        pill_columns=pill_columns,
+        pill_columns_error=pill_columns_error,
         junction_order=(
             []
             if unique_pair or not extra_columns
@@ -828,9 +927,11 @@ async def displayed_m2m_relations_for_table(datasette, request, database, table)
     if isinstance(m2m_config, list):
         for entry in m2m_config:
             label = None
+            pill_config = _NOT_CONFIGURED
             if isinstance(entry, dict):
                 name = entry.get("name")
                 label = entry.get("label")
+                pill_config = entry.get("pill_columns", _NOT_CONFIGURED)
             else:
                 name = entry
             if not name:
@@ -843,7 +944,13 @@ async def displayed_m2m_relations_for_table(datasette, request, database, table)
             except BadRequest:
                 continue
             item = await _displayed_from_relation(
-                datasette, request, db, relation, label=label, configured=True
+                datasette,
+                request,
+                db,
+                relation,
+                label=label,
+                configured=True,
+                pill_config=pill_config,
             )
             if item is not None:
                 displayed.append(item)
@@ -1114,6 +1221,10 @@ def m2m_relation_info(displayed):
         "extra_columns": displayed.extra_column_infos,
         "unique_pair": displayed.unique_pair,
         "simple_junction": displayed.simple_junction,
+        # The extra columns whose values are shown in each related row's
+        # pill, and in the through of the m2m_rows extra
+        "pill_columns": displayed.pill_columns,
+        "pill_columns_error": displayed.pill_columns_error,
     }
 
 
@@ -1208,16 +1319,42 @@ def row_paths_for_rows(rows, pks, typed_pks):
     ]
 
 
-def m2m_inline_value(entry):
-    "The value of a many-to-many virtual column in a row of the JSON API"
+def pill_through(item, pill_columns, unique_pair):
+    """
+    An item's ``through``, limited to ``pill_columns``: an object for a
+    unique pair, or a list of objects for a pair that can be linked more than
+    once.
+    """
+    through = item.get("through")
+    if unique_pair:
+        if through is None:
+            return None
+        return {name: through.get(name) for name in pill_columns}
+    return [{name: row.get(name) for name in pill_columns} for row in through or []]
+
+
+def m2m_inline_value(entry, info=None):
+    """
+    The value of a many-to-many virtual column in a row of the JSON API.
+    ``info`` is the relationship's entry in the ``m2m`` extra: if it has
+    ``pill_columns``, each item has their values as ``through``.
+    """
     if entry is None:
         return {"total": 0, "truncated": False, "items": []}
+    pill_columns = (info or {}).get("pill_columns") or []
+    unique_pair = (info or {}).get("unique_pair", True)
+    items = []
+    for item in entry["items"]:
+        inline = {"value": item["value"], "label": item["label"]}
+        if pill_columns:
+            inline["through"] = pill_through(item, pill_columns, unique_pair)
+            if not unique_pair:
+                inline["junction_rows"] = item.get("junction_rows", 0)
+        items.append(inline)
     value = {
         "total": entry["total"],
         "truncated": entry["truncated"],
-        "items": [
-            {"value": item["value"], "label": item["label"]} for item in entry["items"]
-        ],
+        "items": items,
     }
     if entry["total_capped"]:
         value["total_capped"] = True
@@ -1241,7 +1378,7 @@ def inline_m2m_rows(m2m, row_paths, table_columns):
                 keys[name]: (
                     None
                     if info["timed_out"] or info["error"]
-                    else m2m_inline_value(info["rows"].get(row_path))
+                    else m2m_inline_value(info["rows"].get(row_path), info)
                 )
                 for name, info in m2m.items()
             }

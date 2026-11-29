@@ -6901,3 +6901,156 @@ def test_m2m_create_table_dialog_with_relationships(page, m2m_schema_server):
         "authors_novels",
         "genres_novels",
     ]
+
+
+@pytest.fixture
+def m2m_pill_server(tmp_path):
+    "movies with actors (role shown by default) and crew (job configured)"
+    db_path = tmp_path / "pills.db"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript("""
+        create table movies (id integer primary key, title text);
+        create table people (id integer primary key, name text);
+        create table movie_actors (
+            movie_id integer not null references movies(id),
+            person_id integer not null references people(id),
+            role text,
+            primary key (movie_id, person_id)
+        );
+        create table movie_crew (
+            movie_id integer not null references movies(id),
+            person_id integer not null references people(id),
+            job text not null,
+            department text,
+            credited integer not null default 1,
+            primary key (movie_id, person_id)
+        );
+        insert into movies values (1, 'Alien'), (2, 'Brazil');
+        insert into people values (1, 'Ada Lovelace'), (2, 'Grace Hopper'),
+            (3, 'Margaret Hamilton-Smythe');
+        insert into movie_actors values (1, 1, 'Lead'), (1, 2, null),
+            (2, 3, 'The second assistant to the deputy director of '
+                || 'night-time photography, uncredited');
+        insert into movie_crew values (1, 1, 'Editor', 'Editing', 1);
+        """)
+        conn.commit()
+    finally:
+        conn.close()
+    config_path = tmp_path / "datasette.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "databases": {
+                    "pills": {
+                        "tables": {
+                            "movies": {
+                                "m2m": [
+                                    "movie_actors",
+                                    {"name": "movie_crew", "pill_columns": ["job"]},
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        )
+    )
+    port = find_free_port()
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "datasette",
+            str(db_path),
+            "--config",
+            str(config_path),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        wait_for_server(process, url)
+        yield url
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def _pill_widths(pill):
+    "Rendered and full widths of a pill's label and extra values"
+    return pill.evaluate("""(a) => {
+        const label = a.querySelector(".m2m-item-label");
+        const values = [...a.querySelectorAll(".m2m-item-extra-value")];
+        const cell = a.closest("td, .row-m2m-items");
+        return {
+            pill: a.getBoundingClientRect(),
+            cell: cell.getBoundingClientRect(),
+            labelShown: label.clientWidth,
+            labelFull: label.scrollWidth,
+            valuesShown: values.map((v) => v.clientWidth),
+            valuesFull: values.map((v) => v.scrollWidth),
+            extraColor: getComputedStyle(a.querySelector(".m2m-item-extra")).color,
+            labelColor: getComputedStyle(label).color,
+        };
+    }""")
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("width", (1280, 390))
+def test_m2m_pills_show_extra_column_values(page, m2m_pill_server, width):
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(f"{m2m_pill_server}pills/movies")
+    actors = page.locator('td[data-m2m="movie_actors"][data-row-path="1"] a.m2m-item')
+    # Highest key first; a null role adds nothing
+    assert actors.all_text_contents() == ["Grace Hopper", "Ada Lovelace·Lead"]
+    ada = actors.nth(1)
+    assert ada.get_attribute("title") == "Ada Lovelace · role: Lead"
+    assert ada.is_visible()
+    crew = page.locator('td[data-m2m="movie_crew"][data-row-path="1"] a.m2m-item')
+    assert crew.all_text_contents() == ["Ada Lovelace·Editor"]
+    widths = _pill_widths(ada)
+    assert widths["labelShown"] == widths["labelFull"]
+    assert widths["extraColor"] == "rgb(82, 109, 143)"
+    assert widths["labelColor"] == "rgb(30, 79, 143)"
+    # Still one link to the related row
+    with page.expect_navigation():
+        ada.click()
+    assert page.url == f"{m2m_pill_server}pills/people/1"
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("width", (1280, 390))
+def test_m2m_pill_long_extra_value_truncates_before_label(page, m2m_pill_server, width):
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(f"{m2m_pill_server}pills/movies")
+    pill = page.locator('td[data-m2m="movie_actors"][data-row-path="2"] a.m2m-item')
+    widths = _pill_widths(pill)
+    # The value is cut, with the full text in the title
+    assert widths["valuesShown"][0] < widths["valuesFull"][0]
+    assert "night-time photography, uncredited" in pill.get_attribute("title")
+    # The pill stays inside its cell
+    assert widths["pill"]["right"] <= widths["cell"]["right"] + 1
+    if width == 1280:
+        # The label is shown in full
+        assert widths["labelShown"] == widths["labelFull"]
+    else:
+        # At phone width the label keeps more room than the value
+        assert widths["labelShown"] > widths["valuesShown"][0]
+    # The row page shows the same pill
+    page.goto(f"{m2m_pill_server}pills/movies/2")
+    pill = page.locator(".row-m2m-items a.m2m-item")
+    assert pill.text_content().startswith("Margaret Hamilton-Smythe·")
+    widths = _pill_widths(pill)
+    assert widths["valuesShown"][0] < widths["valuesFull"][0]
+    assert widths["pill"]["right"] <= widths["cell"]["right"] + 1

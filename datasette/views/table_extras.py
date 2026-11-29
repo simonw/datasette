@@ -1373,7 +1373,7 @@ class M2MExtra(Extra):
         "junction tables. Maps each relationship name to its ``junction``, "
         "other ``table``, ``column``, ``label_column``, ``can_add``, "
         "``can_remove``, ``can_update``, ``extra_columns``, ``unique_pair``, "
-        "``simple_junction`` and ``timed_out`` "
+        "``simple_junction``, ``pill_columns`` and ``timed_out`` "
         "keys, plus ``rows`` mapping each row path to ``total``, "
         "``total_capped``, ``truncated``, ``url`` and up to ``?_m2m_size=`` "
         "related ``items``. If the junction table has extra columns each item "
@@ -1416,8 +1416,10 @@ class M2MRowsExtra(Extra):
         "one per many-to-many relationship, at the end of the row. Each value "
         'is an object like ``{"total": 315, "truncated": true, "items": '
         '[{"value": 7, "label": "Ada"}]}``, with ``"total_capped": true`` if '
-        "the count stopped at 10,000. A relationship with the same name as a "
-        "column is called ``_m2m.NAME``. Works with every ``?_shape=``."
+        "the count stopped at 10,000. If the relationship has "
+        "``pill_columns``, each item has their values as ``through``. A "
+        "relationship with the same name as a column is called "
+        "``_m2m.NAME``. Works with every ``?_shape=``."
     )
     example = ExtraExample(
         value={

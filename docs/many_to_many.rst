@@ -18,7 +18,7 @@ SQLite models these using a junction table, which has a foreign key to each of t
         primary key (movie_id, person_id)
     );
 
-Datasette detects junction tables like this one and shows the related rows on the table and row pages, as an extra column for each relationship. The same data is available from the :ref:`JSON API <json_api_m2m>`, tables can be filtered by it using :ref:`?_m2m.TABLE=value <json_api_table_m2m>`, also available from the :ref:`table page filter form <many_to_many_filter_form>`, and faceted by it using :ref:`?_facet_m2m=TABLE <facet_by_m2m>`, and links can be added and removed using the :ref:`write API <M2MWriteView>` or the row edit dialog. Deleting a row can :ref:`delete its links too <many_to_many_deleting>`.
+Datasette detects junction tables like this one and shows the related rows on the table and row pages, as an extra column for each relationship. The same data is available from the :ref:`JSON API <json_api_m2m>`, tables can be filtered by it using :ref:`?_m2m.TABLE=value <json_api_table_m2m>`, also available from the :ref:`table page filter form <many_to_many_filter_form>`, and faceted by it using :ref:`?_facet_m2m=TABLE <facet_by_m2m>`, and links can be added and removed using the :ref:`write API <M2MWriteView>` or the row edit dialog. Deleting a row can :ref:`delete its links too <many_to_many_deleting>`. Relationships can be :ref:`created and removed <many_to_many_creating>` from the create table and alter table dialogs.
 
 .. _many_to_many_detection:
 
@@ -209,6 +209,8 @@ Permissions
 
 A relationship is only shown if the actor has the :ref:`actions_view_table` permission for both the junction table and the related table.
 
+Creating relationships requires :ref:`actions_create_table`, and removing them requires :ref:`actions_drop_table` on the junction table, see :ref:`many_to_many_creating`.
+
 Adding links requires the :ref:`actions_insert_row` permission on the junction table, removing them requires :ref:`actions_delete_row` on the junction table, and changing their :ref:`extra columns <many_to_many_extra_columns>` requires :ref:`actions_update_row` on the junction table. Links cannot be edited in a database that is :ref:`immutable <performance_immutable_mode>`, or through a junction table that is not a :ref:`simple junction table <many_to_many_detection>` unless the relationship is :ref:`configured <table_configuration_m2m>`.
 
 .. _many_to_many_performance:
@@ -257,6 +259,48 @@ The insert row dialog has the same fields for choosing rows to link the new row 
 The row edit dialog requires the :ref:`actions_update_row` permission on the table, and the insert row dialog requires :ref:`actions_insert_row` on the table. Adding links through either dialog also requires the :ref:`actions_insert_row` permission on the junction table, removing them requires :ref:`actions_delete_row` on the junction table, and changing the extra columns of existing links requires :ref:`actions_update_row` on the junction table. The search box is only available when the junction table's foreign key points at the related table's primary key.
 
 The dialogs save these changes using the :ref:`many-to-many write API <M2MWriteView>`, which can also be used directly.
+
+.. _many_to_many_creating:
+
+Creating and removing relationships
+-----------------------------------
+
+Actors with the :ref:`actions_create_table` permission can create a many-to-many relationship between two tables, which creates a junction table for it. For ``movies`` and ``tags`` this is:
+
+.. code-block:: sql
+
+    CREATE TABLE movies_tags (
+       movies_id INTEGER NOT NULL REFERENCES movies(id),
+       tags_id INTEGER NOT NULL REFERENCES tags(id),
+       PRIMARY KEY (movies_id, tags_id)
+    );
+    CREATE INDEX idx_movies_tags_tags_id ON movies_tags (tags_id);
+
+The junction table is named after the two tables, in alphabetical order, as `sqlite-utils <https://sqlite-utils.datasette.io/>`__ names them, with ``_2`` added if that name is taken, or it can be given a name of its own. Its columns are named ``<table>_id`` and have the same type as the primary key they reference, so a link to a table with a ``text`` primary key, such as ``genres (slug text primary key)``, uses a ``TEXT`` column. Its primary key is made of the two columns, so each pair of rows can only be linked once, and the index is for looking up links from the other table. A table can be linked to itself: the junction table for ``movies`` and ``movies`` is ``movies_movies``, with the columns ``movies_id`` and ``related_movies_id``, and gives two :ref:`self-referential relationships <many_to_many_self_referential>`.
+
+Both tables need a single-column primary key. A relationship cannot be created for a table with a compound primary key, or for a table with no primary key that uses ``rowid``.
+
+New junction tables have no :ref:`extra columns <many_to_many_extra_columns>`. Add them afterwards by altering the junction table, and the row edit dialog will show them on each link.
+
+The new relationship is shown on the table and row pages, and in the row edit dialog, straight away, unless the :ref:`m2m table configuration <table_configuration_m2m>` of the table lists its relationships, or turns them off. Datasette does not change the configuration: add the new relationship's name to the list to show it. The dialogs say when this is the case.
+
+.. _many_to_many_creating_ui:
+
+In the alter table dialog
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The alter table dialog has a "Relationships" section after the columns. It lists the junction tables that link the table to other tables, each with the related table, the name of the junction table, linking to it, and the number of links, counted up to 10,000. It also names any extra columns, says if a relationship is not shown because of the table's configuration, and marks relationships through junction tables that are not :ref:`simple <many_to_many_detection>` as read-only.
+
+"Add relationship…" opens a step of the dialog for choosing the table to link to, from the tables in the database with a single-column primary key, including the table itself, or "A new table…". A new table is created with an ``id`` integer primary key and one text column, which is used as its :ref:`label <many_to_many_labels>`: give it a name and a name for that column, which defaults to ``name``. The junction table name is filled in with the suggested name, and can be changed. "Create relationship" creates it straight away, separately from any changes to the table's columns, which are still waiting to be reviewed. Closing the dialog reloads the page, which then shows the new relationship.
+
+Relationships through simple junction tables have a "Remove" button, for actors with the :ref:`actions_drop_table` permission on the junction table. It opens a step that says which junction table will be dropped, how many links will be deleted and which extra columns' data will be lost. Nothing is removed until the checkbox, which is not checked, is checked and "Remove relationship" is pressed. Removing a relationship drops the junction table, so it cannot be undone.
+
+In the create table dialog
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The create table dialog has the same "Relationships" section, for creating a table with relationships to other tables in one go. "Add relationship…" adds a relationship to an existing table, to the new table itself or to another new table. They are listed, with their junction table names, which follow the name of the new table until they are changed, and "Don't create" takes one off the list. They are created along with the table when it is created, in the same transaction: if one of them cannot be created, nothing is. The new table needs a single-column primary key. Tables created from data do not have this section.
+
+These dialogs use the :ref:`many-to-many relationships API <M2MRelationshipsView>`, the :ref:`create <M2MCreateView>` and :ref:`remove relationship <M2MDropView>` APIs and the ``m2m`` key of the :ref:`create table API <TableCreateView>`, which can also be used directly.
 
 .. _many_to_many_deleting:
 

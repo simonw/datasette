@@ -15,6 +15,7 @@ at T, which also covers junction tables that connect a table to itself.
 """
 
 import json
+import logging
 import math
 import re
 import sqlite3
@@ -193,6 +194,31 @@ def through_redirect_query_string(query_string):
             for key, value in pairs
         ]
     )
+
+
+logger = logging.getLogger("datasette.m2m")
+
+
+class M2MUnavailable(dict):
+    """
+    The value of the ``m2m`` extra when relationship detection failed: no
+    relationships, with the reason as ``error``. Responses report it as a
+    top-level ``m2m_error`` key.
+    """
+
+    def __init__(self, error):
+        super().__init__()
+        self.error = error
+
+
+def m2m_failed(exc, what="detect many-to-many relationships"):
+    """
+    Log ``exc``, raised while finding relationships for a page that should
+    still render without them, and return the message to report. Call this
+    from an ``except`` block.
+    """
+    logger.exception("Could not %s", what)
+    return f"Could not {what}: {exc}" if str(exc) else f"Could not {what}"
 
 
 def _same_table(a, b):

@@ -4266,3 +4266,60 @@ async def test_through_redirect_base_url():
     )
     assert response.status_code == 302
     assert response.headers["location"] == "/prefix/data/t.json?_m2m.j.c=1"
+
+
+@pytest.fixture
+def broken_detection(monkeypatch):
+    async def boom(db):
+        raise RuntimeError("detection is broken")
+
+    monkeypatch.setattr(datasette.m2m, "_all_foreign_keys", boom)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path",
+    (
+        "/fixtures/roadside_attractions",
+        "/fixtures/roadside_attractions?_facet=name",
+        "/fixtures/roadside_attractions/1",
+        "/fixtures/attraction_characteristic",
+    ),
+)
+async def test_html_pages_render_when_detection_fails(
+    ds_client, broken_detection, caplog, path
+):
+    response = await ds_client.get(path)
+    assert response.status_code == 200, response.text
+    soup = Soup(response.text, "html.parser")
+    assert not soup.select("[data-m2m]")
+    assert not soup.select('optgroup[label="Related tables"]')
+    assert "detection is broken" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path",
+    (
+        "/fixtures/roadside_attractions.json?_extra=m2m",
+        "/fixtures/roadside_attractions.json?_extra=m2m,m2m_rows",
+        "/fixtures/roadside_attractions/1.json?_extra=m2m",
+    ),
+)
+async def test_m2m_extra_reports_detection_failure(ds_client, broken_detection, path):
+    response = await ds_client.get(path)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["m2m"] == {}
+    assert data["m2m_error"] == (
+        "Could not detect many-to-many relationships: detection is broken"
+    )
+    for row in data.get("rows") or []:
+        assert not any(key.startswith("_m2m") for key in row)
+        assert "roadside_attraction_characteristics" not in row
+
+
+@pytest.mark.asyncio
+async def test_no_m2m_error_key_when_detection_works(ds_client):
+    response = await ds_client.get("/fixtures/roadside_attractions.json?_extra=m2m")
+    assert "m2m_error" not in response.json()

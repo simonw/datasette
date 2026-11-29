@@ -15,6 +15,7 @@ from datasette.m2m import (
     M2M_ROW_DEFAULT_SIZE,
     displayed_m2m_relations_for_table,
     m2m_data_for_rows,
+    m2m_failed,
     m2m_size_from_request,
 )
 from datasette.m2m_html import row_m2m_sections
@@ -572,16 +573,22 @@ class RowView(BaseView):
 
             m2m = {}
             if is_table and not m2m_disabled(request):
-                m2m = await m2m_data_for_rows(
-                    self.ds,
-                    request,
-                    db,
-                    table,
-                    rows,
-                    pks,
-                    m2m_size_from_request(request, M2M_ROW_DEFAULT_SIZE),
-                    row_paths=[row_path],
-                )
+                size = m2m_size_from_request(request, M2M_ROW_DEFAULT_SIZE)
+                try:
+                    m2m = await m2m_data_for_rows(
+                        self.ds,
+                        request,
+                        db,
+                        table,
+                        rows,
+                        pks,
+                        size,
+                        row_paths=[row_path],
+                    )
+                except Exception as e:  # noqa: BLE001
+                    # The page renders without its related tables sections
+                    m2m_failed(e)
+                    m2m = {}
 
             return {
                 "private": private,

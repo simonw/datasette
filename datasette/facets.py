@@ -5,6 +5,7 @@ import urllib
 from datasette import hookimpl
 from datasette.database import QueryInterrupted
 from datasette.m2m import (
+    m2m_failed,
     m2m_relations_for_table,
     parse_m2m_name,
     resolve_m2m_relation,
@@ -702,9 +703,13 @@ class M2MFacet(Facet):
             return []
         enabled = self._enabled()
         suggested_facets = []
-        relations = await m2m_relations_for_table(
-            self.ds, self.request, self.database, self.table
-        )
+        try:
+            relations = await m2m_relations_for_table(
+                self.ds, self.request, self.database, self.table
+            )
+        except Exception as e:  # noqa: BLE001
+            m2m_failed(e)
+            return []
         for relation in relations:
             if self.suggest_time_exceeded():
                 break

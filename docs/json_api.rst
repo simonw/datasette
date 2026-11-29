@@ -1798,6 +1798,8 @@ Each relationship is keyed by its :ref:`name <many_to_many_names>` and has the f
     The names of the extra columns whose values are shown in each related row's pill on the table and row pages, after its label, as described in :ref:`many_to_many_pill_columns`. These are also the columns included in ``through`` by the :ref:`m2m_rows extra <json_api_m2m_rows>`. An empty list if none are shown. ``pill_columns_error`` is a message saying why the ``pill_columns`` :ref:`configuration <table_configuration_m2m>` of the relationship could not be used, such as an unknown column name, in which case ``pill_columns`` is empty, otherwise ``null``.
 ``timed_out`` and ``error``
     ``timed_out`` is ``true`` if the query for this relationship took longer than :ref:`setting_facet_time_limit_ms`, and ``error`` is an error message if the query failed. In both cases ``rows`` is an empty object.
+
+If the relationships themselves cannot be worked out, for example because reading the database schema failed, the ``m2m`` extra is an empty object and the response has a top-level ``m2m_error`` key with the message, such as ``"Could not detect many-to-many relationships: ..."``. Responses without that problem have no ``m2m_error`` key. The table and row pages are then shown without relationship columns or "Related tables" filters, and the error is logged. The write APIs still fail with an error in this case.
 ``rows``
     The related rows for each row on the page, keyed by that row's path - the same key that is used for :ref:`?_shape=object <json_api_shapes>`. Every row on the page is included, even if it has no related rows.
 

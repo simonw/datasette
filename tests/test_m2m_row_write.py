@@ -532,3 +532,26 @@ async def test_link_api_unchanged(ds):
     ]
     response = await _post(ds, "/data/posts/1/-/m2m/nope", {"add": [2]})
     assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path,body",
+    (
+        ("/data/posts/1/-/m2m/post_tags", {"add": [3]}),
+        ("/data/posts/1/-/update", {"update": {}, "m2m": {"post_tags": {"add": [3]}}}),
+    ),
+)
+async def test_writes_fail_loudly_when_detection_fails(ds, monkeypatch, path, body):
+    import datasette.m2m
+
+    async def boom(db):
+        raise RuntimeError("detection is broken")
+
+    monkeypatch.setattr(datasette.m2m, "_all_foreign_keys", boom)
+    before = await _state(ds)
+    response = await _post(ds, path, body)
+    assert response.status_code == 500
+    assert response.json()["ok"] is False
+    assert "detection is broken" in response.json()["errors"][0]
+    assert await _state(ds) == before

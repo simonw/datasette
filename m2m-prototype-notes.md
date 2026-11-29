@@ -216,6 +216,7 @@ Decision: m2m data is never included in CSV or TSV export, streaming or not, wha
 - Counts use `distinct` far values, so duplicate junction rows are counted once.
 - The m2m extras are flagged `expensive`.
 - Inline values are `null` for a relationship that timed out, not a fake zero.
+- Detection fails soft: any exception (not only a timeout) while finding the relationships or setting up the prefetch is logged (`datasette.m2m` logger), the table and row pages render with no relationship columns, the filter form leaves out "Related tables", facet suggestions leave out `m2m`, and the `m2m` extra is `{}` with a top-level `m2m_error` message (a new key, so existing consumers that iterate `m2m` are unaffected). `BadRequest` from a bad `?_m2m_size=` still propagates. Explicit `?_m2m.` filters and `?_facet_m2m=` and the write APIs still raise, as a 500 with the message.
 
 ## Known gaps
 

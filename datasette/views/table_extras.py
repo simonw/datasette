@@ -11,9 +11,11 @@ from datasette.m2m import (
     M2M_PREFIX,
     M2M_ROW_DEFAULT_SIZE,
     M2M_TABLE_DEFAULT_SIZE,
+    M2MUnavailable,
     inline_m2m_rows,
     inline_m2m_through,
     m2m_data_for_rows,
+    m2m_failed,
     m2m_filter_ui,
     m2m_full_from_request,
     m2m_size_from_request,
@@ -1061,12 +1063,23 @@ class M2MFiltersExtra(Extra):
     async def resolve(self, context):
         if getattr(context, "is_view", False):
             return {"relations": [], "rows": [], "lookups": []}
-        return await m2m_filter_ui(
-            context.datasette,
-            context.request,
-            context.database_name,
-            context.table_name,
-        )
+        try:
+            return await m2m_filter_ui(
+                context.datasette,
+                context.request,
+                context.database_name,
+                context.table_name,
+            )
+        except BadRequest:
+            raise
+        except Exception as e:  # noqa: BLE001
+            # The page renders without the "Related tables" group
+            return {
+                "relations": [],
+                "rows": [],
+                "lookups": [],
+                "error": m2m_failed(e),
+            }
 
 
 class CustomTableTemplatesExtra(Extra):
@@ -1409,16 +1422,24 @@ class M2MExtra(Extra):
             if context.scope == ExtraScope.ROW
             else M2M_TABLE_DEFAULT_SIZE
         )
-        return await m2m_data_for_rows(
-            context.datasette,
-            context.request,
-            context.db,
-            context.table_name,
-            context.rows,
-            context.pks,
-            m2m_size_from_request(context.request, default_size),
-            full=m2m_full_from_request(context.request),
-        )
+        size = m2m_size_from_request(context.request, default_size)
+        full = m2m_full_from_request(context.request)
+        try:
+            return await m2m_data_for_rows(
+                context.datasette,
+                context.request,
+                context.db,
+                context.table_name,
+                context.rows,
+                context.pks,
+                size,
+                full=full,
+            )
+        except BadRequest:
+            raise
+        except Exception as e:  # noqa: BLE001
+            # The page renders with no relationship columns, see m2m_error
+            return M2MUnavailable(m2m_failed(e))
 
 
 class M2MRowsExtra(Extra):
@@ -1701,14 +1722,26 @@ TABLE_EXTRA_CLASSES = [
 table_extra_registry = ExtraRegistry(TABLE_EXTRA_CLASSES)
 
 
+def _with_m2m_error(resolved):
+    # A failed m2m extra is {}, with the reason as a top-level m2m_error
+    error = getattr(resolved.get("m2m"), "error", None)
+    if error:
+        resolved["m2m_error"] = error
+    return resolved
+
+
 async def resolve_table_extras(extras, context, include_internal=False):
-    return await table_extra_registry.resolve(
-        extras, context, ExtraScope.TABLE, include_internal=include_internal
+    return _with_m2m_error(
+        await table_extra_registry.resolve(
+            extras, context, ExtraScope.TABLE, include_internal=include_internal
+        )
     )
 
 
 async def resolve_row_extras(extras, context):
-    return await table_extra_registry.resolve(extras, context, ExtraScope.ROW)
+    return _with_m2m_error(
+        await table_extra_registry.resolve(extras, context, ExtraScope.ROW)
+    )
 
 
 async def resolve_query_extras(extras, context):

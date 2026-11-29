@@ -210,6 +210,15 @@ db.execute(
 db.execute(
     "insert into reviews (movie_id, user_id, stars, body) values (40, 1, 5, 'Second viewing: I was wrong.')"
 )
+# A review longer than the 100 characters that pills and the JSON extras show
+db.execute(
+    "insert into reviews (movie_id, user_id, stars, body) values (40, 3, 4, ?)",
+    (
+        "A slow first hour, then the best heist sequence I have seen in years. "
+        "The score alone is worth the price of a ticket, and the final shot "
+        "stayed with me for days.",
+    ),
+)
 # 10,000 actors in one movie, 300 in another
 db.executemany(
     "insert into movie_actors values (41, ?, 'Extra')",

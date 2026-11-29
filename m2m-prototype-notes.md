@@ -291,7 +291,7 @@ Relationship metadata, in the `m2m` extra and the `datasette-m2m-columns` JSON (
 "unique_pair": true
 ```
 
-Always present (`[]` for plain junctions). Per item, only when `extra_columns` is non-empty:
+Always present (`[]` for plain junctions). (Superseded by "Links, truncation and split pills" at the end: items now have `links`, not `through`/`junction_rows`.) Originally, per item, only when `extra_columns` is non-empty:
 
 - unique pair: `"through": {"role": "Lead"}` (the object, values can be null)
 - non-unique pair: `"through": [{...}, {...}]` (one object per junction row, primary key order, at most `M2M_THROUGH_ROWS_LIMIT` = 10) plus `"junction_rows": 2` (the uncapped count)
@@ -592,3 +592,27 @@ The row edit and insert dialogs save the row and every relationship's changes wi
 - Checked, not leaking: `/-/foreign-key-targets` (used by the Relationships table picker and the foreign key pickers) filters by `view-table`. `GET /-/m2m` junctions come from relationships that already need `view-table` on the junction and other table.
 - Not changed (also on main): the database page's SQL editor autocomplete (`table_columns`) lists every table for actors with `execute-sql`, who can read `sqlite_master` anyway. `POST /db/-/create` without `m2m` treats an existing table, hidden or not, as main does. With `m2m`, an existing table the actor cannot view is now `Cannot create table X: that name is not available` rather than `m2m can only be used when creating a new table`.
 - Tests: `test_names_in_use_only_lists_visible_names`, `test_create_relationship_with_hidden_name`, `test_create_table_and_alter_with_hidden_name` (`hidden_ds` fixture in `tests/test_m2m_schema.py`).
+
+## Links, truncation and split pills
+
+### `links` (replaces `through` and `junction_rows` on items)
+
+- Every item of the `m2m` extra, `m2m_rows` and the write API responses has `links`: always a list, one entry per junction row for that related row, `{"path", "url", "through"?, "truncated"?}`. `path` is `path_from_row_pks()` over the junction's primary key (rowid when it has none; `untyped_columns()` give `i:` typed encoding), `url` is `datasette.urls.row()`. `through` is omitted for junctions with no extra columns; in `m2m_rows` it is limited to `pill_columns` and omitted when there are none (`pill_link()`).
+- Same single prefetch query: per shown item a correlated `json_group_array` over the junction rows for (near, far) selecting `json_array(key_values, through_object, cut_flags)`. Key values travel as `typeof` + value pairs (blobs as hex, reals via `printf('%!.17g')`) so the path is exact. Limit `M2M_LINKS_LIMIT + 1` (10 + 1): the extra row sets `"links_truncated": true` with no count query. `junction_rows` (the uncapped count) is gone.
+- `total`, `truncated`, `?_m2m_size=` and "N total" count related rows, not links.
+- `m2m_rows` values gained `junction` and `table`.
+- No view-table on the junction: `resolve_m2m_relation()` already hides the whole relationship, so `path`/`url` are always present. The HTML renderer still renders a right half without a URL as plain text (unit-tested), in case.
+
+### Truncation
+
+- `_extra_value_sql()` cuts text longer than `M2M_VALUE_DISPLAY_LENGTH` (100 characters, `substr`/`length` count characters) in SQL; `_value_cut_sql()` gives a flag per column in the same row, turned into `"truncated": ["body"]` on the link. Numbers, blobs (`<Binary: N bytes>`) and labels are not cut.
+- `?_m2m_full=1` (`m2m_full_from_request()`) turns it off for the `m2m`/`m2m_rows` extras. The editor's `rowJsonUrl()` sets it. Write API responses (link API and the `m2m` key of row update/insert) always use `full=True`, since the dialog keeps them after saving. `m2m_through` never truncated (it selects raw columns).
+- Tests: `tests/test_m2m_links.py`; Playwright `test_m2m_edit_dialog_keeps_long_values` (edit the job of a link whose department is >100 characters, save, department unchanged).
+
+### Split pills (`m2m_html.py`, `app.css`)
+
+- Relationships with `pill_columns`: one `span.m2m-item.m2m-item-split` per link with values: `a.m2m-item-label` (related row, #eef5fd / #1e4f8f) and `a.m2m-item-extra` (junction row, #f8fbff / #4a6585, 5.8:1, 4.9:1 on the #dbe9fb hover; 1px #c5d9f2 divider). Values joined with ` · `, cut ones end with `…`. Right half `title` and `aria-label`: `reviews row: stars: 4, body: …`. Links with no values get one plain `a.m2m-item` per item (decision: at most one, so two value-less junction rows do not show two identical pills). List class `m2m-items m2m-items-split`; at <=576px those pills get 0.4rem vertical padding (each half 32px tall). Relationships without pill columns are unchanged.
+- Each half highlights on hover/focus, focus ring inside the half (`outline-offset: -2px`, the pill clips overflow).
+- Editor: `m2mItemFromEntry()` reads `links[i].through`; `junctionRowsMore` from `links_truncated` shows "10+ rows". Non-unique pairs still one chip, update still refused.
+- Demo: `build_demo.py` adds a >100 character review on movie 40 (the live `m2m.db` was not changed; screenshots `split-pill-*` were taken from a copy with that row added).
+

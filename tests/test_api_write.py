@@ -6,6 +6,7 @@ import sqlite_utils
 from datasette.app import Datasette
 from datasette.events import RenameTableEvent
 from datasette.utils import error_body, escape_sqlite, sqlite3
+from datasette.utils.sqlite import sqlite_version
 
 from .utils import last_event
 
@@ -1501,6 +1502,10 @@ async def test_alter_table_integer_default_expr(
     assert row[1] == "integer"
 
 
+@pytest.mark.skipif(
+    sqlite_version() < (3, 26, 0),
+    reason="Before SQLite 3.26.0 a rename only updates foreign keys if PRAGMA foreign_keys is on",
+)
 @pytest.mark.parametrize("legacy_alter_table", (False, True))
 async def test_alter_table_rename_table_updates_foreign_keys(
     ds_write, legacy_alter_table

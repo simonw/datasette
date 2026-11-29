@@ -3308,7 +3308,7 @@ Creating a relationship records a ``create-table`` :ref:`event <events>` for the
 Removing a many-to-many relationship
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-To remove a :ref:`many-to-many relationship <many_to_many>`, make a ``POST`` to ``/<database>/<table>/-/m2m/-/drop`` naming its junction table. This drops the junction table, deleting every link in it, along with the values of any :ref:`extra columns <many_to_many_extra_columns>`. It requires the :ref:`actions_drop_table` permission on the junction table. The :ref:`alter table API <TableAlterView_m2m>` can do the same, along with other changes to the table, in one transaction.
+To remove a :ref:`many-to-many relationship <many_to_many>`, make a ``POST`` to ``/<database>/<table>/-/m2m/-/drop`` naming its junction table. This drops the junction table, deleting every row in it, along with the values of any :ref:`extra columns <many_to_many_extra_columns>`. It requires the :ref:`actions_drop_table` permission on the junction table. The :ref:`alter table API <TableAlterView_m2m>` can do the same, along with other changes to the table, in one transaction.
 
 ::
 
@@ -3338,7 +3338,7 @@ Without ``"confirm": true`` nothing is dropped. The response says what would be 
         "message": "Pass \"confirm\": true to confirm"
     }
 
-With it, the junction table is dropped and the response has the same keys apart from ``extra_columns`` and ``message``, with ``row_count`` the number of links that were deleted. ``relationships`` lists the names of the relationships that were removed, two for a :ref:`self-referential <many_to_many_self_referential>` junction table.
+With it, the junction table is dropped and the response has the same keys apart from ``extra_columns`` and ``message``, with ``row_count`` the number of rows that were deleted. ``relationships`` lists the names of the relationships that were removed, two for a :ref:`self-referential <many_to_many_self_referential>` junction table.
 
 Only :ref:`simple junction tables <many_to_many_detection>` can be removed this way, since the rows of other junction tables hold data of their own. Use the :ref:`drop table API <TableDropView>` to drop one of those. Errors:
 
@@ -3828,7 +3828,7 @@ Permissions:
 - ``add_m2m`` needs :ref:`actions_view_table` on the table, :ref:`actions_create_table` on the database and :ref:`actions_view_table` on the other table.
 - ``drop_m2m`` needs :ref:`actions_view_table` on the table and :ref:`actions_drop_table` on the junction table, which must be a :ref:`simple junction table <many_to_many_detection>` of the table.
 
-The response has these extra keys when the request has relationship operations: ``created_tables`` and ``dropped_tables`` list the tables that were created and dropped, ``m2m`` describes the new relationships, as the :ref:`create relationship API <M2MCreateView>` does, ``m2m_config`` says if the table's configuration lists its relationships, and ``m2m_dropped`` has the ``junction``, ``row_count`` (the number of links deleted) and ``relationships`` of each junction table that was dropped. ``altered`` is ``false`` if the table's own schema did not change.
+The response has these extra keys when the request has relationship operations: ``created_tables`` and ``dropped_tables`` list the tables that were created and dropped, ``m2m`` describes the new relationships, as the :ref:`create relationship API <M2MCreateView>` does, ``m2m_config`` says if the table's configuration lists its relationships, and ``m2m_dropped`` has the ``junction``, ``row_count`` (the number of rows deleted) and ``relationships`` of each junction table that was dropped. ``altered`` is ``false`` if the table's own schema did not change.
 
 .. code-block:: json
 

@@ -7392,7 +7392,7 @@ def test_m2m_alter_dialog_removes_relationship(page, m2m_schema_server):
     assert review_lines(dialog)[0].startswith(
         "Drop junction table movie_actors, deleting 3 rows and its role data."
     )
-    assert "Removing a relationship drops its junction table" in (
+    assert "Removing a relationship drops its junction table and deletes its rows" in (
         dialog.locator(".table-alter-review-warning").inner_text()
     )
     # Nothing is ticked or enabled until the user says so
@@ -7416,7 +7416,7 @@ def test_m2m_alter_dialog_removes_relationship(page, m2m_schema_server):
     assert "movie_actors" not in m2m_names(m2m_schema_server, "movies")
     assert "movie_actors" not in m2m_table_names(m2m_schema_server)
     assert (
-        "dropped the table and its 3 links"
+        "dropped the table and its 3 rows"
         in page.locator(".message-warning").inner_text()
     )
 

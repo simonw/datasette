@@ -3879,7 +3879,7 @@ function showTableAlterReview(state, result) {
   if (m2m.removals.length) {
     warnings.push(
       (warnings.length ? "" : "Warning: ") +
-        "Removing a relationship drops its junction table and deletes its links, which cannot be undone. Tick the box under each one to confirm it.",
+        "Removing a relationship drops its junction table and deletes its rows, which cannot be undone. Tick the box under each one to confirm it.",
     );
   }
   if (warnings.length) {
@@ -12033,7 +12033,7 @@ function tableAlterM2MReviewItems(state, m2m) {
       );
       if (!preview && !error) {
         checkText.textContent =
-          "Counting the links in " + junction.junction + "…";
+          "Counting the rows in " + junction.junction + "…";
         return;
       }
       if (error) {

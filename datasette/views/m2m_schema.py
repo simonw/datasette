@@ -374,7 +374,7 @@ async def check_m2m_drop(datasette, request, db, table, junction):
 
 
 def drop_junction_in_conn(conn, junction):
-    "Drop the junction table, returning the number of links it held"
+    "Drop the junction table, returning the number of rows it held"
     row_count = conn.execute(
         f"select count(*) from {escape_sqlite(junction)}"
     ).fetchone()[0]
@@ -391,7 +391,7 @@ async def m2m_dropped_events(datasette, request, db, dropped):
         datasette.add_message(
             request,
             "Removed the relationship through {}: dropped the table and its {} "
-            "link{}".format(junction, f"{row_count:,}", "" if row_count == 1 else "s"),
+            "row{}".format(junction, f"{row_count:,}", "" if row_count == 1 else "s"),
             datasette.WARNING,
         )
 

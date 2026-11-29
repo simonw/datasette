@@ -1461,3 +1461,21 @@ async def test_junction_column_types_from_odd_declared_types(ds, declared, expec
         ]
     )
     assert ("weird_id", "weird") in fks
+
+
+async def test_drop_flash_message_counts_rows(ds):
+    from datasette.views.m2m_schema import m2m_dropped_events
+
+    messages = []
+    ds.add_message = lambda request, message, type: messages.append(message)
+
+    class Request:
+        actor = None
+
+    await m2m_dropped_events(
+        ds, Request(), ds.get_database("data"), [("a_b", 1), ("c_d", 21466)]
+    )
+    assert messages == [
+        "Removed the relationship through a_b: dropped the table and its 1 row",
+        "Removed the relationship through c_d: dropped the table and its 21,466 rows",
+    ]

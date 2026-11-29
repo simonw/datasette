@@ -1145,7 +1145,7 @@ Or set it to a list to show exactly those relationships, in that order. Each ite
         }
 .. [[[end]]]
 
-A list can include relationships through tables that are not detected as junction tables automatically, such as a ``reviews`` table with a foreign key to ``movies`` and a foreign key to ``users``. Use ``junction.column`` to name the foreign key column that points at the related table when the junction table has more than one foreign key to other tables. Names that do not match a many-to-many relationship are ignored.
+A list can include relationships through tables that are not detected as junction tables automatically, such as a table with three foreign keys. Listing a relationship also makes it editable when its junction table is not a :ref:`simple junction table <many_to_many_detection>`, such as a ``reviews`` table with a foreign key to ``movies``, a foreign key to ``users`` and columns of its own: such relationships are detected, but read-only, unless they are listed here. Use ``junction.column`` to name the foreign key column that points at the related table when the junction table has more than one foreign key to other tables. Names that do not match a many-to-many relationship are ignored.
 
 .. _table_configuration_fts:
 

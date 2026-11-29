@@ -14,12 +14,19 @@ Code:
 
 ## Detection
 
-A table J is auto-detected as a junction for table T when all of these are true:
+A table J is auto-detected as a junction for table T when J has exactly two foreign key constraints, each on a single (different) column, and at least one points at T.
 
-- J has exactly two foreign key constraints, each on a single column, and at least one points at T
-- Either J's primary key is exactly those two columns, which allows payload columns such as `role`, or J has no other (non-hidden) columns apart from an optional single-column `INTEGER` primary key
+The strict rule ("simple junction", `junction_is_simple()` / `_is_junction_shape()`): either J's primary key is exactly those two columns, which allows payload columns such as `role`, or J has no other (non-hidden) columns apart from an optional single-column `INTEGER` primary key.
 
-`reviews(id, movie_id, user_id, stars, body)` is rejected. So is any table with three foreign keys.
+- Relationships that meet the strict rule work as before.
+- Auto-detected relationships that do not (`reviews(id, movie_id, user_id, stars, body)`) are shown (cells, row page, extras, facets) and filter as normal, but are read-only: `can_add`/`can_remove`/`can_update` are false without checking permissions, so the edit and insert dialogs have no field for them; `POST .../-/m2m/NAME` gives 400 `Cannot edit links through reviews: it is not a simple junction table, ... list reviews in the m2m configuration for movies to edit links through it here`; `delete_links: ["reviews"]` gives 400 `Cannot delete links through reviews: not a simple junction table...`. The write API refuses these for names that are not displayed too (previously any name `resolve_m2m_relation` accepted was writable, including a three-foreign-key table).
+- Relationships listed in the `m2m` config are editable whatever the shape (config is the opt-in), subject to permissions. `DisplayedM2M.configured`, `.simple_junction`, `.editable`.
+- `simple_junction` is in the `m2m` extra, the `datasette-m2m-columns` JSON and `m2m_sections`.
+- Decision: a non-simple table is only auto-detected if the near column is indexed (first column of a non-partial index, or the table's single primary key: `_column_is_indexed()`, one cached `pragma_index_list` query per junction). Without it the blog demo's `blog_entry` page went from 40 ms to 230-300 ms and showed a "timed out" column, because `blog_entry_comprehend_entities` (67,086 rows, no indexes) was scanned for each row until `facet_time_limit_ms` stopped it. Configured relationships are shown regardless.
+- Decision: a non-simple table with a foreign key to itself (`categories(id, parent_id -> categories, movie_id -> movies)`) is a tree, not a junction, and is skipped. Simple ones are detected as before.
+- Three or more foreign keys: still not detected.
+
+Newly detected in the demos: `m2m.db`: `reviews` on `users` (`movies via reviews`, read-only; `build_demo.py` now creates `reviews_movie` and `reviews_user` indexes, and they were added to the live demo database). On `movies`, `reviews` was already configured, so nothing changes there. `simonwillisonblog.db`: none, since `blog_entry_comprehend_entities` (`blog_entry` <-> `comprehend_entities`, with `score`, `begin_offset`, `end_offset`) has no index; with an index on `id` it would appear on `blog_entry`, and with one on `entity` on `comprehend_entities`.
 
 A self-referential junction (both foreign keys point at T) produces two relationships, one in each direction: `related_movies.related_id` (near = `movie_id`) and `related_movies.movie_id` (near = `related_id`). Their labels are `movies (related_id)` and `movies (movie_id)`.
 
@@ -175,7 +182,7 @@ The row page shows up to 20 items. Its template context has `m2m_sections`.
 `POST /<db>/<table>/<row-pks>/-/m2m/<relationship>` with the JSON body `{"add": [values], "remove": [values]}`. Both keys are optional, and any other key gives a 400.
 
 - Auth works like the other write APIs, with an actor cookie (plus CSRF for forms) or a `Bearer` token. The actor needs `view-table` on the table (otherwise 403), `insert-row` on the junction to add and `delete-row` on it to remove (403 `Permission denied: need insert-row on movie_actors`). An immutable database gives 403.
-- The relationship can be any displayed one, or any name that `resolve_m2m_relation` accepts. Unknown names give a 404 with the `Invalid _m2m: ...` message. A missing row gives 404 `Record not found: [...]`.
+- The relationship can be any displayed one, or any name that `resolve_m2m_relation` accepts, but only if it is configured or meets the strict rule (see Detection; 400 otherwise). Unknown names give a 404 with the `Invalid _m2m: ...` message. A missing row gives 404 `Record not found: [...]`.
 - Removes run first, then adds, in one `execute_write_fn`.
 - Each added value is looked up in the other table, and the stored value is the other table's own value, so `"2"` sent for an integer key is stored as `2`. Missing values give 400 `Values not found in genres.id: 99`. Nothing is written in that case.
 - Adding a value that is already linked does nothing (`insert ... where not exists`).

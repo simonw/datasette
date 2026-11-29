@@ -116,6 +116,18 @@ def _parse_item(item, key, relation, extra_columns):
     return value, through
 
 
+def _not_editable_message(displayed, table):
+    junction = displayed.relation.junction
+    return (
+        f"Cannot edit links through {junction}: it is not a simple junction "
+        "table, because it has columns other than its two foreign keys and its "
+        "primary key is not those two columns, or it does not have exactly two "
+        f"foreign keys. Edit rows in the {junction} table directly, or list "
+        f"{displayed.name} in the m2m configuration for {table} to edit "
+        "links through it here"
+    )
+
+
 async def _find_relation(datasette, request, db, table, name):
     for displayed in await displayed_m2m_relations_for_table(
         datasette, request, db.name, table
@@ -153,6 +165,8 @@ class M2MWriteView(BaseView):
         except BadRequest as e:
             return Response.error([str(e)], 404)
         relation = displayed.relation
+        if not displayed.editable:
+            return Response.error([_not_editable_message(displayed, table)], 400)
 
         try:
             data = await request.json()

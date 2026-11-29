@@ -997,6 +997,17 @@ async def _links_to_delete(datasette, request, resolved, delete_links):
                     ", ".join(d.name for d in available) or "(none)",
                 )
             )
+        not_editable = [d for d in displayed if not d.editable]
+        if not_editable:
+            raise _BodyError(
+                "Cannot delete links through {}: not a simple junction table. "
+                "List the relationship in the m2m configuration for {} to "
+                "delete its links with the row, or delete those rows "
+                "directly".format(
+                    ", ".join(dict.fromkeys(d.relation.junction for d in not_editable)),
+                    table,
+                )
+            )
         denied = [d for d in displayed if not d.can_remove]
         if denied:
             raise _BodyError(

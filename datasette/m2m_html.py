@@ -63,6 +63,7 @@ def m2m_column_header(name, info, table_url):
         "autocomplete_url": info.get("autocomplete_url"),
         "extra_columns": info.get("extra_columns", []),
         "unique_pair": info.get("unique_pair", True),
+        "simple_junction": info.get("simple_junction", True),
         "timed_out": info["timed_out"] or bool(info["error"]),
         "title": (
             "Related {} rows, through the {} junction table. This is not a column of this table."

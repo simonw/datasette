@@ -335,10 +335,24 @@ class DisplayedM2M:
     junction_order: list = field(default_factory=list)
     # extra_column_info() for each of extra_columns
     extra_column_infos: list = field(default_factory=list)
+    # True if the junction table meets the strict rule in
+    # junction_is_simple(): it holds nothing but the links
+    simple_junction: bool = True
+    # True if the relationship is listed in the table's m2m configuration
+    configured: bool = False
 
     @property
     def name(self):
         return self.relation.name
+
+    @property
+    def editable(self):
+        """
+        Links can only be added, removed or changed through relationships
+        that are configured, or whose junction table is simple. Other
+        detected relationships are read-only.
+        """
+        return self.configured or self.simple_junction
 
 
 async def junction_extra_columns(db, relation):
@@ -478,7 +492,8 @@ async def _junction_order(db, relation):
 
 def _is_junction_shape(columns, pks, fk_columns):
     """
-    A junction table has exactly two single-column foreign keys and either:
+    The strict rule for a simple junction table: exactly two single-column
+    foreign keys and either:
 
     - its primary key is exactly those two columns (other payload columns
       such as ``role`` are then allowed), or
@@ -498,38 +513,113 @@ def _is_junction_shape(columns, pks, fk_columns):
     return False
 
 
+def _two_foreign_keys(fks):
+    """
+    ``[(column, other_table), (column, other_table)]`` if ``fks``, rows from
+    ``_all_foreign_keys()`` for one table, are exactly two foreign key
+    constraints on two different single columns, otherwise None.
+    """
+    if len({fk_id for _, fk_id, _, _, _ in fks}) != 2 or any(
+        size != 1 for _, _, _, _, size in fks
+    ):
+        return None
+    pairs = [(column, other) for _, _, column, other, _ in fks]
+    if pairs[0][0] == pairs[1][0]:
+        return None
+    return pairs
+
+
+async def junction_is_simple(db, junction):
+    """
+    True if ``junction`` meets the strict rule for a junction table, see
+    ``_is_junction_shape()``: it has exactly two single-column foreign keys,
+    and either its primary key is exactly those two columns, or it has no
+    other columns apart from an optional single-column ``INTEGER`` primary
+    key. Links can be added and removed through these without configuration.
+    """
+    fks = [row for row in await _all_foreign_keys(db) if _same_table(row[0], junction)]
+    pairs = _two_foreign_keys(fks)
+    if pairs is None:
+        return False
+    columns = await db.table_column_details(junction)
+    pks = await db.primary_keys(junction)
+    return _is_junction_shape(columns, pks, [c for c, _ in pairs])
+
+
+def _index_first_columns_fn(table):
+    def fn(conn):
+        return tuple(
+            row[0]
+            for row in conn.execute(
+                """
+                select ii.name from pragma_index_list(:t) il,
+                  pragma_index_info(il.name) ii
+                where not il.partial and ii.seqno = 0
+                """,
+                {"t": table},
+            ).fetchall()
+        )
+
+    return fn
+
+
+async def _column_is_indexed(db, table, column):
+    """
+    True if lookups on ``column`` of ``table`` can use an index: it is the
+    first column of an index without a ``where`` clause (including the index
+    for a primary key or unique constraint), or the ``INTEGER PRIMARY KEY``.
+    """
+    pks = await db.primary_keys(table)
+    if pks == [column]:
+        return True
+    first_columns = await db._cached_schema_lookup(
+        ("m2m_index_first_columns", table),
+        _index_first_columns_fn(table),
+        table=table,
+    )
+    return column in first_columns
+
+
 async def _junction_candidates(db, table):
     """
     ``[(junction, [(column, other_table), (column, other_table)])]`` for every
-    table shaped like a junction table with at least one foreign key to
-    ``table``.
+    table with exactly two single-column foreign keys, at least one of them
+    to ``table``. Tables that do not meet the strict rule in
+    ``junction_is_simple()`` are included too, but are skipped if one of
+    their foreign keys points at the table itself (a tree, not a junction).
     """
 
     rows = await _all_foreign_keys(db)
     by_junction = {}
-    for junction, fk_id, column, other_table, size in rows:
-        by_junction.setdefault(junction, []).append((fk_id, size, column, other_table))
+    for row in rows:
+        by_junction.setdefault(row[0], []).append(row)
     candidates = []
     for junction, fks in by_junction.items():
         if _same_table(junction, table):
             continue
-        # Exactly two foreign key constraints, each on a single column
-        if len({fk_id for fk_id, _, _, _ in fks}) != 2 or any(
-            size != 1 for _, size, _, _ in fks
-        ):
+        pairs = _two_foreign_keys(fks)
+        if pairs is None:
             continue
-        pairs = [(column, other) for _, _, column, other in fks]
         if not any(_same_table(other, table) for _, other in pairs):
             continue
-        columns = await db.table_column_details(junction)
-        pks = await db.primary_keys(junction)
-        if _is_junction_shape(columns, pks, [c for c, _ in pairs]):
-            candidates.append((junction, pairs))
+        points_at_itself = any(_same_table(other, junction) for _, other in pairs)
+        if points_at_itself and not await junction_is_simple(db, junction):
+            continue
+        candidates.append((junction, pairs))
     return candidates
 
 
-async def _displayed_from_relation(datasette, request, db, relation, label=None):
-    "Return a DisplayedM2M for relation, or None if it cannot be displayed"
+async def _displayed_from_relation(
+    datasette, request, db, relation, label=None, configured=False
+):
+    """
+    Return a DisplayedM2M for relation, or None if it cannot be displayed.
+
+    ``configured`` is True for relationships listed in the table's ``m2m``
+    configuration. Unless it is, a relationship whose junction table is not
+    simple (see ``junction_is_simple()``) is read-only: ``can_add``,
+    ``can_remove`` and ``can_update`` are all False.
+    """
     if relation.other_column is None:
         return None
     if not await db.table_exists(relation.other_table):
@@ -559,8 +649,9 @@ async def _displayed_from_relation(datasette, request, db, relation, label=None)
     actor = request.actor if request is not None else None
     extra_columns = await junction_extra_columns(db, relation)
     unique_pair = await junction_pair_is_unique(db, relation)
+    simple_junction = await junction_is_simple(db, relation.junction)
     can_add = can_remove = can_update = False
-    if db.is_mutable:
+    if db.is_mutable and (configured or simple_junction):
         permissions = await datasette.allowed_many(
             actions=["insert-row", "delete-row", "update-row"],
             resource=TableResource(database=db.name, table=relation.junction),
@@ -584,6 +675,8 @@ async def _displayed_from_relation(datasette, request, db, relation, label=None)
             datasette, request, db, relation, extra_columns
         ),
         unique_pair=unique_pair,
+        simple_junction=simple_junction,
+        configured=configured,
         junction_order=(
             []
             if unique_pair or not extra_columns
@@ -597,8 +690,11 @@ async def displayed_m2m_relations_for_table(datasette, request, database, table)
     The many-to-many relationships to show automatically on the table and
     row pages for ``table``.
 
-    Without configuration these are the tables that look like junction
-    tables, see ``_is_junction_shape()``. The ``m2m`` table configuration key
+    Without configuration these are the tables with exactly two
+    single-column foreign keys, see ``_junction_candidates()``. Those that
+    are not simple junction tables (``junction_is_simple()``) are only shown
+    if the foreign key column pointing at ``table`` is indexed, and are
+    read-only. The ``m2m`` table configuration key
     can be ``false`` to show none, or a list of relationship names
     (``"junction"`` or ``"junction.far_column"``), or dictionaries with
     ``name`` and an optional ``label``, to show exactly those.
@@ -635,7 +731,7 @@ async def displayed_m2m_relations_for_table(datasette, request, database, table)
             except BadRequest:
                 continue
             item = await _displayed_from_relation(
-                datasette, request, db, relation, label=label
+                datasette, request, db, relation, label=label, configured=True
             )
             if item is not None:
                 displayed.append(item)
@@ -654,6 +750,13 @@ async def displayed_m2m_relations_for_table(datasette, request, database, table)
                     datasette, request, database, table, junction, far_column
                 )
             except BadRequest:
+                continue
+            # Tables that are not simple junction tables are often large
+            # tables of data with no index on their foreign keys, where the
+            # prefetch query would scan the table for every row on the page
+            if not await junction_is_simple(
+                db, junction
+            ) and not await _column_is_indexed(db, junction, relation.near_column):
                 continue
             label = None
             if self_referential:
@@ -878,6 +981,7 @@ def m2m_relation_info(displayed):
         "can_update": displayed.can_update,
         "extra_columns": displayed.extra_column_infos,
         "unique_pair": displayed.unique_pair,
+        "simple_junction": displayed.simple_junction,
     }
 
 

@@ -860,6 +860,151 @@ async def test_m2m_detection_permissions():
     assert "movie_genres" in names
 
 
+LOOSE_SCHEMA = """
+    create table movies (id integer primary key, title text);
+    create table users (id integer primary key, name text);
+    create table genres (id integer primary key, name text);
+    create table movie_genres (
+        movie_id integer references movies(id),
+        genre_id integer references genres(id),
+        primary key (movie_id, genre_id)
+    );
+    -- Two foreign keys, but rows with data of their own
+    create table reviews (
+        id integer primary key,
+        movie_id integer references movies(id),
+        user_id integer references users(id),
+        stars integer
+    );
+    create index reviews_movie on reviews(movie_id);
+    create index reviews_user on reviews(user_id);
+    -- The same, with no index on its foreign keys
+    create table ratings (
+        id integer primary key,
+        movie_id integer references movies(id),
+        user_id integer references users(id),
+        score integer
+    );
+    -- A tree: a foreign key to itself is not a link
+    create table categories (
+        id integer primary key,
+        parent_id integer references categories(id),
+        movie_id integer references movies(id),
+        name text
+    );
+    create index categories_movie on categories(movie_id);
+    insert into movies values (1, 'Alien'), (2, 'Brazil');
+    insert into users values (1, 'Ann'), (2, 'Bo');
+    insert into genres values (1, 'Horror');
+    insert into movie_genres values (1, 1);
+    insert into reviews values (1, 1, 1, 4), (2, 1, 2, 5), (3, 2, 1, 1);
+    insert into ratings values (1, 1, 1, 3);
+"""
+
+
+async def _loose_ds(config=None):
+    ds = Datasette(memory=True, config=config)
+    ds.root_enabled = True
+    db = ds.add_memory_database(f"test_m2m_loose_{time.monotonic_ns()}", name="data")
+    await db.execute_write_script(LOOSE_SCHEMA)
+    await ds.invoke_startup()
+    return ds
+
+
+async def _count(ds, table):
+    return (
+        await ds.get_database("data").execute(f"select count(*) from {table}")
+    ).first()[0]
+
+
+async def test_m2m_detection_not_simple_is_read_only():
+    ds = await _loose_ds()
+    root = _write_token(ds)
+    # reviews is detected, ratings (no index) and categories (a tree) are not
+    response = await ds.client.get(
+        "/data/movies/1.json?_extra=m2m", headers=_headers(root)
+    )
+    m2m = response.json()["m2m"]
+    assert list(m2m) == ["movie_genres", "reviews"]
+    reviews = m2m["reviews"]
+    assert reviews["simple_junction"] is False
+    assert (reviews["can_add"], reviews["can_remove"], reviews["can_update"]) == (
+        False,
+        False,
+        False,
+    )
+    assert reviews["rows"]["1"]["total"] == 2
+    genres = m2m["movie_genres"]
+    assert genres["simple_junction"] is True
+    assert genres["can_add"] and genres["can_remove"]
+    # The other direction
+    response = await ds.client.get("/data/users.json?_extra=m2m")
+    assert list(response.json()["m2m"]) == ["reviews"]
+    # Filtering works for all of them
+    for qs in ("_m2m.reviews=2", "_m2m.ratings=1"):
+        response = await ds.client.get(f"/data/movies.json?{qs}&_shape=array")
+        assert response.status_code == 200, response.text
+        assert [row["id"] for row in response.json()] == [1]
+    # The table page shows the column, with no editing
+    html = (await ds.client.get("/data/movies", headers=_headers(root))).text
+    soup = Soup(html, "html.parser")
+    th = soup.select_one('th[data-m2m="reviews"]')
+    assert th["data-m2m-can-add"] == "0"
+    assert th["data-m2m-can-remove"] == "0"
+    columns = json.loads(soup.select_one("script.datasette-m2m-columns").string)
+    reviews_column = next(c for c in columns if c["name"] == "reviews")
+    assert reviews_column["simple_junction"] is False
+    assert not reviews_column["can_add"]
+
+
+async def test_m2m_write_refuses_relationship_that_is_not_simple():
+    ds = await _loose_ds()
+    for name in ("reviews", "ratings"):
+        response = await _post_m2m(ds, f"/data/movies/1/-/m2m/{name}", {"add": [2]})
+        assert response.status_code == 400, response.text
+        error = response.json()["errors"][0]
+        assert error.startswith(
+            f"Cannot edit links through {name}: it is not a simple junction table"
+        )
+        assert f"list {name} in the m2m configuration for movies" in error
+    assert await _count(ds, "reviews") == 3
+    # Deleting a row cannot delete its reviews either
+    response = await _delete(
+        ds, "/data/movies/1/-/delete", {"delete_links": ["reviews"]}
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"][0].startswith(
+        "Cannot delete links through reviews: not a simple junction table"
+    )
+    response = await _delete(ds, "/data/movies/1/-/delete", {"delete_links": True})
+    assert response.status_code == 200
+    assert response.json() == {
+        "ok": True,
+        "links_deleted": {"movie_genres": 1},
+        "links_skipped": ["reviews"],
+    }
+    assert await _count(ds, "reviews") == 3
+
+
+async def test_m2m_configured_relationship_that_is_not_simple_is_editable():
+    ds = await _loose_ds(
+        {"databases": {"data": {"tables": {"movies": {"m2m": ["reviews"]}}}}}
+    )
+    root = _headers(_write_token(ds))
+    response = await ds.client.get("/data/movies/1.json?_extra=m2m", headers=root)
+    reviews = response.json()["m2m"]["reviews"]
+    assert reviews["simple_junction"] is False
+    assert reviews["can_add"] and reviews["can_remove"] and reviews["can_update"]
+    response = await _post_m2m(ds, "/data/movies/2/-/m2m/reviews", {"add": [2]})
+    assert response.status_code == 200, response.text
+    assert response.json()["added"] == 1
+    # Still read-only on users, where it is not configured
+    response = await ds.client.get("/data/users/1.json?_extra=m2m", headers=root)
+    assert response.json()["m2m"]["reviews"]["can_add"] is False
+    response = await _post_m2m(ds, "/data/users/1/-/m2m/reviews", {"remove": [1]})
+    assert response.status_code == 400
+
+
 async def _m2m_extra(ds, path):
     response = await ds.client.get(path)
     assert response.status_code == 200, response.text
@@ -896,6 +1041,7 @@ async def test_m2m_extra_table_json(movies_ds):
             }
         ],
         "unique_pair": True,
+        "simple_junction": True,
         "timed_out": False,
         "error": None,
     }

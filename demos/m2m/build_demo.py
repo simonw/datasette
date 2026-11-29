@@ -7,7 +7,8 @@ Covers: a plain junction with a compound primary key, two junctions between
 the same pair of tables, junctions with extra columns (one optional, one required), a junction with
 its own integer primary key, a self-referential junction, text primary keys,
 a row with 10,000 related rows, one with 11,000 (past the count cap), one with 300, and a table that has two
-foreign keys but is NOT a junction (reviews).
+foreign keys but is NOT a simple junction (reviews): it is shown read-only on
+users, and configured, so it can be edited, on movies.
 """
 
 import pathlib
@@ -69,7 +70,7 @@ create table related_movies (
     related_id integer not null references movies(id),
     primary key (movie_id, related_id)
 );
--- NOT a junction: two foreign keys plus real content
+-- NOT a simple junction: two foreign keys plus real content
 create table reviews (
     id integer primary key,
     movie_id integer references movies(id),
@@ -77,6 +78,9 @@ create table reviews (
     stars integer,
     body text
 );
+-- Tables like reviews are only detected when the foreign key is indexed
+create index reviews_movie on reviews(movie_id);
+create index reviews_user on reviews(user_id);
 create index movie_actors_person on movie_actors(person_id);
 create index movie_directors_person on movie_directors(person_id);
 create index movie_genres_genre on movie_genres(genre_slug);

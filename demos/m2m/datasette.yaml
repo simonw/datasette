@@ -9,9 +9,10 @@ databases:
       delete-row: true
     tables:
       movies:
-        # reviews is not detected as a junction table (it has an id, two
-        # foreign keys and other columns), so it is listed here to show a
-        # relationship whose links are not unique and carry a lot of data
+        # reviews is not a simple junction table (it has an id, two foreign
+        # keys and other columns), so it is read-only unless configured. It
+        # is listed here to show a relationship whose links are not unique
+        # and carry a lot of data. On users it is detected, read-only.
         m2m:
         - movie_actors
         - movie_crew

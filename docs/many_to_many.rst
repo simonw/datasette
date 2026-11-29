@@ -25,12 +25,13 @@ Datasette detects junction tables like this one and shows the related rows on th
 How junction tables are detected
 --------------------------------
 
-A table is treated as a junction table for another table when all of the following are true:
+A table is treated as a junction table for another table when it has exactly two foreign keys, each on a single column, and at least one of them points at the other table.
 
-- It has exactly two foreign keys, each on a single column, and at least one of them points at the other table.
+A junction table is a simple junction table if it also meets this rule:
+
 - Either its primary key is exactly those two columns, or it has no columns other than those two apart from an optional single-column ``INTEGER`` primary key.
 
-The first form allows :ref:`extra columns <many_to_many_extra_columns>` describing the link, such as the ``role`` column in ``movie_actors`` above. Both of these are junction tables too:
+The first form allows :ref:`extra columns <many_to_many_extra_columns>` describing the link, such as the ``role`` column in ``movie_actors`` above. Both of these are simple junction tables too:
 
 .. code-block:: sql
 
@@ -46,7 +47,15 @@ The first form allows :ref:`extra columns <many_to_many_extra_columns>` describi
         tag_id integer references tags(id)
     );
 
-A table such as ``reviews (id, movie_id, user_id, stars, body)`` is not treated as a junction table, because it has other columns and its primary key is not the two foreign keys. Nor is any table with three or more foreign keys. You can still show relationships through tables like these by listing them in the :ref:`m2m table configuration <table_configuration_m2m>`.
+A table such as ``reviews (id, movie_id, user_id, stars, body)`` is a junction table, but not a simple one, because it has other columns and its primary key is not the two foreign keys. Its rows hold data of their own, not just links. Relationships through junction tables that are not simple are shown, and can be used for filtering and faceting, but they are read-only: links cannot be added, removed or changed through them, in the row edit dialog or using the :ref:`write API <M2MWriteView>`, and deleting a row does not delete them. They are also only shown if the foreign key column that points at the table is indexed, as the first column of an index, since tables like these are often large tables of data where showing the relationship without an index would make the page slow:
+
+.. code-block:: sql
+
+    create index reviews_movie_id on reviews(movie_id);
+
+Listing a relationship in the :ref:`m2m table configuration <table_configuration_m2m>` makes it editable, as long as the actor has the :ref:`permissions <many_to_many_permissions>`, whether or not its junction table is simple, and shows it with or without an index. The ``simple_junction`` key of the :ref:`m2m extra <json_api_m2m_extra>` says whether a relationship's junction table is simple.
+
+A table with three or more foreign keys is not treated as a junction table, and nor is a table with a foreign key to itself, such as a ``categories`` table with a ``parent_id``, unless it is a simple junction table. You can still show relationships through tables like these by listing them in the configuration.
 
 Relationships are only shown for tables with a single-column primary key. Tables with a compound primary key, tables without a primary key that use ``rowid``, and views do not show them.
 
@@ -193,7 +202,7 @@ Permissions
 
 A relationship is only shown if the actor has the :ref:`actions_view_table` permission for both the junction table and the related table.
 
-Adding links requires the :ref:`actions_insert_row` permission on the junction table, removing them requires :ref:`actions_delete_row` on the junction table, and changing their :ref:`extra columns <many_to_many_extra_columns>` requires :ref:`actions_update_row` on the junction table. Links cannot be edited in a database that is :ref:`immutable <performance_immutable_mode>`.
+Adding links requires the :ref:`actions_insert_row` permission on the junction table, removing them requires :ref:`actions_delete_row` on the junction table, and changing their :ref:`extra columns <many_to_many_extra_columns>` requires :ref:`actions_update_row` on the junction table. Links cannot be edited in a database that is :ref:`immutable <performance_immutable_mode>`, or through a junction table that is not a :ref:`simple junction table <many_to_many_detection>` unless the relationship is :ref:`configured <table_configuration_m2m>`.
 
 .. _many_to_many_performance:
 
@@ -226,7 +235,7 @@ The ``m2m`` table configuration key controls which relationships are shown for a
 Editing relationships
 ---------------------
 
-Actors who can edit a row can edit its relationships in the row edit dialog, available from the table page and from the "Edit row" item in the row actions menu on the row page. Each relationship that the actor can edit has its own field under a "Related rows" heading, after the row's columns:
+Actors who can edit a row can edit its relationships in the row edit dialog, available from the table page and from the "Edit row" item in the row actions menu on the row page. Each relationship that the actor can edit has its own field under a "Related rows" heading, after the row's columns. Relationships through a junction table that is not :ref:`simple <many_to_many_detection>` have no field, unless they are :ref:`configured <table_configuration_m2m>`:
 
 - The rows that are currently linked are shown as chips. Use the × button on a chip to remove that link.
 - If the junction table has :ref:`extra columns <many_to_many_extra_columns>`, each chip shows their values after the label, such as "Ada Lovelace · Lead", with long values shortened. Hover over the chip to see every column and its full value. A row that is linked more than once shows the number of junction rows, such as "user1 · 2 rows", and hovering lists each one.

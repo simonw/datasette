@@ -935,7 +935,7 @@ The available table extras are listed below.
         ]
 
 ``m2m``
-    Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to its ``junction``, other ``table``, ``column``, ``label_column``, ``can_add``, ``can_remove``, ``can_update``, ``extra_columns``, ``unique_pair`` and ``timed_out`` keys, plus ``rows`` mapping each row path to ``total``, ``total_capped``, ``truncated``, ``url`` and up to ``?_m2m_size=`` related ``items``. If the junction table has extra columns each item has their values as ``through``. (May execute additional queries.)
+    Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to its ``junction``, other ``table``, ``column``, ``label_column``, ``can_add``, ``can_remove``, ``can_update``, ``extra_columns``, ``unique_pair``, ``simple_junction`` and ``timed_out`` keys, plus ``rows`` mapping each row path to ``total``, ``total_capped``, ``truncated``, ``url`` and up to ``?_m2m_size=`` related ``items``. If the junction table has extra columns each item has their values as ``through``. (May execute additional queries.)
 
     ``GET /fixtures/roadside_attractions.json?_extra=m2m&_size=1``
 
@@ -956,6 +956,7 @@ The available table extras are listed below.
             "can_update": false,
             "extra_columns": [],
             "unique_pair": false,
+            "simple_junction": true,
             "other_column_is_pk": true,
             "autocomplete_url": "/fixtures/attraction_characteristic/-/autocomplete",
             "timed_out": false,
@@ -1338,7 +1339,7 @@ The following extras are available for row JSON responses.
         ]
 
 ``m2m``
-    Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to its ``junction``, other ``table``, ``column``, ``label_column``, ``can_add``, ``can_remove``, ``can_update``, ``extra_columns``, ``unique_pair`` and ``timed_out`` keys, plus ``rows`` mapping each row path to ``total``, ``total_capped``, ``truncated``, ``url`` and up to ``?_m2m_size=`` related ``items``. If the junction table has extra columns each item has their values as ``through``. (May execute additional queries.)
+    Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to its ``junction``, other ``table``, ``column``, ``label_column``, ``can_add``, ``can_remove``, ``can_update``, ``extra_columns``, ``unique_pair``, ``simple_junction`` and ``timed_out`` keys, plus ``rows`` mapping each row path to ``total``, ``total_capped``, ``truncated``, ``url`` and up to ``?_m2m_size=`` related ``items``. If the junction table has extra columns each item has their values as ``through``. (May execute additional queries.)
 
     ``GET /fixtures/roadside_attractions/4.json?_extra=m2m``
 
@@ -1359,6 +1360,7 @@ The following extras are available for row JSON responses.
             "can_update": false,
             "extra_columns": [],
             "unique_pair": false,
+            "simple_junction": true,
             "other_column_is_pk": true,
             "autocomplete_url": "/fixtures/attraction_characteristic/-/autocomplete",
             "timed_out": false,
@@ -1628,6 +1630,7 @@ The m2m extra
           "can_update": true,
           "extra_columns": [],
           "unique_pair": false,
+          "simple_junction": true,
           "other_column_is_pk": true,
           "autocomplete_url": "/m2m/tags/-/autocomplete",
           "timed_out": false,
@@ -1684,9 +1687,11 @@ Each relationship is keyed by its :ref:`name <many_to_many_names>` and has the f
 ``autocomplete_url``
     The :ref:`autocomplete endpoint <TableAutocompleteView>` for searching the related table for rows to link, or ``null`` if ``other_column`` is not its primary key.
 ``can_add``, ``can_remove`` and ``can_update``
-    Whether the current actor can add or remove links, or change their extra columns, which requires the :ref:`actions_insert_row`, :ref:`actions_delete_row` or :ref:`actions_update_row` permission on the junction table.
+    Whether the current actor can add or remove links, or change their extra columns, which requires the :ref:`actions_insert_row`, :ref:`actions_delete_row` or :ref:`actions_update_row` permission on the junction table. All three are ``false`` for a relationship through a junction table that is not simple (``simple_junction`` is ``false``), unless the relationship is listed in the :ref:`m2m table configuration <table_configuration_m2m>`.
 ``extra_columns``
     The junction table's :ref:`extra columns <many_to_many_extra_columns>`, such as a ``role``: every column apart from the two foreign keys, an ``INTEGER`` primary key and generated columns. Each one is an object with the column's ``name``, its declared ``type`` (an empty string if it has none), ``notnull`` (``true`` if the column is ``NOT NULL``), ``has_default`` (``true`` if it has a default value), ``default`` (the default as a SQL expression, or ``null``), ``sqlite_type`` (the type affinity, such as ``TEXT``), ``column_type`` (an assigned :ref:`column type <table_configuration_column_types>` as ``{"type", "config"}``, or ``null``) and ``autocomplete_url`` (an :ref:`autocomplete endpoint <TableAutocompleteView>` if the column is a foreign key to a table with a single primary key, otherwise ``null``). A column that is ``notnull`` without a default must be given a value when adding a link using the :ref:`write API <M2MWriteView>`. An empty list for a junction table with no extra columns.
+``simple_junction``
+    ``true`` if the junction table is a :ref:`simple junction table <many_to_many_detection>`: its primary key is exactly its two foreign key columns, or it has no other columns apart from an ``INTEGER`` primary key. Relationships through other junction tables, whose rows hold data of their own, are read-only unless they are configured.
 ``unique_pair``
     ``true`` if the junction table can link a pair of rows only once: its primary key, or a unique index without a ``where`` clause, is exactly the two foreign key columns, in either order. If it is ``false`` the same pair can be linked by more than one junction row, and removing that link using the write API deletes all of them.
 ``timed_out`` and ``error``
@@ -2639,7 +2644,7 @@ The request body can be a JSON object with a ``delete_links`` key, to also delet
 
 ``delete_links`` is a list of :ref:`relationship names <many_to_many_names>`, the same names used by the :ref:`?_m2m.NAME= filters <json_api_table_m2m>`. Only the relationships that are shown for the table can be used - those in the :ref:`m2m extra <json_api_m2m_extra>` - so a table that is not a junction table, or that the :ref:`m2m table configuration <table_configuration_m2m>` leaves out, is never deleted from. Every junction table row that points at the row is deleted, however many there are. For a :ref:`self-referential junction table <many_to_many_self_referential>`, name both relationships, such as ``related_movies.related_id`` and ``related_movies.movie_id``, to delete the junction rows that point at the row from either column.
 
-Each named relationship needs the :ref:`actions_delete_row` permission on its junction table. If any of them is missing, the response is a ``403`` error and nothing is deleted, not even the row. An unknown relationship name is a ``400`` error, and so is any other key in the body.
+Each named relationship needs the :ref:`actions_delete_row` permission on its junction table. If any of them is missing, the response is a ``403`` error and nothing is deleted, not even the row. An unknown relationship name is a ``400`` error, and so is any other key in the body. So is naming a relationship through a junction table that is not a :ref:`simple junction table <many_to_many_detection>`, unless it is :ref:`configured <table_configuration_m2m>`, since those relationships are read-only.
 
 ``"delete_links": true`` deletes the links of every relationship shown for the table that the actor can delete from, and skips the others. ``false`` deletes no links.
 
@@ -2682,7 +2687,7 @@ To link a row to rows in another table through a :ref:`many-to-many relationship
         "remove": [7]
     }
 
-``<row-pks>`` is the :ref:`tilde-encoded <internals_tilde_encoding>` primary key of the row. ``<relationship>`` is a :ref:`relationship name <many_to_many_names>`, such as ``movie_tags`` or ``related_movies.related_id``. This can be any relationship that can be used with the :ref:`?_m2m.NAME= filters <json_api_table_m2m>`, including ones that are not shown automatically.
+``<row-pks>`` is the :ref:`tilde-encoded <internals_tilde_encoding>` primary key of the row. ``<relationship>`` is a :ref:`relationship name <many_to_many_names>`, such as ``movie_tags`` or ``related_movies.related_id``. This can be any relationship that can be used with the :ref:`?_m2m.NAME= filters <json_api_table_m2m>`, including ones that are not shown automatically, as long as its junction table is a :ref:`simple junction table <many_to_many_detection>` or the relationship is listed in the :ref:`m2m table configuration <table_configuration_m2m>` for the table.
 
 ``add``, ``remove`` and ``update`` are all optional lists, each of up to 1,000 items. The values are for the junction table column that points at the related table - usually primary keys of rows in the related table - and must be strings or numbers.
 
@@ -2762,6 +2767,7 @@ Any errors will use the :ref:`standard error format <json_api_errors>`. These ch
 - ``400`` if any of the values to add do not exist in the related table, for example ``Values not found in tags.id: 99``.
 - ``400`` when adding, if a ``NOT NULL`` extra column without a default value is not given a value, for example ``Cannot add 7 through movie_crew: column job must be set, for example {"value": 7, "through": {"job": ...}}``.
 - ``400`` when updating a value that is not linked, for example ``Cannot update 3: it is not linked to this row``, or a junction table that can link the same pair more than once. Nothing is written.
+- ``400`` if the junction table is not a simple junction table and the relationship is not configured, for example ``Cannot edit links through reviews: it is not a simple junction table, ...``. The ``simple_junction`` key of the :ref:`m2m extra <json_api_m2m_extra>` says which relationships these are.
 - ``400`` if SQLite rejects the change, for example setting a ``NOT NULL`` column to ``null``. Nothing is written. Insert rows into the junction table directly using the :ref:`insert API <TableInsertView>` instead.
 - ``403`` if the actor does not have permission to add, remove or update links, for example ``Permission denied: need update-row on movie_tags``, or if the database is immutable.
 - ``404`` if the database, table or row does not exist, or if there is no relationship with that name that the actor can see.

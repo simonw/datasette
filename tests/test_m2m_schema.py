@@ -10,6 +10,7 @@ import pytest
 import pytest_asyncio
 
 from datasette.app import Datasette
+from datasette.utils.sqlite import sqlite_version
 
 SCHEMA = """
 create table movies (id integer primary key, title text);
@@ -39,6 +40,26 @@ insert into people values (1, 'Ann');
 insert into movie_people values (1, 1, 'Lead'), (2, 1, null);
 insert into reviews values (1, 1, 1, 5);
 """
+
+# SQLite before 3.26.0 refuses to rename a table while a view refers to a
+# table that does not exist, which is what rebuilding a table to change a
+# column does when a view refers to it, as movies_view does here: "error in
+# view movies_view: no such table: main.movies". That is a limitation of the
+# alter table API on those versions, with or without relationships.
+needs_rebuild_with_view = pytest.mark.skipif(
+    sqlite_version() < (3, 26, 0),
+    reason=(
+        "Before SQLite 3.26.0 a table cannot be rebuilt to change its columns "
+        "while a view refers to it"
+    ),
+)
+# Before 3.26.0 renaming a table only updates the foreign keys in other
+# tables that reference it if PRAGMA foreign_keys is on, see
+# test_alter_table_rename_table_updates_foreign_keys
+needs_rename_updating_foreign_keys = pytest.mark.skipif(
+    sqlite_version() < (3, 26, 0),
+    reason="Before SQLite 3.26.0 a rename only updates foreign keys if PRAGMA foreign_keys is on",
+)
 
 
 @pytest_asyncio.fixture
@@ -816,6 +837,7 @@ async def test_alter_drop_m2m(ds):
     assert [(e.name, e.table) for e in events] == [("drop-table", "movie_people")]
 
 
+@needs_rebuild_with_view
 async def test_alter_add_m2m_with_column_change(ds):
     events = []
 
@@ -870,6 +892,7 @@ async def test_alter_add_m2m_new_table(ds):
     assert "award TEXT" in await _schema(ds, "awards")
 
 
+@needs_rebuild_with_view
 async def test_alter_add_m2m_failure_rolls_back_everything(ds):
     before = await _schema(ds, "movies")
     names_before = await _names(ds)
@@ -960,6 +983,21 @@ async def test_alter_rename_and_add_m2m(ds):
     assert data["created_tables"] == ["films_tags", "films_films", "sequels"]
     assert "REFERENCES films(id)" in await _schema(ds, "films_tags")
     assert "related_films_id" in await _schema(ds, "films_films")
+    m2m = (await _get(ds, "/data/films.json?_extra=m2m")).json()["m2m"]
+    assert "films_tags" in m2m
+
+
+@needs_rename_updating_foreign_keys
+async def test_alter_rename_and_add_m2m_keeps_existing_junction(ds):
+    response = await _alter(
+        ds,
+        "movies",
+        [
+            {"op": "add_m2m", "args": {"other_table": "tags"}},
+            {"op": "rename_table", "args": {"to": "films"}},
+        ],
+    )
+    assert response.status_code == 200, response.text
     # The existing junction table follows the rename
     assert 'references "films"(id)' in await _schema(ds, "movie_people")
     m2m = (await _get(ds, "/data/films.json?_extra=m2m")).json()["m2m"]

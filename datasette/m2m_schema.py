@@ -23,7 +23,7 @@ import re
 from dataclasses import dataclass, field
 
 from datasette.utils import escape_sqlite
-from datasette.utils.sqlite import sqlite_table_type
+from datasette.utils.sqlite import normalize_declared_type, sqlite_table_type
 
 # Same rule as the create table API
 TABLE_NAME_RE = re.compile(r"^(?!sqlite_)[^\n]+$")
@@ -211,7 +211,9 @@ def single_primary_key(conn, table, role="table"):
             "primary key ({}). Junction tables need a table with a single-column "
             "primary key".format(table, ", ".join(row[0] for row in pks))
         )
-    return pks[0][0], (pks[0][1] or "").strip()
+    # The same spelling on every version of SQLite, so the junction table's
+    # schema says INTEGER for an "integer" primary key everywhere
+    return pks[0][0], normalize_declared_type((pks[0][1] or "").strip())
 
 
 def _column_sql(column, declared_type, table, table_column):

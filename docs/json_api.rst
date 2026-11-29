@@ -3522,6 +3522,11 @@ Supported operations:
 
 For foreign key operations that omit ``fk_column``, the referenced ``fk_table`` must have a single-column primary key. Datasette will return an error if it cannot identify a single primary key column for that table.
 
+Changes other than ``add_column``, ``rename_table`` and the many-to-many operations rebuild the table: a new table is created, the rows are copied into it, the old table is dropped and the new one is renamed. Two of these steps depend on the version of SQLite:
+
+- Before SQLite 3.26.0 a table that a view refers to cannot be rebuilt. The request fails with an error such as ``error in view movies_view: no such table: main.movies`` and nothing is changed.
+- Before SQLite 3.26.0 ``rename_table`` only updates the foreign keys in other tables that reference the table if ``PRAGMA foreign_keys`` is on. Otherwise they are left pointing at the old name.
+
 A successful response returns the new schema and the previous schema. If the request used ``rename_table``, ``table``, ``table_url`` and ``table_api_url`` will use the new table name. Renaming a table through this endpoint triggers the :class:`~datasette.events.RenameTableEvent` event.
 
 .. code-block:: json

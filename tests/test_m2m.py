@@ -17,6 +17,7 @@ import datasette.m2m
 from datasette.app import Datasette
 from datasette.database import QueryInterrupted
 from datasette.m2m import displayed_m2m_relations_for_table
+from datasette.utils.sqlite import supports_generated_columns
 
 M2M = "_m2m.roadside_attraction_characteristics"
 TABLE = "/fixtures/roadside_attractions.json?_extra=human_description_en"
@@ -2168,12 +2169,16 @@ async def test_m2m_create_metadata(create_ds):
             ),
             True,
         ),
-        (
+        pytest.param(
             (
                 "create table o (id integer primary key, name text, "
                 "n int generated always as (length(name)))"
             ),
             True,
+            marks=pytest.mark.skipif(
+                not supports_generated_columns(),
+                reason="Generated columns need SQLite 3.31.0 or later",
+            ),
         ),
         # The label column is the text primary key
         ("create table o (code text primary key)", True),

@@ -31,6 +31,7 @@ from datasette.utils import (
     untyped_columns,
 )
 from datasette.utils.asgi import BadRequest
+from datasette.utils.sqlite import normalize_declared_type
 
 M2M_PREFIX = "_m2m."
 M2M_LOOKUPS = ("exact", "not", "in", "notin")
@@ -477,7 +478,8 @@ def extra_column_info(column, column_type=None, autocomplete_url=None):
 
     return {
         "name": column.name,
-        "type": column.type or "",
+        # As SQLite 3.37.0 and later report it, so it is the same everywhere
+        "type": normalize_declared_type(column.type) or "",
         "notnull": bool(column.notnull),
         "has_default": column.default_value is not None,
         "default": column.default_value,

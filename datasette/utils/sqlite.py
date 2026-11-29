@@ -69,6 +69,26 @@ def supports_generated_columns():
     return sqlite_version() >= (3, 31, 0)
 
 
+# The type names that STRICT tables allow. Since SQLite 3.37.0, PRAGMA
+# table_info() reports a column declared with one of these names, in any
+# case, in upper case: "text" comes back as "TEXT". Older versions report the
+# declared type as it was written.
+_STRICT_TYPE_NAMES = {"INT", "INTEGER", "REAL", "TEXT", "BLOB", "ANY"}
+
+
+def normalize_declared_type(declared_type):
+    """
+    A column's declared type as SQLite 3.37.0 and later report it, whatever
+    the version: one of the STRICT type names in upper case, otherwise the
+    type as it was declared. ``None`` stays ``None``.
+    """
+    if declared_type is None:
+        return None
+    if declared_type.strip().upper() in _STRICT_TYPE_NAMES:
+        return declared_type.strip().upper()
+    return declared_type
+
+
 def supports_returning():
     global _cached_supports_returning
     if _cached_supports_returning is None:

@@ -5764,3 +5764,73 @@ async def test_foreign_key_details_junction_unknown(refs_ds, monkeypatch, caplog
         item["junction_unknown"] is True and item["junction"] is False for item in items
     )
     assert "Could not find the junction tables that reference users" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_foreign_key_index_matches_a_scan_of_every_foreign_key():
+    # _foreign_keys_of() and _junction_candidates() use the cached indexes
+    # of _all_foreign_keys(): they must give what a scan of the whole list
+    # with _same_table() gives, including for names that differ in case
+    ds = Datasette()
+    db = ds.add_memory_database(f"fk_index_{uuid.uuid4().hex}", name="data")
+    await db.execute_write_script("""
+        create table Posts (id integer primary key, a int, b int, unique (a, b));
+        create table tags (id integer primary key, parent_id int references TAGS(id));
+        create table post_tags (
+            post_id int references posts(id), tag_id int references Tags(id)
+        );
+        create table Post_Links (
+            from_id int references POSTS(id), to_id int references posts(id)
+        );
+        create table three (
+            post_id int references posts(id), tag_id int references tags(id),
+            other_id int references tags(id)
+        );
+        create table compound (
+            x int, y int, tag_id int references tags(id),
+            foreign key (x, y) references posts(a, b)
+        );
+        create table unrelated (id integer primary key);
+        """)
+    from datasette.m2m import (
+        _all_foreign_keys,
+        _foreign_keys_of,
+        _junction_candidates,
+        _same_table,
+        _two_foreign_keys,
+    )
+
+    all_fks = await _all_foreign_keys(db)
+    for name in (
+        "posts",
+        "POSTS",
+        "Tags",
+        "post_tags",
+        "POST_LINKS",
+        "three",
+        "compound",
+        "unrelated",
+        "missing",
+    ):
+        assert await _foreign_keys_of(db, name) == [
+            fk for fk in all_fks if _same_table(fk.table, name)
+        ]
+        by_junction = {}
+        for fk in all_fks:
+            by_junction.setdefault(fk.table, []).append(fk)
+        expected = []
+        for junction, fks in by_junction.items():
+            two = _two_foreign_keys(fks)
+            if (
+                not _same_table(junction, name)
+                and two is not None
+                and any(_same_table(fk.other_table, name) for fk in two)
+                and not any(_same_table(fk.other_table, junction) for fk in two)
+            ):
+                expected.append((junction, two))
+        assert await _junction_candidates(db, name) == expected
+    # compound has a compound foreign key, three has three foreign keys
+    assert [j for j, _ in await _junction_candidates(db, "POSTS")] == [
+        "Post_Links",
+        "post_tags",
+    ]

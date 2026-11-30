@@ -397,6 +397,52 @@ class ForeignKey(NamedTuple):
         return column
 
 
+class _ForeignKeys(tuple):
+    """
+    Every ``ForeignKey`` in the database, in table name order, with two
+    indexes built once when the schema is read:
+
+    - ``by_table``: ``{table.lower(): (ForeignKey, ...)}``, the foreign keys
+      of each table
+    - ``by_other_table``: ``{other_table.lower(): (ForeignKey, ...)}``, the
+      foreign keys that reference each table
+
+    Both are keyed on the lower-cased name, matching ``_same_table()``, and
+    keep the order of the full list.
+    """
+
+    def __new__(cls, foreign_keys):
+        self = super().__new__(cls, foreign_keys)
+        by_table = {}
+        by_other_table = {}
+        for fk in self:
+            by_table.setdefault(fk.table.lower(), []).append(fk)
+            by_other_table.setdefault(fk.other_table.lower(), []).append(fk)
+        self.by_table = {key: tuple(fks) for key, fks in by_table.items()}
+        self.by_other_table = {key: tuple(fks) for key, fks in by_other_table.items()}
+        return self
+
+    def of_table(self, table):
+        "The foreign keys of ``table``, matched ignoring case"
+        if table is None:
+            return ()
+        return self.by_table.get(table.lower(), ())
+
+    def referencing(self, table):
+        """
+        ``{junction: (ForeignKey, ...)}``, all the foreign keys of each table
+        with at least one foreign key that references ``table``, matched
+        ignoring case, in the order of the full list
+        """
+        if table is None:
+            return {}
+        tables = {}
+        for fk in self.by_other_table.get(table.lower(), ()):
+            if fk.table not in tables:
+                tables[fk.table] = self.of_table(fk.table)
+        return tables
+
+
 def _all_foreign_keys_fn(conn):
     tables = [
         row[0]
@@ -422,17 +468,22 @@ def _all_foreign_keys_fn(conn):
     return tuple(result)
 
 
+def _foreign_keys_index_fn(conn):
+    return _ForeignKeys(_all_foreign_keys_fn(conn))
+
+
 async def _all_foreign_keys(db):
     """
-    A ``ForeignKey`` for every foreign key constraint in the database.
-    Cached until the schema changes.
+    A ``ForeignKey`` for every foreign key constraint in the database, as
+    ``_ForeignKeys``, which also indexes them by table. Cached until the
+    schema changes.
     """
-    return await db._cached_schema_lookup(("m2m_foreign_keys",), _all_foreign_keys_fn)
+    return await db._cached_schema_lookup(("m2m_foreign_keys",), _foreign_keys_index_fn)
 
 
 async def _foreign_keys_of(db, table):
     "The ``ForeignKey`` constraints of ``table``, matched ignoring case"
-    return [fk for fk in await _all_foreign_keys(db) if _same_table(fk.table, table)]
+    return list((await _all_foreign_keys(db)).of_table(table))
 
 
 async def resolve_m2m_relation(
@@ -594,15 +645,14 @@ async def _m2m_relations_for_table(datasette, request, database, table):
     db = datasette.get_database(database)
     if not await db.table_exists(table):
         return []
-    # One query for every single-column foreign key in the database, rather
-    # than a PRAGMA per table, cached until the schema changes. Compound
-    # foreign keys are skipped, as they are by get_outbound_foreign_keys()
-    foreign_keys_by_junction = {}
-    for fk in await _all_foreign_keys(db):
-        if len(fk.columns) == 1:
-            foreign_keys_by_junction.setdefault(fk.table, []).append(fk)
+    # The foreign keys of every table that references this one, from the
+    # cached list of every foreign key in the database rather than a PRAGMA
+    # per table. Compound foreign keys are skipped, as they are by
+    # get_outbound_foreign_keys()
     relations = []
-    for junction, foreign_keys in foreign_keys_by_junction.items():
+    referencing = (await _all_foreign_keys(db)).referencing(table)
+    for junction, junction_fks in referencing.items():
+        foreign_keys = [fk for fk in junction_fks if len(fk.columns) == 1]
         if not any(_same_table(fk.other_table, table) for fk in foreign_keys):
             continue
         far = [
@@ -1193,11 +1243,9 @@ async def _junction_candidates(db, table):
     (a tree, not a junction).
     """
 
-    by_junction = {}
-    for fk in await _all_foreign_keys(db):
-        by_junction.setdefault(fk.table, []).append(fk)
+    referencing = (await _all_foreign_keys(db)).referencing(table)
     candidates = []
-    for junction, junction_fks in by_junction.items():
+    for junction, junction_fks in referencing.items():
         if _same_table(junction, table):
             continue
         fks = _two_foreign_keys(junction_fks)

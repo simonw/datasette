@@ -21,6 +21,7 @@ from datasette.m2m import (
     m2m_full_from_request,
     m2m_size_from_request,
     m2m_through_for_rows,
+    row_paths_for_rows,
 )
 from datasette.m2m_html import attach_m2m_cells
 from datasette.plugins import pm
@@ -31,6 +32,7 @@ from datasette.utils import (
     get_incoming_foreign_key_details,
     table_xinfo_hidden,
     to_css_class,
+    untyped_columns,
 )
 from datasette.utils.asgi import BadRequest
 
@@ -385,6 +387,26 @@ class PrimaryKeysExtra(Extra):
 
     async def resolve(self, context):
         return context.pks
+
+
+class RowPathsExtra(Extra):
+    description = (
+        "The path of each row in ``rows``, in the same order: the part of "
+        "its row page URL after the table, such as ``3`` for "
+        "``/fixtures/facetable/3``. A path is the row's primary key values, "
+        "tilde-encoded and joined with commas, or its ``rowid`` for a table "
+        "with no primary key. ``null`` for views."
+    )
+    example = ExtraExample("/fixtures/compound_primary_key.json?_extra=row_paths")
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+
+    async def resolve(self, context):
+        if context.is_view:
+            return None
+        typed_pks = untyped_columns(
+            await context.db.table_column_details(context.table_name)
+        )
+        return row_paths_for_rows(context.rows, context.pks, typed_pks)
 
 
 def column_detail_as_json(column):
@@ -1701,6 +1723,7 @@ TABLE_EXTRA_CLASSES = [
     ColumnsExtra,
     AllColumnsExtra,
     PrimaryKeysExtra,
+    RowPathsExtra,
     ColumnDetailsExtra,
     DisplayColumnsAndRowsProvider,
     DisplayColumnsExtra,

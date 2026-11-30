@@ -527,6 +527,19 @@ The available table extras are listed below.
           "pk"
         ]
 
+``row_paths``
+    The path of each row in ``rows``, in the same order: the part of its row page URL after the table, such as ``3`` for ``/fixtures/facetable/3``. A path is the row's primary key values, tilde-encoded and joined with commas, or its ``rowid`` for a table with no primary key. ``null`` for views.
+
+    ``GET /fixtures/compound_primary_key.json?_extra=row_paths``
+
+    .. code-block:: json
+
+        [
+          "a,b",
+          "a~2Fb,~2Ec-d",
+          "d,e"
+        ]
+
 ``column_details``
     SQLite schema details for columns in this table. The dictionary maps column names to objects describing the schema for each column. (Each object has ``type`` as the declared type string returned by SQLite, or ``""`` if no type was declared; ``sqlite_type`` as the normalized SQLite affinity, one of ``TEXT``, ``INTEGER``, ``REAL``, ``BLOB`` or ``NUMERIC``; ``notnull`` as a boolean; ``default`` as the raw SQL default expression string, such as ``"42"``, ``"'hello'"`` or ``"datetime('now')"``, or ``null`` if there is no default; ``is_pk`` as a boolean; ``pk_position`` as the integer primary key position reported by SQLite, or ``0`` for columns that are not part of the primary key; and ``hidden`` as the integer value reported by SQLite's ``PRAGMA table_xinfo``. ``hidden`` is ``0`` for normal columns, ``1`` for hidden virtual table columns, ``2`` for virtual generated columns and ``3`` for stored generated columns.)
 
@@ -1757,7 +1770,7 @@ Each relationship is keyed by its :ref:`name <many_to_many_names>` and has the f
 ``timed_out`` and ``error``
     ``timed_out`` is ``true`` if the query for this relationship took longer than :ref:`setting_facet_time_limit_ms`, and ``error`` is an error message if the query failed. In both cases ``rows`` is an empty object.
 ``rows``
-    The related rows for each row on the page, keyed by that row's path - the same key that is used for :ref:`?_shape=object <json_api_shapes>`. Every row on the page is included, even if it has no related rows, apart from rows whose linking column (usually the primary key, possibly another unique column) is ``null``, which cannot have any. The linking column is read for every row even if it is left out of the page with ``?_col=`` or ``?_nocol=``.
+    The related rows for each row on the page, keyed by that row's path - the same key that is used for :ref:`?_shape=object <json_api_shapes>`. Add ``row_paths`` to ``?_extra=`` to get the path of each row in ``rows``, in order. Every row on the page is included, even if it has no related rows, apart from rows whose linking column (usually the primary key, possibly another unique column) is ``null``, which cannot have any. The linking column is read for every row even if it is left out of the page with ``?_col=`` or ``?_nocol=``.
 
 Each value in ``rows`` has these keys:
 
@@ -1917,7 +1930,7 @@ When a table is filtered using exactly one :ref:`?_m2m.NAME=value <json_api_tabl
       ]
     }
 
-``relationship`` is the name of the relationship used by the filter. ``rows`` maps the path of each row on the page to its links, using the same row paths as the ``rows`` of the :ref:`m2m extra <json_api_m2m_extra>`. Every row on the page is included, apart from rows whose linking column is ``null``. The linking column is read for every row even if it is left out of the page with ``?_col=`` or ``?_nocol=``.
+``relationship`` is the name of the relationship used by the filter. ``rows`` maps the path of each row on the page to its links, using the same row paths as the ``rows`` of the :ref:`m2m extra <json_api_m2m_extra>` and the ``row_paths`` extra. Every row on the page is included, apart from rows whose linking column is ``null``. The linking column is read for every row even if it is left out of the page with ``?_col=`` or ``?_nocol=``.
 
 ``links`` is always a list, with one entry for each junction table row that links the row to the filter's value, like the :ref:`links <json_api_m2m_links>` of the ``m2m`` extra: ``path`` and ``url`` are the junction table row's path and the URL of its row page, and ``through`` has the values of the ``extra_columns`` of the relationship, never cut short. A junction table that links each pair of rows at most once (``unique_pair`` is ``true``) gives one link. One that can link the same pair more than once gives a link for each junction table row, in primary key order, up to 10 of them, and ``links_truncated`` is ``true`` if there were more. ``/m2m/users.json?_m2m.reviews=40&_extra=m2m_through`` returns the users who reviewed movie 40, one of whom reviewed it twice (abbreviated):
 

@@ -287,10 +287,8 @@ function m2mLinkedRowsUrl(editor, options) {
   });
   if (editor.extraColumns.length && !options.values) {
     // The junction rows with their extra column values, keyed by row path,
-    // and what is needed to work out the path of each row
-    ["m2m_through", "primary_keys", "column_details"].forEach(function (name) {
-      url.searchParams.append("_extra", name);
-    });
+    // and the path of each row
+    url.searchParams.set("_extra", "m2m_through,row_paths");
   }
   if (options.filter) {
     url.searchParams.set(
@@ -320,24 +318,12 @@ async function m2mFetchLinkedRows(editor, options) {
   if (data && data.m2m_through_error) {
     throw new Error(data.m2m_through_error);
   }
-  var details = data.column_details || {};
-  var columns = Object.keys(details).map(function (name) {
-    return { name: name, sqlite_type: details[name].sqlite_type };
-  });
-  var through = data.m2m_through;
+  var through = (data.m2m_through && data.m2m_through.rows) || {};
+  var paths = data.row_paths || [];
   return {
     next: data.next || null,
-    items: (data.rows || []).map(function (row) {
-      // The same row path as the server's, see edit-tools-rows.js
-      var path =
-        through && through.rows
-          ? rowPathFromRowData(row, data.primary_keys, columns)
-          : null;
-      return m2mItemFromTableRow(
-        editor,
-        row,
-        path === null ? null : through.rows[path],
-      );
+    items: (data.rows || []).map(function (row, index) {
+      return m2mItemFromTableRow(editor, row, through[paths[index]] || null);
     }),
   };
 }

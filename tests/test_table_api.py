@@ -1836,3 +1836,44 @@ async def test_next_url_included_by_default(ds_client):
         data = response.json()
     assert data["next"] is None
     assert data["next_url"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path,expected",
+    (
+        # A single primary key, tilde-encoded
+        (
+            "/fixtures/simple_primary_key.json?_extra=row_paths&_shape=objects",
+            ["1", "2", "3", "4", "5"],
+        ),
+        # A compound primary key
+        (
+            "/fixtures/compound_primary_key.json?_extra=row_paths",
+            ["a,b", "a~2Fb,~2Ec-d", "d,e"],
+        ),
+        # No primary key: the rowid
+        (
+            "/fixtures/no_primary_key.json?_extra=row_paths&_size=2",
+            ["1", "2"],
+        ),
+        # Still there when ?_col= leaves the primary key out
+        (
+            "/fixtures/compound_primary_key.json?_extra=row_paths&_col=content",
+            ["a,b", "a~2Fb,~2Ec-d", "d,e"],
+        ),
+        # Views have no row pages
+        ("/fixtures/simple_view.json?_extra=row_paths&_size=1", None),
+    ),
+)
+async def test_row_paths_extra(ds_client, path, expected):
+    response = await ds_client.get(path)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["row_paths"] == expected
+    if expected is not None:
+        assert len(data["rows"]) == len(expected)
+        # Each one is the path of that row's page
+        table = path.split(".json")[0]
+        for row_path in expected:
+            assert (await ds_client.get(f"{table}/{row_path}.json")).status_code == 200

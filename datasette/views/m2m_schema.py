@@ -17,8 +17,8 @@ from datasette.events import CreateTableEvent, DropTableEvent
 from datasette.m2m import (
     JUNCTION_REPEATABLE_DESCRIPTION,
     M2M_COUNT_CAP,
-    _all_foreign_keys,
     _displayed_from_relation,
+    _foreign_keys_of,
     _same_table,
     _two_foreign_keys,
     detected_m2m_relations_for_table,
@@ -283,7 +283,7 @@ class M2MCreateView(BaseView):
 
 async def _junction_for_table(datasette, request, db, table, junction):
     """
-    ``(pairs, kind)`` for ``junction`` if it is a table with exactly two
+    ``(foreign_keys, kind)`` for ``junction`` if it is a table with exactly two
     single-column foreign keys, at least one of them to ``table``, that the
     actor can see. Raises ``M2MSchemaError`` otherwise.
     """
@@ -298,16 +298,15 @@ async def _junction_for_table(datasette, request, db, table, junction):
         actor=request.actor,
     ):
         raise not_found
-    fks = [row for row in await _all_foreign_keys(db) if _same_table(row[0], junction)]
-    pairs = _two_foreign_keys(fks)
-    if pairs is None or not any(_same_table(other, table) for _, other in pairs):
+    fks = _two_foreign_keys(await _foreign_keys_of(db, junction))
+    if fks is None or not any(_same_table(fk.other_table, table) for fk in fks):
         raise not_found
-    return pairs, await junction_kind(db, junction)
+    return fks, await junction_kind(db, junction)
 
 
-async def _extra_column_names(db, junction, pairs):
+async def _extra_column_names(db, junction, fks):
     "The extra columns of a junction table, see junction_extra_columns()"
-    fk_columns = {column for column, _ in pairs}
+    fk_columns = {fk.column for fk in fks}
     pks = await db.primary_keys(junction)
     return [
         column.name
@@ -342,13 +341,13 @@ async def check_m2m_drop(datasette, request, db, table, junction):
     Raise ``M2MSchemaError`` unless the actor can remove the relationship
     through ``junction``: it must be a junction table of ``table`` whose
     links can be edited (see ``links_editable_by_default()``),
-    and the actor needs ``drop-table`` on it. Returns ``(pairs, names)``,
+    and the actor needs ``drop-table`` on it. Returns ``(foreign_keys, names)``,
     the junction's foreign keys and the names of the relationships of
     ``table`` that go through it.
     """
     if not db.is_mutable:
         raise M2MSchemaError("Database is immutable", 403)
-    pairs, kind = await _junction_for_table(datasette, request, db, table, junction)
+    fks, kind = await _junction_for_table(datasette, request, db, table, junction)
     if not links_editable_by_default(kind):
         raise M2MSchemaError(
             f"Cannot remove {junction}: it is {JUNCTION_REPEATABLE_DESCRIPTION}. "
@@ -367,7 +366,7 @@ async def check_m2m_drop(datasette, request, db, table, junction):
         )
         if d.relation.junction == junction
     )
-    return pairs, names
+    return fks, names
 
 
 def drop_junction_in_conn(conn, junction):
@@ -424,8 +423,8 @@ class M2MDropView(BaseView):
             confirm = confirm_from_json(data)
         except ValueError as e:
             raise M2MSchemaError(str(e))
-        pairs, names = await check_m2m_drop(self.ds, request, db, table, junction)
-        extra_columns = await _extra_column_names(db, junction, pairs)
+        fks, names = await check_m2m_drop(self.ds, request, db, table, junction)
+        extra_columns = await _extra_column_names(db, junction, fks)
         if not confirm:
             return Response.json(
                 {

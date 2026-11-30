@@ -15,6 +15,7 @@ at T, which also covers junction tables that connect a table to itself.
 """
 
 import asyncio
+import itertools
 import json
 import logging
 import math
@@ -22,6 +23,7 @@ import re
 import sqlite3
 import urllib.parse
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 import sqlite_utils
 
@@ -309,6 +311,21 @@ def _quote_identifier(name):
     return '"{}"'.format(name.replace('"', '""'))
 
 
+class ForeignKey(NamedTuple):
+    "One foreign key constraint of a table"
+
+    table: str
+    # The table's columns in the constraint: more than one for a compound key
+    columns: tuple
+    other_table: str
+
+    @property
+    def column(self):
+        "The column of a single-column foreign key"
+        (column,) = self.columns
+        return column
+
+
 def _all_foreign_keys_fn(conn):
     tables = [
         row[0]
@@ -322,21 +339,29 @@ def _all_foreign_keys_fn(conn):
         rows = sorted(
             _pragma_rows(conn, "foreign_key_list", table), key=lambda r: r[:2]
         )
-        sizes = {}
-        for row in rows:
-            sizes[row[0]] = sizes.get(row[0], 0) + 1
-        for fk_id, _seq, other_table, column, *_ in rows:
-            result.append((table, fk_id, column, other_table, sizes[fk_id]))
+        for _fk_id, group in itertools.groupby(rows, key=lambda r: r[0]):
+            group = list(group)
+            result.append(
+                ForeignKey(
+                    table=table,
+                    columns=tuple(row[3] for row in group),
+                    other_table=group[0][2],
+                )
+            )
     return tuple(result)
 
 
 async def _all_foreign_keys(db):
     """
-    ``(junction, fk_id, column, other_table, size)`` for every foreign key
-    column in the database, where ``size`` is the number of columns in that
-    foreign key. Cached until the schema changes.
+    A ``ForeignKey`` for every foreign key constraint in the database.
+    Cached until the schema changes.
     """
     return await db._cached_schema_lookup(("m2m_foreign_keys",), _all_foreign_keys_fn)
+
+
+async def _foreign_keys_of(db, table):
+    "The ``ForeignKey`` constraints of ``table``, matched ignoring case"
+    return [fk for fk in await _all_foreign_keys(db) if _same_table(fk.table, table)]
 
 
 async def resolve_m2m_relation(
@@ -502,17 +527,15 @@ async def _m2m_relations_for_table(datasette, request, database, table):
     # than a PRAGMA per table, cached until the schema changes. Compound
     # foreign keys are skipped, as they are by get_outbound_foreign_keys()
     foreign_keys_by_junction = {}
-    for junction, _fk_id, column, other_table, size in await _all_foreign_keys(db):
-        if size == 1:
-            foreign_keys_by_junction.setdefault(junction, []).append(
-                (column, other_table)
-            )
+    for fk in await _all_foreign_keys(db):
+        if len(fk.columns) == 1:
+            foreign_keys_by_junction.setdefault(fk.table, []).append(fk)
     relations = []
     for junction, foreign_keys in foreign_keys_by_junction.items():
-        if not any(_same_table(other, table) for _, other in foreign_keys):
+        if not any(_same_table(fk.other_table, table) for fk in foreign_keys):
             continue
         far = [
-            column for column, other in foreign_keys if not _same_table(other, table)
+            fk.column for fk in foreign_keys if not _same_table(fk.other_table, table)
         ]
         if not far:
             continue
@@ -1022,20 +1045,20 @@ def _junction_kind_for_shape(columns, pks, fk_columns, pair_is_unique):
     return JUNCTION_REPEATABLE
 
 
-def _two_foreign_keys(fks):
+def _two_foreign_keys(foreign_keys):
     """
-    ``[(column, other_table), (column, other_table)]`` if ``fks``, rows from
-    ``_all_foreign_keys()`` for one table, are exactly two foreign key
-    constraints on two different single columns, otherwise None.
+    ``foreign_keys``, the ``ForeignKey`` constraints of one table, as a list
+    if there are exactly two of them, each on a single column, and on
+    different columns. Otherwise None.
     """
-    if len({fk_id for _, fk_id, _, _, _ in fks}) != 2 or any(
-        size != 1 for _, _, _, _, size in fks
-    ):
+    if len(foreign_keys) != 2:
         return None
-    pairs = [(column, other) for _, _, column, other, _ in fks]
-    if pairs[0][0] == pairs[1][0]:
+    if any(len(fk.columns) != 1 for fk in foreign_keys):
         return None
-    return pairs
+    first, second = foreign_keys
+    if first.column == second.column:
+        return None
+    return list(foreign_keys)
 
 
 async def junction_kind(db, junction):
@@ -1046,11 +1069,10 @@ async def junction_kind(db, junction):
     that is listed in the ``m2m`` configuration, counts as
     ``JUNCTION_REPEATABLE``.
     """
-    fks = [row for row in await _all_foreign_keys(db) if _same_table(row[0], junction)]
-    pairs = _two_foreign_keys(fks)
-    if pairs is None:
+    fks = _two_foreign_keys(await _foreign_keys_of(db, junction))
+    if fks is None:
         return JUNCTION_REPEATABLE
-    fk_columns = [c for c, _ in pairs]
+    fk_columns = [fk.column for fk in fks]
     columns = await db.table_column_details(junction)
     pks = await db.primary_keys(junction)
     return _junction_kind_for_shape(
@@ -1090,33 +1112,31 @@ async def _column_is_indexed(db, table, column):
 
 async def _junction_candidates(db, table):
     """
-    ``[(junction, [(column, other_table), (column, other_table)])]`` for every
-    table with exactly two single-column foreign keys, at least one of them
-    to ``table``. Repeatable junction tables (see ``junction_kind()``) are
-    included too,
+    ``[(junction, [ForeignKey, ForeignKey])]`` for every table with exactly
+    two single-column foreign keys, at least one of them to ``table``.
+    Repeatable junction tables (see ``junction_kind()``) are included too,
     but are skipped if one of their foreign keys points at the table itself
     (a tree, not a junction).
     """
 
-    rows = await _all_foreign_keys(db)
     by_junction = {}
-    for row in rows:
-        by_junction.setdefault(row[0], []).append(row)
+    for fk in await _all_foreign_keys(db):
+        by_junction.setdefault(fk.table, []).append(fk)
     candidates = []
-    for junction, fks in by_junction.items():
+    for junction, junction_fks in by_junction.items():
         if _same_table(junction, table):
             continue
-        pairs = _two_foreign_keys(fks)
-        if pairs is None:
+        fks = _two_foreign_keys(junction_fks)
+        if fks is None:
             continue
-        if not any(_same_table(other, table) for _, other in pairs):
+        if not any(_same_table(fk.other_table, table) for fk in fks):
             continue
-        points_at_itself = any(_same_table(other, junction) for _, other in pairs)
+        points_at_itself = any(_same_table(fk.other_table, junction) for fk in fks)
         if points_at_itself and not links_editable_by_default(
             await junction_kind(db, junction)
         ):
             continue
-        candidates.append((junction, pairs))
+        candidates.append((junction, fks))
     return candidates
 
 
@@ -1313,11 +1333,11 @@ async def detected_m2m_relations_for_table(datasette, request, database, table):
     if len(await db.primary_keys(table)) != 1:
         return []
     displayed = []
-    for junction, pairs in await _junction_candidates(db, table):
-        self_referential = all(_same_table(other, table) for _, other in pairs)
+    for junction, fks in await _junction_candidates(db, table):
+        self_referential = all(_same_table(fk.other_table, table) for fk in fks)
         if self_referential:
             # One relationship for each direction, named junction.far_column
-            far_columns = [column for column, _ in pairs]
+            far_columns = [fk.column for fk in fks]
         else:
             far_columns = [None]
         for far_column in far_columns:

@@ -11,6 +11,7 @@ and row insert APIs, which change a row and its links in one transaction:
 """
 
 import json
+from typing import NamedTuple
 
 from datasette.events import DeleteRowEvent, InsertRowsEvent, UpdateRowEvent
 from datasette.m2m import (
@@ -85,11 +86,32 @@ def _valid_extra_value(value):
     return value is None or isinstance(value, (int, float, str, bytes))
 
 
+class _LinkItem(NamedTuple):
+    "One item of ``add`` or ``update`` in a request, see ``_parse_item()``"
+
+    # The key of the row of the other table, or None with ``create``
+    value: object
+    # Values for the junction table's extra columns, by column name
+    through: dict
+    # ``{label_column: "label"}`` for a new row of the other table, or None
+    create: object
+
+
+class _LinkToAdd(NamedTuple):
+    "A link the write will insert"
+
+    # The key of the row of the other table, or None with ``create_label``
+    value: object
+    through: dict
+    # The label of a row of the other table to create or find, or None
+    create_label: object
+
+
 def _parse_item(item, key, relation, extra_columns):
     """
-    ``(value, through, create)`` for one item of ``add`` or ``update``: a
-    bare value, or ``{"value": v, "through": {column: value}}``. ``through``
-    may only name the junction table's extra columns. An ``add`` item can be
+    A ``_LinkItem`` for one item of ``add`` or ``update``: a bare value, or
+    ``{"value": v, "through": {column: value}}``. ``through`` may only name
+    the junction table's extra columns. An ``add`` item can be
     ``{"create": {label_column: "label"}}`` instead of a value, to create a
     new row of the other table: then ``value`` is None and ``create`` is that
     object, checked by ``_parse_create()``.
@@ -102,7 +124,7 @@ def _parse_item(item, key, relation, extra_columns):
             )
         if not _valid_value(item):
             raise _ItemError(f"{key} must be a list of strings or numbers")
-        return item, {}, None
+        return _LinkItem(item, {}, None)
     allowed = {"value", "through"} | ({"create"} if key == "add" else set())
     invalid = set(item) - allowed
     if invalid:
@@ -161,7 +183,7 @@ def _parse_item(item, key, relation, extra_columns):
             raise _ItemError(
                 f"Invalid value for {column}: must be a string, number or null"
             )
-    return value, through, create
+    return _LinkItem(value, through, create)
 
 
 def _parse_create(create, displayed):
@@ -318,7 +340,7 @@ class M2MWritePlan:
             datasette,
             db.name,
             relation.junction,
-            [through for _, through, _ in add_items + plan.update_items if through],
+            [item.through for item in add_items + plan.update_items if item.through],
         )
         if ct_errors:
             raise M2MWriteError(ct_errors)
@@ -337,7 +359,7 @@ class M2MWritePlan:
             raise M2MWriteError(
                 f"Permission denied: need update-row on {relation.junction}", 403
             )
-        creates = [create for _, _, create in add_items if create is not None]
+        creates = [item.create for item in add_items if item.create is not None]
         if creates:
             if not displayed.create_label_column:
                 raise M2MWriteError(
@@ -406,7 +428,7 @@ class M2MWritePlan:
                 if create is not None:
                     # Created, or found by its label, inside the write
                     plan.to_add.append(
-                        (None, through, create[displayed.create_label_column])
+                        _LinkToAdd(None, through, create[displayed.create_label_column])
                     )
                     continue
                 if json.dumps(value) in seen:
@@ -414,7 +436,7 @@ class M2MWritePlan:
                 seen.add(json.dumps(value))
                 # Checked against the other table inside the write, see
                 # resolve_add_values()
-                plan.to_add.append((value, through, None))
+                plan.to_add.append(_LinkToAdd(value, through, None))
 
         plan.junction_pks = await db.primary_keys(relation.junction) or ["rowid"]
         # A new row is only created if no row has that label already, when
@@ -435,9 +457,9 @@ class M2MWritePlan:
             return
         relation = self.relation
         pending = [
-            (i, value)
-            for i, (value, _, create_label) in enumerate(self.to_add)
-            if create_label is None
+            (i, link.value)
+            for i, link in enumerate(self.to_add)
+            if link.create_label is None
         ]
         found = {}
         for start in range(0, len(pending), _ADD_CHECK_CHUNK):
@@ -464,9 +486,8 @@ class M2MWritePlan:
                 )
             )
         self.to_add = [
-            (found[i], through, None) if create_label is None else item
-            for i, item in enumerate(self.to_add)
-            for _value, through, create_label in [item]
+            link._replace(value=found[i]) if link.create_label is None else link
+            for i, link in enumerate(self.to_add)
         ]
         self._add_values_resolved = True
 
@@ -551,7 +572,8 @@ class M2MWritePlan:
                     {"near": near_value, "far": value},
                 )
             )
-        for value, through, _ in self.update_items:
+        for item in self.update_items:
+            value, through = item.value, item.through
             where = f"{near_sql} = :near and " + far_matches(value, "far")
             params = {"near": near_value, "far": value}
             pks = conn.execute(

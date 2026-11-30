@@ -172,15 +172,6 @@ def junction_column_names(table, other_table):
     return near, f"{other_table}_id"
 
 
-def _table_info(conn, table):
-    # The PRAGMA statement, not the pragma_table_info() table-valued
-    # function, which a table or view of that name would shadow
-    return [
-        (column.name, column.type or "", column.pk_position)
-        for column in table_column_details(conn, table)
-    ]
-
-
 def single_primary_key(conn, table, role="table"):
     """
     ``(column, declared_type)`` of the single-column primary key of
@@ -199,8 +190,12 @@ def single_primary_key(conn, table, role="table"):
             f"Cannot create a many-to-many relationship with {table}: it is not "
             "an ordinary table"
         )
+    # table_column_details() uses the PRAGMA statement, not the
+    # pragma_table_info() table-valued function, which a table or view of
+    # that name would shadow
     pks = sorted(
-        (row for row in _table_info(conn, table) if row[2]), key=lambda r: r[2]
+        (column for column in table_column_details(conn, table) if column.pk_position),
+        key=lambda column: column.pk_position,
     )
     if not pks:
         raise M2MSchemaError(
@@ -212,11 +207,12 @@ def single_primary_key(conn, table, role="table"):
         raise M2MSchemaError(
             "Cannot create a many-to-many relationship with {}: it has a compound "
             "primary key ({}). Junction tables need a table with a single-column "
-            "primary key".format(table, ", ".join(row[0] for row in pks))
+            "primary key".format(table, ", ".join(column.name for column in pks))
         )
     # The same spelling on every version of SQLite, so the junction table's
     # schema says INTEGER for an "integer" primary key everywhere
-    return pks[0][0], normalize_declared_type((pks[0][1] or "").strip())
+    pk = pks[0]
+    return pk.name, normalize_declared_type((pk.type or "").strip())
 
 
 # A type name that can be put into a CREATE TABLE as it is: words, with an

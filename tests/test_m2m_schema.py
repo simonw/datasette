@@ -11,6 +11,7 @@ import pytest
 import pytest_asyncio
 
 from datasette.app import Datasette
+from datasette.utils import tilde_encode
 from datasette.utils.sqlite import sqlite_version, supports_json
 
 pytestmark = pytest.mark.skipif(
@@ -225,9 +226,7 @@ async def test_add_m2m_name_collision(ds):
         response = await _add_m2m(ds, "movies", {"other_table": "tags", "name": name})
         assert response.status_code == 400
         error = response.json()["errors"][0]
-        assert error.startswith(
-            f"operations.0: Cannot create junction table {name}: a "
-        )
+        assert error.startswith(f"operations.0: Cannot create junction table {name}: a")
         assert error.endswith("already exists")
     response = await _add_m2m(
         ds, "movies", {"other_table": "tags", "name": "movies_view"}
@@ -236,6 +235,15 @@ async def test_add_m2m_name_collision(ds):
         (
             "operations.0: Cannot create junction table movies_view: a view named "
             "movies_view already exists"
+        )
+    ]
+    response = await _add_m2m(
+        ds, "movies", {"other_table": "tags", "name": "reviews_movie_id"}
+    )
+    assert response.json()["errors"] == [
+        (
+            "operations.0: Cannot create junction table reviews_movie_id: an index "
+            "named reviews_movie_id already exists"
         )
     ]
 
@@ -504,7 +512,6 @@ async def test_list_relationships(ds):
     assert response.status_code == 200, response.text
     data = response.json()
     assert data["can_create"] is True
-    assert "movies" in data["names_in_use"]
     junctions = {j["junction"]: j for j in data["junctions"]}
     assert list(junctions) == ["movie_people", "reviews"]
     movie_people = junctions["movie_people"]
@@ -520,7 +527,6 @@ async def test_list_relationships(ds):
     # Without create-table
     data = (await _get(ds, "/data/movies/-/m2m", _token(ds, ["vt", "dt"]))).json()
     assert data["can_create"] is False
-    assert "names_in_use" not in data
     assert {j["junction"]: j["can_remove"] for j in data["junctions"]} == {
         "movie_people": True,
         "reviews": False,
@@ -1172,20 +1178,41 @@ async def hidden_ds():
 HIDDEN_NAMES = ("salaries", "idx_salaries_ssn", "salaries_audit", "movies_tags")
 
 
-async def test_names_in_use_only_lists_visible_names(hidden_ds):
+async def test_table_schema_json_for_name_lookups(hidden_ds):
+    # The create table and alter table dialogs look up suggested junction
+    # table names one at a time with /-/schema.json: 200 means taken, 404
+    # free, anything else not known. Neither /-/m2m nor the database page
+    # lists the names in the database
     alice = _token(hidden_ds, actor_id="alice")
     data = (await _get(hidden_ds, "/data/movies/-/m2m", alice)).json()
     assert data["can_create"] is True
-    assert data["names_in_use"] == ["movies", "tags", "tags_tag"]
-    # The database page's create table data
+    assert "names_in_use" not in data
     cookies = {"ds_actor": hidden_ds.client.actor_cookie({"id": "alice"})}
     html = (await hidden_ds.client.get("/data", cookies=cookies)).text
-    assert '"namesInUse": ["movies", "tags", "tags_tag"]' in html
+    assert "namesInUse" not in html
     for name in HIDDEN_NAMES:
         assert name not in html
-    # root sees everything
-    data = (await _get(hidden_ds, "/data/movies/-/m2m")).json()
-    assert set(HIDDEN_NAMES) <= set(data["names_in_use"])
+
+    async def status(name):
+        response = await _get(
+            hidden_ds, f"/data/{tilde_encode(name)}/-/schema.json", alice
+        )
+        return response.status_code
+
+    # A table alice can view
+    response = await _get(hidden_ds, "/data/movies/-/schema.json", alice)
+    assert response.status_code == 200
+    assert response.json()["ok"] is True
+    assert response.json()["table"] == "movies"
+    # No table or view with that name; indexes and triggers are not tables
+    assert await status("movies_genres") == 404
+    assert await status("tags_tag") == 404
+    # A table alice cannot view: not known, the server decides on apply
+    assert await status("movies_tags") == 403
+    assert await status("salaries") == 403
+    # root can view it
+    response = await _get(hidden_ds, "/data/movies_tags/-/schema.json")
+    assert response.status_code == 200
 
 
 async def test_add_m2m_with_hidden_name(hidden_ds):

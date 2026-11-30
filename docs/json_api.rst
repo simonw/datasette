@@ -3135,14 +3135,6 @@ Listing a table's many-to-many relationships
                     }
                 ]
             }
-        ],
-        "names_in_use": [
-            "genres",
-            "movie_tags",
-            "movies",
-            "sqlite_autoindex_genres_1",
-            "sqlite_autoindex_movie_tags_1",
-            "tags"
         ]
     }
 
@@ -3152,7 +3144,7 @@ Each junction table is listed once, with the relationships through it in ``relat
 - ``extra_columns`` lists the names of the junction table's :ref:`extra columns <many_to_many_extra_columns>`.
 - ``displayed`` is ``false`` for relationships that the table's pages do not show, because the :ref:`m2m table configuration <table_configuration_m2m>` lists the table's relationships and does not include them. ``m2m_config`` is ``"list"`` for a table with a list like that, ``"off"`` for ``m2m: false`` and ``null`` otherwise.
 - ``can_remove`` is ``true`` if the actor can remove the relationship with the ``drop_m2m`` operation of the :ref:`alter table API <TableAlterView_m2m>`: the junction table must be a plain junction table or a junction table with extra columns (:ref:`many_to_many_detection`), and the actor needs :ref:`actions_drop_table` on it. ``junction_kind`` is ``plain``, ``extra_columns`` or ``repeatable``; a :ref:`repeatable junction table <many_to_many_repeatable>` cannot be removed this way.
-- ``can_create`` is ``true`` if the actor can create relationships with the ``add_m2m`` operation of the :ref:`alter table API <TableAlterView_m2m>`, which needs :ref:`actions_create_table`. Only then is ``names_in_use`` included: the names of the tables, views, indexes and triggers the actor can see, so a client can suggest a junction table name that is free.
+- ``can_create`` is ``true`` if the actor can create relationships with the ``add_m2m`` operation of the :ref:`alter table API <TableAlterView_m2m>`, which needs :ref:`actions_create_table`. To suggest a junction table name that is not taken, a client can look up candidate names one at a time with the :ref:`table schema <TableSchemaView>` JSON, ``/<database>/<name>/-/schema.json``: a ``404`` means there is no table or view with that name. The ``add_m2m`` operation still refuses a name that is taken, including by an index or trigger, or by a table the actor cannot see.
 
 This requires the :ref:`actions_view_table` permission on the table, and only lists junction tables and related tables the actor can view.
 

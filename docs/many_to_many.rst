@@ -661,7 +661,7 @@ In the alter table dialog
 
 The alter table dialog has a "Relationships" section after the columns. It lists the junction tables that link the table to other tables, each with the related table, the junction table, its number of links and any extra columns, and says if a relationship is not shown because of the table's configuration. The :ref:`screenshot above <many_to_many_guide_creating>` shows an example.
 
-- "Add relationship…" links the table to another table in the database with a single-column primary key, to the table itself, or to a new table. A new table is created with an ``id`` integer primary key and one text column, ``name`` unless another name is given, which is used as its :ref:`label <many_to_many_labels>`. The junction table name is suggested, and can be changed.
+- "Add relationship…" links the table to another table in the database with a single-column primary key, to the table itself, or to a new table. A new table is created with an ``id`` integer primary key and one text column, ``name`` unless another name is given, which is used as its :ref:`label <many_to_many_labels>`. The junction table name is suggested, and can be changed. The suggestion is the two table names joined by ``_``, with ``_2``, ``_3`` and so on added if a table or view the actor can see already has that name. A name taken by anything else, such as an index or a table the actor cannot see, is reported when the changes are applied, and the changes stay in the dialog: undo the relationship and add it again with another name.
 - "Remove" is offered for relationships through plain junction tables and junction tables with extra columns, to actors with the :ref:`actions_drop_table` permission on the junction table. A :ref:`repeatable junction table <many_to_many_repeatable>` can't be removed here: its entry links to its own table page.
 
 Nothing is created or dropped straight away. Changes to relationships are reviewed and applied together with changes to the columns, in a single transaction: if any of them fails, none of them are applied. Each relationship to be removed has to be confirmed with a checkbox that says how many rows its junction table holds, since removing it cannot be undone.
@@ -671,7 +671,7 @@ In the create table dialog
 
 The create table dialog has the same "Relationships" section, for creating a table with relationships to existing tables, to the new table itself or to other new tables. They are created in the same transaction as the table: if one of them cannot be created, nothing is. The new table needs a single-column primary key. Tables created from data do not have this section.
 
-These dialogs use the :ref:`relationships API <M2MRelationshipsView>`, the ``add_m2m`` and ``drop_m2m`` operations of the :ref:`alter table API <TableAlterView_m2m>` and the ``m2m`` key of the :ref:`create table API <TableCreateView>`. The alter table dialog counts the rows of a junction table it is about to drop with the :ref:`drop table API <TableDropView>`, without ``confirm``.
+These dialogs use the :ref:`relationships API <M2MRelationshipsView>`, the ``add_m2m`` and ``drop_m2m`` operations of the :ref:`alter table API <TableAlterView_m2m>` and the ``m2m`` key of the :ref:`create table API <TableCreateView>`. They look up suggested junction table names one at a time with the :ref:`table schema <TableSchemaView>` JSON. The alter table dialog counts the rows of a junction table it is about to drop with the :ref:`drop table API <TableDropView>`, without ``confirm``.
 
 .. _many_to_many_api:
 

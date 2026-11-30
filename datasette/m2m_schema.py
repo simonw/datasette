@@ -241,7 +241,8 @@ def _name_taken_error(what, name, existing, visible_names):
             f"Cannot create {what} {name}: that name is not available"
         )
     return M2MSchemaError(
-        f"Cannot create {what} {name}: a {kind} named {existing_name} already exists"
+        f"Cannot create {what} {name}: {'an' if kind == 'index' else 'a'} {kind} "
+        f"named {existing_name} already exists"
     )
 
 

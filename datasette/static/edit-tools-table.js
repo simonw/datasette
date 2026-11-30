@@ -2504,6 +2504,7 @@ function bindTableCreateDialogEditor(state, modal) {
     if (state.m2mForm) {
       state.m2mForm.populate();
     }
+    refreshTableCreateM2MNames(state, M2M_SCHEMA_LOOKUP_DELAY_MS);
   });
 }
 
@@ -3720,6 +3721,7 @@ function bindTableAlterDialogEditor(state) {
     if (state.m2mForm) {
       state.m2mForm.populate();
     }
+    refreshTableAlterM2MNames(state, M2M_SCHEMA_LOOKUP_DELAY_MS);
     updateTableAlterSaveButtonState(state);
   });
 
@@ -3825,14 +3827,159 @@ var M2M_SCHEMA_THIS_TABLE = "__m2m_this_table__";
 var M2M_SCHEMA_PLUS_ICON =
   '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>';
 
-function m2mSchemaNamesSet(names) {
-  var set = {};
-  (names || []).forEach(function (name) {
-    if (name) {
-      set[String(name).toLowerCase()] = true;
+// How many rounds of lookups a suggested junction table name gets: each
+// round looks up the names suggested so far, and suggests _2, _3 and so on
+// for the ones that are taken
+var M2M_SCHEMA_LOOKUP_ROUNDS = 5;
+
+// How long to wait after typing in a table name before looking up the
+// junction table names that follow it
+var M2M_SCHEMA_LOOKUP_DELAY_MS = 300;
+
+// Whether names are taken in the database at databaseUrl, looked up one at
+// a time with GET /db/name/-/schema.json and remembered: 200 means there
+// is a table or view the actor can see with that name, 404 that there is
+// none. Any other response, such as 403 for a table the actor cannot see,
+// or a failed request, means it is not known, and the server decides when
+// the changes are applied. Indexes and triggers are not looked up either.
+function createM2MSchemaNameLookup(databaseUrl) {
+  var results = {};
+  var pending = {};
+  var base = databaseUrl ? databaseUrl.replace(/\/+$/, "") : null;
+  async function fetchResult(name) {
+    if (!base) {
+      return "unknown";
+    }
+    try {
+      var response = await fetch(
+        base + "/" + tildeEncode(name) + "/-/schema.json",
+        { headers: { Accept: "application/json" } },
+      );
+      if (response.status === 200) {
+        return "taken";
+      }
+      if (response.status === 404) {
+        return "free";
+      }
+    } catch (_error) {
+      // Not known
+    }
+    return "unknown";
+  }
+  return {
+    // True if the name has been looked up
+    known: function (name) {
+      return Object.prototype.hasOwnProperty.call(results, name.toLowerCase());
+    },
+    // The lower-cased names found to be taken, {name: true}
+    takenNames: function () {
+      var taken = {};
+      Object.keys(results).forEach(function (key) {
+        if (results[key] === "taken") {
+          taken[key] = true;
+        }
+      });
+      return taken;
+    },
+    check: function (name) {
+      var key = name.toLowerCase();
+      if (!pending[key]) {
+        pending[key] = fetchResult(name).then(function (result) {
+          results[key] = result;
+          delete pending[key];
+          return result;
+        });
+      }
+      return pending[key];
+    },
+  };
+}
+
+// The names taken in a dialog's database that it knows of
+function m2mSchemaLookupTakenNames(state) {
+  return state.m2mLookup ? state.m2mLookup.takenNames() : {};
+}
+
+// The junction table names a dialog would use that follow other names: the
+// form's suggestion, unless a name was typed, and those of the staged
+// relationships that were not typed by hand
+function m2mSchemaSuggestedNames(state, plan) {
+  var names = [];
+  var form = state.m2mForm;
+  if (
+    form &&
+    !state.m2mSection.inline.hidden &&
+    !form.nameEdited &&
+    form.junction.value
+  ) {
+    names.push(form.junction.value);
+  }
+  plan.forEach(function (planned) {
+    if (!planned.item.nameEdited) {
+      names.push(planned.junction);
     }
   });
-  return set;
+  return names;
+}
+
+// Looks up the junction table names the dialog suggests, after delayMs, and
+// shows them again with _2, _3 and so on for the ones that are taken. A
+// later call replaces an earlier one that has not finished, so the names
+// follow the latest choices, and nothing is looked up while the dialog is
+// saving. options: plan() for the staged relationships' plan, and render()
+// to list them again.
+function refreshM2MSchemaNames(state, delayMs, options) {
+  var token = (state.m2mNamesToken || 0) + 1;
+  state.m2mNamesToken = token;
+  clearTimeout(state.m2mNamesTimer);
+  if (!state.m2mLookup) {
+    return;
+  }
+  state.m2mNamesTimer = setTimeout(function () {
+    resolveM2MSchemaNames(state, token, options);
+  }, delayMs || 0);
+}
+
+async function resolveM2MSchemaNames(state, token, options) {
+  var lookup = state.m2mLookup;
+  function current() {
+    return (
+      token === state.m2mNamesToken &&
+      lookup === state.m2mLookup &&
+      !state.isSaving
+    );
+  }
+  for (var round = 0; round < M2M_SCHEMA_LOOKUP_ROUNDS; round += 1) {
+    if (!current()) {
+      return;
+    }
+    var before = options.plan();
+    var names = m2mSchemaSuggestedNames(state, before).filter(function (name) {
+      return !lookup.known(name);
+    });
+    if (!names.length) {
+      return;
+    }
+    await Promise.all(names.map(lookup.check));
+    if (!current()) {
+      return;
+    }
+    var form = state.m2mForm;
+    if (form && !form.nameEdited) {
+      form.junction.value = form.suggestedName();
+    }
+    var after = options.plan();
+    var junctions = function (plan) {
+      return plan
+        .map(function (planned) {
+          return planned.junction;
+        })
+        .join("\n");
+    };
+    if (junctions(before) !== junctions(after)) {
+      options.render();
+    }
+  }
 }
 
 function m2mSchemaSameName(a, b) {
@@ -3904,7 +4051,9 @@ function m2mSchemaAppendText(element, parts) {
 //   targets(), if that is different, or null
 // - targets(): tables that can be linked, as from /-/foreign-key-targets
 // - targetsLoading(): true while those are being fetched
-// - takenNames(): lower-cased names already used, {name: true}
+// - takenNames(): lower-cased names known to be used, {name: true}
+// - onSuggest(delayMs): called when the suggested junction table name may
+//   have changed, so it can be looked up
 // - newTableOption: label for linking a table being created to itself,
 //   or null
 function createM2MSchemaForm(options) {
@@ -4228,7 +4377,12 @@ function readM2MSchemaFormNewTable(form, request, other, table, taken) {
       control: form.newTable,
     };
   }
-  if (taken[other.toLowerCase()] || m2mSchemaSameName(other, table)) {
+  // Only names this dialog knows of: a clash with another table is
+  // reported by the server when the changes are applied
+  var listed = (form.options.targets() || []).some(function (target) {
+    return m2mSchemaSameName(target.fk_table, other);
+  });
+  if (listed || taken[other.toLowerCase()] || m2mSchemaSameName(other, table)) {
     return {
       error:
         other + " already exists. Choose it from the list of tables instead.",
@@ -4255,8 +4409,14 @@ function readM2MSchemaFormNewTable(form, request, other, table, taken) {
 
 function bindM2MSchemaForm(form) {
   var options = form.options;
+  function suggest(delayMs) {
+    if (options.onSuggest) {
+      options.onSuggest(delayMs);
+    }
+  }
   form.other.addEventListener("change", function () {
     form.update();
+    suggest(0);
     if (options.onChange) {
       options.onChange();
     }
@@ -4264,7 +4424,10 @@ function bindM2MSchemaForm(form) {
       form.newTable.focus();
     }
   });
-  form.newTable.addEventListener("input", form.update);
+  form.newTable.addEventListener("input", function () {
+    form.update();
+    suggest(M2M_SCHEMA_LOOKUP_DELAY_MS);
+  });
   form.labelColumn.addEventListener("input", form.update);
   form.junction.addEventListener("input", function () {
     form.nameEdited = form.junction.value.trim() !== "";
@@ -4582,6 +4745,9 @@ function m2mSchemaConfigNote(data) {
 
 function resetTableAlterM2M(state) {
   state.m2mData = null;
+  // Names are looked up again each time the dialog opens
+  state.m2mLookup = createM2MSchemaNameLookup(tableAlterDatabaseUrl());
+  clearTimeout(state.m2mNamesTimer);
   state.m2mStaged = [];
   state.m2mRemoved = [];
   state.m2mRemovePreviews = {};
@@ -4643,8 +4809,21 @@ function tableAlterM2MPlan(state) {
   return m2mSchemaPlan(
     state.m2mStaged,
     tableAlterM2MTableName(state),
-    m2mSchemaNamesSet((state.m2mData || {}).names_in_use),
+    m2mSchemaLookupTakenNames(state),
   );
+}
+
+// Looks up the junction table names the alter table dialog suggests: see
+// refreshM2MSchemaNames()
+function refreshTableAlterM2MNames(state, delayMs) {
+  refreshM2MSchemaNames(state, delayMs, {
+    plan: function () {
+      return tableAlterM2MPlan(state);
+    },
+    render: function () {
+      renderTableAlterM2M(state);
+    },
+  });
 }
 
 function tableAlterM2MJunction(state, name) {
@@ -4845,8 +5024,11 @@ function ensureTableAlterM2MForm(state) {
         return m2mSchemaTakenNames(
           state.m2mStaged,
           tableAlterM2MTableName(state),
-          m2mSchemaNamesSet((state.m2mData || {}).names_in_use),
+          m2mSchemaLookupTakenNames(state),
         );
+      },
+      onSuggest: function (delayMs) {
+        refreshTableAlterM2MNames(state, delayMs);
       },
       newTableOption: null,
     },
@@ -4866,6 +5048,7 @@ function tableAlterM2MFormChanged(state) {
 function stageTableAlterM2M(state, result) {
   state.m2mStaged.push(m2mSchemaStagedItem(result));
   renderTableAlterM2M(state);
+  refreshTableAlterM2MNames(state, 0);
   tableAlterM2MChanged(
     state,
     "Added a relationship with " +
@@ -5156,17 +5339,38 @@ function tableAlterReviewNeedsConfirmation(state) {
 
 // --- Create table dialog ---------------------------------------------------
 
-function tableCreateNamesInUse() {
+// The database's URL, from the create table API's path
+function tableCreateDatabaseUrl() {
   var data = databaseCreateTableData() || {};
-  return m2mSchemaNamesSet(data.namesInUse);
+  if (!data.path) {
+    return null;
+  }
+  var url = new URL(data.path, location.href);
+  url.pathname = url.pathname.replace(/\/-\/create\/?$/, "");
+  url.search = "";
+  url.hash = "";
+  return url.toString();
 }
 
 function tableCreateM2MPlan(state) {
   return m2mSchemaPlan(
     state.m2mStaged,
     state.tableName.value.trim(),
-    tableCreateNamesInUse(),
+    m2mSchemaLookupTakenNames(state),
   );
+}
+
+// Looks up the junction table names the create table dialog suggests: see
+// refreshM2MSchemaNames()
+function refreshTableCreateM2MNames(state, delayMs) {
+  refreshM2MSchemaNames(state, delayMs, {
+    plan: function () {
+      return tableCreateM2MPlan(state);
+    },
+    render: function () {
+      renderTableCreateM2M(state);
+    },
+  });
 }
 
 function ensureTableCreateM2MForm(state) {
@@ -5188,8 +5392,11 @@ function ensureTableCreateM2MForm(state) {
         return m2mSchemaTakenNames(
           state.m2mStaged,
           state.tableName.value.trim(),
-          tableCreateNamesInUse(),
+          m2mSchemaLookupTakenNames(state),
         );
+      },
+      onSuggest: function (delayMs) {
+        refreshTableCreateM2MNames(state, delayMs);
       },
       newTableOption: function () {
         var name = state.tableName.value.trim();
@@ -5199,6 +5406,7 @@ function ensureTableCreateM2MForm(state) {
     function (result) {
       state.m2mStaged.push(m2mSchemaStagedItem(result));
       renderTableCreateM2M(state);
+      refreshTableCreateM2MNames(state, 0);
       m2mSchemaSetStatus(
         state.m2mSection,
         "Added a relationship with " +
@@ -5250,6 +5458,9 @@ function renderTableCreateM2M(state) {
 
 function resetTableCreateM2M(state) {
   state.m2mStaged = [];
+  // Names are looked up again each time the dialog opens
+  state.m2mLookup = createM2MSchemaNameLookup(tableCreateDatabaseUrl());
+  clearTimeout(state.m2mNamesTimer);
   state.m2mCannotAdd = false;
   renderTableCreateM2M(state);
   hideM2MSchemaInlineForm(state, false);

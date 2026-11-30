@@ -94,8 +94,8 @@ async def visible_schema_names(datasette, actor, db):
     """
     The names in the schema of ``db`` that ``actor`` can know about, sorted:
     tables and views they have ``view-table`` on, and the indexes and
-    triggers of those tables. Used so clients can suggest names that are
-    free without listing tables the actor cannot see.
+    triggers of those tables. Used when new junction tables are named, so
+    a clash with a name the actor cannot see does not reveal it.
     """
     rows = await db.execute(
         "select type, name, tbl_name from sqlite_master "
@@ -381,11 +381,4 @@ class M2MRelationshipsView(BaseView):
             "can_create": bool(can_create),
             "junctions": junctions,
         }
-        if can_create:
-            # So the UI can suggest a junction table name that is free
-            # Only the names the actor can see: the API picks a free name
-            # when none is given, and says a hidden one is not available
-            data["names_in_use"] = await visible_schema_names(
-                self.ds, request.actor, db
-            )
         return Response.json(data)

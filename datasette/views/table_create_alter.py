@@ -330,12 +330,6 @@ async def _create_table_ui_context(
             actor=request.actor,
         ),
     }
-    # So the Relationships section can suggest junction table names that
-    # are not taken. Only the names the actor can see: the API picks a free
-    # name when none is given, and says a hidden one is not available
-    from datasette.views.m2m_schema import visible_schema_names
-
-    data["namesInUse"] = await visible_schema_names(datasette, request.actor, db)
     can_set_column_type = await datasette.allowed(
         action="set-column-type",
         resource=TableResource(database=database_name, table="__new_table__"),

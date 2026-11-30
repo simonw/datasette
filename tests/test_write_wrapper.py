@@ -866,6 +866,97 @@ async def test_rename_event_alongside_a_dropped_table(ds_for_rename):
     ] == [("movies", "films")]
 
 
+async def test_no_rename_event_when_a_new_table_reuses_a_dropped_tables_page(
+    ds_for_rename,
+):
+    """
+    A table that is dropped and a different one created in the same write
+    can share a root page. The old name is gone and the new name is new, as
+    for a rename, but the two tables have different definitions.
+    """
+    from datasette.events import RenameTableEvent
+
+    ds = ds_for_rename
+    db = ds.get_database("test")
+    await db.execute_write_script("""
+        create table movie_genres (movie_id integer, genre_id integer);
+        create table movies (id integer primary key, title text);
+        """)
+    before = await _root_pages(db)
+
+    def drop_and_create(conn):
+        conn.execute("drop table movie_genres")
+        conn.execute(
+            "create table awards_movies (awards_id integer, movies_id integer)"
+        )
+
+    await db.execute_write_fn(drop_and_create)
+
+    after = await _root_pages(db)
+    # The case this test is for: the new table is on the dropped table's page
+    assert after["awards_movies"] == before["movie_genres"]
+    assert [e for e in ds._tracked_events if isinstance(e, RenameTableEvent)] == []
+
+
+@pytest.mark.parametrize(
+    "create,old,new",
+    (
+        # A foreign key to itself, which SQLite rewrites on a rename
+        (
+            (
+                "create table categories (id integer primary key, "
+                "parent_id integer references categories(id))"
+            ),
+            "categories",
+            "topics",
+        ),
+        (
+            (
+                'create table "categories" ("id" integer primary key, '
+                '"parent_id" integer references "categories"("id"))'
+            ),
+            "categories",
+            "topics",
+        ),
+        # Names that need quoting, and a column with the table's name
+        (
+            "create table [old name] (id integer primary key, [old name] text)",
+            "old name",
+            "new.name",
+        ),
+        # A CHECK constraint and a default that mention nothing special
+        (
+            (
+                "create table t (id integer primary key, n integer default 0 "
+                "check (n >= 0), unique (id, n))"
+            ),
+            "t",
+            "T2",
+        ),
+        # A table with no rows and no columns to speak of
+        ("create table a (b)", "a", "b"),
+    ),
+)
+async def test_rename_event_for_tables_sqlite_rewrites(ds_for_rename, create, old, new):
+    """A renamed table is recognised whatever SQLite rewrites in its definition."""
+    from datasette.events import RenameTableEvent
+
+    ds = ds_for_rename
+    db = ds.get_database("test")
+    await db.execute_write(create)
+
+    def rename(conn):
+        conn.execute(f'alter table "{old}" rename to "{new}"')
+
+    await db.execute_write_fn(rename)
+
+    assert [
+        (e.old_table, e.new_table)
+        for e in ds._tracked_events
+        if isinstance(e, RenameTableEvent)
+    ] == [(old, new)]
+
+
 async def test_multiple_renames_in_one_write(ds_for_rename):
     """Multiple renames in a single write fire multiple RenameTableEvents."""
     from datasette.events import RenameTableEvent

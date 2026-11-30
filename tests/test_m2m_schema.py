@@ -880,6 +880,31 @@ async def test_alter_add_m2m_with_column_change(ds):
     ]
 
 
+async def test_alter_drop_m2m_and_add_m2m_is_not_a_rename(ds):
+    # The new junction table can take the page the dropped one had. That is
+    # a table dropped and another created, not a table renamed
+    events = []
+
+    async def track_event(event):
+        events.append(event)
+
+    ds.track_event = track_event
+    response = await _alter(
+        ds,
+        "movies",
+        [
+            {"op": "drop_m2m", "args": {"junction": "movie_people"}},
+            {"op": "add_m2m", "args": {"other_table": "genres"}},
+        ],
+    )
+    assert response.status_code == 200, response.text
+    assert [(e.name, e.table) for e in events if e.name != "rename-table"] == [
+        ("drop-table", "movie_people"),
+        ("create-table", "genres_movies"),
+    ]
+    assert [e for e in events if e.name == "rename-table"] == []
+
+
 async def test_alter_add_m2m_new_table(ds):
     response = await _alter(
         ds,

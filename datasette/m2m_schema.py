@@ -22,8 +22,9 @@ in the same transaction.
 import re
 from dataclasses import dataclass, field
 
+from datasette.column_types import SQLiteType
 from datasette.utils import escape_sqlite, table_column_details
-from datasette.utils.sqlite import normalize_declared_type, sqlite_table_type
+from datasette.utils.sqlite import sqlite_table_type
 
 # Same rule as the create table API
 TABLE_NAME_RE = re.compile(r"^(?!sqlite_)[^\n]+$")
@@ -211,26 +212,19 @@ def single_primary_key(conn, table):
             "primary key ({}). Junction tables need a table with a single-column "
             "primary key".format(table, ", ".join(column.name for column in pks))
         )
-    # The same spelling on every version of SQLite, so the junction table's
-    # schema says INTEGER for an "integer" primary key everywhere
     pk = pks[0]
-    return pk.name, normalize_declared_type((pk.type or "").strip())
-
-
-# A type name that can be put into a CREATE TABLE as it is: words, with an
-# optional size such as (255) or (10, 2)
-_SAFE_TYPE_RE = re.compile(
-    r"^[A-Za-z][A-Za-z0-9_ ]*(\(\s*[+-]?\d+\s*(,\s*[+-]?\d+\s*)?\))?$"
-)
+    return pk.name, (pk.type or "").strip()
 
 
 def _column_sql(column, declared_type, table, table_column):
     parts = [escape_sqlite(column)]
-    # The declared type of a column comes from the schema, and a quoted
-    # type name such as "int, evil text" could say anything: anything that
-    # is not a plain type name is left out, so the column has no type
-    if declared_type and _SAFE_TYPE_RE.match(declared_type.strip()):
-        parts.append(declared_type.strip())
+    # The junction column gets the plain SQLite type that the key it
+    # references has, as sqlite-utils does: INTEGER for "int" or "bigint",
+    # TEXT for "varchar(255)". The declared type itself is never copied
+    # into the SQL, since a quoted type name in a schema can say anything.
+    # A key with no declared type gets a column with none
+    if declared_type and declared_type.strip():
+        parts.append(SQLiteType.from_declared_type(declared_type).value)
     parts.append("NOT NULL")
     parts.append(f"REFERENCES {escape_sqlite(table)}({escape_sqlite(table_column)})")
     return " ".join(parts)

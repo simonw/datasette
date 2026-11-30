@@ -1473,13 +1473,24 @@ async def test_visible_schema_names_uses_one_bulk_permission_check(
 @pytest.mark.parametrize(
     "declared,expected",
     (
-        ('"int, evil text"', None),
-        ('"int) check (0"', None),
-        ("VARCHAR(255)", "VARCHAR(255)"),
-        ("DECIMAL(10, 2)", "DECIMAL(10, 2)"),
-        ("unsigned big int", "unsigned big int"),
+        # The column gets the plain SQLite type of the key it references.
+        # The declared type is never copied, whatever a quoted one says
         ("text", "TEXT"),
+        ("integer", "INTEGER"),
+        ("bigint", "INTEGER"),
+        ("unsigned big int", "INTEGER"),
+        ("VARCHAR(255)", "TEXT"),
+        ("DECIMAL(10, 2)", "NUMERIC"),
+        ("double precision", "REAL"),
+        ("blob", "BLOB"),
         ("", None),
+        ('"int, evil text"', "INTEGER"),
+        ('"int) check (0"', "INTEGER"),
+        ('"int unique"', "INTEGER"),
+        ('"int references tags"', "INTEGER"),
+        ('"int default 5"', "INTEGER"),
+        ('"text collate nocase"', "TEXT"),
+        ('"int not null primary key"', "INTEGER"),
     ),
 )
 async def test_junction_column_types_from_odd_declared_types(ds, declared, expected):
@@ -1504,7 +1515,22 @@ async def test_junction_column_types_from_odd_declared_types(ds, declared, expec
             for row in conn.execute(f'PRAGMA foreign_key_list("{junction}")')
         ]
     )
-    assert ("weird_id", "weird") in fks
+    # The type added nothing else: two foreign keys, only the indexes every
+    # junction table gets, and no defaults
+    assert sorted(fks) == [("tags_id", "tags"), ("weird_id", "weird")]
+    indexes = await db.execute_fn(
+        lambda conn: [
+            (row[2], row[3]) for row in conn.execute(f'PRAGMA index_list("{junction}")')
+        ]
+    )
+    assert sorted(indexes) == [(0, "c"), (1, "pk")], indexes
+    details = await db.execute_fn(
+        lambda conn: [
+            (row[1], row[3], row[4])
+            for row in conn.execute(f'PRAGMA table_info("{junction}")')
+        ]
+    )
+    assert sorted(details) == [("tags_id", 1, None), ("weird_id", 1, None)]
 
 
 async def test_drop_flash_message_counts_rows(ds):

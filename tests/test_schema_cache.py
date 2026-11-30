@@ -568,3 +568,92 @@ async def test_warm_table_page_makes_no_sqlite_master_queries(ds):
     ]
     assert schema_statements == []
     assert (await ds.client.get("/data/nope")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_concurrent_lookups_of_one_key_share_one_call(ds):
+    if ds.setting("num_sql_threads") == 0:
+        pytest.skip("Without SQL threads lookups run one at a time on the event loop")
+    # Two extras of a cold page asking for the same lookup at the same time
+    # make one call of the function between them
+    import asyncio
+    import threading
+
+    db = ds.get_database("data")
+    calls = []
+    release = threading.Event()
+
+    def slow(conn):
+        calls.append(1)
+        release.wait(5)
+        return ("result",)
+
+    with request_scope():
+        first = asyncio.ensure_future(db._cached_schema_lookup(("shared",), slow))
+        second = asyncio.ensure_future(db._cached_schema_lookup(("shared",), slow))
+        # Let both start and reach the running lookup
+        for _ in range(20):
+            await asyncio.sleep(0.01)
+        release.set()
+        assert await first == await second == ("result",)
+        assert len(calls) == 1
+        assert db._schema_cache[("shared",)] == ("result",)
+        assert not db._schema_lookups_running
+        # Then it comes from the cache
+        assert await db._cached_schema_lookup(("shared",), slow) == ("result",)
+        assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_failed_lookup_is_not_cached(ds):
+    import asyncio
+
+    db = ds.get_database("data")
+    calls = []
+
+    def failing(conn):
+        calls.append(1)
+        if len(calls) == 1:
+            raise ValueError("schema lookup failed")
+        return ("worked",)
+
+    with request_scope():
+        results = await asyncio.gather(
+            db._cached_schema_lookup(("failing",), failing),
+            db._cached_schema_lookup(("failing",), failing),
+            return_exceptions=True,
+        )
+        # Both callers get the failure of the one call
+        assert [str(r) for r in results] == ["schema lookup failed"] * 2
+        assert len(calls) == 1
+        assert ("failing",) not in db._schema_cache
+        assert not db._schema_lookups_running
+        # A later caller tries again
+        assert await db._cached_schema_lookup(("failing",), failing) == ("worked",)
+        assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_lookup_running_when_cancelled_still_finishes(ds):
+    if ds.setting("num_sql_threads") == 0:
+        pytest.skip("Without SQL threads lookups run one at a time on the event loop")
+    import asyncio
+    import threading
+
+    db = ds.get_database("data")
+    release = threading.Event()
+
+    def slow(conn):
+        release.wait(5)
+        return ("done",)
+
+    with request_scope():
+        first = asyncio.ensure_future(db._cached_schema_lookup(("cancel",), slow))
+        await asyncio.sleep(0.05)
+        second = asyncio.ensure_future(db._cached_schema_lookup(("cancel",), slow))
+        await asyncio.sleep(0.05)
+        first.cancel()
+        release.set()
+        assert await second == ("done",)
+        with pytest.raises(asyncio.CancelledError):
+            await first

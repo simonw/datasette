@@ -573,7 +573,7 @@ function rowEditControlElement(control, autocompleteUrl) {
   if (!autocompleteUrl || control.nodeName !== "INPUT") {
     return control;
   }
-  var autocomplete = el(
+  var autocomplete = _E(
     "datasette-autocomplete",
     { attrs: { src: autocompleteUrl, "suggest-on-focus": "" } },
     control,
@@ -618,7 +618,7 @@ function updateRowEditBinaryPreview(wrapper, encoded, byteLength) {
     return;
   }
 
-  var image = el("img", { alt: "" });
+  var image = _E("img", { alt: "" });
   var objectUrl = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
   wrapper._rowEditBinaryPreviewUrl = objectUrl;
 
@@ -742,23 +742,23 @@ function handleRowEditBinaryFile(control, file) {
 }
 
 function createRowEditBinaryControlElement(control, value, options, labelId) {
-  var wrapper = el("div", {
+  var wrapper = _E("div", {
     class: "row-edit-binary-control",
     dataset: { column: control.name },
     attrs: { role: "group", tabindex: "0", "aria-labelledby": labelId },
   });
 
-  var preview = el("div", { class: "row-edit-binary-preview", hidden: true });
+  var preview = _E("div", { class: "row-edit-binary-preview", hidden: true });
 
-  var status = el("div", { class: "row-edit-binary-status" });
-  var size = el("span", { class: "row-edit-binary-size" });
-  var name = el("span", { class: "row-edit-binary-name", hidden: true });
+  var status = _E("div", { class: "row-edit-binary-status" });
+  var size = _E("span", { class: "row-edit-binary-size" });
+  var name = _E("span", { class: "row-edit-binary-name", hidden: true });
   status.appendChild(size);
   status.appendChild(name);
 
   var actions = createRowEditBinaryActions(control, wrapper);
 
-  var dropTarget = el("div", {
+  var dropTarget = _E("div", {
     class: "row-edit-binary-drop-target",
     text: "Drop or paste file contents",
   });
@@ -778,12 +778,12 @@ function createRowEditBinaryControlElement(control, value, options, labelId) {
 
 // The "Attach file" and "Set NULL" buttons of a binary control
 function createRowEditBinaryActions(control, wrapper) {
-  var actions = el("div", { class: "row-edit-binary-actions" });
-  var fileLabel = el("label", {
+  var actions = _E("div", { class: "row-edit-binary-actions" });
+  var fileLabel = _E("label", {
     class: "row-edit-binary-file-button",
     text: "Attach file",
   });
-  var fileInput = el("input", {
+  var fileInput = _E("input", {
     type: "file",
     attrs: { "aria-label": "Attach file for " + control.name },
     on: {
@@ -797,7 +797,7 @@ function createRowEditBinaryActions(control, wrapper) {
   fileLabel.appendChild(fileInput);
   actions.appendChild(fileLabel);
 
-  var clearButton = el("button", {
+  var clearButton = _E("button", {
     type: "button",
     class: "row-edit-binary-clear",
     text: "Set NULL",
@@ -1012,7 +1012,7 @@ function ensureColumnFieldValidationMessage(field) {
   if (!field.meta) {
     return null;
   }
-  var validationMessage = el("span", {
+  var validationMessage = _E("span", {
     id: field.id + "-validation-error",
     class: "row-edit-field-validation-error",
     hidden: true,
@@ -1027,7 +1027,7 @@ function renderColumnField(pluginControl, fieldApi) {
   if (!pluginControl || !pluginControl.render) {
     return null;
   }
-  var pluginWrap = el("div", {
+  var pluginWrap = _E("div", {
     class: "row-edit-plugin-control",
     dataset: {
       pluginName: pluginControl.pluginName || "",
@@ -1124,7 +1124,7 @@ function destroyRowEditFields(state) {
 
 function createRowEditField(column, value, isPk, columnType, index, options) {
   options = options || {};
-  var field = el("div", { class: "row-edit-field" });
+  var field = _E("div", { class: "row-edit-field" });
   var defaultExpression = defaultExpressionForContext(
     options.defaultExpression,
   );
@@ -1134,14 +1134,14 @@ function createRowEditField(column, value, isPk, columnType, index, options) {
   var fieldId = "row-edit-field-" + index;
   var metaId = "row-edit-field-meta-" + index;
   var labelId = "row-edit-field-label-" + index;
-  var label = el("label", {
+  var label = _E("label", {
     class: "row-edit-label",
     id: labelId,
     attrs: { for: fieldId },
     text: column,
   });
 
-  var controlWrap = el("div", { class: "row-edit-control-wrap" });
+  var controlWrap = _E("div", { class: "row-edit-control-wrap" });
 
   var context = columnFormControlContext(column, isPk, columnType, options);
   var isBinaryField = shouldUseBinaryControl(value, options);
@@ -1219,7 +1219,7 @@ function createRowEditFieldControl(column, value, isPk, columnType, parts) {
     !isBinaryField &&
     ((pluginControl && pluginControl.useTextarea === true) ||
       shouldUseTextarea(value, columnType));
-  var control = useTextarea ? el("textarea") : el("input");
+  var control = useTextarea ? _E("textarea") : _E("input");
   var initialValue = isBinaryField
     ? binaryEncodedValue(value)
     : valueToEditText(value);
@@ -1273,7 +1273,7 @@ function createRowEditFieldMeta(value, control, isPk, columnType, parts) {
   var defaultExpression = parts.defaultExpression;
   var hasDefaultExpression = parts.hasDefaultExpression;
   var useSqliteDefault = parts.useSqliteDefault;
-  var meta = el("span", { id: metaId, class: "row-edit-field-meta" });
+  var meta = _E("span", { id: metaId, class: "row-edit-field-meta" });
   if (options.autocompleteUrl) {
     meta.classList.add("row-edit-field-meta-autocomplete");
     meta.dataset.reserveSpace = "1";
@@ -1296,26 +1296,26 @@ function createRowEditFieldMeta(value, control, isPk, columnType, parts) {
     metaParts.push("Custom type: " + columnType.type);
   }
   meta.dataset.baseMeta = metaParts.join(" · ");
-  var baseMeta = el("span", {
+  var baseMeta = _E("span", {
     class: "row-edit-base-meta",
     text: meta.dataset.baseMeta,
   });
   meta.appendChild(baseMeta);
   if (options.autocompleteUrl) {
-    var foreignKeyLinkWrap = el("span", {
+    var foreignKeyLinkWrap = _E("span", {
       class: "row-edit-fk-link-wrap",
       hidden: true,
     });
-    var foreignKeySeparator = el("span", {
+    var foreignKeySeparator = _E("span", {
       class: "row-edit-fk-separator",
       text: meta.dataset.baseMeta ? " · " : "",
       hidden: !meta.dataset.baseMeta,
     });
     foreignKeyLinkWrap.appendChild(foreignKeySeparator);
-    var foreignKeyPk = el("span", { class: "row-edit-fk-pk" });
+    var foreignKeyPk = _E("span", { class: "row-edit-fk-pk" });
     foreignKeyLinkWrap.appendChild(foreignKeyPk);
     foreignKeyLinkWrap.appendChild(document.createTextNode(" "));
-    var foreignKeyLink = el("a", {
+    var foreignKeyLink = _E("a", {
       class: "row-edit-fk-link",
       target: "_blank",
       rel: "noopener noreferrer",
@@ -1357,35 +1357,35 @@ function appendRowEditDefaultControls(controlWrap, controlElement, parts) {
   var defaultExpression = parts.defaultExpression;
   var fieldApi = parts.fieldApi;
   var metaId = parts.metaId;
-  var defaultBlock = el("div", {
+  var defaultBlock = _E("div", {
     class: "row-edit-default",
     attrs: { "aria-describedby": metaId },
   });
 
-  var defaultText = el(
+  var defaultText = _E(
     "span",
     { class: "row-edit-default-text" },
     document.createTextNode("default "),
   );
-  var defaultCode = el("code", {
+  var defaultCode = _E("code", {
     class: "row-edit-default-code",
     text: defaultExpression,
   });
   defaultText.appendChild(defaultCode);
 
-  var setValueButton = el("button", {
+  var setValueButton = _E("button", {
     type: "button",
     class: "row-edit-default-button row-edit-default-set-value",
     text: "Set value",
     attrs: { "aria-label": "Set value for " + column },
   });
 
-  var customWrap = el("div", {
+  var customWrap = _E("div", {
     class: "row-edit-custom-value",
     hidden: true,
   });
 
-  var useSqliteDefaultButton = el("button", {
+  var useSqliteDefaultButton = _E("button", {
     type: "button",
     class: "row-edit-default-button",
     text: "Use default",
@@ -1845,7 +1845,7 @@ async function copyTextToClipboard(text) {
     await navigator.clipboard.writeText(text);
     return;
   }
-  var textarea = el("textarea", { value: text, attrs: { readonly: "" } });
+  var textarea = _E("textarea", { value: text, attrs: { readonly: "" } });
   textarea.style.position = "fixed";
   textarea.style.top = "-1000px";
   textarea.style.left = "-1000px";
@@ -1860,12 +1860,12 @@ async function copyTextToClipboard(text) {
 
 function setBulkInsertCopyButtonReady(state) {
   state.copyTemplateButton.textContent = "";
-  var wideLabel = el("span", {
+  var wideLabel = _E("span", {
     class: "row-edit-copy-template-label-wide",
     text: "Copy spreadsheet template",
   });
   state.copyTemplateButton.appendChild(wideLabel);
-  var narrowLabel = el("span", {
+  var narrowLabel = _E("span", {
     class: "row-edit-copy-template-label-narrow",
     text: "Copy template",
   });
@@ -2198,29 +2198,29 @@ function bulkInsertPreviewCell(column, hasValue, value) {
 
 function renderBulkInsertPreview(state, rows) {
   state.bulkInsertPreview.textContent = "";
-  var summary = el("p", {
+  var summary = _E("p", {
     class: "row-edit-bulk-preview-summary",
     text:
       "Previewing " + rows.length + " row" + (rows.length === 1 ? "." : "s."),
   });
   state.bulkInsertPreview.appendChild(summary);
 
-  var tableWrap = el("div", { class: "row-edit-bulk-preview-table-wrap" });
-  var table = el("table", { class: "row-edit-bulk-preview-table" });
-  var thead = el("thead");
-  var headerRow = el("tr");
+  var tableWrap = _E("div", { class: "row-edit-bulk-preview-table-wrap" });
+  var table = _E("table", { class: "row-edit-bulk-preview-table" });
+  var thead = _E("thead");
+  var headerRow = _E("tr");
   state.bulkInsertColumnDetails.forEach(function (column) {
-    var th = el("th", { scope: "col", text: column.name });
+    var th = _E("th", { scope: "col", text: column.name });
     headerRow.appendChild(th);
   });
   thead.appendChild(headerRow);
   table.appendChild(thead);
 
-  var tbody = el("tbody");
+  var tbody = _E("tbody");
   rows.forEach(function (row) {
-    var tr = el("tr");
+    var tr = _E("tr");
     state.bulkInsertColumnDetails.forEach(function (column) {
-      var td = el("td");
+      var td = _E("td");
       var hasValue = Object.prototype.hasOwnProperty.call(row, column.name);
       var value = hasValue ? row[column.name] : "";
       var cell = bulkInsertPreviewCell(column, hasValue, value);
@@ -2866,7 +2866,7 @@ function renderRowInsertFields(state, data) {
   });
 
   if (!columns.length) {
-    var emptyMessage = el("p", {
+    var emptyMessage = _E("p", {
       class: "row-edit-empty",
       text: "This row will use the table defaults.",
     });
@@ -2889,17 +2889,17 @@ function renderRowInsertFields(state, data) {
 
 function setRowDialogTitle(title, text, codeText, labelText) {
   title.textContent = "";
-  var action = el("span", { class: "row-dialog-action", text: text });
+  var action = _E("span", { class: "row-dialog-action", text: text });
   title.appendChild(action);
   if (!codeText) {
     return;
   }
   title.appendChild(document.createTextNode(" "));
-  var code = el("code", { text: codeText });
+  var code = _E("code", { text: codeText });
   title.appendChild(code);
   if (labelText && labelText !== codeText) {
     title.appendChild(document.createTextNode(" "));
-    var label = el("span", { class: "row-dialog-label", text: labelText });
+    var label = _E("span", { class: "row-dialog-label", text: labelText });
     title.appendChild(label);
   }
 }

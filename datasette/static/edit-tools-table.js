@@ -29,7 +29,7 @@ function sqliteColumnTypeLabel(type) {
 
 function populateSqliteColumnTypeSelect(select, type, options) {
   options.forEach(function (option) {
-    var optionElement = el("option", {
+    var optionElement = _E("option", {
       value: option,
       text: sqliteColumnTypeLabel(option),
     });
@@ -43,14 +43,14 @@ function updateSelectPlaceholder(select, placeholderClass) {
 }
 
 function createCustomColumnTypeSelect(options, className, placeholderClass) {
-  var select = el("select", {
+  var select = _E("select", {
     class: className,
     attrs: { "aria-label": "Custom column type" },
   });
-  var blankOption = el("option", { value: "", text: "- custom type -" });
+  var blankOption = _E("option", { value: "", text: "- custom type -" });
   select.appendChild(blankOption);
   options.forEach(function (option) {
-    var optionElement = el("option", {
+    var optionElement = _E("option", {
       value: option.name,
       text: option.description
         ? option.description + " (" + option.name + ")"
@@ -128,15 +128,15 @@ function createDefaultExpressionSelect(
   placeholderClass,
   value,
 ) {
-  var select = el("select", { class: className });
-  var blankOption = el("option", { value: "", text: "- default expr -" });
+  var select = _E("select", { class: className });
+  var blankOption = _E("option", { value: "", text: "- default expr -" });
   select.appendChild(blankOption);
   options.forEach(function (option) {
     var normalized = normalizeDefaultExpressionOption(option);
     if (!normalized.value) {
       return;
     }
-    var optionElement = el("option", {
+    var optionElement = _E("option", {
       value: normalized.value,
       text: normalized.label,
     });
@@ -148,18 +148,18 @@ function createDefaultExpressionSelect(
 }
 
 function createSchemaDialogDefaultControls(prefix, index, expressions, column) {
-  var defaultDetails = el("details", {
+  var defaultDetails = _E("details", {
     class: prefix + "-default-options",
     open: !!(column && (column.defaultValue || column.defaultExpr)),
   });
-  var summary = el("summary", { text: "Set a default value" });
+  var summary = _E("summary", { text: "Set a default value" });
   defaultDetails.appendChild(summary);
 
-  var defaultGrid = el("div", { class: prefix + "-default-grid" });
+  var defaultGrid = _E("div", { class: prefix + "-default-grid" });
 
   var defaultExprId = prefix + "-column-default-expr-" + index;
-  var defaultExprField = el("div", { class: prefix + "-detail-field" });
-  var defaultExprLabel = el("label", {
+  var defaultExprField = _E("div", { class: prefix + "-detail-field" });
+  var defaultExprLabel = _E("label", {
     class: prefix + "-detail-label",
     attrs: { for: defaultExprId },
     text: "Default expression",
@@ -176,13 +176,13 @@ function createSchemaDialogDefaultControls(prefix, index, expressions, column) {
   defaultExprField.appendChild(defaultExprSelect);
 
   var defaultId = prefix + "-column-default-" + index;
-  var defaultField = el("div", { class: prefix + "-detail-field" });
-  var defaultLabel = el("label", {
+  var defaultField = _E("div", { class: prefix + "-detail-field" });
+  var defaultLabel = _E("label", {
     class: prefix + "-detail-label",
     attrs: { for: defaultId },
     text: "or default to a specific value",
   });
-  var defaultInput = el("input", {
+  var defaultInput = _E("input", {
     id: defaultId,
     class: prefix + "-input " + prefix + "-default",
     type: "text",
@@ -228,7 +228,7 @@ var COLUMN_MOVE_ICONS = {
 };
 
 function createSchemaDialogIconButton(prefix, modifier, ariaLabel, title, svg) {
-  var button = el("button", {
+  var button = _E("button", {
     type: "button",
     class: prefix + "-icon-button " + prefix + "-" + modifier,
     attrs: { "aria-label": ariaLabel },
@@ -240,7 +240,7 @@ function createSchemaDialogIconButton(prefix, modifier, ariaLabel, title, svg) {
 }
 
 function createSchemaDialogMoveControls(prefix) {
-  var moveControls = el("div", { class: prefix + "-move-controls" });
+  var moveControls = _E("div", { class: prefix + "-move-controls" });
 
   var moveTopButton = createSchemaDialogIconButton(
     prefix,
@@ -286,7 +286,7 @@ function createSchemaDialogMoveControls(prefix) {
 }
 
 function createSchemaDialogMoreOptionsButton(prefix, details) {
-  var expandButton = el("button", {
+  var expandButton = _E("button", {
     type: "button",
     class: prefix + "-more-options",
     attrs: {
@@ -472,7 +472,7 @@ function foreignKeyTargetLabel(target) {
 }
 
 function appendForeignKeyTargetOption(select, target) {
-  var optionElement = el("option", {
+  var optionElement = _E("option", {
     value: foreignKeyTargetKey(target),
     dataset: {
       fkTable: target.fk_table,
@@ -544,18 +544,18 @@ function populateSchemaDialogForeignKeySelect(
   var previousKey = select.value || select.dataset.selectedKey || "";
   select.textContent = "";
 
-  var blankOption = el("option", { value: "", text: "- no foreign key -" });
+  var blankOption = _E("option", { value: "", text: "- no foreign key -" });
   select.appendChild(blankOption);
 
   if (state.foreignKeyTargetsLoading) {
-    var loadingOption = el("option", {
+    var loadingOption = _E("option", {
       value: "",
       disabled: true,
       text: "Loading foreign keys...",
     });
     select.appendChild(loadingOption);
   } else if (state.foreignKeyTargetsError) {
-    var errorOption = el("option", {
+    var errorOption = _E("option", {
       value: "",
       disabled: true,
       text: "Could not load foreign keys",
@@ -920,11 +920,11 @@ function createSchemaDialogCheck(
   title,
   text,
 ) {
-  return el(
+  return _E(
     "label",
     { class: prefix + "-detail-check " + prefix + "-" + modifier },
-    el("input", { type: "checkbox", class: inputClass, checked: checked }),
-    el("span", null, el("strong", { text: title }), text),
+    _E("input", { type: "checkbox", class: inputClass, checked: checked }),
+    _E("span", null, _E("strong", { text: title }), text),
   );
 }
 
@@ -936,10 +936,10 @@ function createSchemaDialogDetailField(
   help,
   control,
 ) {
-  return el(
+  return _E(
     "div",
     { class: prefix + "-detail-field " + prefix + "-" + modifier },
-    el("label", {
+    _E("label", {
       class: prefix + "-detail-label",
       attrs: { for: id },
       text: labelText,
@@ -1049,11 +1049,11 @@ function buildSchemaColumnRow(state, column, prefix) {
     placeholderClass: prefix + "-input-placeholder",
   };
 
-  parts.row = el("div", {
+  parts.row = _E("div", {
     class: prefix + "-column-row",
     dataset: alter ? schemaColumnRowDataset(column, parts.values) : {},
   });
-  parts.details = el("div", {
+  parts.details = _E("div", {
     class: prefix + "-column-details",
     id: prefix + "-column-details-" + index,
     hidden: !(column && column.expanded),
@@ -1063,7 +1063,7 @@ function buildSchemaColumnRow(state, column, prefix) {
     parts.details,
   );
 
-  parts.nameInput = el("input", {
+  parts.nameInput = _E("input", {
     id: prefix + "-column-name-" + index,
     class: prefix + "-input " + prefix + "-column-name",
     type: "text",
@@ -1072,7 +1072,7 @@ function buildSchemaColumnRow(state, column, prefix) {
     placeholder: "column name",
     value: column && column.name ? column.name : "",
   });
-  parts.typeSelect = el("select", {
+  parts.typeSelect = _E("select", {
     class: prefix + "-input " + prefix + "-column-type",
     attrs: { "aria-label": "Column type" },
   });
@@ -1166,7 +1166,7 @@ function buildSchemaColumnRowCustomType(prefix, parts) {
       "custom-type-field",
       customTypeSelect.id,
       "Custom type",
-      el("p", {
+      _E("p", {
         id: customTypeHelpId,
         class: prefix + "-detail-help",
         text: "Controls how Datasette displays and edits this column",
@@ -1182,7 +1182,7 @@ function buildSchemaColumnRowCustomType(prefix, parts) {
 function buildSchemaColumnRowForeignKeySelect(column, prefix, parts) {
   var alter = parts.alter;
   var values = parts.values;
-  var foreignKeySelect = el("select", {
+  var foreignKeySelect = _E("select", {
     id: prefix + "-column-foreign-key-" + parts.index,
     class: prefix + "-input " + prefix + "-foreign-key-target",
     attrs: {
@@ -1217,7 +1217,7 @@ function appendSchemaColumnRowParts(prefix, parts) {
       "foreign-key-field",
       parts.foreignKeySelect.id,
       "Foreign key",
-      el("p", {
+      _E("p", {
         id: prefix + "-column-foreign-key-help-" + parts.index,
         class: prefix + "-detail-help",
         text: "Link this column to another table.",
@@ -1226,10 +1226,10 @@ function appendSchemaColumnRowParts(prefix, parts) {
     ),
   );
   parts.row.appendChild(
-    el(
+    _E(
       "div",
       { class: prefix + "-column-main" },
-      el("label", {
+      _E("label", {
         class: prefix + "-column-label",
         attrs: { for: parts.nameInput.id },
         text: "Column",
@@ -1959,7 +1959,7 @@ function tableCreateDataRecommendedPrimaryKey(columns, rows) {
 function renderTableCreateDataPreview(state, preview) {
   state.dataPreview.textContent = "";
 
-  var summary = el("p", {
+  var summary = _E("p", {
     class: "table-create-data-preview-summary",
     text:
       "Previewing " +
@@ -1969,23 +1969,23 @@ function renderTableCreateDataPreview(state, preview) {
   });
   state.dataPreview.appendChild(summary);
 
-  var pkField = el("div", { class: "table-create-data-pk-field" });
-  var pkLabel = el("label", {
+  var pkField = _E("div", { class: "table-create-data-pk-field" });
+  var pkLabel = _E("label", {
     class: "table-create-data-label",
     attrs: { for: "table-create-data-primary-key" },
     text: "Primary key",
   });
-  var pkSelect = el("select", {
+  var pkSelect = _E("select", {
     id: "table-create-data-primary-key",
     class: "table-create-input table-create-data-primary-key",
   });
-  var automaticOption = el("option", {
+  var automaticOption = _E("option", {
     value: TABLE_CREATE_AUTOMATIC_PK,
     text: "Automatic ID column",
   });
   pkSelect.appendChild(automaticOption);
   preview.columns.forEach(function (column) {
-    var option = el("option", { value: column.name, text: column.name });
+    var option = _E("option", { value: column.name, text: column.name });
     pkSelect.appendChild(option);
   });
   pkSelect.value = tableCreateDataRecommendedPrimaryKey(
@@ -2000,22 +2000,22 @@ function renderTableCreateDataPreview(state, preview) {
   pkField.appendChild(pkSelect);
   state.dataPreview.appendChild(pkField);
 
-  var tableWrap = el("div", { class: "table-create-data-preview-table-wrap" });
-  var table = el("table", { class: "table-create-data-preview-table" });
-  var thead = el("thead");
-  var headerRow = el("tr");
+  var tableWrap = _E("div", { class: "table-create-data-preview-table-wrap" });
+  var table = _E("table", { class: "table-create-data-preview-table" });
+  var thead = _E("thead");
+  var headerRow = _E("tr");
   preview.columns.forEach(function (column) {
-    var th = el("th", { scope: "col", text: column.name });
+    var th = _E("th", { scope: "col", text: column.name });
     headerRow.appendChild(th);
   });
   thead.appendChild(headerRow);
   table.appendChild(thead);
 
-  var tbody = el("tbody");
+  var tbody = _E("tbody");
   preview.rows.forEach(function (row) {
-    var tr = el("tr");
+    var tr = _E("tr");
     preview.columns.forEach(function (column) {
-      var td = el("td");
+      var td = _E("td");
       var value = row[column.name];
       td.textContent = bulkInsertPreviewValue(value);
       if (value === null) {
@@ -3270,7 +3270,7 @@ function appendTableAlterReviewText(element, text) {
       return;
     }
     if (part.charAt(0) === '"' && part.charAt(part.length - 1) === '"') {
-      var name = el("code", {
+      var name = _E("code", {
         class: "table-alter-review-name",
         text: part.slice(1, -1),
       });
@@ -3339,14 +3339,14 @@ function showTableAlterDropConfirmation(state) {
   state.saveButton.hidden = true;
   state.dropConfirmButton.hidden = false;
 
-  var heading = el("h3", {
+  var heading = _E("h3", {
     class: "table-alter-review-title",
     tabIndex: -1,
     text: "Drop table",
   });
   state.review.appendChild(heading);
 
-  var warning = el("p", {
+  var warning = _E("p", {
     class: "table-alter-review-warning",
     attrs: { role: "alert" },
     text:
@@ -3371,7 +3371,7 @@ function showTableAlterReview(state, result) {
   state.saveButton.textContent = tableAlterSaveButtonText(state);
   updateTableAlterSaveButtonState(state);
 
-  var heading = el("h3", {
+  var heading = _E("h3", {
     class: "table-alter-review-title",
     tabIndex: -1,
     text: "Review changes",
@@ -3380,7 +3380,7 @@ function showTableAlterReview(state, result) {
 
   var m2m = result.m2m || { additions: [], removals: [] };
   var hasM2M = m2m.additions.length + m2m.removals.length > 0;
-  var intro = el("p", {
+  var intro = _E("p", {
     class: "table-alter-review-intro",
     text: hasM2M
       ? "These changes will be applied together. If one of them fails, none of them are."
@@ -3399,7 +3399,7 @@ function showTableAlterReview(state, result) {
     );
   }
   if (warnings.length) {
-    var warning = el("p", {
+    var warning = _E("p", {
       class: "table-alter-review-warning",
       attrs: { role: "alert" },
       text: warnings.join(" "),
@@ -3407,9 +3407,9 @@ function showTableAlterReview(state, result) {
     state.review.appendChild(warning);
   }
 
-  var list = el("ol", { class: "table-alter-review-list" });
+  var list = _E("ol", { class: "table-alter-review-list" });
   items.forEach(function (item) {
-    var listItem = el("li");
+    var listItem = _E("li");
     appendTableAlterReviewText(listItem, item.text);
     if (item.damaging) {
       listItem.className = "table-alter-review-damaging";
@@ -3877,12 +3877,12 @@ function m2mSchemaLinksText(junction) {
 }
 
 function m2mSchemaCode(text) {
-  var code = el("code", { class: "m2m-schema-code", text: text });
+  var code = _E("code", { class: "m2m-schema-code", text: text });
   return code;
 }
 
 function m2mSchemaPill(text) {
-  var pill = el("span", { class: "m2m-schema-pill", text: text, title: text });
+  var pill = _E("span", { class: "m2m-schema-pill", text: text, title: text });
   return pill;
 }
 
@@ -4019,7 +4019,7 @@ function addM2MSchemaFormActions(form) {
 
 // The fields of the relationship form, with ids starting with p
 function buildM2MSchemaFormElement(p) {
-  return el("div", {
+  return _E("div", {
     class: "m2m-schema-form",
     innerHTML: `
     <div class="m2m-schema-field">
@@ -4110,13 +4110,13 @@ function populateM2MSchemaForm(form) {
   var selected = form.other.value;
   var table = m2mSchemaFormThisTableName(form) || options.tableName();
   form.other.textContent = "";
-  var placeholder = el("option", {
+  var placeholder = _E("option", {
     value: "",
     text: options.targetsLoading() ? "Loading tables…" : "Choose a table",
   });
   form.other.appendChild(placeholder);
   if (options.newTableOption) {
-    var self = el("option", {
+    var self = _E("option", {
       value: M2M_SCHEMA_THIS_TABLE,
       text: options.newTableOption(),
     });
@@ -4133,7 +4133,7 @@ function populateM2MSchemaForm(form) {
         return;
       }
       seen[target.fk_table.toLowerCase()] = true;
-      var option = el("option", {
+      var option = _E("option", {
         value: target.fk_table,
         text: m2mSchemaSameName(target.fk_table, table)
           ? target.fk_table + " (this table)"
@@ -4141,7 +4141,7 @@ function populateM2MSchemaForm(form) {
       });
       form.other.appendChild(option);
     });
-  var newOption = el("option", {
+  var newOption = _E("option", {
     value: M2M_SCHEMA_NEW_TABLE,
     text: "A new table…",
   });
@@ -4273,7 +4273,7 @@ function bindM2MSchemaForm(form) {
 }
 
 function createM2MSchemaSection(idPrefix, intro) {
-  var section = el("section", {
+  var section = _E("section", {
     class: "m2m-schema-section",
     attrs: { "aria-labelledby": idPrefix + "-title" },
     innerHTML: `
@@ -4311,7 +4311,7 @@ function m2mSchemaSetStatus(section, message, isError) {
 // - details: sentences shown under it
 // - action: {text, label, className, onClick} for its button
 function createM2MSchemaItem(options) {
-  var item = el("li", {
+  var item = _E("li", {
     class: "m2m-schema-item",
     dataset: { junction: options.junction },
   });
@@ -4319,10 +4319,10 @@ function createM2MSchemaItem(options) {
     item.classList.add("m2m-schema-item-" + options.kind);
     item.dataset.m2mChange = options.kind;
   }
-  var main = el("div", { class: "m2m-schema-item-main" });
+  var main = _E("div", { class: "m2m-schema-item-main" });
   var name = m2mSchemaCode(options.junction);
   if (options.junctionUrl) {
-    var link = el(
+    var link = _E(
       "a",
       { href: options.junctionUrl, class: "m2m-schema-junction-link" },
       name,
@@ -4331,25 +4331,25 @@ function createM2MSchemaItem(options) {
   }
   m2mSchemaAppendText(main, [m2mSchemaPill(options.otherLabel), " via ", name]);
   (options.tags || []).forEach(function (text) {
-    var tag = el("span", { class: "m2m-schema-count", text: text });
+    var tag = _E("span", { class: "m2m-schema-count", text: text });
     main.appendChild(document.createTextNode(" "));
     main.appendChild(tag);
   });
   if (options.badge) {
-    var badge = el("span", { class: "m2m-schema-badge", text: options.badge });
+    var badge = _E("span", { class: "m2m-schema-badge", text: options.badge });
     main.appendChild(document.createTextNode(" "));
     main.appendChild(badge);
   }
   item.appendChild(main);
   if (options.details && options.details.length) {
-    var detail = el("p", {
+    var detail = _E("p", {
       class: "m2m-schema-item-detail",
       text: options.details.join(" "),
     });
     item.appendChild(detail);
   }
   if (options.action) {
-    var button = el("button", {
+    var button = _E("button", {
       type: "button",
       class: options.action.className,
       text: options.action.text,
@@ -4472,7 +4472,7 @@ function ensureM2MSchemaInlineForm(state, formOptions, onAdd) {
   var form = createM2MSchemaForm(formOptions);
   state.m2mForm = form;
   state.m2mOnAdd = onAdd;
-  var buttons = el("div", {
+  var buttons = _E("div", {
     class: "m2m-schema-inline-buttons",
     innerHTML: `
     <button type="button" class="modal-btn modal-btn-ghost m2m-schema-inline-cancel">Cancel</button>
@@ -4952,7 +4952,7 @@ function tableAlterM2MReviewItems(state, m2m) {
 function tableAlterM2MAdditionReviewItems(m2m, planned) {
   var items = [];
   if (planned.item.isNew) {
-    var create = el("li");
+    var create = _E("li");
     appendTableAlterReviewText(
       create,
       "Create table " +
@@ -4965,7 +4965,7 @@ function tableAlterM2MAdditionReviewItems(m2m, planned) {
     );
     items.push({ element: create, damaging: false });
   }
-  var li = el("li", {
+  var li = _E("li", {
     class: "table-alter-review-m2m",
     dataset: { junction: planned.junction },
   });
@@ -4984,7 +4984,7 @@ function tableAlterM2MAdditionReviewItems(m2m, planned) {
     m2mSchemaPlannedNames(planned, m2m.table),
   );
   if (note) {
-    var noteElement = el("p", {
+    var noteElement = _E("p", {
       class: "table-alter-review-note",
       text: note,
     });
@@ -4997,20 +4997,20 @@ function tableAlterM2MAdditionReviewItems(m2m, planned) {
 // The review step line for a junction table being dropped, with a
 // checkbox to confirm it that is enabled once its rows have been counted
 function tableAlterM2MRemovalReviewItem(state, junction) {
-  var li = el("li", {
+  var li = _E("li", {
     class: "table-alter-review-damaging table-alter-review-m2m",
     dataset: { junction: junction.junction },
   });
-  var text = el("span", { class: "table-alter-review-m2m-text" });
+  var text = _E("span", { class: "table-alter-review-m2m-text" });
   li.appendChild(text);
-  var check = el("label", { class: "m2m-schema-confirm" });
-  var checkbox = el("input", {
+  var check = _E("label", { class: "m2m-schema-confirm" });
+  var checkbox = _E("input", {
     type: "checkbox",
     class: "m2m-schema-confirm-input",
     disabled: true,
     dataset: { loading: "1" },
   });
-  var checkText = el("span");
+  var checkText = _E("span");
   check.appendChild(checkbox);
   check.appendChild(checkText);
   li.appendChild(check);

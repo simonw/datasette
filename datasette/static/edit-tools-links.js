@@ -248,7 +248,7 @@ function m2mNewLinksNote(editor) {
 // "the movie_crew table", linking to it
 function m2mJunctionTableLink(editor) {
   var junctionUrl = m2mJunctionTableUrl(editor);
-  var link = el(junctionUrl ? "a" : "span");
+  var link = _E(junctionUrl ? "a" : "span");
   if (junctionUrl) {
     link.href = junctionUrl;
     link.target = "_blank";
@@ -562,7 +562,7 @@ function m2mEditLabel(editor, label) {
 function m2mCreateChip(editor, item, kind) {
   var key = m2mItemKey(item);
   var label = m2mDisplayLabel(item.label, item.value);
-  var chip = el("li", { class: "m2m-chip" });
+  var chip = _E("li", { class: "m2m-chip" });
   if (kind !== "linked") {
     chip.classList.add("m2m-chip-" + kind);
   }
@@ -582,7 +582,7 @@ function m2mCreateChip(editor, item, kind) {
   );
 
   if (kind !== "linked") {
-    var badge = el("span", { class: "m2m-chip-badge", text: kind });
+    var badge = _E("span", { class: "m2m-chip-badge", text: kind });
     chip.appendChild(badge);
   }
 
@@ -598,16 +598,16 @@ function m2mCreateChip(editor, item, kind) {
 // columns) to chip, and returns the id of that description or null
 function m2mChipBuildLabel(editor, chip, item, kind, label, editable) {
   // The name links to the related row; the values after it open the form
-  var text = el(kind === "removed" ? "s" : "span", { class: "m2m-chip-label" });
+  var text = _E(kind === "removed" ? "s" : "span", { class: "m2m-chip-label" });
   var name;
   if (item.url && kind !== "removed") {
-    name = el("a", {
+    name = _E("a", {
       href: item.url,
       target: "_blank",
       rel: "noopener noreferrer",
     });
   } else {
-    name = el("span");
+    name = _E("span");
   }
   name.className = "m2m-chip-name";
   name.textContent = label;
@@ -617,7 +617,7 @@ function m2mChipBuildLabel(editor, chip, item, kind, label, editable) {
   if (editor.extraColumns.length) {
     var extraText = m2mChipExtraText(editor, item, kind);
     if (extraText) {
-      var extra = el("span", {
+      var extra = _E("span", {
         class: "m2m-chip-extra",
         text: " · " + extraText,
       });
@@ -632,7 +632,7 @@ function m2mChipBuildLabel(editor, chip, item, kind, label, editable) {
     var description = m2mExtraDescription(editor, item, null, kind);
     if (description) {
       title += "\n" + description;
-      var hidden = el("span", { class: "m2m-visually-hidden" });
+      var hidden = _E("span", { class: "m2m-visually-hidden" });
       m2mEditorCount += 1;
       hidden.id = "m2m-chip-extra-" + m2mEditorCount;
       hidden.textContent = description.replace(/\n/g, "; ");
@@ -700,7 +700,7 @@ function m2mChipActions(editor, item, kind, label, editable) {
 }
 
 function m2mChipBuildButton(editor, action, key, describedBy) {
-  var button = el("button", {
+  var button = _E("button", {
     type: "button",
     class: "m2m-chip-button m2m-chip-" + action.name,
     dataset: { chipAction: action.name },
@@ -716,7 +716,7 @@ function m2mChipBuildButton(editor, action, key, describedBy) {
       editor.form && editor.form.key === key ? "true" : "false",
     );
   }
-  var glyph = el("span", {
+  var glyph = _E("span", {
     attrs: { "aria-hidden": "true" },
     text: action.text,
   });
@@ -1277,8 +1277,8 @@ function m2mEditorBuildForm(
   staged,
   idPrefix,
 ) {
-  var element = el("li", { class: "m2m-chip-form", attrs: { role: "group" } });
-  var heading = el("p", {
+  var element = _E("li", { class: "m2m-chip-form", attrs: { role: "group" } });
+  var heading = _E("p", {
     class: "m2m-chip-form-heading",
     id: idPrefix + "-heading",
     text:
@@ -1303,13 +1303,13 @@ function m2mEditorBuildForm(
     fields.push(entry);
     element.appendChild(entry.field);
   });
-  var buttons = el("div", { class: "m2m-chip-form-buttons" });
-  var done = el("button", {
+  var buttons = _E("div", { class: "m2m-chip-form-buttons" });
+  var done = _E("button", {
     type: "button",
     class: "m2m-chip-form-done",
     text: "Done",
   });
-  var cancel = el("button", {
+  var cancel = _E("button", {
     type: "button",
     class: "m2m-chip-form-cancel",
     text: "Cancel",
@@ -1828,7 +1828,7 @@ function createM2MLinkEditor(relation, entry, options) {
     editor.canAdd = false;
   }
 
-  var element = el("div", { class: "m2m-editor" });
+  var element = _E("div", { class: "m2m-editor" });
   editor.element = element;
 
   if (editor.canAdd) {
@@ -1842,7 +1842,7 @@ function createM2MLinkEditor(relation, entry, options) {
     element.appendChild(editor.newLinksNote);
   }
 
-  var message = el("p", {
+  var message = _E("p", {
     class: "m2m-editor-message",
     attrs: { role: "status", "aria-live": "polite" },
     hidden: true,
@@ -1904,7 +1904,7 @@ function m2mEditorCreateState(relation, entry, options) {
 function m2mEditorBuildAddBox(editor, idPrefix, options) {
   var relation = editor.relation;
   var element = editor.element;
-  var autocomplete = el("datasette-autocomplete", {
+  var autocomplete = _E("datasette-autocomplete", {
     class: "m2m-editor-add",
     attrs: {
       src: relation.autocomplete_url,
@@ -1912,7 +1912,7 @@ function m2mEditorBuildAddBox(editor, idPrefix, options) {
       "empty-message": "No matching " + relation.table + " rows",
     },
   });
-  var input = el("input", {
+  var input = _E("input", {
     type: "text",
     class: "m2m-editor-input",
     id: idPrefix + "-add",
@@ -1924,7 +1924,7 @@ function m2mEditorBuildAddBox(editor, idPrefix, options) {
   });
   autocomplete.appendChild(input);
   // Shown when the dialog is saved with text left in the box
-  var inputError = el("p", {
+  var inputError = _E("p", {
     class: "row-edit-field-validation-error m2m-editor-input-error",
     id: idPrefix + "-add-error",
     attrs: { role: "alert" },
@@ -1939,7 +1939,7 @@ function m2mEditorBuildAddBox(editor, idPrefix, options) {
   editor.autocomplete = autocomplete;
   var newLinksNote = m2mExtraEditable(editor) ? "" : m2mNewLinksNote(editor);
   if (newLinksNote) {
-    var addNote = el("p", {
+    var addNote = _E("p", {
       class: "m2m-editor-note m2m-editor-new-links-note",
       text: newLinksNote,
       hidden: true,
@@ -2029,7 +2029,7 @@ function m2mEditorBuildNotes(editor) {
   var element = editor.element;
   if (editor.extraColumns.length && !editor.uniquePair) {
     // Values cannot be edited when a pair can be linked more than once
-    var pairNote = el(
+    var pairNote = _E(
       "p",
       { class: "m2m-editor-note m2m-editor-pair-note" },
       document.createTextNode(
@@ -2051,7 +2051,7 @@ function m2mEditorBuildNotes(editor) {
     // (the add box is above)
   } else if (relation.can_add && editor.requiredExtraColumns.length) {
     // The write API cannot fill these in, so do not offer to add links
-    var requiredNote = el("p", {
+    var requiredNote = _E("p", {
       class: "m2m-editor-note m2m-editor-required-note",
     });
     var names = editor.requiredExtraColumns.map(function (column) {
@@ -2070,7 +2070,7 @@ function m2mEditorBuildNotes(editor) {
     requiredNote.appendChild(document.createTextNode(" instead."));
     element.appendChild(requiredNote);
   } else if (relation.can_add && !relation.autocomplete_url) {
-    var note = el("p", {
+    var note = _E("p", {
       class: "m2m-editor-note",
       text:
         "Links can only be added here when they point at the primary key of " +
@@ -2083,13 +2083,13 @@ function m2mEditorBuildNotes(editor) {
 
 // The summary, and the filter box when editing an existing row
 function m2mEditorBuildBar(editor, options) {
-  var bar = el("div", { class: "m2m-editor-bar" });
-  var summary = el("span", { class: "m2m-editor-summary" });
+  var bar = _E("div", { class: "m2m-editor-bar" });
+  var summary = _E("span", { class: "m2m-editor-summary" });
   bar.appendChild(summary);
   editor.summary = summary;
   if (!editor.insertMode) {
-    var filterWrap = el("span", { class: "m2m-editor-filter" });
-    var filterInput = el("input", {
+    var filterWrap = _E("span", { class: "m2m-editor-filter" });
+    var filterInput = _E("input", {
       type: "search",
       class: "m2m-editor-filter-input",
       placeholder: "Filter linked",
@@ -2139,7 +2139,7 @@ function m2mEditorBindFilter(editor, filterInput) {
 // The list of chips and the button that loads more of them
 function m2mEditorBuildChipList(editor, options) {
   var element = editor.element;
-  var chips = el("ul", {
+  var chips = _E("ul", {
     class: "m2m-editor-chips",
     attrs: {
       "aria-label":
@@ -2160,7 +2160,7 @@ function m2mEditorBuildChipList(editor, options) {
   element.appendChild(chips);
   editor.chips = chips;
 
-  var more = el("button", {
+  var more = _E("button", {
     type: "button",
     class: "m2m-editor-more button-as-link",
     on: {
@@ -2200,7 +2200,7 @@ function m2mSaveResultText(relation, result) {
 
 function createRowEditM2MField(state, relation, entry, options) {
   options = options || {};
-  var field = el("div", {
+  var field = _E("div", {
     class: "row-edit-field row-edit-m2m-field",
     attrs: { role: "group" },
   });
@@ -2209,22 +2209,22 @@ function createRowEditM2MField(state, relation, entry, options) {
   field.setAttribute("aria-labelledby", labelId);
   field.dataset.m2m = relation.name;
 
-  var label = el("div", {
+  var label = _E("div", {
     class: "row-edit-label row-edit-m2m-label",
     id: labelId,
   });
-  var labelName = el("span", {
+  var labelName = _E("span", {
     class: "row-edit-m2m-name",
     text: relation.label,
   });
   label.appendChild(labelName);
-  var via = el("span", {
+  var via = _E("span", {
     class: "row-edit-m2m-via",
     text: "via " + relation.junction,
   });
   label.appendChild(via);
 
-  var controlWrap = el("div", { class: "row-edit-control-wrap" });
+  var controlWrap = _E("div", { class: "row-edit-control-wrap" });
   var editor = createM2MLinkEditor(relation, entry, {
     insertMode: options.insertMode,
     manager: state.manager,
@@ -2246,7 +2246,7 @@ function createRowEditM2MField(state, relation, entry, options) {
 }
 
 function appendRowEditM2MHeading(state) {
-  var heading = el("h3", {
+  var heading = _E("h3", {
     class: "row-edit-m2m-heading",
     text: "Related rows",
   });

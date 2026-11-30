@@ -262,7 +262,7 @@ function setRowDeleteDialogTitle(title, rowId, tableName) {
   title.textContent = "";
   if (rowId) {
     title.appendChild(document.createTextNode("Delete row "));
-    var code = el("code", { text: rowId });
+    var code = _E("code", { text: rowId });
     title.appendChild(code);
   } else {
     title.appendChild(document.createTextNode("Delete this row"));
@@ -695,9 +695,9 @@ function rowDeleteJunctionRowsText(links, selfLinks) {
 }
 
 function appendRowDeleteList(container, className, items) {
-  var list = el("ul", { class: "row-delete-list " + className });
+  var list = _E("ul", { class: "row-delete-list " + className });
   items.forEach(function (item) {
-    var li = el("li");
+    var li = _E("li");
     if (typeof item === "string") {
       li.textContent = item;
     } else {
@@ -710,7 +710,7 @@ function appendRowDeleteList(container, className, items) {
 }
 
 function appendRowDeleteParagraph(container, className, text) {
-  var p = el("p", { class: className, text: text });
+  var p = _E("p", { class: className, text: text });
   container.appendChild(p);
   return p;
 }
@@ -725,10 +725,10 @@ function rowDeleteAppendParts(element, parts) {
     if (typeof part === "string") {
       element.appendChild(document.createTextNode(part));
     } else if (part.code !== undefined) {
-      var code = el("code", { text: part.code });
+      var code = _E("code", { text: part.code });
       element.appendChild(code);
     } else if (part.strong !== undefined) {
-      var strong = el("strong", { text: part.strong });
+      var strong = _E("strong", { text: part.strong });
       element.appendChild(strong);
     }
   });
@@ -794,8 +794,8 @@ function renderRowDeleteReferenceLists(box, references, removable) {
   if (removable.length) {
     // One line, "Linked to 19 rows via 6 tables", that opens to a line per
     // relationship. What can be deleted is in the options below it.
-    var details = el("details", { class: "row-delete-linked" });
-    var summary = el("summary", {
+    var details = _E("details", { class: "row-delete-linked" });
+    var summary = _E("summary", {
       class: "row-delete-linked-summary",
       text: rowDeleteLinkedSummaryText(removable),
     });
@@ -935,7 +935,7 @@ function rowDeleteOptionsIntroText(state, references) {
 // blank, and will be left pointing at this deleted row's old ID."
 function rowDeleteWarningFragment(warning) {
   var fragment = document.createDocumentFragment();
-  var a = el("a", { href: warning.url });
+  var a = _E("a", { href: warning.url });
   var uncounted = warning.count === null;
   var one = !uncounted && warning.count === 1 && !warning.countCapped;
   a.textContent = uncounted
@@ -965,12 +965,12 @@ function rowDeleteWarningFragment(warning) {
 // A ticked checkbox for rows that reference the row through a column that
 // can be set to null: "Clear user_id in 4 reviews rows"
 function appendRowDeleteClearOption(state, item, index, tableName) {
-  var option = el("div", {
+  var option = _E("div", {
     class: "row-delete-links-option row-delete-clear-option",
   });
   var noteId = "row-delete-clear-note-" + index;
-  var label = el("label", { class: "row-delete-links-choice" });
-  var checkbox = el("input", {
+  var label = _E("label", { class: "row-delete-links-choice" });
+  var checkbox = _E("input", {
     type: "checkbox",
     class: "row-delete-clear-checkbox",
     checked: true,
@@ -981,7 +981,7 @@ function appendRowDeleteClearOption(state, item, index, tableName) {
   var known = item.count !== null && !item.countCapped;
   var one = known && item.count === 1;
   label.appendChild(
-    rowDeleteAppendParts(el("span"), [
+    rowDeleteAppendParts(_E("span"), [
       "Clear ",
       { code: item.column },
       known
@@ -990,7 +990,7 @@ function appendRowDeleteClearOption(state, item, index, tableName) {
     ]),
   );
   option.appendChild(label);
-  var note = el("p", {
+  var note = _E("p", {
     class: "row-delete-links-note",
     id: noteId,
     text: one
@@ -1017,10 +1017,10 @@ function appendRowDeleteClearOption(state, item, index, tableName) {
 function appendRowDeleteDataGroup(state, link, index, selfLinks) {
   var count = rowDeleteLinksCount([link], selfLinks);
   var one = count === 1;
-  var fieldset = el("fieldset", {
+  var fieldset = _E("fieldset", {
     class: "row-delete-links-option row-delete-data-option",
   });
-  var legend = el("legend", { class: "row-delete-data-legend" });
+  var legend = _E("legend", { class: "row-delete-data-legend" });
   var rowsText = rowDeleteJunctionRowsText([link], selfLinks);
   var detail = link.extraColumns.length
     ? (one ? "it has its own " : "each has its own ") +
@@ -1053,17 +1053,17 @@ function appendRowDeleteDataGroup(state, link, index, selfLinks) {
     link.onDelete === "CASCADE" ? "delete" : link.canClear ? "clear" : "leave";
   var inputs = {};
   choices.forEach(function (choice) {
-    var label = el("label", {
+    var label = _E("label", {
       class: "row-delete-links-choice row-delete-radio-choice",
     });
-    var input = el("input", {
+    var input = _E("input", {
       type: "radio",
       name: name,
       value: choice[0],
       checked: choice[0] === selected,
     });
     label.appendChild(input);
-    label.appendChild(rowDeleteAppendParts(el("span"), choice[1]));
+    label.appendChild(rowDeleteAppendParts(_E("span"), choice[1]));
     fieldset.appendChild(label);
     inputs[choice[0]] = input;
   });

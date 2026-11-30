@@ -17,7 +17,7 @@
 // (addEventListener for each) and any other key as a property, such as
 // type, id, value, hidden or disabled - applied in the order given. Each
 // further argument is appended as a child: a node, or a string as text.
-function el(tag, props) {
+function _E(tag, props) {
   var node = document.createElement(tag);
   Object.keys(props || {}).forEach(function (key) {
     var value = props[key];
@@ -54,7 +54,7 @@ function ensureRowMutationStatus(manager) {
     return status;
   }
 
-  status = el("p", {
+  status = _E("p", {
     class: "row-mutation-status",
     hidden: true,
     attrs: { role: "status", "aria-live": "polite", tabindex: "-1" },

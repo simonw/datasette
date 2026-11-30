@@ -3735,3 +3735,184 @@ async def test_alter_add_column_rebuilds_only_for_defaults(tmp_path, args, rebui
         assert response.status_code == 200, response.text
         assert rebuilt is rebuilds
     ds.close()
+
+
+# The next four tests are for behaviour that needs sqlite-utils 4.2 or
+# 4.2.2, which is why Datasette depends on sqlite-utils>=4.2.2
+
+
+def _scratch_ds(tmp_path, *statements):
+    db_path = str(tmp_path / "data.db")
+    conn = sqlite3.connect(db_path)
+    for statement in statements:
+        conn.execute(statement)
+    conn.commit()
+    conn.close()
+    ds = Datasette([db_path])
+    ds.root_enabled = True
+    return ds
+
+
+async def _notnull_by_column(ds, table):
+    return await ds.get_database("data").execute_fn(
+        lambda conn: {
+            row[1]: bool(row[3])
+            for row in conn.execute(f'PRAGMA table_info("{table}")')
+        }
+    )
+
+
+async def test_alter_column_not_null_false_leaves_a_nullable_column_nullable(tmp_path):
+    ds = _scratch_ds(
+        tmp_path, "create table t (id integer primary key, a text, b text not null)"
+    )
+    try:
+        response = await ds.client.post(
+            "/data/t/-/alter",
+            json={
+                "operations": [
+                    # Already nullable: it stays that way
+                    {"op": "alter_column", "args": {"name": "a", "not_null": False}},
+                    # NOT NULL: this removes it
+                    {"op": "alter_column", "args": {"name": "b", "not_null": False}},
+                ]
+            },
+            headers=_headers(write_token(ds)),
+        )
+        assert response.status_code == 200, response.text
+        assert await _notnull_by_column(ds, "t") == {
+            "id": False,
+            "a": False,
+            "b": False,
+        }
+    finally:
+        ds.close()
+
+
+async def test_alter_table_keeps_unique_constraints_collations_and_checks(tmp_path):
+    # A UNIQUE constraint on its two foreign keys is what makes a junction
+    # table one whose links can be edited, so an alter must not lose it
+    ds = _scratch_ds(
+        tmp_path,
+        "create table movies (id integer primary key, title text)",
+        "create table people (id integer primary key, name text collate nocase)",
+        """
+        create table movie_actors (
+            id integer primary key,
+            movie_id integer references movies(id),
+            person_id integer references people(id),
+            role text check (role != ''),
+            unique (movie_id, person_id)
+        )
+        """,
+    )
+    try:
+        for table, operation in (
+            ("movie_actors", {"op": "add_column", "args": {"name": "billing"}}),
+            (
+                "movie_actors",
+                {"op": "rename_column", "args": {"name": "role", "to": "part"}},
+            ),
+            (
+                "people",
+                {"op": "alter_column", "args": {"name": "name", "not_null": True}},
+            ),
+        ):
+            response = await ds.client.post(
+                f"/data/{table}/-/alter",
+                json={"operations": [operation]},
+                headers=_headers(write_token(ds)),
+            )
+            assert response.status_code == 200, response.text
+        db = ds.get_database("data")
+
+        def checks(conn):
+            results = {}
+            results["unique"] = [
+                [r[2] for r in conn.execute(f'PRAGMA index_info("{index[1]}")')]
+                for index in conn.execute('PRAGMA index_list("movie_actors")')
+                if index[2]
+            ]
+            conn.execute("insert into movies (id, title) values (1, 'Alien')")
+            conn.execute("insert into people (id, name) values (1, 'Ripley')")
+            results["nocase"] = conn.execute(
+                "select count(*) from people where name = 'RIPLEY'"
+            ).fetchone()[0]
+            try:
+                conn.execute(
+                    "insert into movie_actors (movie_id, person_id, part) "
+                    "values (1, 1, '')"
+                )
+                results["check"] = "not enforced"
+            except sqlite3.IntegrityError:
+                results["check"] = "enforced"
+            return results
+
+        results = await db.execute_write_fn(checks)
+        assert results == {
+            "unique": [["movie_id", "person_id"]],
+            "nocase": 1,
+            "check": "enforced",
+        }
+        # So the junction table is still one with extra columns
+        junctions = (
+            await ds.client.get("/data/movies/-/m2m", headers=_headers(write_token(ds)))
+        ).json()["junctions"]
+        assert [(j["junction"], j["junction_kind"]) for j in junctions] == [
+            ("movie_actors", "extra_columns")
+        ]
+    finally:
+        ds.close()
+
+
+async def test_upsert_rows_with_different_keys_keep_existing_values(tmp_path):
+    ds = _scratch_ds(
+        tmp_path,
+        "create table t (id integer primary key, a text, b text)",
+        "insert into t values (1, 'a1', 'b1'), (2, 'a2', 'b2')",
+    )
+    try:
+        response = await ds.client.post(
+            "/data/t/-/upsert",
+            json={"rows": [{"id": 1, "a": "A1"}, {"id": 2, "b": "B2"}], "return": True},
+            headers=_headers(write_token(ds)),
+        )
+        assert response.status_code == 200, response.text
+        # Each row only changes the columns it gives
+        assert response.json()["rows"] == [
+            {"id": 1, "a": "A1", "b": "b1"},
+            {"id": 2, "a": "a2", "b": "B2"},
+        ]
+    finally:
+        ds.close()
+
+
+async def test_upsert_can_update_a_row_without_its_not_null_columns(tmp_path):
+    ds = _scratch_ds(
+        tmp_path,
+        "create table t (id integer primary key, name text not null, note text)",
+        "insert into t values (1, 'one', null)",
+    )
+    try:
+        headers = _headers(write_token(ds))
+        response = await ds.client.post(
+            "/data/t/-/upsert",
+            json={"rows": [{"id": 1, "note": "updated"}], "return": True},
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["rows"] == [{"id": 1, "name": "one", "note": "updated"}]
+        # A new row still needs the column. Before SQLite 3.35 sqlite-utils
+        # inserts with INSERT OR IGNORE, which skips the row without an error
+        response = await ds.client.post(
+            "/data/t/-/upsert",
+            json={"rows": [{"id": 2, "note": "no name"}]},
+            headers=headers,
+        )
+        if response.status_code != 200:
+            assert response.status_code == 400
+            assert "NOT NULL" in response.json()["errors"][0]
+        rows = await ds.get_database("data").execute("select id from t order by id")
+        assert [tuple(row) for row in rows.rows] == [(1,)]
+    finally:
+        ds.close()

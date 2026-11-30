@@ -793,6 +793,79 @@ async def test_no_rename_event_on_rollback(ds_for_rename):
     assert len(rename_events) == 0
 
 
+async def _root_pages(db):
+    return {
+        row["name"]: row["rootpage"]
+        for row in (
+            await db.execute(
+                "select name, rootpage from sqlite_master where type = 'table'"
+            )
+        ).rows
+    }
+
+
+async def test_no_rename_event_when_a_rebuilt_table_reuses_a_dropped_tables_page(
+    ds_for_rename,
+):
+    """
+    Renames are detected by a root page that has a different name after the
+    write. A write that drops one table and rebuilds another can leave the
+    rebuilt table on the page the dropped table had, which is not a rename:
+    the rebuilt table's name was there before the write.
+    """
+    from datasette.events import RenameTableEvent
+
+    ds = ds_for_rename
+    db = ds.get_database("test")
+    await db.execute_write_script("""
+        create table junction (a integer, b integer);
+        create table movies (id integer primary key, title text);
+        insert into movies values (1, 'Alien');
+        """)
+    before = await _root_pages(db)
+
+    def drop_one_and_rebuild_the_other(conn):
+        # What the alter table API does for drop_m2m with a column change
+        conn.execute("drop table junction")
+        conn.execute(
+            "create table movies_new (id integer primary key, title text, year integer)"
+        )
+        conn.execute("insert into movies_new (id, title) select id, title from movies")
+        conn.execute("drop table movies")
+        conn.execute("alter table movies_new rename to movies")
+
+    await db.execute_write_fn(drop_one_and_rebuild_the_other)
+
+    after = await _root_pages(db)
+    # The case this test is for: movies is now on the page junction had
+    assert after == {"movies": before["junction"]}
+    assert [e for e in ds._tracked_events if isinstance(e, RenameTableEvent)] == []
+
+
+async def test_rename_event_alongside_a_dropped_table(ds_for_rename):
+    """A real rename is still reported when the same write drops another table."""
+    from datasette.events import RenameTableEvent
+
+    ds = ds_for_rename
+    db = ds.get_database("test")
+    await db.execute_write_script("""
+        create table junction (a integer, b integer);
+        create table movies (id integer primary key, title text);
+        """)
+
+    def drop_and_rename(conn):
+        conn.execute("drop table junction")
+        conn.execute("alter table movies rename to films")
+
+    await db.execute_write_fn(drop_and_rename)
+
+    assert [
+        (e.old_table, e.new_table)
+        for e in ds._tracked_events
+        if isinstance(e, RenameTableEvent)
+    ] == [("movies", "films")]
+
+
 async def test_multiple_renames_in_one_write(ds_for_rename):
     """Multiple renames in a single write fire multiple RenameTableEvents."""
     from datasette.events import RenameTableEvent

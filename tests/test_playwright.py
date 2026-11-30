@@ -7555,8 +7555,29 @@ def m2m_schema_server_hidden(tmp_path):
     yield from _m2m_schema_server(tmp_path, {"movies_tags": {"allow": False}})
 
 
-def _m2m_schema_server(tmp_path, extra_tables=None):
+@pytest.fixture
+def m2m_schema_server_two_databases(tmp_path):
+    # The same, with a pairs table that has a compound primary key, and a
+    # second database that also has a tags table
+    yield from _m2m_schema_server(
+        tmp_path,
+        extra_sql="create table pairs (a integer, b integer, primary key (a, b));",
+        other_database=True,
+    )
+
+
+def _m2m_schema_server(tmp_path, extra_tables=None, extra_sql="", other_database=False):
     db_path = tmp_path / "m2m.db"
+    extra_paths = []
+    if other_database:
+        other_path = tmp_path / "other.db"
+        conn = sqlite3.connect(other_path)
+        conn.executescript("""
+        create table tags (id integer primary key, tag text);
+        create table only_other (id integer primary key);
+        """)
+        conn.close()
+        extra_paths.append(str(other_path))
     conn = sqlite3.connect(db_path)
     try:
         conn.executescript("""
@@ -7583,7 +7604,7 @@ def _m2m_schema_server(tmp_path, extra_tables=None):
         insert into tags values (1, 'space'), (2, 'dystopia');
         insert into people values (1, 'Ann'), (2, 'Bo');
         insert into movie_actors values (1, 1, 'Lead'), (2, 1, null), (2, 2, null);
-        """)
+        """ + extra_sql)
         conn.commit()
     finally:
         conn.close()
@@ -7617,6 +7638,7 @@ def _m2m_schema_server(tmp_path, extra_tables=None):
             "-m",
             "datasette",
             str(db_path),
+            *extra_paths,
             "--config",
             str(config_path),
             "--host",
@@ -7648,6 +7670,25 @@ def open_alter_dialog(page, url):
     dialog = page.locator("#table-alter-dialog")
     dialog.locator(".m2m-schema-section .m2m-schema-add").wait_for()
     return dialog
+
+
+def pick_m2m_other(dialog, prefix, table):
+    """
+    Chooses the table to link to in a Relationships form: "self" or "new"
+    for those choices, or a table, found by typing its name in the search
+    box and clicking its suggestion. prefix is "table-alter" or
+    "table-create".
+    """
+    if table in ("self", "new"):
+        dialog.locator(f"#{prefix}-m2m-kind-{table}").check()
+        return
+    search = dialog.locator(f"#{prefix}-m2m-other")
+    search.fill(table)
+    dialog.locator(
+        f'#{prefix}-m2m-other-listbox [role="option"][data-value="{table}"]'
+    ).click()
+    expect(search).to_have_value(table)
+    assert dialog.locator(f"#{prefix}-m2m-kind-existing").is_checked()
 
 
 def m2m_names(server, table):
@@ -7719,7 +7760,7 @@ def test_m2m_dialog_lookup_suggests_next_free_name(page, m2m_schema_server):
     dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
     held = hold_m2m_lookups(page)
     dialog.locator(".m2m-schema-add").click()
-    dialog.locator("#table-alter-m2m-other").select_option("tags")
+    pick_m2m_other(dialog, "table-alter", "tags")
     junction = dialog.locator("#table-alter-m2m-junction")
     first = wait_for_held(page, held, "movies_tags")
     assert junction.input_value() == "movies_tags"
@@ -7730,7 +7771,7 @@ def test_m2m_dialog_lookup_suggests_next_free_name(page, m2m_schema_server):
     settle_m2m_lookups(page)
     assert held == {}
     # A name typed in a text field is looked up once typing stops
-    dialog.locator("#table-alter-m2m-other").select_option("__m2m_new_table__")
+    pick_m2m_other(dialog, "table-alter", "new")
     dialog.locator("#table-alter-m2m-new-table").press_sequentially("awards")
     expect(junction).to_have_value("awards_movies")
     route = wait_for_held(page, held, "awards_movies")
@@ -7748,7 +7789,7 @@ def test_m2m_dialog_lookup_failure_keeps_name(page, m2m_schema_server, failure):
     held = hold_m2m_lookups(page)
     section = dialog.locator(".m2m-schema-section")
     section.locator(".m2m-schema-add").click()
-    dialog.locator("#table-alter-m2m-other").select_option("tags")
+    pick_m2m_other(dialog, "table-alter", "tags")
     route = wait_for_held(page, held, "movies_tags")
     if failure == "403":
         fulfill_lookup(page, route, 403)
@@ -7779,7 +7820,7 @@ def test_m2m_dialog_index_name_clash_reported_by_server(page, m2m_schema_server)
     dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
     section = dialog.locator(".m2m-schema-section")
     section.locator(".m2m-schema-add").click()
-    dialog.locator("#table-alter-m2m-other").select_option("genres")
+    pick_m2m_other(dialog, "table-alter", "genres")
     dialog.locator("#table-alter-m2m-junction").fill("reviews_movie")
     section.locator(".m2m-schema-inline-add").click()
     dialog.locator(".table-alter-save").click()
@@ -7806,7 +7847,7 @@ def test_m2m_dialog_lookup_keeps_typed_name(page, m2m_schema_server):
     held = hold_m2m_lookups(page)
     dialog.locator("#table-create-name").fill("movies")
     dialog.locator(".m2m-schema-add").click()
-    dialog.locator("#table-create-m2m-other").select_option("tags")
+    pick_m2m_other(dialog, "table-create", "tags")
     junction = dialog.locator("#table-create-m2m-junction")
     route = wait_for_held(page, held, "movies_tags")
     assert junction.input_value() == "movies_tags"
@@ -7822,10 +7863,9 @@ def test_m2m_dialog_lookup_latest_choice_wins(page, m2m_schema_server):
     dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
     held = hold_m2m_lookups(page)
     dialog.locator(".m2m-schema-add").click()
-    other = dialog.locator("#table-alter-m2m-other")
-    other.select_option("tags")
+    pick_m2m_other(dialog, "table-alter", "tags")
     first = wait_for_held(page, held, "movies_tags")
-    other.select_option("genres")
+    pick_m2m_other(dialog, "table-alter", "genres")
     junction = dialog.locator("#table-alter-m2m-junction")
     assert junction.input_value() == "genres_movies"
     second = wait_for_held(page, held, "genres_movies")
@@ -7844,7 +7884,7 @@ def test_m2m_alter_dialog_hidden_name(page, m2m_schema_server_hidden):
     section = dialog.locator(".m2m-schema-section")
     section.locator(".m2m-schema-add").click()
     with page.expect_response("**/m2m/movies_tags/-/schema.json") as response:
-        dialog.locator("#table-alter-m2m-other").select_option("tags")
+        pick_m2m_other(dialog, "table-alter", "tags")
     assert response.value.status == 403
     junction = dialog.locator("#table-alter-m2m-junction")
     settle_m2m_lookups(page)
@@ -7860,7 +7900,7 @@ def test_m2m_alter_dialog_hidden_name(page, m2m_schema_server_hidden):
     # changes stay in the dialog
     dialog = open_alter_dialog(page, f"{server}m2m/movies")
     section.locator(".m2m-schema-add").click()
-    dialog.locator("#table-alter-m2m-other").select_option("genres")
+    pick_m2m_other(dialog, "table-alter", "genres")
     junction.fill("movies_tags")
     section.locator(".m2m-schema-inline-add").click()
     dialog.locator(".table-alter-save").click()
@@ -7901,11 +7941,18 @@ def test_m2m_alter_dialog_stages_added_relationship(page, m2m_schema_server):
     section.locator(".m2m-schema-add").click()
     other = dialog.locator("#table-alter-m2m-other")
     assert other.evaluate("node => document.activeElement === node")
-    options = other.locator("option").all_inner_texts()
-    assert options[0] == "Choose a table"
-    assert "movies (this table)" in options
-    assert options[-1] == "A new table…"
-    other.select_option("tags")
+    # The search box suggests the database's tables, the table itself among
+    # them; it and a new table are also choices of their own
+    expect(dialog.locator("#table-alter-m2m-other-listbox")).to_contain_text(
+        "movies (this table)"
+    )
+    assert dialog.locator(".m2m-schema-self-label").inner_text() == (
+        "movies (this table)"
+    )
+    assert dialog.locator('label[for="table-alter-m2m-kind-new"]').inner_text() == (
+        "A new table…"
+    )
+    pick_m2m_other(dialog, "table-alter", "tags")
     # movies_tags is taken, so the suggestion is the next free name
     junction = dialog.locator("#table-alter-m2m-junction")
     expect(junction).to_have_value("movies_tags_2")
@@ -7936,7 +7983,7 @@ def test_m2m_alter_dialog_stages_added_relationship(page, m2m_schema_server):
 
     # A second one: its suggested name avoids the one already added
     section.locator(".m2m-schema-add").click()
-    other.select_option("tags")
+    pick_m2m_other(dialog, "table-alter", "tags")
     expect(junction).to_have_value("movies_tags_2")
     junction.fill("movie_tag_links")
     section.locator(".m2m-schema-inline-add").click()
@@ -7951,7 +7998,7 @@ def test_m2m_alter_dialog_stages_added_relationship(page, m2m_schema_server):
     assert save.is_disabled()
     # Cancel discards everything
     section.locator(".m2m-schema-add").click()
-    other.select_option("genres")
+    pick_m2m_other(dialog, "table-alter", "genres")
     section.locator(".m2m-schema-inline-add").click()
     dialog.locator(".table-alter-cancel").click()
     expect(dialog).to_be_hidden()
@@ -7977,7 +8024,7 @@ def test_m2m_alter_dialog_applies_relationship_with_column_change(
     dialog.locator(".table-alter-add-column").click()
     dialog.locator(".table-alter-column-name").last.fill("year")
     dialog.locator(".m2m-schema-add").click()
-    dialog.locator("#table-alter-m2m-other").select_option("__m2m_new_table__")
+    pick_m2m_other(dialog, "table-alter", "new")
     new_table = dialog.locator("#table-alter-m2m-new-table")
     assert new_table.evaluate("node => document.activeElement === node")
     new_table.fill("awards")
@@ -8024,13 +8071,13 @@ def test_m2m_alter_dialog_explicit_config_says_not_shown(page, m2m_schema_server
     dialog.locator(".m2m-schema-add").click()
     save = dialog.locator(".table-alter-save")
     assert save.is_disabled()
-    dialog.locator("#table-alter-m2m-other").select_option("tags")
+    pick_m2m_other(dialog, "table-alter", "tags")
     # Chosen but not added yet: Review changes adds it
     assert save.is_enabled()
     dialog.locator(".m2m-schema-inline-cancel").click()
     assert save.is_disabled()
     dialog.locator(".m2m-schema-add").click()
-    dialog.locator("#table-alter-m2m-other").select_option("tags")
+    pick_m2m_other(dialog, "table-alter", "tags")
     dialog.locator(".m2m-schema-inline-add").click()
     item = dialog.locator('.m2m-schema-item[data-junction="people_tags"]')
     expected = (
@@ -8161,15 +8208,16 @@ def test_m2m_create_table_dialog_with_relationships(page, m2m_schema_server):
     dialog.locator(".table-create-column-name").nth(1).fill("title")
     section = dialog.locator(".m2m-schema-section")
     section.locator(".m2m-schema-add").click()
-    other = dialog.locator("#table-create-m2m-other")
-    assert "books (this new table)" in other.locator("option").all_inner_texts()
-    other.select_option("genres")
+    assert dialog.locator(".m2m-schema-self-label").inner_text() == (
+        "books (this new table)"
+    )
+    pick_m2m_other(dialog, "table-create", "genres")
     assert dialog.locator("#table-create-m2m-junction").input_value() == (
         "books_genres"
     )
     section.locator(".m2m-schema-inline-add").click()
     section.locator(".m2m-schema-add").click()
-    other.select_option("__m2m_new_table__")
+    pick_m2m_other(dialog, "table-create", "new")
     dialog.locator("#table-create-m2m-new-table").fill("authors")
     # Enter adds the relationship, it does not create the table
     dialog.locator("#table-create-m2m-new-table").press("Enter")
@@ -8194,6 +8242,170 @@ def test_m2m_create_table_dialog_with_relationships(page, m2m_schema_server):
         "authors_novels",
         "genres_novels",
     ]
+
+
+@pytest.mark.playwright
+def test_m2m_alter_dialog_links_table_to_itself(page, m2m_schema_server):
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/tags")
+    section = dialog.locator(".m2m-schema-section")
+    section.locator(".m2m-schema-add").click()
+    pick_m2m_other(dialog, "table-alter", "self")
+    assert dialog.locator(".m2m-schema-new").is_hidden()
+    junction = dialog.locator("#table-alter-m2m-junction").input_value()
+    assert junction
+    section.locator(".m2m-schema-inline-add").click()
+    assert "Added a relationship with this table" in (
+        section.locator(".m2m-schema-status").inner_text()
+    )
+    dialog.locator(".table-alter-save").click()
+    assert review_lines(dialog) == [
+        f"Create junction table {junction} linking tags to itself."
+    ]
+    with (
+        page.expect_request("**/m2m/tags/-/alter") as request,
+        page.expect_navigation(),
+    ):
+        dialog.locator(".table-alter-save").click()
+    assert json.loads(request.value.post_data)["operations"] == [
+        {"op": "add_m2m", "args": {"other_table": "tags"}}
+    ]
+    # Both directions of the relationship are shown
+    assert sorted(m2m_names(m2m_schema_server, "tags")) == [
+        f"{junction}.related_tags_id",
+        f"{junction}.tags_id",
+    ]
+
+
+@pytest.mark.playwright
+def test_m2m_dialog_choices_work_from_the_keyboard(page, m2m_schema_server):
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
+    section = dialog.locator(".m2m-schema-section")
+    section.locator(".m2m-schema-add").click()
+    search = dialog.locator("#table-alter-m2m-other")
+    expect(search).to_be_focused()
+    listbox = dialog.locator("#table-alter-m2m-other-listbox")
+    # Suggestions are shown without typing; Escape closes them, not the form
+    expect(listbox.locator('[data-value="tags"]')).to_be_visible()
+    search.press("Escape")
+    expect(listbox).to_be_hidden()
+    expect(section.locator(".m2m-schema-inline")).to_be_visible()
+    # The arrow keys and Enter choose a suggestion, without adding it yet
+    search.press_sequentially("genre")
+    expect(listbox.locator('[data-value="genres"]')).to_be_visible()
+    search.press("Enter")
+    expect(search).to_have_value("genres")
+    expect(dialog.locator("#table-alter-m2m-junction")).to_have_value("genres_movies")
+    assert section.locator(".m2m-schema-item-new").count() == 0
+    # Shift+Tab goes back to the choices, and the arrow keys move from a
+    # table in this database to this table, then to a new table, which
+    # moves on to its name
+    search.press("Shift+Tab")
+    existing = dialog.locator("#table-alter-m2m-kind-existing")
+    expect(existing).to_be_focused()
+    assert existing.is_checked()
+    existing.press("ArrowDown")
+    self_choice = dialog.locator("#table-alter-m2m-kind-self")
+    expect(self_choice).to_be_checked()
+    expect(dialog.locator("#table-alter-m2m-junction")).to_have_value("movies_movies")
+    self_choice.press("ArrowDown")
+    new_table = dialog.locator("#table-alter-m2m-new-table")
+    expect(new_table).to_be_focused()
+    assert dialog.locator("#table-alter-m2m-kind-new").is_checked()
+    new_table.press_sequentially("awards")
+    new_table.press("Enter")
+    item = section.locator('.m2m-schema-item[data-junction="awards_movies"]')
+    assert " ".join(item.locator(".m2m-schema-item-main").text_content().split()) == (
+        "awards via awards_movies new table New"
+    )
+
+
+@pytest.mark.playwright
+def test_m2m_dialog_search_offers_only_this_databases_tables(
+    page, m2m_schema_server_two_databases
+):
+    server = m2m_schema_server_two_databases
+    dialog = open_alter_dialog(page, f"{server}m2m/movies")
+    section = dialog.locator(".m2m-schema-section")
+    section.locator(".m2m-schema-add").click()
+    search = dialog.locator("#table-alter-m2m-other")
+    listbox = dialog.locator("#table-alter-m2m-other-listbox")
+    # only_other is in the other database
+    with page.expect_response("**/-/jump.json?*q=only_other*") as response:
+        search.fill("only_other")
+    assert "database=m2m" in response.value.url
+    assert "type=table" in response.value.url
+    expect(listbox).to_contain_text("No matching tables")
+    assert listbox.locator('[role="option"]').count() == 0
+    # Both databases have a tags table: only this database's is offered
+    with page.expect_response("**/-/jump.json?*q=tags*"):
+        search.fill("tags")
+    options = listbox.locator('[role="option"]')
+    expect(options).to_have_count(2)
+    assert [option.get_attribute("data-value") for option in options.all()] == [
+        "tags",
+        "movies_tags",
+    ]
+    options.first.click()
+    expect(dialog.locator("#table-alter-m2m-junction")).to_have_value("movies_tags_2")
+    section.locator(".m2m-schema-inline-add").click()
+    dialog.locator(".table-alter-save").click()
+    dialog.locator(".table-alter-review-intro").wait_for()
+    with page.expect_navigation():
+        dialog.locator(".table-alter-save").click()
+    assert "movies_tags_2" in m2m_names(server, "movies")
+    junctions = httpx2.get(f"{server}m2m/movies/-/m2m").json()["junctions"]
+    assert any(
+        item["junction"] == "movies_tags_2" and item["other_table"] == "tags"
+        for item in junctions
+    )
+
+
+@pytest.mark.playwright
+def test_m2m_dialog_compound_primary_key_refused_by_server(
+    page, m2m_schema_server_two_databases
+):
+    # The search offers pairs, which has a compound primary key: the server
+    # refuses it and the changes stay in the dialog
+    server = m2m_schema_server_two_databases
+    dialog = open_alter_dialog(page, f"{server}m2m/movies")
+    section = dialog.locator(".m2m-schema-section")
+    section.locator(".m2m-schema-add").click()
+    pick_m2m_other(dialog, "table-alter", "pairs")
+    section.locator(".m2m-schema-inline-add").click()
+    dialog.locator(".table-alter-save").click()
+    dialog.locator(".table-alter-review-intro").wait_for()
+    dialog.locator(".table-alter-save").click()
+    error = dialog.locator(".table-alter-error")
+    error.wait_for()
+    assert error.inner_text().startswith(
+        "Cannot create a many-to-many relationship with pairs: it has a "
+        "compound primary key (a, b)"
+    )
+    dialog.get_by_role("button", name="Back").click()
+    assert section.locator('.m2m-schema-item[data-junction="movies_pairs"]').count()
+    assert dialog.locator(".table-alter-save").is_enabled()
+    assert "movies_pairs" not in m2m_table_names(server)
+
+
+@pytest.mark.playwright
+def test_m2m_dialog_search_waits_for_typing_to_stop(page, m2m_schema_server):
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
+    queries = []
+    page.on(
+        "request",
+        lambda request: (
+            queries.append(request.url.split("q=")[-1].split("&")[0])
+            if "/-/jump.json" in request.url
+            else None
+        ),
+    )
+    with page.expect_response("**/-/jump.json?*_initial=1*"):
+        dialog.locator(".m2m-schema-add").click()
+    with page.expect_response("**/-/jump.json?*q=genres*"):
+        dialog.locator("#table-alter-m2m-other").press_sequentially("genres")
+    typed = [query for query in queries if query]
+    assert typed[-1] == "genres"
+    assert len(typed) < len("genres")
 
 
 @pytest.fixture

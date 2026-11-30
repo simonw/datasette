@@ -881,7 +881,13 @@ function clearSchemaDialogError(state) {
 
 function showSchemaDialogError(state, message) {
   state.error.hidden = false;
-  state.error.textContent = message;
+  // An error about one of the request's relationships, such as
+  // "operations.0: Cannot create a many-to-many relationship with ...",
+  // reads the same without the position in a request the dialog built
+  state.error.textContent = String(message).replace(
+    /^(operations|m2m)\.\d+: /,
+    "",
+  );
   state.dialog.setAttribute("aria-describedby", state.error.id);
   state.error.focus();
 }
@@ -2575,11 +2581,7 @@ function openTableCreateDialog(button, manager) {
   state.title.textContent = "Create a table in " + data.databaseName;
   clearSchemaDialogError(state);
   resetTableCreateDialog(state);
-  loadTableCreateForeignKeyTargets(state).then(function () {
-    if (state.m2mForm) {
-      state.m2mForm.populate();
-    }
-  });
+  loadTableCreateForeignKeyTargets(state);
   state.modal.show({ returnFocusTo: button });
   state.tableName.focus();
 }
@@ -3794,11 +3796,7 @@ function openTableAlterDialog(button, manager) {
     "table-alter",
     tableAlterForeignKeyTargetsUrl(),
     { filterByType: false },
-  ).then(function () {
-    if (state.m2mForm) {
-      state.m2mForm.populate();
-    }
-  });
+  );
   loadTableAlterM2M(state);
   state.modal.show({ returnFocusTo: button });
   var firstName = state.columnList.querySelector(".table-alter-column-name");
@@ -3900,12 +3898,21 @@ function m2mSchemaLookupTakenNames(state) {
   return state.m2mLookup ? state.m2mLookup.takenNames() : {};
 }
 
-// The junction table names a dialog would use that follow other names: the
-// form's suggestion, unless a name was typed, and those of the staged
-// relationships that were not typed by hand
+// The names a dialog looks up: the junction table names it would use that
+// follow other names - the form's suggestion, unless a name was typed, and
+// those of the staged relationships that were not typed by hand - and the
+// name typed for a new table, which the form refuses if it is taken
 function m2mSchemaSuggestedNames(state, plan) {
   var names = [];
   var form = state.m2mForm;
+  if (
+    form &&
+    !state.m2mSection.inline.hidden &&
+    form.isNewTable() &&
+    form.newTable.value.trim()
+  ) {
+    names.push(form.newTable.value.trim());
+  }
   if (
     form &&
     !state.m2mSection.inline.hidden &&
@@ -4047,20 +4054,26 @@ function m2mSchemaAppendText(element, parts) {
 // - idPrefix: for element ids
 // - tableName(): the table the relationship is for, by its new name if it
 //   is being renamed
-// - thisTableName(): the name the table itself is listed under in
-//   targets(), if that is different, or null
-// - targets(): tables that can be linked, as from /-/foreign-key-targets
-// - targetsLoading(): true while those are being fetched
+// - thisTableName(): the name the table is found under when its tables
+//   are searched, if that is different, or null
+// - selfOption(): label for the choice of linking the table to itself
+// - searchPath(): the /-/jump.json URL that searches the database's
+//   tables, with ?type=table&database=
 // - takenNames(): lower-cased names known to be used, {name: true}
 // - onSuggest(delayMs): called when the suggested junction table name may
 //   have changed, so it can be looked up
-// - newTableOption: label for linking a table being created to itself,
-//   or null
+//
+// The table to link to is one of three choices: a table in the database,
+// found with a search box, the table itself, or a new table.
 function createM2MSchemaForm(options) {
   var root = buildM2MSchemaFormElement(options.idPrefix);
   var form = {
     element: root,
+    kinds: root.querySelectorAll(".m2m-schema-kind"),
+    search: root.querySelector(".m2m-schema-search"),
     other: root.querySelector(".m2m-schema-other"),
+    otherError: root.querySelector(".m2m-schema-other-error"),
+    selfLabel: root.querySelector(".m2m-schema-self-label"),
     newPanel: root.querySelector(".m2m-schema-new"),
     newTable: root.querySelector(".m2m-schema-new-table"),
     labelColumn: root.querySelector(".m2m-schema-label-column"),
@@ -4068,6 +4081,8 @@ function createM2MSchemaForm(options) {
     junction: root.querySelector(".m2m-schema-junction"),
     junctionHint: root.querySelector(".m2m-schema-junction-hint"),
     error: root.querySelector(".m2m-schema-field-error"),
+    // The table chosen from the search box's suggestions
+    chosenTable: "",
     nameEdited: false,
     options: options,
   };
@@ -4078,16 +4093,46 @@ function createM2MSchemaForm(options) {
   return form;
 }
 
-// form.otherTableName(), isNewTable(), taken() and suggestedName(), for
-// createM2MSchemaForm()
+// form.kind(), otherValue(), otherTableName(), isNewTable(), taken() and
+// suggestedName(), for createM2MSchemaForm()
 function addM2MSchemaFormNaming(form) {
   var options = form.options;
+  // "existing", "self", "new" or "" for none chosen yet
+  form.kind = function () {
+    var checked = Array.prototype.find.call(form.kinds, function (radio) {
+      return radio.checked;
+    });
+    return checked ? checked.value : "";
+  };
+
+  form.setKind = function (kind) {
+    form.kinds.forEach(function (radio) {
+      radio.checked = radio.value === kind;
+    });
+  };
+
+  // The chosen table's name, M2M_SCHEMA_THIS_TABLE, M2M_SCHEMA_NEW_TABLE or
+  // "" if none has been chosen
+  form.otherValue = function () {
+    var kind = form.kind();
+    if (kind === "existing") {
+      return form.chosenTable;
+    }
+    if (kind === "self") {
+      return M2M_SCHEMA_THIS_TABLE;
+    }
+    if (kind === "new") {
+      return M2M_SCHEMA_NEW_TABLE;
+    }
+    return "";
+  };
+
   form.otherTableName = function () {
     return m2mSchemaFormOtherTableName(form);
   };
 
   form.isNewTable = function () {
-    return form.other.value === M2M_SCHEMA_NEW_TABLE;
+    return form.kind() === "new";
   };
 
   form.taken = function () {
@@ -4113,7 +4158,10 @@ function addM2MSchemaFormActions(form) {
   form.clearError = function () {
     form.error.hidden = true;
     form.error.textContent = "";
+    form.otherError.hidden = true;
+    form.otherError.textContent = "";
     form.junction.removeAttribute("aria-invalid");
+    form.other.removeAttribute("aria-invalid");
   };
 
   form.update = function () {
@@ -4126,19 +4174,23 @@ function addM2MSchemaFormActions(form) {
 
   form.reset = function () {
     form.nameEdited = false;
+    form.setKind("");
+    form.chosenTable = "";
     form.other.value = "";
+    if (form.search.close) {
+      form.search.close();
+    }
     form.newTable.value = "";
     form.labelColumn.value = "name";
     form.populate();
-    form.other.value = "";
-    form.update();
   };
 
   form.setError = function (message, control) {
-    form.error.hidden = false;
-    form.error.textContent = message;
-    if (control === form.junction) {
-      form.junction.setAttribute("aria-invalid", "true");
+    var error = control === form.other ? form.otherError : form.error;
+    error.hidden = false;
+    error.textContent = message;
+    if (control === form.junction || control === form.other) {
+      control.setAttribute("aria-invalid", "true");
     }
   };
 
@@ -4171,11 +4223,28 @@ function buildM2MSchemaFormElement(p) {
   return _E("div", {
     class: "m2m-schema-form",
     innerHTML: `
-    <div class="m2m-schema-field">
-      <label class="m2m-schema-label" for="${p}-other">Link each row to rows in</label>
-      <select class="m2m-schema-input m2m-schema-other" id="${p}-other" aria-describedby="${p}-other-hint"></select>
-      <p class="m2m-schema-hint" id="${p}-other-hint">Only tables with a single-column primary key are listed.</p>
-    </div>
+    <fieldset class="m2m-schema-field m2m-schema-choices">
+      <legend class="m2m-schema-label">Link each row to rows in</legend>
+      <label class="m2m-schema-choice" for="${p}-kind-existing">
+        <input type="radio" class="m2m-schema-kind" name="${p}-kind" id="${p}-kind-existing" value="existing">
+        <span>A table in this database</span>
+      </label>
+      <div class="m2m-schema-search-wrap">
+        <datasette-autocomplete class="m2m-schema-search" suggest-on-focus empty-message="No matching tables">
+          <input class="m2m-schema-input m2m-schema-other" id="${p}-other" type="text" autocomplete="off" spellcheck="false" placeholder="Search tables…" aria-label="Search for a table to link to" aria-describedby="${p}-other-hint ${p}-other-error">
+        </datasette-autocomplete>
+        <p class="m2m-schema-hint" id="${p}-other-hint">The table needs a single-column primary key.</p>
+        <p class="m2m-schema-other-error" id="${p}-other-error" hidden></p>
+      </div>
+      <label class="m2m-schema-choice" for="${p}-kind-self">
+        <input type="radio" class="m2m-schema-kind" name="${p}-kind" id="${p}-kind-self" value="self">
+        <span class="m2m-schema-self-label">This table</span>
+      </label>
+      <label class="m2m-schema-choice" for="${p}-kind-new">
+        <input type="radio" class="m2m-schema-kind" name="${p}-kind" id="${p}-kind-new" value="new">
+        <span>A new table…</span>
+      </label>
+    </fieldset>
     <div class="m2m-schema-new" hidden>
       <div class="m2m-schema-field">
         <label class="m2m-schema-label" for="${p}-new-table">New table name</label>
@@ -4201,14 +4270,14 @@ function m2mSchemaFormThisTableName(form) {
   return (form.options.thisTableName && form.options.thisTableName()) || null;
 }
 
-// True if the chosen table is the table itself, listed under its old name
+// True if the chosen table is the table itself, found under its old name
 function m2mSchemaFormIsThisTable(form, value) {
   var name = m2mSchemaFormThisTableName(form);
   return !!name && m2mSchemaSameName(value, name);
 }
 
 function m2mSchemaFormOtherTableName(form) {
-  var value = form.other.value;
+  var value = form.otherValue();
   if (value === M2M_SCHEMA_NEW_TABLE) {
     return form.newTable.value.trim();
   }
@@ -4252,58 +4321,38 @@ function updateM2MSchemaForm(form) {
   form.clearError();
 }
 
-// Lists the tables that can be linked, keeping the chosen one if it is
-// still listed
+// Labels the choice of the table itself, which follows its name, and
+// points the search box at the database's tables
 function populateM2MSchemaForm(form) {
   var options = form.options;
-  var selected = form.other.value;
-  var table = m2mSchemaFormThisTableName(form) || options.tableName();
-  form.other.textContent = "";
-  var placeholder = _E("option", {
-    value: "",
-    text: options.targetsLoading() ? "Loading tables…" : "Choose a table",
-  });
-  form.other.appendChild(placeholder);
-  if (options.newTableOption) {
-    var self = _E("option", {
-      value: M2M_SCHEMA_THIS_TABLE,
-      text: options.newTableOption(),
-    });
-    form.other.appendChild(self);
-  }
-  var seen = {};
-  (options.targets() || [])
-    .slice()
-    .sort(function (a, b) {
-      return a.fk_table.localeCompare(b.fk_table);
-    })
-    .forEach(function (target) {
-      if (seen[target.fk_table.toLowerCase()]) {
-        return;
-      }
-      seen[target.fk_table.toLowerCase()] = true;
-      var option = _E("option", {
-        value: target.fk_table,
-        text: m2mSchemaSameName(target.fk_table, table)
-          ? target.fk_table + " (this table)"
-          : target.fk_table,
-      });
-      form.other.appendChild(option);
-    });
-  var newOption = _E("option", {
-    value: M2M_SCHEMA_NEW_TABLE,
-    text: "A new table…",
-  });
-  form.other.appendChild(newOption);
-  if (
-    selected &&
-    Array.prototype.some.call(form.other.options, function (option) {
-      return option.value === selected;
-    })
-  ) {
-    form.other.value = selected;
+  form.selfLabel.textContent = options.selfOption();
+  var src = options.searchPath ? options.searchPath() : null;
+  if (src) {
+    form.search.setAttribute("src", src);
+  } else {
+    form.search.removeAttribute("src");
   }
   form.update();
+}
+
+// The search box's suggestions, from the /-/jump.json response's tables
+function m2mSchemaSearchRows(form, data) {
+  var thisTable = m2mSchemaFormThisTableName(form);
+  var seen = {};
+  var rows = [];
+  ((data && data.matches) || []).forEach(function (match) {
+    var table = match.table;
+    if (typeof table !== "string" || seen[table]) {
+      return;
+    }
+    seen[table] = true;
+    var row = { pks: { table: table }, label: table };
+    if (thisTable && m2mSchemaSameName(table, thisTable)) {
+      row._note = "(this table)";
+    }
+    rows.push(row);
+  });
+  return rows;
 }
 
 // For form.read(): {request, otherTable, junction, isNew, isSelf,
@@ -4311,15 +4360,24 @@ function populateM2MSchemaForm(form) {
 function readM2MSchemaForm(form) {
   var options = form.options;
   var table = options.tableName();
-  var value = form.other.value;
-  if (!value) {
+  var kind = form.kind();
+  var value = form.otherValue();
+  if (!kind) {
     return { error: "Choose a table to link to.", control: form.other };
+  }
+  if (kind === "existing" && !value) {
+    return {
+      error: form.other.value.trim()
+        ? "Choose a table from the suggestions."
+        : "Search for a table to link to.",
+      control: form.other,
+    };
   }
   var other = m2mSchemaFormOtherTableName(form);
   if (!other && value === M2M_SCHEMA_THIS_TABLE) {
     return {
       error: "Enter a name for the new table first.",
-      control: form.other,
+      control: form.kinds[1],
     };
   }
   var request = {};
@@ -4377,15 +4435,14 @@ function readM2MSchemaFormNewTable(form, request, other, table, taken) {
       control: form.newTable,
     };
   }
-  // Only names this dialog knows of: a clash with another table is
-  // reported by the server when the changes are applied
-  var listed = (form.options.targets() || []).some(function (target) {
-    return m2mSchemaSameName(target.fk_table, other);
-  });
-  if (listed || taken[other.toLowerCase()] || m2mSchemaSameName(other, table)) {
+  // Only names this dialog knows of, from looking up the name typed: a
+  // clash with another table is reported by the server when the changes
+  // are applied
+  if (taken[other.toLowerCase()] || m2mSchemaSameName(other, table)) {
     return {
       error:
-        other + " already exists. Choose it from the list of tables instead.",
+        other +
+        " already exists. Choose it with the search box for a table in this database instead.",
       control: form.newTable,
     };
   }
@@ -4414,15 +4471,45 @@ function bindM2MSchemaForm(form) {
       options.onSuggest(delayMs);
     }
   }
-  form.other.addEventListener("change", function () {
+  function changed() {
     form.update();
     suggest(0);
     if (options.onChange) {
       options.onChange();
     }
-    if (form.isNewTable()) {
-      form.newTable.focus();
+  }
+  form.kinds.forEach(function (radio) {
+    radio.addEventListener("change", function () {
+      changed();
+      if (form.isNewTable()) {
+        form.newTable.focus();
+      } else if (form.kind() === "existing" && !form.chosenTable) {
+        form.other.focus();
+      }
+    });
+  });
+  form.search.rowsFromResponse = function (data) {
+    return m2mSchemaSearchRows(form, data);
+  };
+  // Typing in the search box chooses a table in the database, and forgets
+  // the table chosen before until another suggestion is chosen
+  form.other.addEventListener("input", function () {
+    var before = form.otherValue();
+    form.setKind("existing");
+    form.chosenTable = "";
+    if (before) {
+      changed();
+    } else {
+      form.clearError();
     }
+  });
+  form.search.addEventListener("datasette-autocomplete-select", function (ev) {
+    ev.stopPropagation();
+    var row = ev.detail && ev.detail.row;
+    form.setKind("existing");
+    form.chosenTable = (row && row.pks && row.pks.table) || "";
+    form.other.value = form.chosenTable;
+    changed();
   });
   form.newTable.addEventListener("input", function () {
     form.update();
@@ -4666,8 +4753,15 @@ function ensureM2MSchemaInlineForm(state, formOptions, onAdd) {
       stageM2MSchemaInlineForm(state);
     });
   // Enter adds the relationship rather than submitting the dialog, and
-  // Escape closes this form rather than the dialog
+  // Escape closes this form rather than the dialog. The search box's
+  // suggestions use Enter and Escape themselves when they are open.
   form.element.addEventListener("keydown", function (ev) {
+    if (ev.defaultPrevented) {
+      if (ev.key === "Escape") {
+        ev.stopPropagation();
+      }
+      return;
+    }
     if (ev.key === "Enter" && ev.target.tagName === "INPUT") {
       ev.preventDefault();
       stageM2MSchemaInlineForm(state);
@@ -4709,7 +4803,7 @@ function m2mSchemaInlineFormHasChoice(state) {
   return !!(
     state.m2mForm &&
     !state.m2mSection.inline.hidden &&
-    state.m2mForm.other.value
+    state.m2mForm.otherValue()
   );
 }
 
@@ -5016,14 +5110,14 @@ function ensureTableAlterM2MForm(state) {
       thisTableName: function () {
         return state.originalTableName;
       },
+      selfOption: function () {
+        return tableAlterM2MTableName(state) + " (this table)";
+      },
+      searchPath: function () {
+        return (tableAlterData() || {}).m2mTableSearchPath || null;
+      },
       onChange: function () {
         tableAlterM2MFormChanged(state);
-      },
-      targets: function () {
-        return state.foreignKeyTargets;
-      },
-      targetsLoading: function () {
-        return state.foreignKeyTargetsLoading;
       },
       takenNames: function () {
         return m2mSchemaTakenNames(
@@ -5035,7 +5129,6 @@ function ensureTableAlterM2MForm(state) {
       onSuggest: function (delayMs) {
         refreshTableAlterM2MNames(state, delayMs);
       },
-      newTableOption: null,
     },
     function (result) {
       stageTableAlterM2M(state, result);
@@ -5387,11 +5480,8 @@ function ensureTableCreateM2MForm(state) {
         return state.tableName.value.trim();
       },
       thisTableName: null,
-      targets: function () {
-        return state.foreignKeyTargets;
-      },
-      targetsLoading: function () {
-        return state.foreignKeyTargetsLoading;
+      searchPath: function () {
+        return (databaseCreateTableData() || {}).m2mTableSearchPath || null;
       },
       takenNames: function () {
         return m2mSchemaTakenNames(
@@ -5403,7 +5493,7 @@ function ensureTableCreateM2MForm(state) {
       onSuggest: function (delayMs) {
         refreshTableCreateM2MNames(state, delayMs);
       },
-      newTableOption: function () {
+      selfOption: function () {
         var name = state.tableName.value.trim();
         return name ? name + " (this new table)" : "This new table";
       },

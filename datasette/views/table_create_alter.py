@@ -1,6 +1,7 @@
 import json
 import re
 import time
+import urllib.parse
 from typing import Annotated, Any, Literal
 
 import sqlite_utils
@@ -358,6 +359,14 @@ async def _foreign_key_suggestion_values_exist(db, target, values, time_limit_ms
     return all(value in found for value in values)
 
 
+def m2m_table_search_path(datasette, database_name):
+    "The jump API URL that the Relationships form searches the database's tables with"
+    return "{}?{}".format(
+        datasette.urls.path("/-/jump.json"),
+        urllib.parse.urlencode({"type": "table", "database": database_name}),
+    )
+
+
 async def _create_table_ui_context(
     datasette, request, db, database_name, database_action_permissions
 ):
@@ -368,6 +377,7 @@ async def _create_table_ui_context(
     data = {
         "path": f"{datasette.urls.database(database_name)}/-/create",
         "foreignKeyTargetsPath": f"{datasette.urls.database(database_name)}/-/foreign-key-targets",
+        "m2mTableSearchPath": m2m_table_search_path(datasette, database_name),
         "databaseName": database_name,
         "columnTypes": CREATE_TABLE_COLUMN_TYPES,
         "defaultExpressions": default_expression_options(),

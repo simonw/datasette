@@ -15,6 +15,9 @@
 //   rows: choosing it fires datasette-autocomplete-action with the row in
 //   event.detail.row and leaves the input as it is. Actions do not count as
 //   matches, and are never highlighted until the arrow keys reach them.
+// - element.rowsFromResponse = (data) => rows: reads the rows from a
+//   response that is not shaped like /-/autocomplete's {"rows": [...]}, such
+//   as /-/jump's {"matches": [...]}. Each row needs pks, and can have label.
 //
 // Choosing a row sets the input to its key and fires
 // datasette-autocomplete-select.
@@ -233,7 +236,10 @@
         if (fetchId !== this.fetchId) {
           return;
         }
-        var rows = (data && data.rows) || [];
+        var rows =
+          typeof this.rowsFromResponse === "function"
+            ? this.rowsFromResponse(data) || []
+            : (data && data.rows) || [];
         // Optional hook: an async function that can annotate rows with
         // disabled: true and note: "..." before they are shown
         if (typeof this.prepareResults === "function") {

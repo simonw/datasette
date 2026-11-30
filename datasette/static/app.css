@@ -8250,6 +8250,36 @@ a.m2m-schema-junction-link:hover .m2m-schema-code {
     gap: 4px;
     min-width: 0;
 }
+.m2m-schema-choices {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    gap: 6px;
+}
+.m2m-schema-choices legend {
+    padding: 0;
+    margin-bottom: 4px;
+}
+.m2m-schema-choice {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--ink);
+    font-size: 0.9rem;
+    cursor: pointer;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.m2m-schema-choice input {
+    margin: 0;
+    flex: none;
+}
+.m2m-schema-search-wrap {
+    display: grid;
+    gap: 4px;
+    padding-left: 24px;
+    min-width: 0;
+}
 .m2m-schema-new {
     display: grid;
     gap: 12px;
@@ -8294,7 +8324,8 @@ select.m2m-schema-input {
     margin: 0;
     overflow-wrap: anywhere;
 }
-.m2m-schema-field-error {
+.m2m-schema-field-error,
+.m2m-schema-other-error {
     border-left: 3px solid #b91c1c;
     color: #7f1d1d;
     font-size: 0.85rem;

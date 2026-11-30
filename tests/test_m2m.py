@@ -45,49 +45,49 @@ async def _pks_and_description(ds_client, qs):
 @pytest.mark.parametrize(
     "qs,expected_pks,expected_description",
     (
-        (f"&{M2M}=1", [3, 4], 'where has attraction_characteristic "Museum"'),
+        (f"&{M2M}=1", [3, 4], 'where attraction_characteristic has "Museum"'),
         (
             f"&{M2M}__exact=1",
             [3, 4],
-            'where has attraction_characteristic "Museum"',
+            'where attraction_characteristic has "Museum"',
         ),
         (
             f"&{M2M}__not=1",
             [1, 2],
-            'where has no attraction_characteristic "Museum"',
+            'where attraction_characteristic does not have "Museum"',
         ),
         (
             f"&{M2M}__in=1,2",
             [1, 2, 3, 4],
-            'where has attraction_characteristic in ["Museum", "Paranormal"]',
+            'where attraction_characteristic has any of ["Museum", "Paranormal"]',
         ),
         (
             f"&{M2M}__in=[1]",
             [3, 4],
-            'where has attraction_characteristic in ["Museum"]',
+            'where attraction_characteristic has any of ["Museum"]',
         ),
         (
             f"&{M2M}__notin=1,2",
             [],
-            'where has no attraction_characteristic in ["Museum", "Paranormal"]',
+            'where attraction_characteristic has none of ["Museum", "Paranormal"]',
         ),
         # Repeating the key means "has both"
         (
             f"&{M2M}=1&{M2M}=2",
             [4],
             (
-                'where has attraction_characteristic "Museum" and has '
-                'attraction_characteristic "Paranormal"'
+                'where attraction_characteristic has "Museum" and '
+                'attraction_characteristic has "Paranormal"'
             ),
         ),
         # Naming the foreign key column explicitly
         (
             f"&{M2M}.characteristic_id=2",
             [1, 2, 4],
-            'where has attraction_characteristic "Paranormal"',
+            'where attraction_characteristic has "Paranormal"',
         ),
         # A value with no matching rows
-        (f"&{M2M}=999", [], 'where has attraction_characteristic "999"'),
+        (f"&{M2M}=999", [], 'where attraction_characteristic has "999"'),
     ),
 )
 async def test_m2m_filters(ds_client, qs, expected_pks, expected_description):
@@ -150,7 +150,9 @@ async def test_m2m_filter_on_html_page(ds_client):
         f"/fixtures/roadside_attractions?{M2M}__not=2&name__contains=u"
     )
     assert response.status_code == 200
-    assert "has no attraction_characteristic &#34;Paranormal&#34;" in response.text
+    assert (
+        "attraction_characteristic does not have &#34;Paranormal&#34;" in response.text
+    )
     # The column filter is row 1 and the m2m filter is row 2
     rows = _filter_form_rows(response.text)
     assert rows == [

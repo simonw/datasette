@@ -6571,7 +6571,7 @@ def test_m2m_filter_form_add_change_remove(page, m2m_server):
     with page.expect_navigation():
         page.locator(".filters input[type=submit]").click()
     assert m2m_filter_query(page) == [("_m2m.movie_genres", "drama")]
-    assert "where has genres" in page.locator("h3.table-summary").inner_text()
+    assert "where genres has" in page.locator("h3.table-summary").inner_text()
 
     # The filter is now a row showing the label, submitting the key
     row = page.locator(".filter-row-m2m")

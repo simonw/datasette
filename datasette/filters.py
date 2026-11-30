@@ -190,17 +190,16 @@ def m2m_filters(request, database, table, datasette):
                     datasette, request, database, relation, values
                 )
                 described = ", ".join(f'"{labels.get(v, v)}"' for v in values)
-                human_descriptions.append(
-                    "{verb} {other_table} {described}".format(
-                        verb="has no" if negate else "has",
-                        other_table=relation.other_table,
-                        described=(
-                            f"in [{described}]"
-                            if lookup in ("in", "notin")
-                            else described
-                        ),
-                    )
-                )
+                # The same words as the filter form: "subjects has "Dams""
+                verb = {
+                    "exact": "has",
+                    "not": "does not have",
+                    "in": "has any of",
+                    "notin": "has none of",
+                }[lookup]
+                if lookup in ("in", "notin"):
+                    described = f"[{described}]"
+                human_descriptions.append(f"{relation.other_table} {verb} {described}")
 
         return FilterArguments(where_clauses, params, human_descriptions)
 

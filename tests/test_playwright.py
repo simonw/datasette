@@ -7813,6 +7813,41 @@ def test_m2m_alter_dialog_removes_relationship(page, m2m_schema_server):
 
 
 @pytest.mark.playwright
+def test_m2m_alter_dialog_removal_when_rows_cannot_be_counted(page, m2m_schema_server):
+    # The rows are counted with the drop table API, without confirm
+    requests = []
+
+    def refuse(route):
+        requests.append(route.request.post_data_json)
+        route.fulfill(
+            status=403,
+            content_type="application/json",
+            body=json.dumps({"ok": False, "errors": ["Permission denied"]}),
+        )
+
+    page.route("**/m2m/movie_actors/-/drop", refuse)
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
+    dialog.locator(
+        '.m2m-schema-item[data-junction="movie_actors"] .m2m-schema-remove'
+    ).click()
+    save = dialog.locator(".table-alter-save")
+    save.click()
+    confirm = dialog.locator(".m2m-schema-confirm")
+    expect(confirm).to_have_text("Confirm: delete movie_actors and all its rows")
+    assert requests == [{}]
+    assert review_lines(dialog)[0].startswith(
+        "Drop junction table movie_actors, deleting all its rows and its role "
+        "data. Could not count its rows: Permission denied"
+    )
+    assert save.is_disabled()
+    dialog.locator(".m2m-schema-confirm-input").check()
+    assert save.is_enabled()
+    page.unroute("**/m2m/movie_actors/-/drop")
+    dialog.locator(".table-alter-cancel").click()
+    assert "movie_actors" in m2m_table_names(m2m_schema_server)
+
+
+@pytest.mark.playwright
 def test_m2m_alter_dialog_cancel_keeps_staged_removal_unapplied(
     page, m2m_schema_server
 ):

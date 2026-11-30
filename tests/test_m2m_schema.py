@@ -1,7 +1,7 @@
 """
-Tests for creating and removing many-to-many relationships:
-``/<db>/<table>/-/m2m``, ``/-/m2m/-/create``, ``/-/m2m/-/drop`` and the
-``m2m`` key of the create table API.
+Tests for listing, creating and removing many-to-many relationships:
+``/<db>/<table>/-/m2m``, the ``add_m2m`` and ``drop_m2m`` operations of the
+alter table API and the ``m2m`` key of the create table API.
 """
 
 import json
@@ -131,11 +131,19 @@ async def _names(ds):
     }
 
 
-async def test_create_relationship(ds):
-    response = await _post(ds, "/data/movies/-/m2m/-/create", {"other_table": "tags"})
-    assert response.status_code == 201, response.text
+async def _alter(ds, table, operations, token=None):
+    return await _post(ds, f"/data/{table}/-/alter", {"operations": operations}, token)
+
+
+async def _add_m2m(ds, table, args, token=None):
+    "The alter table API with one add_m2m operation"
+    return await _alter(ds, table, [{"op": "add_m2m", "args": args}], token)
+
+
+async def test_add_m2m_response_and_schema(ds):
+    response = await _add_m2m(ds, "movies", {"other_table": "tags"})
+    assert response.status_code == 200, response.text
     data = response.json()
-    assert data["junction"] == "movies_tags"
     assert data["created_tables"] == ["movies_tags"]
     assert data["m2m_config"] is None
     assert list(data["m2m"]) == ["movies_tags"]
@@ -172,7 +180,6 @@ async def test_create_relationship(ds):
         "   PRIMARY KEY (movies_id, tags_id)\n"
         ")"
     )
-    assert data["schema"] == await _schema(ds, "movies_tags")
     # The index for the reverse lookup
     assert await _schema(ds, "idx_movies_tags_tags_id") == (
         "CREATE INDEX idx_movies_tags_tags_id ON movies_tags (tags_id)"
@@ -183,7 +190,7 @@ async def test_new_relationship_shows_up_immediately(ds):
     # Prime the schema caches first
     before = await _get(ds, "/data/movies.json?_extra=m2m")
     assert "movies_tags" not in before.json()["m2m"]
-    await _post(ds, "/data/movies/-/m2m/-/create", {"other_table": "tags"})
+    await _add_m2m(ds, "movies", {"other_table": "tags"})
     after = await _get(ds, "/data/movies.json?_extra=m2m")
     assert "movies_tags" in after.json()["m2m"]
     html = (await _get(ds, "/data/movies")).text
@@ -197,65 +204,61 @@ async def test_new_relationship_shows_up_immediately(ds):
     assert response.json()["total"] == 2
 
 
-async def test_create_relationship_with_name(ds):
-    response = await _post(
-        ds,
-        "/data/movies/-/m2m/-/create",
-        {"other_table": "tags", "name": "movie_tag_links"},
+async def test_add_m2m_with_name(ds):
+    response = await _add_m2m(
+        ds, "movies", {"other_table": "tags", "name": "movie_tag_links"}
     )
-    assert response.status_code == 201, response.text
-    assert response.json()["junction"] == "movie_tag_links"
+    assert response.status_code == 200, response.text
+    assert response.json()["created_tables"] == ["movie_tag_links"]
     assert "idx_movie_tag_links_tags_id" in await _names(ds)
 
 
-async def test_create_relationship_name_collision(ds):
-    first = await _post(ds, "/data/movies/-/m2m/-/create", {"other_table": "tags"})
-    assert first.json()["junction"] == "movies_tags"
+async def test_add_m2m_name_collision(ds):
+    first = await _add_m2m(ds, "movies", {"other_table": "tags"})
+    assert first.json()["created_tables"] == ["movies_tags"]
     # The default picks a free variant
-    second = await _post(ds, "/data/movies/-/m2m/-/create", {"other_table": "tags"})
-    assert second.status_code == 201
-    assert second.json()["junction"] == "movies_tags_2"
+    second = await _add_m2m(ds, "movies", {"other_table": "tags"})
+    assert second.status_code == 200
+    assert second.json()["created_tables"] == ["movies_tags_2"]
     # A name that is taken is an error, whatever its case
     for name in ("movies_tags", "MOVIES_TAGS", "movies_view", "reviews_movie_id"):
-        response = await _post(
-            ds,
-            "/data/movies/-/m2m/-/create",
-            {"other_table": "tags", "name": name},
-        )
+        response = await _add_m2m(ds, "movies", {"other_table": "tags", "name": name})
         assert response.status_code == 400
         error = response.json()["errors"][0]
-        assert error.startswith(f"Cannot create junction table {name}: a ")
+        assert error.startswith(
+            f"operations.0: Cannot create junction table {name}: a "
+        )
         assert error.endswith("already exists")
-    response = await _post(
-        ds,
-        "/data/movies/-/m2m/-/create",
-        {"other_table": "tags", "name": "movies_view"},
+    response = await _add_m2m(
+        ds, "movies", {"other_table": "tags", "name": "movies_view"}
     )
     assert response.json()["errors"] == [
         (
-            "Cannot create junction table movies_view: a view named movies_view "
-            "already exists"
+            "operations.0: Cannot create junction table movies_view: a view named "
+            "movies_view already exists"
         )
     ]
 
 
-async def test_create_relationship_text_primary_key(ds):
-    response = await _post(ds, "/data/movies/-/m2m/-/create", {"other_table": "genres"})
-    assert response.status_code == 201, response.text
+async def test_add_m2m_text_primary_key(ds):
+    response = await _add_m2m(ds, "movies", {"other_table": "genres"})
+    assert response.status_code == 200, response.text
     data = response.json()
-    assert data["junction"] == "genres_movies"
-    assert "genres_id TEXT NOT NULL REFERENCES genres(slug)" in data["schema"]
+    assert data["created_tables"] == ["genres_movies"]
+    assert "genres_id TEXT NOT NULL REFERENCES genres(slug)" in await _schema(
+        ds, "genres_movies"
+    )
     assert data["m2m"]["genres_movies"]["other_column"] == "slug"
     response = await _post(ds, "/data/movies/1/-/m2m/genres_movies", {"add": ["scifi"]})
     assert response.status_code == 200, response.text
     assert [item["value"] for item in response.json()["items"]] == ["scifi"]
 
 
-async def test_create_relationship_self_referential(ds):
-    response = await _post(ds, "/data/movies/-/m2m/-/create", {"other_table": "movies"})
-    assert response.status_code == 201, response.text
+async def test_add_m2m_self_referential(ds):
+    response = await _add_m2m(ds, "movies", {"other_table": "movies"})
+    assert response.status_code == 200, response.text
     data = response.json()
-    assert data["junction"] == "movies_movies"
+    assert data["created_tables"] == ["movies_movies"]
     assert await _schema(ds, "movies_movies") == (
         "CREATE TABLE movies_movies (\n"
         "   movies_id INTEGER NOT NULL REFERENCES movies(id),\n"
@@ -272,13 +275,11 @@ async def test_create_relationship_self_referential(ds):
     )
 
 
-async def test_create_relationship_new_table(ds):
-    response = await _post(
-        ds,
-        "/data/movies/-/m2m/-/create",
-        {"new_table": {"table": "awards", "label_column": "award"}},
+async def test_add_m2m_new_table_schema(ds):
+    response = await _add_m2m(
+        ds, "movies", {"new_table": {"table": "awards", "label_column": "award"}}
     )
-    assert response.status_code == 201, response.text
+    assert response.status_code == 200, response.text
     data = response.json()
     assert data["created_tables"] == ["awards", "awards_movies"]
     assert await _schema(ds, "awards") == (
@@ -286,10 +287,8 @@ async def test_create_relationship_new_table(ds):
     )
     assert data["m2m"]["awards_movies"]["label_column"] == "award"
     # The label column defaults to name
-    response = await _post(
-        ds, "/data/movies/-/m2m/-/create", {"new_table": {"table": "studios"}}
-    )
-    assert response.status_code == 201, response.text
+    response = await _add_m2m(ds, "movies", {"new_table": {"table": "studios"}})
+    assert response.status_code == 200, response.text
     assert response.json()["m2m"]["movies_studios"]["label_column"] == "name"
 
 
@@ -360,8 +359,6 @@ async def test_create_relationship_new_table(ds):
             ),
         ),
         # The shape of the body
-        ([], 400, "JSON must be an object"),
-        ("tags", 400, "JSON must be an object"),
         ({"other_table": "tags", "name": 5}, 400, "name must be a valid table name"),
         (
             {"other_table": "tags", "name": "sqlite_links"},
@@ -413,81 +410,47 @@ async def test_create_relationship_new_table(ds):
         ),
     ),
 )
-async def test_create_relationship_errors(ds, body, status, error):
+async def test_add_m2m_errors(ds, body, status, error):
     before = await _names(ds)
-    response = await _post(ds, "/data/movies/-/m2m/-/create", body)
+    response = await _add_m2m(ds, "movies", body)
+    assert response.status_code == status, response.text
+    assert response.json()["errors"] == ["operations.0: " + error]
+    assert await _names(ds) == before
+
+
+@pytest.mark.parametrize(
+    "table,status,error",
+    (
+        (
+            "pairs",
+            400,
+            (
+                "operations.0: Cannot create a many-to-many relationship with "
+                "pairs: it has a compound primary key (a, b). Junction tables need "
+                "a table with a single-column primary key"
+            ),
+        ),
+        (
+            "loose",
+            400,
+            (
+                "operations.0: Cannot create a many-to-many relationship with "
+                "loose: it has no primary key. Junction tables need a table with a "
+                "single-column primary key"
+            ),
+        ),
+        ("nope", 404, "Table not found"),
+    ),
+)
+async def test_add_m2m_table_errors(ds, table, status, error):
+    before = await _names(ds)
+    response = await _add_m2m(ds, table, {"other_table": "tags"})
     assert response.status_code == status, response.text
     assert response.json()["errors"] == [error]
     assert await _names(ds) == before
 
 
-@pytest.mark.parametrize(
-    "path,status,error",
-    (
-        (
-            "/data/pairs/-/m2m/-/create",
-            400,
-            (
-                "Cannot create a many-to-many relationship with pairs: it has a "
-                "compound primary key (a, b). Junction tables need a table with a "
-                "single-column primary key"
-            ),
-        ),
-        (
-            "/data/loose/-/m2m/-/create",
-            400,
-            (
-                "Cannot create a many-to-many relationship with loose: it has no "
-                "primary key. Junction tables need a table with a single-column "
-                "primary key"
-            ),
-        ),
-        (
-            "/data/movies_view/-/m2m/-/create",
-            400,
-            "Views cannot have many-to-many relationships",
-        ),
-        ("/data/nope/-/m2m/-/create", 404, "Table not found"),
-    ),
-)
-async def test_create_relationship_table_errors(ds, path, status, error):
-    response = await _post(ds, path, {"other_table": "tags"})
-    assert response.status_code == status, response.text
-    assert response.json()["errors"] == [error]
-
-
-async def test_create_relationship_permissions(ds):
-    path = "/data/movies/-/m2m/-/create"
-    # Anonymous
-    response = await ds.client.post(
-        path,
-        json={"other_table": "tags"},
-        headers={"Content-Type": "application/json"},
-    )
-    assert response.status_code == 403
-    # Can view tables but not create them
-    response = await _post(
-        ds, path, {"other_table": "tags"}, token=_token(ds, permissions=["vt"])
-    )
-    assert response.status_code == 403
-    assert response.json()["errors"] == ["Permission denied: need create-table"]
-    # The new table variant needs the same
-    response = await _post(
-        ds,
-        path,
-        {"new_table": {"table": "awards"}},
-        token=_token(ds, permissions=["vt"]),
-    )
-    assert response.status_code == 403
-    assert "awards" not in await _names(ds)
-    # create-table is enough
-    response = await _post(
-        ds, path, {"other_table": "tags"}, token=_token(ds, permissions=["vt", "ct"])
-    )
-    assert response.status_code == 201, response.text
-
-
-async def test_create_relationship_other_table_not_visible():
+async def test_add_m2m_other_table_not_visible():
     ds = Datasette(
         memory=True,
         config={
@@ -503,30 +466,32 @@ async def test_create_relationship_other_table_not_visible():
     await db.execute_write_script(SCHEMA)
     await ds.invoke_startup()
     cookies = {"ds_actor": ds.client.actor_cookie({"id": "alice"})}
-    response = await ds.client.post(
-        "/data/movies/-/m2m/-/create",
-        json={"other_table": "tags"},
-        cookies=cookies,
-    )
+
+    async def add(other_table):
+        return await ds.client.post(
+            "/data/movies/-/alter",
+            json={
+                "operations": [{"op": "add_m2m", "args": {"other_table": other_table}}]
+            },
+            cookies=cookies,
+        )
+
     # A table the actor cannot see looks like one that does not exist
+    response = await add("tags")
     assert response.status_code == 404
-    assert response.json()["errors"] == ["Table not found: tags"]
-    response = await ds.client.post(
-        "/data/movies/-/m2m/-/create",
-        json={"other_table": "genres"},
-        cookies=cookies,
-    )
-    assert response.status_code == 201, response.text
+    assert response.json()["errors"] == ["operations.0: Table not found: tags"]
+    response = await add("genres")
+    assert response.status_code == 200, response.text
 
 
-async def test_create_relationship_events(ds):
+async def test_add_m2m_events(ds):
     events = []
 
     async def track_event(event):
         events.append(event)
 
     ds.track_event = track_event
-    await _post(ds, "/data/movies/-/m2m/-/create", {"new_table": {"table": "awards"}})
+    await _add_m2m(ds, "movies", {"new_table": {"table": "awards"}})
     assert [(e.name, e.table) for e in events] == [
         ("create-table", "awards"),
         ("create-table", "awards_movies"),
@@ -534,33 +499,11 @@ async def test_create_relationship_events(ds):
     assert events[1].schema == await _schema(ds, "awards_movies")
 
 
-async def test_create_relationship_explicit_m2m_config(ds):
-    response = await _post(ds, "/data/people/-/m2m/-/create", {"other_table": "tags"})
-    assert response.status_code == 201, response.text
-    data = response.json()
-    assert data["m2m_config"] == "list"
-    assert data["m2m"]["people_tags"]["displayed"] is False
-    # Not shown on the people pages, but listed
-    m2m = (await _get(ds, "/data/people.json?_extra=m2m")).json()["m2m"]
-    assert list(m2m) == ["movie_people"]
-    listing = (await _get(ds, "/data/people/-/m2m")).json()
-    assert listing["m2m_config"] == "list"
-    assert [(j["junction"], j["displayed"]) for j in listing["junctions"]] == [
-        ("movie_people", True),
-        ("people_tags", False),
-    ]
-    # tags has no configuration, so it is shown there
-    m2m = (await _get(ds, "/data/tags.json?_extra=m2m")).json()["m2m"]
-    assert list(m2m) == ["people_tags"]
-
-
 async def test_list_relationships(ds):
     response = await _get(ds, "/data/movies/-/m2m")
     assert response.status_code == 200, response.text
     data = response.json()
     assert data["can_create"] is True
-    assert data["create_path"] == "/data/movies/-/m2m/-/create"
-    assert data["drop_path"] == "/data/movies/-/m2m/-/drop"
     assert "movies" in data["names_in_use"]
     junctions = {j["junction"]: j for j in data["junctions"]}
     assert list(junctions) == ["movie_people", "reviews"]
@@ -589,127 +532,19 @@ async def test_list_relationships(ds):
     }
 
 
-async def test_remove_relationship(ds):
-    path = "/data/movies/-/m2m/-/drop"
-    # Without confirm: what would be deleted
-    response = await _post(ds, path, {"junction": "movie_people"})
-    assert response.status_code == 200, response.text
-    assert response.json() == {
-        "ok": True,
-        "database": "data",
-        "table": "movies",
-        "junction": "movie_people",
-        "row_count": 2,
-        "extra_columns": ["role"],
-        "relationships": ["movie_people"],
-        "message": 'Pass "confirm": true to confirm',
-    }
-    assert "movie_people" in await _names(ds)
-    events = []
-
-    async def track_event(event):
-        events.append(event)
-
-    ds.track_event = track_event
-    response = await _post(ds, path, {"junction": "movie_people", "confirm": True})
-    assert response.status_code == 200, response.text
-    assert response.json()["row_count"] == 2
-    assert "movie_people" not in await _names(ds)
-    assert [(e.name, e.table) for e in events] == [("drop-table", "movie_people")]
-    m2m = (await _get(ds, "/data/movies.json?_extra=m2m")).json()["m2m"]
-    assert "movie_people" not in m2m
-
-
-@pytest.mark.parametrize("confirm", ("false", "true", "yes", 1, 0, None, []))
-async def test_remove_relationship_confirm_must_be_boolean(ds, confirm):
-    response = await _post(
-        ds,
-        "/data/movies/-/m2m/-/drop",
-        {"junction": "movie_people", "confirm": confirm},
-    )
-    assert response.status_code == 400, response.text
-    assert response.json()["errors"] == ["confirm must be true or false"]
-    assert "movie_people" in await _names(ds)
-
-
-@pytest.mark.parametrize(
-    "body",
-    ({"junction": "movie_people", "confirm": False}, {"junction": "movie_people"}),
-)
-async def test_remove_relationship_confirm_false_or_missing_previews(ds, body):
-    response = await _post(ds, "/data/movies/-/m2m/-/drop", body)
-    assert response.status_code == 200, response.text
-    assert response.json()["message"] == 'Pass "confirm": true to confirm'
-    assert response.json()["row_count"] == 2
-    assert "movie_people" in await _names(ds)
-
-
-async def test_remove_new_relationship_and_its_index(ds):
-    await _post(ds, "/data/movies/-/m2m/-/create", {"other_table": "movies"})
-    response = await _post(
-        ds,
-        "/data/movies/-/m2m/-/drop",
-        {"junction": "movies_movies", "confirm": True},
+async def test_drop_m2m_self_referential_and_its_index(ds):
+    await _add_m2m(ds, "movies", {"other_table": "movies"})
+    response = await _alter(
+        ds, "movies", [{"op": "drop_m2m", "args": {"junction": "movies_movies"}}]
     )
     assert response.status_code == 200, response.text
-    assert response.json()["relationships"] == [
+    assert response.json()["m2m_dropped"][0]["relationships"] == [
         "movies_movies.movies_id",
         "movies_movies.related_movies_id",
     ]
     names = await _names(ds)
     assert "movies_movies" not in names
     assert "idx_movies_movies_related_movies_id" not in names
-
-
-@pytest.mark.parametrize(
-    "body,status,error",
-    (
-        (
-            {"junction": "reviews", "confirm": True},
-            400,
-            (
-                "Cannot remove reviews: it is a repeatable junction table. "
-                "Drop the reviews table instead"
-            ),
-        ),
-        (
-            {"junction": "tags", "confirm": True},
-            400,
-            "tags is not a many-to-many junction table for movies",
-        ),
-        (
-            {"junction": "nope", "confirm": True},
-            400,
-            "nope is not a many-to-many junction table for movies",
-        ),
-        ({}, 400, "junction is required"),
-        ({"junction": "movie_people", "x": 1}, 400, "Invalid keys: x"),
-    ),
-)
-async def test_remove_relationship_errors(ds, body, status, error):
-    before = await _names(ds)
-    response = await _post(ds, "/data/movies/-/m2m/-/drop", body)
-    assert response.status_code == status, response.text
-    assert response.json()["errors"] == [error]
-    assert await _names(ds) == before
-
-
-async def test_remove_relationship_permissions(ds):
-    path = "/data/movies/-/m2m/-/drop"
-    body = {"junction": "movie_people", "confirm": True}
-    response = await ds.client.post(
-        path, json=body, headers={"Content-Type": "application/json"}
-    )
-    assert response.status_code == 403
-    response = await _post(ds, path, body, token=_token(ds, ["vt", "ct", "dr"]))
-    assert response.status_code == 403
-    assert response.json()["errors"] == [
-        "Permission denied: need drop-table on movie_people"
-    ]
-    assert "movie_people" in await _names(ds)
-    response = await _post(ds, path, body, token=_token(ds, ["vt", "dt"]))
-    assert response.status_code == 200, response.text
-    assert "movie_people" not in await _names(ds)
 
 
 async def test_immutable_database():
@@ -719,11 +554,23 @@ async def test_immutable_database():
     await db.execute_write_script(SCHEMA)
     db.is_mutable = False
     await ds.invoke_startup()
-    response = await _post(ds, "/data/movies/-/m2m/-/create", {"other_table": "tags"})
+    response = await _add_m2m(ds, "movies", {"other_table": "tags"})
+    assert response.status_code == 403
+    assert response.json()["errors"] == ["Database is immutable"]
+    response = await _alter(
+        ds, "movies", [{"op": "drop_m2m", "args": {"junction": "movie_people"}}]
+    )
     assert response.status_code == 403
     assert response.json()["errors"] == ["Database is immutable"]
     response = await _post(
-        ds, "/data/movies/-/m2m/-/drop", {"junction": "movie_people", "confirm": True}
+        ds,
+        "/data/-/create",
+        {
+            "table": "books",
+            "columns": [{"name": "id", "type": "integer"}],
+            "pk": "id",
+            "m2m": [{"other_table": "tags"}],
+        },
     )
     assert response.status_code == 403
     data = (await _get(ds, "/data/movies/-/m2m")).json()
@@ -779,9 +626,6 @@ def _invalid_json_error(body):
     (
         # The link API
         "/data/movies/1/-/m2m/movie_people",
-        # Creating and removing relationships
-        "/data/movies/-/m2m/-/create",
-        "/data/movies/-/m2m/-/drop",
         # The row update API, which takes an m2m key
         "/data/movies/1/-/update",
         # The alter table API, which takes add_m2m and drop_m2m operations
@@ -888,6 +732,8 @@ async def test_create_table_with_m2m_text_primary_key(ds):
             ),
         ),
         ({"m2m": {"other_table": "tags"}}, 400, "m2m must be a list"),
+        ({"m2m": [[]]}, 400, "m2m.0: JSON must be an object"),
+        ({"m2m": ["tags"]}, 400, "m2m.0: JSON must be an object"),
         (
             {"m2m": [{"other_table": "tags"}] * 21},
             400,
@@ -954,10 +800,6 @@ async def test_create_table_with_m2m_permissions(ds):
 # The alter table API's add_m2m and drop_m2m operations
 
 
-async def _alter(ds, table, operations, token=None):
-    return await _post(ds, f"/data/{table}/-/alter", {"operations": operations}, token)
-
-
 async def test_alter_add_m2m(ds):
     response = await _alter(
         ds, "movies", [{"op": "add_m2m", "args": {"other_table": "tags"}}]
@@ -994,6 +836,8 @@ async def test_alter_drop_m2m(ds):
     ]
     assert "movie_people" not in await _names(ds)
     assert [(e.name, e.table) for e in events] == [("drop-table", "movie_people")]
+    m2m = (await _get(ds, "/data/movies.json?_extra=m2m")).json()["m2m"]
+    assert "movie_people" not in m2m
 
 
 @needs_rebuild_with_view
@@ -1103,6 +947,7 @@ async def test_alter_add_m2m_errors_before_writing(ds):
     for junction, error in (
         ("reviews", "Cannot remove reviews: it is a repeatable junction table"),
         ("tags", "tags is not a many-to-many junction table for movies"),
+        ("nope", "nope is not a many-to-many junction table for movies"),
     ):
         response = await _alter(
             ds, "movies", [{"op": "drop_m2m", "args": {"junction": junction}}]
@@ -1204,13 +1049,19 @@ async def test_alter_m2m_permissions(ds):
         headers={"Content-Type": "application/json"},
     )
     assert response.status_code == 403
-    # Only relationship operations: alter-table is not needed, but the
-    # standalone endpoints' permissions are
+    # Only relationship operations: alter-table is not needed, but
+    # create-table or drop-table is
     response = await _alter(ds, "movies", add, token=_token(ds, ["vt"]))
     assert response.status_code == 403
     assert response.json()["errors"] == [
         "operations.0: Permission denied: need create-table"
     ]
+    # The new table variant needs the same
+    response = await _add_m2m(
+        ds, "movies", {"new_table": {"table": "awards"}}, token=_token(ds, ["vt"])
+    )
+    assert response.status_code == 403
+    assert "awards" not in await _names(ds)
     response = await _alter(ds, "movies", add, token=_token(ds, ["ct"]))
     assert response.status_code == 403
     assert response.json()["errors"] == ["Permission denied: need view-table"]
@@ -1258,6 +1109,18 @@ async def test_alter_m2m_explicit_config(ds):
     data = response.json()
     assert data["m2m_config"] == "list"
     assert data["m2m"]["people_tags"]["displayed"] is False
+    # Not shown on the people pages, but listed
+    m2m = (await _get(ds, "/data/people.json?_extra=m2m")).json()["m2m"]
+    assert list(m2m) == ["movie_people"]
+    listing = (await _get(ds, "/data/people/-/m2m")).json()
+    assert listing["m2m_config"] == "list"
+    assert [(j["junction"], j["displayed"]) for j in listing["junctions"]] == [
+        ("movie_people", True),
+        ("people_tags", False),
+    ]
+    # tags has no configuration, so it is shown there
+    m2m = (await _get(ds, "/data/tags.json?_extra=m2m")).json()["m2m"]
+    assert list(m2m) == ["people_tags"]
 
 
 async def test_alter_drop_m2m_flash_message(ds):
@@ -1325,42 +1188,52 @@ async def test_names_in_use_only_lists_visible_names(hidden_ds):
     assert set(HIDDEN_NAMES) <= set(data["names_in_use"])
 
 
-async def test_create_relationship_with_hidden_name(hidden_ds):
+async def test_add_m2m_with_hidden_name(hidden_ds):
     alice = _token(hidden_ds, actor_id="alice")
-    path = "/data/movies/-/m2m/-/create"
     # A name taken by a table alice cannot see is not available, without
     # saying what has it
     for name in ("movies_tags", "SALARIES", "idx_salaries_ssn", "salaries_audit"):
-        response = await _post(
-            hidden_ds, path, {"other_table": "tags", "name": name}, alice
+        response = await _add_m2m(
+            hidden_ds, "movies", {"other_table": "tags", "name": name}, alice
         )
         assert response.status_code == 400
         assert response.json()["errors"] == [
-            f"Cannot create junction table {name}: that name is not available"
+            (
+                f"operations.0: Cannot create junction table {name}: that name is "
+                "not available"
+            )
         ]
-    response = await _post(hidden_ds, path, {"new_table": {"table": "salaries"}}, alice)
-    assert response.json()["errors"] == [
-        "Cannot create table salaries: that name is not available"
-    ]
-    # A name alice can see says what has it
-    response = await _post(
-        hidden_ds, path, {"other_table": "tags", "name": "tags"}, alice
+    response = await _add_m2m(
+        hidden_ds, "movies", {"new_table": {"table": "salaries"}}, alice
     )
     assert response.json()["errors"] == [
-        "Cannot create junction table tags: a table named tags already exists"
+        "operations.0: Cannot create table salaries: that name is not available"
+    ]
+    # A name alice can see says what has it
+    response = await _add_m2m(
+        hidden_ds, "movies", {"other_table": "tags", "name": "tags"}, alice
+    )
+    assert response.json()["errors"] == [
+        (
+            "operations.0: Cannot create junction table tags: a table named tags "
+            "already exists"
+        )
     ]
     # Without a name the server picks one from the names alice can see. It
     # is taken by a table she cannot see, so it is not available: picking
     # movies_tags_2 would reveal that movies_tags exists
-    response = await _post(hidden_ds, path, {"other_table": "tags"}, alice)
+    response = await _add_m2m(hidden_ds, "movies", {"other_table": "tags"}, alice)
     assert response.status_code == 400, response.text
     assert response.json()["errors"] == [
-        "Cannot create junction table movies_tags: that name is not available"
+        (
+            "operations.0: Cannot create junction table movies_tags: that name is "
+            "not available"
+        )
     ]
     # root can see it, so gets the next free name
-    response = await _post(hidden_ds, path, {"other_table": "tags"})
-    assert response.status_code == 201, response.text
-    assert response.json()["junction"] == "movies_tags_2"
+    response = await _add_m2m(hidden_ds, "movies", {"other_table": "tags"})
+    assert response.status_code == 200, response.text
+    assert response.json()["created_tables"] == ["movies_tags_2"]
 
 
 async def test_server_chosen_names_only_skip_visible_names(hidden_ds):
@@ -1372,21 +1245,20 @@ async def test_server_chosen_names_only_skip_visible_names(hidden_ds):
     await db.execute_write("create table movies_tags_2 (id integer primary key)")
     await db.execute_write("create table movies_tags_3 (id integer primary key)")
     tables["movies_tags_3"] = {"allow": {"id": "root"}}
-    response = await _post(
-        hidden_ds, "/data/movies/-/m2m/-/create", {"other_table": "tags"}, alice
-    )
+    response = await _add_m2m(hidden_ds, "movies", {"other_table": "tags"}, alice)
     assert response.status_code == 400
     assert response.json()["errors"] == [
-        "Cannot create junction table movies_tags_3: that name is not available"
+        (
+            "operations.0: Cannot create junction table movies_tags_3: that name "
+            "is not available"
+        )
     ]
     assert "movies_tags_4" not in await db.table_names()
     # Once that is free, it is the name chosen
     await db.execute_write("drop table movies_tags_3")
-    response = await _post(
-        hidden_ds, "/data/movies/-/m2m/-/create", {"other_table": "tags"}, alice
-    )
-    assert response.status_code == 201, response.text
-    assert response.json()["junction"] == "movies_tags_3"
+    response = await _add_m2m(hidden_ds, "movies", {"other_table": "tags"}, alice)
+    assert response.status_code == 200, response.text
+    assert response.json()["created_tables"] == ["movies_tags_3"]
 
 
 async def test_create_table_and_alter_with_hidden_name(hidden_ds):
@@ -1505,22 +1377,6 @@ async def test_create_relationship_actor_cannot_view_new_junction(ds):
     # relationship does the same: the junction table is created and the
     # response leaves out only what needs view-table on it.
     token = _restricted_token(ds, ["movies", "tags", "books"])
-    response = await _post(
-        ds,
-        "/data/movies/-/m2m/-/create",
-        {"other_table": "tags", "name": "movie_tag_links"},
-        token,
-    )
-    assert response.status_code == 201, response.text
-    data = response.json()
-    assert data["ok"] is True
-    assert data["junction"] == "movie_tag_links"
-    assert data["created_tables"] == ["movie_tag_links"]
-    assert data["m2m"] == {}
-    assert "movie_tag_links" in await _names(ds)
-    # They cannot view it
-    response = await _get(ds, "/data/movie_tag_links.json", token)
-    assert response.status_code == 403
 
     # The create table API with m2m
     response = await _post(
@@ -1554,14 +1410,15 @@ async def test_create_relationship_actor_cannot_view_new_junction(ds):
     assert data["created_tables"] == ["mt_more"]
     assert data["m2m"] == {}
     assert "mt_more" in await _names(ds)
+    # They cannot view it
+    response = await _get(ds, "/data/mt_more.json", token)
+    assert response.status_code == 403
 
     # Root, who can view them, gets the full response
-    response = await _post(
-        ds,
-        "/data/movies/-/m2m/-/create",
-        {"other_table": "genres", "name": "movie_genre_links"},
+    response = await _add_m2m(
+        ds, "movies", {"other_table": "genres", "name": "movie_genre_links"}
     )
-    assert response.status_code == 201
+    assert response.status_code == 200
     assert list(response.json()["m2m"]) == ["movie_genre_links"]
 
 
@@ -1628,10 +1485,9 @@ async def test_visible_schema_names_uses_one_bulk_permission_check(
 async def test_junction_column_types_from_odd_declared_types(ds, declared, expected):
     db = ds.get_database("data")
     await db.execute_write(f"create table weird (id {declared} primary key, name text)")
-    response = await _post(ds, "/data/weird/-/m2m/-/create", {"other_table": "tags"})
-    assert response.status_code == 201, response.text
-    data = response.json()
-    junction = data["junction"]
+    response = await _add_m2m(ds, "weird", {"other_table": "tags"})
+    assert response.status_code == 200, response.text
+    [junction] = response.json()["created_tables"]
     columns = await db.execute_fn(
         lambda conn: [
             (row[1], row[2]) for row in conn.execute(f'PRAGMA table_info("{junction}")')
@@ -1640,7 +1496,7 @@ async def test_junction_column_types_from_odd_declared_types(ds, declared, expec
     near = [c for c in columns if c[0] == "weird_id"]
     # Exactly the two foreign key columns, the near one with the type
     # declared, or none
-    assert len(columns) == 2, data["schema"]
+    assert len(columns) == 2, columns
     assert near == [("weird_id", expected or "")]
     fks = await db.execute_fn(
         lambda conn: [

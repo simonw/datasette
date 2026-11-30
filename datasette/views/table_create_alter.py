@@ -1382,8 +1382,8 @@ class TableAlterView(BaseView):
         except PayloadTooLarge as e:
             return Response.error([str(e)], 413)
 
-        # A request that only adds or drops relationships needs the same
-        # permissions as the standalone relationship APIs, not alter-table
+        # A request that only adds or drops relationships does not need
+        # alter-table: see _check_m2m_operations() for what it does need
         only_m2m = (
             isinstance(data, dict)
             and isinstance(data.get("operations"), list)

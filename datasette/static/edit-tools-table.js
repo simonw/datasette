@@ -5034,7 +5034,7 @@ function tableAlterM2MRemovalReviewItem(state, junction) {
     renderTableAlterM2MRemovalReview(state, junction, parts, cached);
   } else {
     renderTableAlterM2MRemovalReview(state, junction, parts, null);
-    fetchTableAlterM2MRemovePreview(state, junction.junction).then(
+    fetchTableAlterM2MRemovePreview(state, junction).then(
       function (preview) {
         renderTableAlterM2MRemovalReview(state, junction, parts, preview);
       },
@@ -5079,9 +5079,7 @@ function renderTableAlterM2MRemovalReview(
   var checkText = parts.checkText;
   text.textContent = "";
   var count = preview ? preview.row_count : null;
-  var extra = preview
-    ? preview.extra_columns || []
-    : junction.extra_columns || [];
+  var extra = junction.extra_columns || [];
   var rowsText =
     count === null
       ? "all its rows"
@@ -5118,16 +5116,19 @@ function renderTableAlterM2MRemovalReview(
   updateTableAlterSaveButtonState(state);
 }
 
-// What dropping a junction table deletes, from the remove relationship API
-// without "confirm"
+// The number of rows in a junction table, from the drop table API without
+// "confirm"
 async function fetchTableAlterM2MRemovePreview(state, junction) {
-  var response = await fetch(state.m2mData.drop_path, {
+  if (!junction.junction_url) {
+    throw new Error(junction.junction + " is not in the list of relationships");
+  }
+  var response = await fetch(junction.junction_url + "/-/drop", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Accept: "application/json",
     },
-    body: JSON.stringify({ junction: junction }),
+    body: JSON.stringify({}),
   });
   var preview = null;
   try {
@@ -5138,7 +5139,7 @@ async function fetchTableAlterM2MRemovePreview(state, junction) {
   if (!response.ok || !preview || preview.ok === false) {
     throw rowMutationRequestError(response, preview);
   }
-  state.m2mRemovePreviews[junction] = preview;
+  state.m2mRemovePreviews[junction.junction] = preview;
   return preview;
 }
 

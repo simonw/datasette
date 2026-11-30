@@ -669,7 +669,7 @@ In the create table dialog
 
 The create table dialog has the same "Relationships" section, for creating a table with relationships to existing tables, to the new table itself or to other new tables. They are created in the same transaction as the table: if one of them cannot be created, nothing is. The new table needs a single-column primary key. Tables created from data do not have this section.
 
-These dialogs use the :ref:`relationships API <M2MRelationshipsView>`, the ``add_m2m`` and ``drop_m2m`` operations of the :ref:`alter table API <TableAlterView_m2m>` and the ``m2m`` key of the :ref:`create table API <TableCreateView>`. The separate :ref:`create relationship <M2MCreateView>` and :ref:`remove relationship <M2MDropView>` APIs do the same for one relationship at a time.
+These dialogs use the :ref:`relationships API <M2MRelationshipsView>`, the ``add_m2m`` and ``drop_m2m`` operations of the :ref:`alter table API <TableAlterView_m2m>` and the ``m2m`` key of the :ref:`create table API <TableCreateView>`. The alter table dialog counts the rows of a junction table it is about to drop with the :ref:`drop table API <TableDropView>`, without ``confirm``.
 
 .. _many_to_many_api:
 
@@ -689,8 +689,7 @@ These APIs change links and relationships:
 - The ``m2m`` key of the :ref:`row update <RowUpdateView_m2m>` and :ref:`row insert <TableInsertView_m2m>` APIs changes a row's links along with its columns, in one transaction.
 - The ``delete_m2m`` and ``clear_references`` keys of the :ref:`row delete API <RowDeleteView_delete_m2m>` delete a row's links, and clear other rows' references to it, along with the row.
 - ``GET /<database>/<table>/-/m2m`` lists a table's junction tables: :ref:`M2MRelationshipsView`.
-- ``POST /<database>/<table>/-/m2m/-/create`` and ``POST /<database>/<table>/-/m2m/-/drop`` create and remove a relationship: :ref:`M2MCreateView` and :ref:`M2MDropView`.
-- The ``add_m2m`` and ``drop_m2m`` operations of the :ref:`alter table API <TableAlterView_m2m>`, and the ``m2m`` key of the :ref:`create table API <TableCreateView>`, create and remove relationships along with other changes to the table.
+- The ``add_m2m`` and ``drop_m2m`` operations of the :ref:`alter table API <TableAlterView_m2m>` create and remove relationships, on their own or along with other changes to the table, and the ``m2m`` key of the :ref:`create table API <TableCreateView>` creates them along with a new table.
 
 .. _many_to_many_csv:
 

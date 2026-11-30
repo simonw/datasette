@@ -1,14 +1,8 @@
 """
-Listing, creating and removing a table's many-to-many relationships:
-
-- ``GET /<database>/<table>/-/m2m`` lists them, with link counts
-- ``POST /<database>/<table>/-/m2m/-/create`` creates a junction table
-- ``POST /<database>/<table>/-/m2m/-/drop`` drops one
-
-The ``/-/`` after ``m2m`` keeps these apart from relationship names.
+``GET /<database>/<table>/-/m2m`` lists a table's many-to-many relationships,
+with link counts. The helpers here are also used by the create table and
+alter table APIs to create and remove relationships.
 """
-
-import json
 
 import sqlite_utils
 
@@ -28,26 +22,12 @@ from datasette.m2m import (
     m2m_relation_metadata,
     resolve_m2m_relation,
 )
-from datasette.m2m_schema import (
-    M2MSchemaError,
-    create_m2m_in_conn,
-    parse_m2m_create_body,
-)
+from datasette.m2m_schema import M2MSchemaError
 from datasette.resources import DatabaseResource, TableResource
-from datasette.utils import confirm_from_json, escape_sqlite
-from datasette.utils.asgi import BadRequest, NotFound, PayloadTooLarge, Response
-from datasette.utils.sqlite import check_structured_write_table
+from datasette.utils import escape_sqlite
+from datasette.utils.asgi import BadRequest, NotFound, Response
 
 from .base import BaseView
-
-
-async def _json_body(request):
-    try:
-        return await request.json()
-    except json.JSONDecodeError as e:
-        raise M2MSchemaError(f"Invalid JSON: {e}")
-    except PayloadTooLarge as e:
-        raise M2MSchemaError(str(e), 413)
 
 
 def m2m_config_kind(config):
@@ -225,62 +205,6 @@ async def _resolve_writable_table(datasette, request):
     return resolved
 
 
-class M2MCreateView(BaseView):
-    name = "m2m-create"
-
-    def __init__(self, datasette):
-        self.ds = datasette
-
-    async def post(self, request):
-        try:
-            return await self._post(request)
-        except M2MSchemaError as e:
-            return Response.error([e.message], e.status)
-
-    async def _post(self, request):
-        resolved = await _resolve_writable_table(self.ds, request)
-        db = resolved.db
-        table = resolved.table
-        data = await _json_body(request)
-        create = parse_m2m_create_body(data)
-        await check_m2m_create_permissions(self.ds, request, db, table, create)
-
-        visible_names = await visible_schema_name_set(self.ds, request.actor, db)
-
-        def write(conn):
-            check_structured_write_table(conn, table)
-            return create_m2m_in_conn(conn, table, create, visible_names)
-
-        try:
-            created = await db.execute_write_fn(write, request=request)
-        except M2MSchemaError:
-            raise
-        except Exception as e:  # noqa: BLE001
-            # Errors from SQLite or a write_wrapper hook, nothing was written
-            raise M2MSchemaError(str(e))
-        await m2m_created_events(self.ds, request, db, [created])
-        config = await self.ds.table_config(db.name, table)
-        return Response.json(
-            {
-                "ok": True,
-                "database": db.name,
-                "table": table,
-                "other_table": created.other_table,
-                "junction": created.junction,
-                "junction_url": self.ds.absolute_url(
-                    request, self.ds.urls.table(db.name, created.junction)
-                ),
-                "created_tables": [name for name, _ in created.created_tables],
-                "schema": created.created_tables[-1][1],
-                "m2m_config": m2m_config_kind(config),
-                "m2m": await relationship_metadata(
-                    self.ds, request, db, table, created
-                ),
-            },
-            status=201,
-        )
-
-
 async def _junction_for_table(datasette, request, db, table, junction):
     """
     ``(foreign_keys, kind)`` for ``junction`` if it is a table with exactly two
@@ -302,22 +226,6 @@ async def _junction_for_table(datasette, request, db, table, junction):
     if fks is None or not any(_same_table(fk.other_table, table) for fk in fks):
         raise not_found
     return fks, await junction_kind(db, junction)
-
-
-async def _extra_column_names(db, junction, fks):
-    "The extra columns of a junction table, see junction_extra_columns()"
-    fk_columns = {fk.column for fk in fks}
-    pks = await db.primary_keys(junction)
-    return [
-        column.name
-        for column in await db.table_column_details(junction)
-        if column.name not in fk_columns
-        and not column.hidden
-        and not column.generated
-        and not (
-            pks == [column.name] and (column.type or "").strip().upper() == "INTEGER"
-        )
-    ]
 
 
 async def _count_capped(datasette, db, table):
@@ -387,76 +295,6 @@ async def m2m_dropped_events(datasette, request, db, dropped):
             "Removed the relationship through {}: dropped the table and its {} "
             "row{}".format(junction, f"{row_count:,}", "" if row_count == 1 else "s"),
             datasette.WARNING,
-        )
-
-
-class M2MDropView(BaseView):
-    name = "m2m-drop"
-
-    def __init__(self, datasette):
-        self.ds = datasette
-
-    async def post(self, request):
-        try:
-            return await self._post(request)
-        except M2MSchemaError as e:
-            return Response.error([e.message], e.status)
-
-    async def _post(self, request):
-        resolved = await _resolve_writable_table(self.ds, request)
-        db = resolved.db
-        table = resolved.table
-        if not db.is_mutable:
-            raise M2MSchemaError("Database is immutable", 403)
-        data = await _json_body(request)
-        if not isinstance(data, dict):
-            raise M2MSchemaError("JSON must be an object")
-        invalid = sorted(set(data) - {"junction", "confirm"})
-        if invalid:
-            raise M2MSchemaError("Invalid keys: {}".format(", ".join(invalid)))
-        junction = data.get("junction")
-        if not junction:
-            raise M2MSchemaError("junction is required")
-        try:
-            confirm = confirm_from_json(data)
-        except ValueError as e:
-            raise M2MSchemaError(str(e))
-        fks, names = await check_m2m_drop(self.ds, request, db, table, junction)
-        extra_columns = await _extra_column_names(db, junction, fks)
-        if not confirm:
-            return Response.json(
-                {
-                    "ok": True,
-                    "database": db.name,
-                    "table": table,
-                    "junction": junction,
-                    "row_count": (
-                        await db.execute(
-                            f"select count(*) from {escape_sqlite(junction)}"
-                        )
-                    ).single_value(),
-                    "extra_columns": extra_columns,
-                    "relationships": names,
-                    "message": 'Pass "confirm": true to confirm',
-                }
-            )
-
-        try:
-            row_count = await db.execute_write_fn(
-                lambda conn: drop_junction_in_conn(conn, junction), request=request
-            )
-        except Exception as e:  # noqa: BLE001
-            raise M2MSchemaError(str(e))
-        await m2m_dropped_events(self.ds, request, db, [(junction, row_count)])
-        return Response.json(
-            {
-                "ok": True,
-                "database": db.name,
-                "table": table,
-                "junction": junction,
-                "row_count": row_count,
-                "relationships": names,
-            }
         )
 
 
@@ -534,7 +372,6 @@ class M2MRelationshipsView(BaseView):
                     ],
                 }
             )
-        table_url = self.ds.urls.table(db.name, table)
         data = {
             "ok": True,
             "database": db.name,
@@ -542,8 +379,6 @@ class M2MRelationshipsView(BaseView):
             "primary_keys": await db.primary_keys(table),
             "m2m_config": m2m_config_kind(config),
             "can_create": bool(can_create),
-            "create_path": f"{table_url}/-/m2m/-/create",
-            "drop_path": f"{table_url}/-/m2m/-/drop",
             "junctions": junctions,
         }
         if can_create:

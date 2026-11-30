@@ -205,9 +205,11 @@ async def test_relationships_list_and_drop_preview(ds):
     assert response.status_code == 200, response.text
     links = {j["junction"]: j["links"] for j in response.json()["junctions"]}
     assert links["movie_actors"] == 3
+    # The alter table dialog counts the rows it would delete with the drop
+    # table API, without confirm
     response = await ds.client.post(
-        "/data/movies/-/m2m/-/drop",
-        json={"junction": "movie_actors"},
+        "/data/movie_actors/-/drop",
+        json={},
         headers=_headers(ds),
     )
     assert response.status_code == 200, response.text

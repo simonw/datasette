@@ -5370,15 +5370,10 @@ async def test_unique_pair_junction_can_be_removed():
     [junction] = data["junctions"]
     assert junction["junction_kind"] == "extra_columns"
     assert junction["can_remove"] is True
+    assert junction["extra_columns"] == ["role"]
     response = await ds.client.post(
-        "/data/users/-/m2m/-/drop",
-        json={"junction": "memberships"},
-        headers=_headers(token),
-    )
-    assert response.json()["extra_columns"] == ["role"]
-    response = await ds.client.post(
-        "/data/users/-/m2m/-/drop",
-        json={"junction": "memberships", "confirm": True},
+        "/data/users/-/alter",
+        json={"operations": [{"op": "drop_m2m", "args": {"junction": "memberships"}}]},
         headers=_headers(token),
     )
     assert response.status_code == 200, response.text

@@ -150,10 +150,17 @@ async def test_single_primary_key_ignores_fake_table_info(ds):
 @pytest.mark.asyncio
 async def test_create_relationship_with_shadowing_relations(ds):
     response = await ds.client.post(
-        "/shadow/posts/-/m2m/-/create",
-        json={"other_table": "authors", "name": "posts_writers"},
+        "/shadow/posts/-/alter",
+        json={
+            "operations": [
+                {
+                    "op": "add_m2m",
+                    "args": {"other_table": "authors", "name": "posts_writers"},
+                }
+            ]
+        },
         headers=_headers(ds),
     )
-    assert response.status_code in (200, 201), response.text
+    assert response.status_code == 200, response.text
     response = await ds.client.get("/shadow/posts.json?_extra=m2m")
     assert "posts_writers" in response.json()["m2m"]

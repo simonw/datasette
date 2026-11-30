@@ -270,18 +270,27 @@ async def test_foreign_key_details_still_marks_junction_tables(ds):
 
 
 @needs_json_for_permissions
-async def test_relationship_list_create_and_drop_still_work(ds):
+async def test_relationship_list_add_and_drop_still_work(ds):
     response = await ds.client.get("/data/movies/-/m2m", cookies=_cookies(ds))
     assert response.status_code == 200, response.text
     assert [j["junction"] for j in response.json()["junctions"]] == ["movie_actors"]
     response = await _post(
         ds,
-        "/data/movies/-/m2m/-/create",
-        {"other_table": "people", "name": "movie_extras"},
+        "/data/movies/-/alter",
+        {
+            "operations": [
+                {
+                    "op": "add_m2m",
+                    "args": {"other_table": "people", "name": "movie_extras"},
+                }
+            ]
+        },
     )
-    assert response.status_code in (200, 201), response.text
+    assert response.status_code == 200, response.text
     response = await _post(
-        ds, "/data/movies/-/m2m/-/drop", {"junction": "movie_extras", "confirm": True}
+        ds,
+        "/data/movies/-/alter",
+        {"operations": [{"op": "drop_m2m", "args": {"junction": "movie_extras"}}]},
     )
     assert response.status_code == 200, response.text
     assert not await ds.get_database("data").table_exists("movie_extras")

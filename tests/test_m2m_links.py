@@ -334,6 +334,9 @@ async def test_editor_gets_full_values():
         ("&_m2m_full=0", False),
         ("&_m2m_full=", False),
         ("&_m2m_full=false", False),
+        ("&_m2m_full=on", True),
+        # Not a boolean, see value_as_boolean()
+        ("&_m2m_full=banana", False),
     ),
 )
 async def test_m2m_full_same_on_table_and_row_pages(qs, full):

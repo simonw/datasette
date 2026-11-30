@@ -37,6 +37,7 @@ from datasette.utils import (
     tilde_decode,
     tilde_encode,
     untyped_columns,
+    value_as_boolean,
 )
 from datasette.utils import sqlite as _sqlite
 from datasette.utils.asgi import BadRequest
@@ -1444,15 +1445,23 @@ M2M_LINKS_LIMIT = 10
 M2M_VALUE_DISPLAY_LENGTH = 100
 
 
-def m2m_full_from_request(request):
+def boolean_arg(request, name):
     """
-    True if ?_m2m_full=1 asks for the values of extra columns in full.
-    ``?_m2m_full=0``, ``false`` or an empty value mean not in full.
+    True if the query string argument ``name`` is ``1``, ``true`` or ``on``
+    (see ``value_as_boolean()``). False for ``0``, ``false`` and ``off``,
+    if it is missing or empty, and for any other value.
     """
     if request is None:
         return False
-    value = (request.args.get("_m2m_full") or "").strip().lower()
-    return value not in ("", "0", "false", "off", "no")
+    try:
+        return value_as_boolean(request.args.get(name) or "")
+    except ValueError:
+        return False
+
+
+def m2m_full_from_request(request):
+    "True if ?_m2m_full=1 asks for the values of extra columns in full"
+    return boolean_arg(request, "_m2m_full")
 
 
 def _extra_value_sql(alias, column, truncate=True):

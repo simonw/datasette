@@ -1384,6 +1384,11 @@ async def test_m2m_extra_table_json(movies_ds):
     assert [i["value"] for i in m2m["movie_actors"]["rows"]["1"]["items"]] == [7, 6]
     # ?_nom2m=1
     assert await _m2m_extra(movies_ds, "/data/movies.json?_extra=m2m&_nom2m=1") == {}
+    # ?_nom2m=0 and values that are not booleans leave them on
+    for value in ("0", "false", "banana", ""):
+        assert await _m2m_extra(
+            movies_ds, f"/data/movies.json?_extra=m2m&_nom2m={value}"
+        ), value
     # Not included unless asked for
     response = await movies_ds.client.get("/data/movies.json")
     assert "m2m" not in response.json()

@@ -12,6 +12,7 @@ from datasette.m2m import (
     M2M_ROW_DEFAULT_SIZE,
     M2M_TABLE_DEFAULT_SIZE,
     M2MUnavailable,
+    boolean_arg,
     detected_m2m_relations_for_table,
     displayed_m2m_relations_for_table,
     inline_m2m_rows,
@@ -1468,7 +1469,8 @@ async def reference_clear_details(datasette, db, table, actor):
 
 
 def m2m_disabled(request):
-    return bool(request.args.get("_nom2m"))
+    "True if ?_nom2m=1 asks for no many-to-many relationships"
+    return boolean_arg(request, "_nom2m")
 
 
 class M2MExtra(Extra):

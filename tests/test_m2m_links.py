@@ -200,16 +200,16 @@ async def test_long_values_are_cut(length, cut):
     expected = body[:M2M_VALUE_DISPLAY_LENGTH]
     assert link["through"] == {"stars": 5, "body": expected}
     if cut:
-        assert link["truncated"] == ["body"]
+        assert link["truncated_columns"] == ["body"]
         assert len(link["through"]["body"]) == 100
         assert link["through"]["body"].endswith("é")
     else:
-        assert "truncated" not in link
+        assert "truncated_columns" not in link
     # ?_m2m_truncate=0 returns it in full
     m2m = await _m2m(ds, "/data/posts/1.json?_extra=m2m&_m2m_truncate=0")
     (link,) = _links(m2m, "post_reviews")[1]
     assert link["through"]["body"] == body
-    assert "truncated" not in link
+    assert "truncated_columns" not in link
 
 
 async def test_only_long_text_is_cut():
@@ -233,7 +233,7 @@ async def test_only_long_text_is_cut():
         }
     ]
     assert links[2][0]["through"] == {"stars": 3, "body": "b" * 100}
-    assert links[2][0]["truncated"] == ["body"]
+    assert links[2][0]["truncated_columns"] == ["body"]
 
 
 async def test_labels_are_not_cut():
@@ -248,7 +248,7 @@ async def test_labels_are_not_cut():
     m2m = await _m2m(ds)
     (item,) = [i for i in m2m["post_reviews"]["rows"]["1"]["items"]]
     assert item["label"] == name
-    assert item["links"][0]["truncated"] == ["body"]
+    assert item["links"][0]["truncated_columns"] == ["body"]
 
 
 async def test_cut_values_in_html():
@@ -296,7 +296,7 @@ async def test_editor_gets_full_values():
     )
     (link,) = response.json()["m2m"]["post_reviews"]["rows"]["1"]["items"][0]["links"]
     assert link["through"]["body"] == body
-    assert "truncated" not in link
+    assert "truncated_columns" not in link
     # Its "Show more" pages use the m2m_through extra, which is never cut
     response = await ds.client.get(
         "/data/people.json?_m2m.post_reviews=1&_extra=m2m_through&_nom2m=1",
@@ -360,7 +360,7 @@ async def test_m2m_truncate_same_on_table_and_row_pages(qs, full):
         m2m = await _m2m(ds, path + qs)
         (link,) = _links(m2m, "post_reviews")[1]
         assert (link["through"]["body"] == body) is full, path
-        assert ("truncated" in link) is not full
+        assert ("truncated_columns" in link) is not full
     for path in ("/data/posts?", "/data/posts/1?"):
         html = (await ds.client.get(path + qs.lstrip("&"))).text
         assert (body.rstrip() in html) is full, path

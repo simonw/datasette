@@ -4727,7 +4727,7 @@ def test_m2m_pill_html_more_only():
                             "note": 'Says "hi" & <waves>',
                             "long": "x" * 100,
                         },
-                        "truncated": ["long"],
+                        "truncated_columns": ["long"],
                     }
                 ],
             }

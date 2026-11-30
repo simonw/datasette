@@ -41,12 +41,12 @@ def pill_extra_values(link, pill_columns):
     through = link.get("through")
     if not pill_columns or not through:
         return []
-    truncated = set(link.get("truncated") or [])
+    truncated_columns = set(link.get("truncated_columns") or [])
     shown = []
     for column in pill_columns:
         text = _pill_text(through.get(column))
         if text is not None:
-            if column in truncated:
+            if column in truncated_columns:
                 text = text.rstrip() + "…"
             shown.append((column, text))
     return shown
@@ -79,11 +79,11 @@ def pill_title(link, junction):
     ellipsis. ``through`` has every extra column, in table order.
     """
     through = link.get("through") or {}
-    truncated = set(link.get("truncated") or [])
+    truncated_columns = set(link.get("truncated_columns") or [])
     bits = []
     for column, value in through.items():
         text = _title_value(value)
-        if column in truncated:
+        if column in truncated_columns:
             text = text.rstrip() + "…"
         bits.append(f"{column}: {text}")
     if not bits:

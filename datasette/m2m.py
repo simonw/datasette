@@ -1543,7 +1543,7 @@ def m2m_link(datasette, db, displayed, raw):
     """
     One entry of an item's ``links``: the ``path`` and ``url`` of a junction
     row, its extra column values as ``through`` and, if any of them were
-    cut, the names of those columns as ``truncated``.
+    cut, the names of those columns as ``truncated_columns``.
     """
     key_raw, through, cut = raw
     relation = displayed.relation
@@ -1560,13 +1560,13 @@ def m2m_link(datasette, db, displayed, raw):
     }
     if through is not None:
         link["through"] = through
-        truncated = [
+        truncated_columns = [
             column.name
             for column, was_cut in zip(displayed.extra_columns, cut or [])
             if was_cut
         ]
-        if truncated:
-            link["truncated"] = truncated
+        if truncated_columns:
+            link["truncated_columns"] = truncated_columns
     return link
 
 

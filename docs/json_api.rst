@@ -1804,7 +1804,7 @@ Each item's ``links`` is a list with one object for each link - each junction ta
     The URL of the junction table row's row page.
 ``through``
     The values of the junction table's :ref:`extra columns <many_to_many_extra_columns>` for this link. Left out for a junction table with no extra columns.
-``truncated``
+``truncated_columns``
     The names of the columns in ``through`` whose values were cut short, see :ref:`json_api_m2m_truncated`. Left out if none were.
 
 Here is an item for a relationship whose junction table has an extra ``role`` column, from ``/m2m/movies/40.json?_extra=m2m``:
@@ -1861,7 +1861,7 @@ Up to 10 links are returned for each related row. If there are more, the item al
 Values that are cut short
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Text values in ``through`` longer than 100 characters are cut to their first 100 characters, counted in characters rather than bytes, and the link lists the names of the columns that were cut as ``truncated``. Binary values are shown as a ``<Binary: N bytes>`` string. Numbers and labels are never cut:
+Text values in ``through`` longer than 100 characters are cut to their first 100 characters, counted in characters rather than bytes, and the link lists the names of the columns that were cut as ``truncated_columns``. Binary values are shown as a ``<Binary: N bytes>`` string. Numbers and labels are never cut:
 
 .. code-block:: json
 
@@ -1872,12 +1872,12 @@ Text values in ``through`` longer than 100 characters are cut to their first 100
         "stars": 4,
         "body": "A slow first hour, then the best heist sequence I have seen in years. The score alone is worth the"
       },
-      "truncated": [
+      "truncated_columns": [
         "body"
       ]
     }
 
-Add ``?_m2m_truncate=0`` to get every value in full, with no ``truncated`` keys, as the row edit dialog does. ``0`` is the only value it takes: anything else is a ``400`` error. This applies to the ``m2m`` extra, for tables and rows, and to the pills on the HTML table and row pages. The ``m2m_through`` extra, and the responses of the write APIs, always return values in full.
+Add ``?_m2m_truncate=0`` to get every value in full, with no ``truncated_columns`` keys, as the row edit dialog does. ``0`` is the only value it takes: anything else is a ``400`` error. This applies to the ``m2m`` extra, for tables and rows, and to the pills on the HTML table and row pages. The ``m2m_through`` extra, and the responses of the write APIs, always return values in full.
 
 .. _json_api_m2m_through:
 

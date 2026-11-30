@@ -251,7 +251,7 @@ async def test_referenced_by_still_marks_junction_tables(ds):
             "m2m",
             "m2m_table",
             "m2m_column",
-            "simple_junction",
+            "junction_kind",
             "can_delete",
         )
     } == {
@@ -260,7 +260,7 @@ async def test_referenced_by_still_marks_junction_tables(ds):
         "m2m": "movie_actors",
         "m2m_table": "people",
         "m2m_column": "person_id",
-        "simple_junction": True,
+        "junction_kind": "extra_columns",
         "can_delete": True,
     }
 

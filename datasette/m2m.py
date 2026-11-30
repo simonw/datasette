@@ -579,9 +579,9 @@ class DisplayedM2M:
     junction_untyped: frozenset = frozenset()
     # extra_column_info() for each of extra_columns
     extra_column_infos: list = field(default_factory=list)
-    # True if the junction table meets the strict rule in
-    # junction_is_simple(): it holds nothing but the links
-    simple_junction: bool = True
+    # PLAIN_JUNCTION, EXTRA_COLUMNS_JUNCTION or JUNCTION_REPEATABLE, see
+    # junction_kind()
+    junction_kind: str = "plain"
     # True if the relationship is listed in the table's m2m configuration
     configured: bool = False
     # The other table's label column, when a new row of the other table can
@@ -611,11 +611,12 @@ class DisplayedM2M:
     def editable(self):
         """
         Links can only be added, removed or changed through relationships
-        that are configured, or whose junction table is simple. The links of
-        other detected relationships can only be changed by editing the
-        junction table's own rows.
+        that are configured, or whose junction table is a plain junction
+        table or a junction table with extra columns. The links of a
+        repeatable junction table can otherwise only be changed by editing
+        its rows.
         """
-        return self.configured or self.simple_junction
+        return self.configured or links_editable_by_default(self.junction_kind)
 
 
 async def junction_extra_columns(db, relation):
@@ -927,22 +928,23 @@ def _unique_indexes_fn(junction):
     return fn
 
 
-async def junction_pair_is_unique(db, relation):
+async def _pair_is_unique(db, junction, fk_columns):
     """
-    True if the junction table can hold at most one row for each pair of
-    linked rows: its primary key, or a unique index without a ``where``
-    clause, is exactly the two foreign key columns, in either order.
+    True if ``junction`` can hold at most one row for each pair of values of
+    its two foreign key columns ``fk_columns``: its primary key, or a unique
+    index without a ``where`` clause, is exactly those two columns, in either
+    order.
     """
-    pair = {relation.near_column, relation.far_column}
+    pair = set(fk_columns)
     if len(pair) != 2:
         return False
-    pks = await db.primary_keys(relation.junction)
+    pks = await db.primary_keys(junction)
     if len(pks) == 2 and set(pks) == pair:
         return True
     rows = await db._cached_schema_lookup(
-        ("m2m_unique_indexes", relation.junction),
-        _unique_indexes_fn(relation.junction),
-        table=relation.junction,
+        ("m2m_unique_indexes", junction),
+        _unique_indexes_fn(junction),
+        table=junction,
     )
     indexes = {}
     for index_name, column in rows:
@@ -952,33 +954,74 @@ async def junction_pair_is_unique(db, relation):
     )
 
 
+async def junction_pair_is_unique(db, relation):
+    """
+    True if the junction table can hold at most one row for each pair of
+    linked rows, see ``_pair_is_unique()``
+    """
+    return await _pair_is_unique(
+        db, relation.junction, [relation.near_column, relation.far_column]
+    )
+
+
 async def _junction_order(db, relation):
     "Columns to list one pair's junction rows by, in a stable order"
     pks = await db.primary_keys(relation.junction)
     return pks or ["rowid"]
 
 
-def _is_junction_shape(columns, pks, fk_columns):
-    """
-    The strict rule for a simple junction table: exactly two single-column
-    foreign keys and either:
+# The three kinds of junction table, see junction_kind(): their
+# "junction_kind" values in JSON
+PLAIN_JUNCTION = "plain"
+EXTRA_COLUMNS_JUNCTION = "extra_columns"
+JUNCTION_REPEATABLE = "repeatable"
+# What messages say about a repeatable junction table, after "it is", such
+# as "Cannot edit links through reviews: it is ..."
+JUNCTION_REPEATABLE_DESCRIPTION = (
+    "a repeatable junction table, where the same rows can be linked more " "than once"
+)
 
-    - its primary key is exactly those two columns (other payload columns
-      such as ``role`` are then allowed), or
-    - it has no columns other than those two, plus an optional single-column
-      integer primary key
+
+def links_editable_by_default(kind):
+    """
+    Links can be added, removed and changed through plain junction tables and
+    junction tables with extra columns without any configuration. For a
+    repeatable junction table the relationship has to be listed in the
+    ``m2m`` configuration.
+    """
+    return kind in (PLAIN_JUNCTION, EXTRA_COLUMNS_JUNCTION)
+
+
+def _junction_kind_for_shape(columns, pks, fk_columns, pair_is_unique):
+    """
+    The kind of a table with the two single-column foreign keys
+    ``fk_columns``, from its ``columns``, its primary key ``pks`` and
+    whether each pair of linked rows can appear only once (see
+    ``_pair_is_unique()``). Hidden columns of virtual tables are not
+    counted; generated columns are.
+
+    - ``PLAIN_JUNCTION``: no columns other than the two foreign keys, apart
+      from an optional single-column ``INTEGER`` primary key
+    - ``EXTRA_COLUMNS_JUNCTION``: other columns, such as a ``role``, and each
+      pair can appear only once
+    - ``JUNCTION_REPEATABLE``: other columns, and the same pair can appear
+      more than once, such as a ``reviews`` table
     """
     fk_columns = set(fk_columns)
     if len(fk_columns) != 2:
-        return False
-    if set(pks) == fk_columns and len(pks) == 2:
-        return True
+        return JUNCTION_REPEATABLE
     others = [c for c in columns if c.name not in fk_columns and not c.hidden]
     if not others:
-        return True
-    if len(others) == 1 and pks == [others[0].name]:
-        return (others[0].type or "").strip().upper() == "INTEGER"
-    return False
+        return PLAIN_JUNCTION
+    if (
+        len(others) == 1
+        and pks == [others[0].name]
+        and (others[0].type or "").strip().upper() == "INTEGER"
+    ):
+        return PLAIN_JUNCTION
+    if pair_is_unique:
+        return EXTRA_COLUMNS_JUNCTION
+    return JUNCTION_REPEATABLE
 
 
 def _two_foreign_keys(fks):
@@ -997,21 +1040,24 @@ def _two_foreign_keys(fks):
     return pairs
 
 
-async def junction_is_simple(db, junction):
+async def junction_kind(db, junction):
     """
-    True if ``junction`` meets the strict rule for a junction table, see
-    ``_is_junction_shape()``: it has exactly two single-column foreign keys,
-    and either its primary key is exactly those two columns, or it has no
-    other columns apart from an optional single-column ``INTEGER`` primary
-    key. Links can be added and removed through these without configuration.
+    ``PLAIN_JUNCTION``, ``EXTRA_COLUMNS_JUNCTION`` or ``JUNCTION_REPEATABLE`` for
+    ``junction``, see ``_junction_kind_for_shape()``. A table that does not
+    have exactly two single-column foreign keys, such as one with three
+    that is listed in the ``m2m`` configuration, counts as
+    ``JUNCTION_REPEATABLE``.
     """
     fks = [row for row in await _all_foreign_keys(db) if _same_table(row[0], junction)]
     pairs = _two_foreign_keys(fks)
     if pairs is None:
-        return False
+        return JUNCTION_REPEATABLE
+    fk_columns = [c for c, _ in pairs]
     columns = await db.table_column_details(junction)
     pks = await db.primary_keys(junction)
-    return _is_junction_shape(columns, pks, [c for c, _ in pairs])
+    return _junction_kind_for_shape(
+        columns, pks, fk_columns, await _pair_is_unique(db, junction, fk_columns)
+    )
 
 
 def _index_first_columns_fn(table):
@@ -1048,9 +1094,10 @@ async def _junction_candidates(db, table):
     """
     ``[(junction, [(column, other_table), (column, other_table)])]`` for every
     table with exactly two single-column foreign keys, at least one of them
-    to ``table``. Tables that do not meet the strict rule in
-    ``junction_is_simple()`` are included too, but are skipped if one of
-    their foreign keys points at the table itself (a tree, not a junction).
+    to ``table``. Repeatable junction tables (see ``junction_kind()``) are
+    included too,
+    but are skipped if one of their foreign keys points at the table itself
+    (a tree, not a junction).
     """
 
     rows = await _all_foreign_keys(db)
@@ -1067,7 +1114,9 @@ async def _junction_candidates(db, table):
         if not any(_same_table(other, table) for _, other in pairs):
             continue
         points_at_itself = any(_same_table(other, junction) for _, other in pairs)
-        if points_at_itself and not await junction_is_simple(db, junction):
+        if points_at_itself and not links_editable_by_default(
+            await junction_kind(db, junction)
+        ):
             continue
         candidates.append((junction, pairs))
     return candidates
@@ -1086,9 +1135,9 @@ async def _displayed_from_relation(
     Return a DisplayedM2M for relation, or None if it cannot be displayed.
 
     ``configured`` is True for relationships listed in the table's ``m2m``
-    configuration. Unless it is, a relationship whose junction table is not
-    simple (see ``junction_is_simple()``) cannot have its links changed
-    through it: ``can_add``, ``can_remove`` and ``can_update`` are all False.
+    configuration. Unless it is, a relationship through a repeatable
+    junction table (see ``junction_kind()``) cannot have its links changed through it:
+    ``can_add``, ``can_remove`` and ``can_update`` are all False.
 
     ``pill_config`` is the ``pill_columns`` key of the relationship's
     configuration entry, if it has one, see ``pill_columns_for()``.
@@ -1122,9 +1171,9 @@ async def _displayed_from_relation(
     actor = request.actor if request is not None else None
     extra_columns = await junction_extra_columns(db, relation)
     unique_pair = await junction_pair_is_unique(db, relation)
-    simple_junction = await junction_is_simple(db, relation.junction)
+    kind = await junction_kind(db, relation.junction)
     can_add = can_remove = can_update = False
-    if db.is_mutable and (configured or simple_junction):
+    if db.is_mutable and (configured or links_editable_by_default(kind)):
         permissions = await datasette.allowed_many(
             actions=["insert-row", "delete-row", "update-row"],
             resource=TableResource(database=db.name, table=relation.junction),
@@ -1165,7 +1214,7 @@ async def _displayed_from_relation(
             datasette, request, db, relation, extra_columns
         ),
         unique_pair=unique_pair,
-        simple_junction=simple_junction,
+        junction_kind=kind,
         configured=configured,
         create_label_column=create_label_column,
         create_reason=create_reason,
@@ -1198,8 +1247,8 @@ async def _displayed_m2m_relations_for_table(datasette, request, database, table
     row pages for ``table``.
 
     Without configuration these are the tables with exactly two
-    single-column foreign keys, see ``_junction_candidates()``. Those that
-    are not simple junction tables (``junction_is_simple()``) are only shown
+    single-column foreign keys, see ``_junction_candidates()``.
+    Repeatable junction tables (``junction_kind()``) are only shown
     if the foreign key column pointing at ``table`` is indexed, and their
     links cannot be changed through them. The ``m2m`` table configuration key
     can be ``false`` to show none, or a list of relationship names
@@ -1280,11 +1329,11 @@ async def detected_m2m_relations_for_table(datasette, request, database, table):
                 )
             except BadRequest:
                 continue
-            # Tables that are not simple junction tables are often large
-            # tables of data with no index on their foreign keys, where the
-            # prefetch query would scan the table for every row on the page
-            if not await junction_is_simple(
-                db, junction
+            # Repeatable junction tables are often large tables of data with
+            # no index on their foreign keys, where the prefetch query would scan the
+            # table for every row on the page
+            if not links_editable_by_default(
+                await junction_kind(db, junction)
             ) and not await _column_is_indexed(db, junction, relation.near_column):
                 continue
             label = None
@@ -1684,7 +1733,7 @@ def m2m_relation_info(datasette, db, displayed):
         ),
         "extra_columns": displayed.extra_column_infos,
         "unique_pair": displayed.unique_pair,
-        "simple_junction": displayed.simple_junction,
+        "junction_kind": displayed.junction_kind,
         # The extra columns whose values are shown in each related row's
         # pill, and in the through of the m2m_rows extra
         "pill_columns": displayed.pill_columns,

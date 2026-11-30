@@ -123,7 +123,7 @@ function rowDeleteDialogStateFor(modal, manager) {
       ".row-delete-links-checkbox-label",
     ),
     linksNote: dialog.querySelector("#row-delete-links-note"),
-    // Links through junction tables that are not simple, such as reviews:
+    // Links through repeatable junction tables, such as reviews (configured):
     // those rows hold data of their own, so each relationship gets a choice
     // of keeping them (clearing their foreign key), deleting them or
     // leaving them as they are. Filled by renderRowDeleteReferences().
@@ -450,16 +450,21 @@ function rowDeleteReferencesFromJson(data) {
   var links = [];
   Object.keys(m2m).forEach(function (name) {
     var relation = m2m[name];
-    var simple = relation.simple_junction !== false;
-    if (!simple && !relation.can_remove) {
-      // A relationship through a table that is not a simple junction
-      // table, whose links can't be deleted through it: its rows are listed
+    var editableByDefault = m2mLinksEditableByDefault(relation.junction_kind);
+    if (!editableByDefault && !relation.can_remove) {
+      // A relationship through a repeatable junction table, such as reviews,
+      // whose links can't be deleted through it: its rows are listed
       // with the other references
       return;
     }
     var key = relation.junction + "\u0000" + relation.near_column;
     junctionColumns[key] = true;
-    var link = rowDeleteM2MLink(name, relation, simple, referencedBy);
+    var link = rowDeleteM2MLink(
+      name,
+      relation,
+      editableByDefault,
+      referencedBy,
+    );
     var hasLinks = link.counted
       ? link.total > 0 || link.rows > 0
       : link.rows !== 0;
@@ -475,7 +480,7 @@ function rowDeleteReferencesFromJson(data) {
     if (!item.junction || !item.m2m || junctionColumns[key]) {
       return;
     }
-    if (item.simple_junction === false && !item.can_delete) {
+    if (!m2mLinksEditableByDefault(item.junction_kind) && !item.can_delete) {
       // As above: listed with the other references
       return;
     }
@@ -494,14 +499,15 @@ function rowDeleteReferencesFromJson(data) {
     .map(rowDeleteOtherReference);
   return {
     links: links,
-    // Through simple junction tables: deleted with the row by default
+    // Through plain junction tables and junction tables with extra columns:
+    // deleted with the row by default
     removable: links.filter(function (link) {
-      return link.canRemove && link.simple;
+      return link.canRemove && link.editableByDefault;
     }),
     // Through configured junction tables whose rows hold their own data:
     // only deleted if asked
     removableData: links.filter(function (link) {
-      return link.canRemove && !link.simple;
+      return link.canRemove && !link.editableByDefault;
     }),
     leftBehind: links.filter(function (link) {
       return !link.canRemove;
@@ -521,7 +527,7 @@ function rowDeleteReferencesFromJson(data) {
 
 // One relationship of rowDeleteReferencesFromJson(): the m2m entry, with
 // the referenced_by item for its junction table's foreign key to the row
-function rowDeleteM2MLink(name, relation, simple, referencedBy) {
+function rowDeleteM2MLink(name, relation, editableByDefault, referencedBy) {
   var reference = referencedBy.find(function (item) {
     return (
       item.other_table === relation.junction &&
@@ -537,7 +543,7 @@ function rowDeleteM2MLink(name, relation, simple, referencedBy) {
     column: relation.column,
     junction: relation.junction,
     canRemove: !!relation.can_remove,
-    simple: simple,
+    editableByDefault: editableByDefault,
     extraColumns: (relation.extra_columns || []).map(function (column) {
       return column.name;
     }),
@@ -570,7 +576,7 @@ function rowDeleteReferenceLink(item) {
     column: item.m2m_column,
     junction: item.other_table,
     canRemove: !!item.can_delete,
-    simple: item.simple_junction !== false,
+    editableByDefault: m2mLinksEditableByDefault(item.junction_kind),
     extraColumns: [],
     counted: counted,
     total: counted ? item.count : null,

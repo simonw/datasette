@@ -6942,9 +6942,10 @@ def test_row_delete_dialog_counts_a_self_link_once(page, m2m_server):
 
 
 @pytest.mark.playwright
-def test_m2m_relationship_that_is_not_simple_is_read_only(page, m2m_server):
-    # reviews is detected on users, but it is not a simple junction table
-    # and not configured there: shown, but not editable or deletable
+def test_m2m_repeatable_junction_relationship_has_no_link_field(page, m2m_server):
+    # reviews is detected on users, but it is a repeatable junction table,
+    # and not configured there: shown, with no link
+    # field and no links deleted with the row
     page.goto(f"{m2m_server}m2m/users")
     page.locator('th[data-m2m="reviews"]').wait_for()
     page.locator('tr[data-row="1"] button[data-row-action="edit"]').click()
@@ -6990,8 +6991,8 @@ def test_m2m_relationship_that_is_not_simple_is_read_only(page, m2m_server):
 
 @pytest.fixture
 def m2m_hidden_junction_server(tmp_path):
-    # posts shows only post_cats: post_tags and post_refs are simple
-    # junction tables hidden by the m2m configuration, and the anonymous
+    # posts shows only post_cats: post_tags and post_refs are plain junction
+    # tables hidden by the m2m configuration, and the anonymous
     # actor cannot delete post_refs rows
     db_path = tmp_path / "hidden.db"
     conn = sqlite3.connect(db_path)
@@ -7262,7 +7263,7 @@ def _m2m_schema_server(tmp_path, extra_tables=None):
             role text,
             primary key (movie_id, person_id)
         );
-        -- Not a simple junction table: listed, but can't be removed there
+        -- A repeatable junction table: listed, but can't be removed there
         create table reviews (
             id integer primary key,
             movie_id integer references movies(id),
@@ -7420,7 +7421,10 @@ def test_m2m_alter_dialog_stages_added_relationship(page, m2m_schema_server):
     assert "3 links" in actors.inner_text()
     assert "Extra columns: role." in actors.inner_text()
     reviews = section.locator('.m2m-schema-item[data-junction="reviews"]')
-    assert "Can't be removed here. Not a simple junction table" in reviews.inner_text()
+    assert (
+        "Can't be removed here. It is a repeatable junction table"
+        in reviews.inner_text()
+    )
     assert "Edit its rows, or drop it, on its own table page." in reviews.inner_text()
     assert reviews.locator("button").count() == 0
     save = dialog.locator(".table-alter-save")
@@ -8261,3 +8265,108 @@ def test_m2m_classes_do_not_style_real_columns(page, m2m_class_server):
     assert '"m2m-post_tags"' in labels
     assert '"tags (via post_tags)"' in labels
     assert page.locator(f"{relationship} .m2m-item").inner_text() == "red"
+
+
+@pytest.fixture
+def m2m_memberships_server(tmp_path):
+    # A junction table with extra columns whose primary key is its own id,
+    # with a unique index on the pair
+    db_path = tmp_path / "teams.db"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript("""
+        create table users (id integer primary key, name text);
+        create table teams (id integer primary key, name text);
+        create table memberships (
+            id integer primary key,
+            user_id integer not null references users(id),
+            team_id integer not null references teams(id),
+            role text,
+            unique (user_id, team_id)
+        );
+        insert into users values (1, 'ada');
+        insert into teams values (1, 'red'), (2, 'blue');
+        insert into memberships values (10, 1, 1, 'lead');
+        """)
+        conn.commit()
+    finally:
+        conn.close()
+    config_path = tmp_path / "datasette.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "databases": {
+                    "teams": {
+                        "permissions": {
+                            "insert-row": True,
+                            "update-row": True,
+                            "delete-row": True,
+                        }
+                    }
+                }
+            }
+        )
+    )
+    port = find_free_port()
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "datasette",
+            str(db_path),
+            "--config",
+            str(config_path),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        wait_for_server(process, url)
+        yield url
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+@pytest.mark.playwright
+def test_m2m_edit_dialog_unique_pair_junction_with_its_own_id(
+    page, m2m_memberships_server
+):
+    server = m2m_memberships_server
+    dialog = m2m_dialog(page, f"{server}teams/users/1")
+    field = dialog.locator('.row-edit-m2m-field[data-m2m="memberships"]')
+    chip = field.locator(".m2m-chip[data-key='1']")
+    assert chip.locator(".m2m-chip-label").inner_text() == "red · lead"
+    # Change the role of the existing link
+    chip.locator(".m2m-chip-edit").click()
+    form = field.locator(".m2m-chip-form")
+    form.locator("input[name=role]").fill("owner")
+    form.locator(".m2m-chip-form-done").click()
+    # And add a link with a role
+    field.locator(".m2m-editor-input").click()
+    page.keyboard.type("blu")
+    field.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Enter")
+    field.locator(".m2m-chip-form").wait_for()
+    page.keyboard.type("guest")
+    page.keyboard.press("Enter")
+    with page.expect_navigation():
+        dialog.locator(".row-edit-save").click()
+    rows = httpx2.get(
+        f"{server}teams/memberships.json",
+        params={"_shape": "array", "_sort": "id"},
+    ).json()
+    assert [(r["id"], r["team_id"], r["role"]) for r in rows] == [
+        (10, 1, "owner"),
+        (11, 2, "guest"),
+    ]

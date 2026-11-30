@@ -214,7 +214,7 @@ def m2m_column_header(name, info, table_url):
         "autocomplete_url": info.get("autocomplete_url"),
         "extra_columns": info.get("extra_columns", []),
         "unique_pair": info.get("unique_pair", True),
-        "simple_junction": info.get("simple_junction", True),
+        "junction_kind": info.get("junction_kind", "plain"),
         "pill_columns": info.get("pill_columns", []),
         "pill_columns_more": info.get("pill_columns_more", 0),
         "pill_columns_error": info.get("pill_columns_error"),

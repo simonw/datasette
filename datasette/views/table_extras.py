@@ -1321,12 +1321,12 @@ class ReferencedByExtra(Extra):
         "can be cleared. ``junction`` is ``true`` if the other table is the "
         "junction table of a many-to-many relationship of this table, through "
         "that foreign key, whose links the row delete API's ``delete_m2m`` "
-        "can delete: a simple junction table, or a relationship listed in the "
-        "``m2m`` configuration. This does not depend on whether the ``m2m`` "
+        "can delete: a junction table whose links can be edited, or a "
+        "relationship listed in the ``m2m`` configuration. This does not depend on whether the ``m2m`` "
         "configuration shows the relationship, or on SQLite's JSON functions. "
         "Those items also have the relationship name for ``delete_m2m`` as "
         "``m2m``, the related table as ``m2m_table``, the junction table's "
-        "foreign key to it as ``m2m_column``, ``simple_junction`` and "
+        "foreign key to it as ``m2m_column``, ``junction_kind`` and "
         "``can_delete``, whether the actor can delete the junction table's "
         "rows. For other items ``junction`` is ``false`` and those keys are "
         "``null``. Used by the row delete dialog to say what refers to the "
@@ -1372,7 +1372,7 @@ NOT_A_JUNCTION = {
     "m2m": None,
     "m2m_table": None,
     "m2m_column": None,
-    "simple_junction": None,
+    "junction_kind": None,
     "can_delete": None,
 }
 
@@ -1384,7 +1384,8 @@ async def reference_junction_details(datasette, request, db, table):
     ``delete_m2m`` can delete with a row of ``table``. These are the
     relationships that are shown for the table, plus those that are
     detected but hidden by its ``m2m`` configuration, as long as links can
-    be removed through them (configured, or a simple junction table). The
+    be removed through them (configured, or a junction table whose links can be
+    edited). The
     schema is enough to find them: SQLite's JSON functions are not needed.
     """
     try:
@@ -1412,7 +1413,7 @@ async def reference_junction_details(datasette, request, db, table):
             "m2m": displayed.name,
             "m2m_table": relation.other_table,
             "m2m_column": relation.far_column,
-            "simple_junction": displayed.simple_junction,
+            "junction_kind": displayed.junction_kind,
             "can_delete": displayed.can_remove,
         }
     return junctions

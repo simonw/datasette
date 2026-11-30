@@ -361,6 +361,15 @@ function m2mNumberText(count) {
 }
 
 // Ends text with a full stop, unless it ends with one already
+// The junction_kind of a repeatable junction table
+var M2M_JUNCTION_REPEATABLE = "repeatable";
+
+// Links can be added, removed and changed through plain junction tables
+// and junction tables with extra columns without configuration
+function m2mLinksEditableByDefault(kind) {
+  return kind !== M2M_JUNCTION_REPEATABLE;
+}
+
 function m2mSentence(text) {
   return /[.!?…]$/.test(text) ? text : text + ".";
 }

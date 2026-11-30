@@ -8,8 +8,8 @@ the same pair of tables, junctions with extra columns (one optional, one require
 its own integer primary key, a self-referential junction, text primary keys,
 two unlinked tables to try creating relationships with (awards, studios),
 a row with 10,000 related rows, one with 11,000 (past the count cap), one with 300, and a table that has two
-foreign keys but is NOT a simple junction (reviews): it is shown read-only on
-users, and configured, so it can be edited, on movies.
+foreign keys and is a repeatable junction table (reviews): it is shown with no
+link field on users, and configured, so its links can be edited, on movies.
 
 For the delete dialog's "clear references" options: trailers.movie_id is an
 ordinary nullable foreign key (cleared by default), screenings.movie_id is
@@ -77,7 +77,7 @@ create table related_movies (
     related_id integer not null references movies(id),
     primary key (movie_id, related_id)
 );
--- NOT a simple junction: two foreign keys plus real content
+-- A repeatable junction table: two foreign keys plus real content
 create table reviews (
     id integer primary key,
     movie_id integer references movies(id),

@@ -12,6 +12,7 @@ from datasette.database import QueryInterrupted, columns_for_results
 from datasette.events import DeleteRowEvent, UpdateRowEvent
 from datasette.extras import ExtraScope, extra_names_from_request
 from datasette.m2m import (
+    JUNCTION_REPEATABLE_DESCRIPTION,
     M2M_ROW_DEFAULT_SIZE,
     delete_rows_returning_pks,
     detected_m2m_relations_for_table,
@@ -1091,10 +1092,11 @@ async def _m2m_to_delete(datasette, request, resolved, delete_m2m):
         )
     if not_editable:
         raise _BodyError(
-            "Cannot delete links through {}: not a simple junction table. "
-            "List the relationship in the m2m configuration for {} to "
-            "delete its links with the row, or delete those rows "
-            "directly".format(", ".join(not_editable), table)
+            "Cannot delete links through {}: it is {}. List the relationship in "
+            "the m2m configuration for {} to delete its links with the row, "
+            "or delete those rows on the junction table".format(
+                ", ".join(not_editable), JUNCTION_REPEATABLE_DESCRIPTION, table
+            )
         )
     denied = [d for d in found if not d.can_remove]
     if denied:

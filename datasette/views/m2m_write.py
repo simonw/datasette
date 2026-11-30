@@ -15,6 +15,7 @@ import json
 from datasette.events import DeleteRowEvent, InsertRowsEvent, UpdateRowEvent
 from datasette.m2m import (
     _NUMERIC_RE,
+    JUNCTION_REPEATABLE_DESCRIPTION,
     M2M_MAX_SIZE,
     M2M_ROW_DEFAULT_SIZE,
     _displayed_from_relation,
@@ -188,12 +189,11 @@ def _parse_create(create, displayed):
 def _not_editable_message(displayed, table):
     junction = displayed.relation.junction
     return (
-        f"Cannot edit links through {junction}: it is not a simple junction "
-        "table, because it has columns other than its two foreign keys and its "
-        "primary key is not those two columns, or it does not have exactly two "
-        f"foreign keys. Edit rows in the {junction} table directly, or list "
-        f"{displayed.name} in the m2m configuration for {table} to edit "
-        "links through it here"
+        f"Cannot edit links through {junction}: it is "
+        f"{JUNCTION_REPEATABLE_DESCRIPTION}. Edit its rows on the {junction} "
+        "table, or list "
+        f"{displayed.name} in the m2m configuration for {table} to edit links "
+        "here"
     )
 
 

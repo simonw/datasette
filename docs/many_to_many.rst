@@ -48,15 +48,16 @@ How relationships are detected
 
 A table is treated as a junction table for another table if it has exactly two foreign keys, each on a single column, and at least one of them points at that other table.
 
-Simple junction tables
-~~~~~~~~~~~~~~~~~~~~~~
+Kinds of junction table
+~~~~~~~~~~~~~~~~~~~~~~~
 
-A junction table is a **simple junction table** if, as well as that:
+Every junction table is one of three kinds:
 
-- its primary key is exactly its two foreign key columns, or
-- it has no columns other than its two foreign key columns, apart from an optional single-column ``INTEGER`` primary key.
+- A **plain junction table** has nothing but its two foreign key columns, apart from an optional single-column ``INTEGER`` primary key, such as ``movie_genres`` and ``movie_tags`` below.
+- A **junction table with extra columns** has columns that describe each link, its :ref:`extra columns <many_to_many_extra_columns>`, and each pair of rows appears in it only once: its primary key, or a unique index or constraint without a ``where`` clause, is exactly its two foreign key columns, in either order. ``movie_actors`` above, with its ``role``, is one.
+- A **repeatable junction table** has columns of its own, and the same pair of rows can appear in it more than once, such as a ``reviews (id, movie_id, user_id, stars, body)`` table where a user can review a movie twice. These are described :ref:`below <many_to_many_repeatable>`.
 
-``movie_actors`` above is a simple junction table of the first kind, which can have :ref:`extra columns <many_to_many_extra_columns>` such as ``role``. These are simple junction tables too:
+Plain junction tables and junction tables with extra columns are **junction tables whose links can be edited**: links can be added, removed and changed through them from the rows they link, including the values of their extra columns, in the row edit and insert dialogs and with the :ref:`write API <M2MWriteView>`, without any configuration. A link is found by its pair of rows, whatever the junction table's primary key. These are plain junction tables:
 
 .. code-block:: sql
 
@@ -72,10 +73,50 @@ A junction table is a **simple junction table** if, as well as that:
         tag_id integer references tags(id)
     );
 
-Other junction tables
-~~~~~~~~~~~~~~~~~~~~~
+A plain junction table stays plain even if nothing stops a pair from appearing twice, since a second row with nothing but the same two keys says nothing more. Hidden columns of virtual tables are not counted as columns, but generated columns are. ``WITHOUT ROWID`` makes no difference. Some examples, for a table with foreign keys ``a`` and ``b``:
 
-A table such as ``reviews (id, movie_id, user_id, stars, body)`` is a junction table, but not a simple one: it has other columns, and its primary key is not its two foreign keys. Its rows hold data of their own, not just links. Relationships through junction tables like this are shown, and can be filtered and faceted by. Their links cannot be added, removed or changed from the rows they link, though: the row edit and insert dialogs of the two tables have no link field for them, the link :ref:`write API <M2MWriteView>` and the ``m2m`` key of the row update and insert APIs refuse them, and deleting a row does not delete them. Their rows are edited like those of any other table, on the junction table's own pages or with the ordinary row APIs: a review is edited on the ``reviews`` table. The right half of each split pill links to the junction table row, where it can be edited. To edit the links from the rows they link, list the relationship in the :ref:`m2m table configuration <table_configuration_m2m>`.
+.. list-table::
+   :header-rows: 1
+
+   * - Columns, primary key and indexes
+     - Kind
+   * - ``a``, ``b``, with no primary key, or primary key ``(a, b)``
+     - Plain
+   * - ``id INTEGER PRIMARY KEY``, ``a``, ``b``
+     - Plain
+   * - ``a INTEGER PRIMARY KEY``, ``b``: one foreign key is the primary key, and there are no other columns
+     - Plain
+   * - ``a``, ``b``, ``role``, primary key ``(a, b)`` or ``(b, a)``
+     - Extra columns
+   * - ``id INTEGER PRIMARY KEY``, ``a``, ``b``, ``role``, with a unique index or ``UNIQUE`` constraint on ``(a, b)``
+     - Extra columns
+   * - ``a``, ``b``, ``role``, no primary key, with a unique index on ``(a, b)``
+     - Extra columns
+   * - ``id INTEGER PRIMARY KEY``, ``a``, ``b``, ``note``, with no unique index on the pair
+     - Repeatable
+   * - The same with a unique index on ``(a, b, note)``, or a partial unique index on ``(a, b)`` with a ``where`` clause
+     - Repeatable
+   * - ``id INT PRIMARY KEY`` or ``id TEXT PRIMARY KEY``, ``a``, ``b``: the ``id`` is a column of its own, not the rowid
+     - Repeatable
+   * - ``a``, ``b``, ``note``, no primary key
+     - Repeatable
+   * - ``a``, ``b``, ``n``, primary key ``(a, b, n)``
+     - Repeatable
+   * - ``a INTEGER PRIMARY KEY``, ``b``, ``note``: one foreign key is the primary key and there are other columns. Only a key on exactly the two foreign key columns counts, so this is repeatable, although each ``a`` can only appear once
+     - Repeatable
+   * - ``a``, ``b`` and a generated column, no primary key
+     - Repeatable
+
+To make a repeatable junction table's links editable from the related rows, add a unique index on its two foreign key columns, if each pair should only appear once, or list the relationship in the :ref:`m2m table configuration <table_configuration_m2m>`.
+
+The ``junction_kind`` key of the :ref:`m2m extra <json_api_m2m_extra>` says which kind a relationship's junction table is: ``plain``, ``extra_columns`` or ``repeatable``.
+
+.. _many_to_many_repeatable:
+
+Repeatable junction tables
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A repeatable junction table, such as ``reviews (id, movie_id, user_id, stars, body)``, has columns of its own, and the same pair of rows can appear in it more than once: a user can review a movie twice. Relationships through repeatable junction tables are shown, and can be filtered and faceted by, with one pill for each link. Links through a repeatable junction table can't be edited from the related rows, because a row can be linked to the same row several times; edit them on the junction table itself. The row edit and insert dialogs of the two tables have no link field for them, the link :ref:`write API <M2MWriteView>` and the ``m2m`` key of the row update and insert APIs refuse them, and deleting a row does not delete them unless they are named. Their rows are edited like those of any other table, on the junction table's own pages or with the ordinary row APIs: a review is edited on the ``reviews`` table. The right half of each split pill links to the junction table row, where it can be edited.
 
 They are also only shown if the foreign key column that points at the table is indexed, as the first column of an index without a ``where`` clause. Tables like these are often large tables of data, where showing the relationship without an index would make the page slow:
 
@@ -83,12 +124,12 @@ They are also only shown if the foreign key column that points at the table is i
 
     create index reviews_movie_id on reviews(movie_id);
 
-Listing a relationship in the :ref:`m2m table configuration <table_configuration_m2m>` lets actors with the :ref:`permissions <many_to_many_permissions>` add, remove and change its links from the rows they link, whether or not its junction table is simple, and shows it whether or not it is indexed. The ``simple_junction`` key of the :ref:`m2m extra <json_api_m2m_extra>` says whether a relationship's junction table is simple.
+Listing a relationship in the :ref:`m2m table configuration <table_configuration_m2m>` lets actors with the :ref:`permissions <many_to_many_permissions>` add, remove and change its links from the rows they link, whatever the kind of its junction table, and shows it whether or not it is indexed.
 
 Tables that are not junction tables
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A table with three or more foreign keys is not treated as a junction table. Nor is a table with a foreign key to itself, such as a ``categories`` table with a ``parent_id``, unless it is a simple junction table. Relationships through tables like these can still be shown by listing them in the :ref:`m2m table configuration <table_configuration_m2m>`.
+A table with three or more foreign keys is not treated as a junction table. Nor is a table with a foreign key to itself, such as a ``categories`` table with a ``parent_id``, unless it is a plain junction table or a junction table with extra columns. Relationships through tables like these can still be shown by listing them in the :ref:`m2m table configuration <table_configuration_m2m>`.
 
 Relationships are only shown for tables with a single-column primary key. Tables with a compound primary key, tables without a primary key that use ``rowid``, and views do not show them.
 
@@ -143,7 +184,7 @@ Some junction tables can link the same pair of rows more than once. ``reviews (i
 Configuring relationships
 -------------------------
 
-The ``m2m`` table configuration key controls which relationships are shown for a table. Set it to ``false`` to show none, or to a list of relationship names to show exactly those, in that order, with optional labels and :ref:`pill columns <many_to_many_pill_columns>`. Listing a relationship also lets its links be edited from the rows they link when its junction table is not simple. See :ref:`table_configuration_m2m`.
+The ``m2m`` table configuration key controls which relationships are shown for a table. Set it to ``false`` to show none, or to a list of relationship names to show exactly those, in that order, with optional labels and :ref:`pill columns <many_to_many_pill_columns>`. Listing a relationship also lets its links be edited from the rows they link when it goes through a :ref:`repeatable junction table <many_to_many_repeatable>`. See :ref:`table_configuration_m2m`.
 
 .. _many_to_many_labels:
 
@@ -341,7 +382,7 @@ The list includes every relationship that the actor can use as a filter: first t
 Editing links in the row dialogs
 --------------------------------
 
-The row edit dialog, available from the table page and from the "Edit row" item in the row actions menu on the row page, has a field for each relationship the actor can edit, under a "Related rows" heading after the row's columns. The insert row dialog has the same fields, for choosing rows to link the new row to. Relationships through a junction table that is not :ref:`simple <many_to_many_detection>` have no field, unless they are :ref:`configured <table_configuration_m2m>`. The search box is only available when the junction table's foreign key points at the related table's primary key.
+The row edit dialog, available from the table page and from the "Edit row" item in the row actions menu on the row page, has a field for each relationship the actor can edit, under a "Related rows" heading after the row's columns. The insert row dialog has the same fields, for choosing rows to link the new row to. Relationships through :ref:`repeatable junction tables <many_to_many_repeatable>` have no field, unless they are :ref:`configured <table_configuration_m2m>`. The search box is only available when the junction table's foreign key points at the related table's primary key.
 
 The rows that are currently linked are shown as chips:
 
@@ -378,11 +419,11 @@ The delete row dialog, on the table page and in the row actions menu of the row 
 
 Then come the options. Above them a single sentence says what leaving a checkbox unticked does: "Anything left unticked stays behind, pointing at this deleted row's old ID.", or, when there is only one checkbox, "If the box below is left unticked, those rows keep pointing at this deleted row's old ID." It is left out when there are no checkboxes.
 
-- A checkbox, checked by default, deletes the links through :ref:`simple junction tables <many_to_many_detection>`, for example "Also delete 20 linked rows". A note under it says how many rows that is in each junction table, such as "9 movie_actors rows and 11 movie_genres rows." A row that is linked to itself through a :ref:`self-referential junction table <many_to_many_self_referential>` is counted once. Relationships whose junction table the actor cannot delete rows from, which needs the :ref:`actions_delete_row` permission, are listed separately as links that will be left behind.
-- Relationships through a junction table that is not simple, such as a :ref:`configured <table_configuration_m2m>` ``reviews`` table whose rows have stars and text of their own, get a choice of three, under a heading such as "3 reviews rows (each has its own stars and body)": "Keep them, and clear their ``movie_id``", which keeps the rows and sets the column that points at the deleted row to null, and is only offered if that column can be cleared; "Delete them"; and "Leave them pointing at this deleted row's old ID". The first is the default, or the last when the column can't be cleared, or "Delete them" if the foreign key is declared with ``ON DELETE CASCADE``.
-- Each other table that references the row through a column that can be cleared gets a checkbox, checked by default, such as "Clear ``user_id`` in 4 reviews rows", with the note "The rows are kept, but will no longer say which users row they belonged to." A table that references the row through two columns gets a checkbox for each. Rows of a junction table whose links can be deleted with the row are never offered as a column to clear, even when the :ref:`m2m table configuration <table_configuration_m2m>` hides the relationship or relationships cannot be shown at all because SQLite lacks its JSON functions: they are deleted with the checkbox above, or, if the actor cannot delete them, listed as links that will be left behind. Junction tables that are not simple and are not configured are treated like any other referencing table: their foreign key can be cleared, but their rows are never deleted.
+- A checkbox, checked by default, deletes the links through plain junction tables and junction tables with extra columns (:ref:`many_to_many_detection`), for example "Also delete 20 linked rows". A note under it says how many rows that is in each junction table, such as "9 movie_actors rows and 11 movie_genres rows." A row that is linked to itself through a :ref:`self-referential junction table <many_to_many_self_referential>` is counted once. Relationships whose junction table the actor cannot delete rows from, which needs the :ref:`actions_delete_row` permission, are listed separately as links that will be left behind.
+- Relationships through :ref:`repeatable junction tables <many_to_many_repeatable>`, such as a :ref:`configured <table_configuration_m2m>` ``reviews`` table whose rows have stars and text of their own, get a choice of three, under a heading such as "3 reviews rows (each has its own stars and body)": "Keep them, and clear their ``movie_id``", which keeps the rows and sets the column that points at the deleted row to null, and is only offered if that column can be cleared; "Delete them"; and "Leave them pointing at this deleted row's old ID". The first is the default, or the last when the column can't be cleared, or "Delete them" if the foreign key is declared with ``ON DELETE CASCADE``.
+- Each other table that references the row through a column that can be cleared gets a checkbox, checked by default, such as "Clear ``user_id`` in 4 reviews rows", with the note "The rows are kept, but will no longer say which users row they belonged to." A table that references the row through two columns gets a checkbox for each. Rows of a junction table whose links can be deleted with the row are never offered as a column to clear, even when the :ref:`m2m table configuration <table_configuration_m2m>` hides the relationship or relationships cannot be shown at all because SQLite lacks its JSON functions: they are deleted with the checkbox above, or, if the actor cannot delete them, listed as links that will be left behind. Repeatable junction tables whose relationships are not configured are treated like any other referencing table: their foreign key can be cleared, but their rows are never deleted.
 
-The notes say the same whatever is chosen. The Delete button says what will happen: "Delete row", "Delete row and 20 linked rows", "Delete row, clear 4 references" or "Delete row and 20 linked rows, clear 4 references". Rows deleted through the choice for a junction table that is not simple count as linked rows. Clearing references, deleting the links and deleting the row happen in one transaction. The dialog's body scrolls as one column below the title, with the Cancel and Delete buttons always in view under it.
+The notes say the same whatever is chosen. The Delete button says what will happen: "Delete row", "Delete row and 20 linked rows", "Delete row, clear 4 references" or "Delete row and 20 linked rows, clear 4 references". Rows deleted through the choice for a repeatable junction table count as linked rows. Clearing references, deleting the links and deleting the row happen in one transaction. The dialog's body scrolls as one column below the title, with the Cancel and Delete buttons always in view under it.
 
 A row that nothing points at gets the plain dialog. While the dialog is finding out what points at the row it says "Checking what links to this row…", and the Delete button keeps focus but does nothing, so pressing Enter straight away cannot delete the row without its links. If the dialog cannot find out what points at the row, it says so, and the row can then be deleted, without deleting links or clearing references.
 
@@ -393,7 +434,7 @@ The dialog uses the ``delete_m2m`` and ``clear_references`` keys of the :ref:`ro
 Creating and removing relationships
 -----------------------------------
 
-Creating a relationship between two tables creates a simple junction table for it. For ``movies`` and ``tags`` this is:
+Creating a relationship between two tables creates a plain junction table for it. For ``movies`` and ``tags`` this is:
 
 .. code-block:: sql
 
@@ -414,20 +455,20 @@ Both tables need a single-column primary key. A relationship cannot be created f
 
 The new relationship is shown on the table and row pages, and in the row edit dialog, straight away, unless the :ref:`m2m table configuration <table_configuration_m2m>` of the table lists its relationships or turns them off. Datasette does not change the configuration: add the new relationship's name to the list to show it. The dialogs say when this is the case.
 
-Removing a relationship drops its junction table, deleting all of its links and the values of their extra columns. Only relationships through simple junction tables can be removed this way, since the rows of other junction tables hold data of their own.
+Removing a relationship drops its junction table, deleting all of its links and the values of their extra columns. Only relationships through plain junction tables and junction tables with extra columns can be removed this way, since the rows of :ref:`repeatable junction tables <many_to_many_repeatable>` hold data of their own.
 
 .. _many_to_many_creating_ui:
 
 In the alter table dialog
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The alter table dialog has a "Relationships" section after the columns. It lists the junction tables that link the table to other tables, each with the related table, the name of the junction table, linking to it, and the number of links, counted up to 10,000. It also names any extra columns, says if a relationship is not shown because of the table's configuration, and says of each junction table that is not :ref:`simple <many_to_many_detection>` that it can't be removed here, since its rows may hold data of their own. Its rows can still be edited, and the table dropped, on its own table page.
+The alter table dialog has a "Relationships" section after the columns. It lists the junction tables that link the table to other tables, each with the related table, the name of the junction table, linking to it, and the number of links, counted up to 10,000. It also names any extra columns, says if a relationship is not shown because of the table's configuration, and says of each :ref:`repeatable junction table <many_to_many_repeatable>` that it can't be removed here, since its rows may hold data of their own. Its rows can still be edited, and the table dropped, on its own table page.
 
 Nothing is created or dropped straight away. Changes to relationships are made in the dialog alongside changes to the columns, listed together under "Review changes", and applied together by "Apply changes", in a single transaction: if any of them fails, none of them are applied. "Cancel" discards all of them.
 
 "Add relationship…" opens a form below the list for choosing the table to link to, from the tables in the database with a single-column primary key, including the table itself, or "A new table…". A new table is created with an ``id`` integer primary key and one text column, which is used as its :ref:`label <many_to_many_labels>`: give it a name, and a name for that column, which defaults to ``name``. The junction table name is filled in with the suggested name, avoiding names already in use and the names of other relationships being added, and can be changed. Unless it is changed, it follows the table's new name if the table is being renamed. "Add relationship" adds it to the list, marked "New", with an "Undo" button that takes it off again. If the table's :ref:`m2m table configuration <table_configuration_m2m>` lists its relationships, the new entry says that it will not be shown until it is added to that list.
 
-Relationships through simple junction tables have a "Remove" button, for actors with the :ref:`actions_drop_table` permission on the junction table. It marks the relationship "Will be removed", with an "Undo" button.
+Relationships through plain junction tables and junction tables with extra columns have a "Remove" button, for actors with the :ref:`actions_drop_table` permission on the junction table. It marks the relationship "Will be removed", with an "Undo" button.
 
 The review step lists new relationships as "Create junction table ``awards_people`` linking people to awards", after "Create table ``awards`` with columns id, name" for a new table. It lists each relationship to be removed, such as "Drop junction table ``movie_actors``, deleting 21,466 rows and its role data", giving the exact number of rows in the junction table and naming the extra columns whose data will be lost, with a checkbox, which is not checked, such as "Confirm: delete movie_actors and its 21,466 rows" ("Confirm: delete movie_actors" when it has no rows). "Apply changes" stays disabled until every one of these is checked. A removed relationship cannot be undone once the changes are applied.
 
@@ -482,7 +523,7 @@ The queries look up links using the junction table's foreign key columns, so bot
 
     create index movie_actors_person_id on movie_actors(person_id);
 
-Without these indexes, large junction tables are likely to time out. Relationships through junction tables that are not simple are not shown at all without an index, unless they are configured, see :ref:`many_to_many_detection`.
+Without these indexes, large junction tables are likely to time out. Relationships through :ref:`repeatable junction tables <many_to_many_repeatable>` are not shown at all without an index, unless they are configured.
 
 Limits
 ~~~~~~
@@ -531,7 +572,7 @@ Datasette's own permission checks also use the JSON functions, so a build withou
 Permissions
 -----------
 
-A relationship is only shown, and only returned by the JSON API, if the actor has the :ref:`actions_view_table` permission for both its junction table and its related table. Links cannot be changed in a database that is :ref:`immutable <performance_immutable_mode>`, or through a junction table that is not a :ref:`simple junction table <many_to_many_detection>` unless the relationship is :ref:`configured <table_configuration_m2m>`.
+A relationship is only shown, and only returned by the JSON API, if the actor has the :ref:`actions_view_table` permission for both its junction table and its related table. Links cannot be changed in a database that is :ref:`immutable <performance_immutable_mode>`, or through a :ref:`repeatable junction table <many_to_many_repeatable>` unless the relationship is :ref:`configured <table_configuration_m2m>`.
 
 .. list-table::
    :header-rows: 1

@@ -15,10 +15,12 @@ databases:
       set-column-type: true
     tables:
       movies:
-        # reviews is not a simple junction table (it has an id, two foreign
-        # keys and other columns), so it is read-only unless configured. It
+        # reviews is a repeatable junction table (an id, two foreign keys
+        # and other columns, and a user can review a movie twice), so its
+        # links can't be edited from the related rows unless configured. It
         # is listed here to show a relationship whose links are not unique
-        # and carry a lot of data. On users it is detected, read-only.
+        # and carry a lot of data. On users it is detected, with no link
+        # field.
         # movie_actors has one extra column, role, so its pills show it by
         # default. movie_crew has three (job, department, credited): here
         # pill_columns shows just job, then "+2" for the other two. On

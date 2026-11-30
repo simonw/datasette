@@ -15,6 +15,7 @@ import sqlite_utils
 from datasette.database import QueryInterrupted
 from datasette.events import CreateTableEvent, DropTableEvent
 from datasette.m2m import (
+    JUNCTION_REPEATABLE_DESCRIPTION,
     M2M_COUNT_CAP,
     _all_foreign_keys,
     _displayed_from_relation,
@@ -22,7 +23,8 @@ from datasette.m2m import (
     _two_foreign_keys,
     detected_m2m_relations_for_table,
     displayed_m2m_relations_for_table,
-    junction_is_simple,
+    junction_kind,
+    links_editable_by_default,
     m2m_relation_metadata,
     resolve_m2m_relation,
 )
@@ -38,10 +40,8 @@ from datasette.utils.sqlite import check_structured_write_table
 
 from .base import BaseView
 
-NOT_SIMPLE_REASON = (
-    "Not a simple junction table: it has columns of its own and its primary "
-    "key is not its two foreign keys, so its rows may hold data, not just links"
-)
+# Why the alter dialog cannot remove a repeatable junction table
+JUNCTION_REPEATABLE_REASON = "It is " + JUNCTION_REPEATABLE_DESCRIPTION
 
 
 async def _json_body(request):
@@ -286,7 +286,7 @@ class M2MCreateView(BaseView):
 
 async def _junction_for_table(datasette, request, db, table, junction):
     """
-    ``(pairs, simple)`` for ``junction`` if it is a table with exactly two
+    ``(pairs, kind)`` for ``junction`` if it is a table with exactly two
     single-column foreign keys, at least one of them to ``table``, that the
     actor can see. Raises ``M2MSchemaError`` otherwise.
     """
@@ -305,7 +305,7 @@ async def _junction_for_table(datasette, request, db, table, junction):
     pairs = _two_foreign_keys(fks)
     if pairs is None or not any(_same_table(other, table) for _, other in pairs):
         raise not_found
-    return pairs, await junction_is_simple(db, junction)
+    return pairs, await junction_kind(db, junction)
 
 
 async def _extra_column_names(db, junction, pairs):
@@ -343,19 +343,20 @@ async def _count_capped(datasette, db, table):
 async def check_m2m_drop(datasette, request, db, table, junction):
     """
     Raise ``M2MSchemaError`` unless the actor can remove the relationship
-    through ``junction``: it must be a simple junction table of ``table``,
+    through ``junction``: it must be a junction table of ``table`` whose
+    links can be edited (see ``links_editable_by_default()``),
     and the actor needs ``drop-table`` on it. Returns ``(pairs, names)``,
     the junction's foreign keys and the names of the relationships of
     ``table`` that go through it.
     """
     if not db.is_mutable:
         raise M2MSchemaError("Database is immutable", 403)
-    pairs, simple = await _junction_for_table(datasette, request, db, table, junction)
-    if not simple:
+    pairs, kind = await _junction_for_table(datasette, request, db, table, junction)
+    if not links_editable_by_default(kind):
         raise M2MSchemaError(
-            f"Cannot remove {junction}: it is not a simple junction table, "
-            "so its rows may hold data of their own. Drop the table itself "
-            "if you want to delete it"
+            f"Cannot remove {junction}: it is {JUNCTION_REPEATABLE_DESCRIPTION}, "
+            "so its rows may hold data of their own. Drop the table itself if "
+            "you want to delete it"
         )
     if not await datasette.allowed(
         action="drop-table",
@@ -503,9 +504,10 @@ class M2MRelationshipsView(BaseView):
         )
         junctions = []
         for junction, items in by_junction.items():
-            simple = await junction_is_simple(db, junction)
+            kind = await junction_kind(db, junction)
+            editable = links_editable_by_default(kind)
             can_drop = (
-                simple
+                editable
                 and db.is_mutable
                 and await self.ds.allowed(
                     action="drop-table",
@@ -526,11 +528,13 @@ class M2MRelationshipsView(BaseView):
                     "links": links,
                     "links_capped": links_capped,
                     "links_timed_out": links_timed_out,
-                    "simple_junction": simple,
+                    "junction_kind": kind,
                     "extra_columns": [c.name for c in first.extra_columns],
                     "displayed": any(d.name in displayed_names for d in items),
                     "can_remove": bool(can_drop),
-                    "read_only_reason": None if simple else NOT_SIMPLE_REASON,
+                    "read_only_reason": (
+                        None if editable else JUNCTION_REPEATABLE_REASON
+                    ),
                     "relationships": [
                         dict(
                             m2m_relation_metadata(self.ds, db, d),

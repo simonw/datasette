@@ -1193,7 +1193,7 @@ async def _count(ds, table):
     ).first()[0]
 
 
-async def test_m2m_detection_not_simple_is_read_only():
+async def test_m2m_detection_repeatable_junction_has_no_link_editing():
     ds = await _loose_ds()
     root = _write_token(ds)
     # reviews is detected, ratings (no index) and categories (a tree) are not
@@ -1203,7 +1203,7 @@ async def test_m2m_detection_not_simple_is_read_only():
     m2m = response.json()["m2m"]
     assert list(m2m) == ["movie_genres", "reviews"]
     reviews = m2m["reviews"]
-    assert reviews["simple_junction"] is False
+    assert reviews["junction_kind"] == "repeatable"
     assert (reviews["can_add"], reviews["can_remove"], reviews["can_update"]) == (
         False,
         False,
@@ -1211,7 +1211,7 @@ async def test_m2m_detection_not_simple_is_read_only():
     )
     assert reviews["rows"]["1"]["total"] == 2
     genres = m2m["movie_genres"]
-    assert genres["simple_junction"] is True
+    assert genres["junction_kind"] == "plain"
     assert genres["can_add"] and genres["can_remove"]
     # The other direction
     response = await ds.client.get("/data/users.json?_extra=m2m")
@@ -1229,18 +1229,18 @@ async def test_m2m_detection_not_simple_is_read_only():
     assert th["data-m2m-can-remove"] == "0"
     columns = json.loads(soup.select_one("script.datasette-m2m-columns").string)
     reviews_column = next(c for c in columns if c["name"] == "reviews")
-    assert reviews_column["simple_junction"] is False
+    assert reviews_column["junction_kind"] == "repeatable"
     assert not reviews_column["can_add"]
 
 
-async def test_m2m_write_refuses_relationship_that_is_not_simple():
+async def test_m2m_write_refuses_repeatable_junction_relationship():
     ds = await _loose_ds()
     for name in ("reviews", "ratings"):
         response = await _post_m2m(ds, f"/data/movies/1/-/m2m/{name}", {"add": [2]})
         assert response.status_code == 400, response.text
         error = response.json()["errors"][0]
         assert error.startswith(
-            f"Cannot edit links through {name}: it is not a simple junction table"
+            f"Cannot edit links through {name}: it is a repeatable junction table"
         )
         assert f"list {name} in the m2m configuration for movies" in error
     assert await _count(ds, "reviews") == 3
@@ -1248,19 +1248,19 @@ async def test_m2m_write_refuses_relationship_that_is_not_simple():
     response = await _delete(ds, "/data/movies/1/-/delete", {"delete_m2m": ["reviews"]})
     assert response.status_code == 400
     assert response.json()["errors"][0].startswith(
-        "Cannot delete links through reviews: not a simple junction table"
+        "Cannot delete links through reviews: it is a repeatable junction table"
     )
     assert await _count(ds, "reviews") == 3
 
 
-async def test_m2m_configured_relationship_that_is_not_simple_is_editable():
+async def test_m2m_configured_repeatable_junction_relationship_is_editable():
     ds = await _loose_ds(
         {"databases": {"data": {"tables": {"movies": {"m2m": ["reviews"]}}}}}
     )
     root = _headers(_write_token(ds))
     response = await ds.client.get("/data/movies/1.json?_extra=m2m", headers=root)
     reviews = response.json()["m2m"]["reviews"]
-    assert reviews["simple_junction"] is False
+    assert reviews["junction_kind"] == "repeatable"
     assert reviews["can_add"] and reviews["can_remove"] and reviews["can_update"]
     response = await _post_m2m(ds, "/data/movies/2/-/m2m/reviews", {"add": [2]})
     assert response.status_code == 200, response.text
@@ -1311,7 +1311,7 @@ async def test_m2m_extra_table_json(movies_ds):
             }
         ],
         "unique_pair": True,
-        "simple_junction": True,
+        "junction_kind": "extra_columns",
         "pill_columns": ["role"],
         "pill_columns_more": 0,
         "pill_columns_error": None,
@@ -3046,10 +3046,11 @@ async def test_row_delete_m2m_permission_denied(movies_ds):
             # ?_m2m.reviews= works, but links cannot be deleted through it
             {"delete_m2m": ["reviews"]},
             (
-                "Cannot delete links through reviews: not a simple junction "
-                "table. List the relationship in the m2m configuration for "
-                "movies to delete its links with the row, or delete those rows "
-                "directly"
+                "Cannot delete links through reviews: it is a repeatable junction "
+                "table, where the same rows can be linked more than once. List "
+                "the relationship in the m2m "
+                "configuration for movies to delete its links with the row, or "
+                "delete those rows on the junction table"
             ),
         ),
         (
@@ -3434,7 +3435,7 @@ JUNCTION_REFERENCES_SCHEMA = """
     create table tags (id integer primary key, name text);
     create table cats (id integer primary key, name text);
     create table places (id integer primary key, name text);
-    -- Simple junction tables
+    -- A plain junction table, and one with extra columns
     create table post_tags (
         id integer primary key,
         post_id integer references posts(id),
@@ -3445,7 +3446,7 @@ JUNCTION_REFERENCES_SCHEMA = """
         cat_id integer references cats(id),
         primary key (post_id, cat_id)
     );
-    -- Not simple: shown if configured, read-only if only detected
+    -- A repeatable junction table: links only editable if configured
     create table post_places (
         id integer primary key,
         post_id integer references posts(id),
@@ -3474,7 +3475,7 @@ JUNCTION_KEYS = (
     "m2m",
     "m2m_table",
     "m2m_column",
-    "simple_junction",
+    "junction_kind",
     "can_delete",
 )
 
@@ -3529,9 +3530,24 @@ async def test_referenced_by_extra_marks_junction_tables(m2m_config, shown):
     ds = await _junction_references_ds(tables)
     m2m, details = await _junction_details(ds)
     assert m2m == shown
-    assert details["post_tags"] == (True, "post_tags", "tags", "tag_id", True, True)
-    assert details["post_cats"] == (True, "post_cats", "cats", "cat_id", True, True)
-    # Not simple, so not a relationship whose links delete_m2m deletes; and
+    assert details["post_tags"] == (
+        True,
+        "post_tags",
+        "tags",
+        "tag_id",
+        "plain",
+        True,
+    )
+    assert details["post_cats"] == (
+        True,
+        "post_cats",
+        "cats",
+        "cat_id",
+        "plain",
+        True,
+    )
+    # A repeatable junction table, so not a relationship whose links delete_m2m
+    # deletes unless configured; and
     # an ordinary reference: unchanged
     not_a_junction = (False, None, None, None, None, None)
     assert details["post_places"] == not_a_junction
@@ -3547,7 +3563,7 @@ async def test_referenced_by_extra_configured_junction_with_data():
         "post_places",
         "places",
         "place_id",
-        False,
+        "repeatable",
         True,
     )
     assert details["post_tags"][:2] == (True, "post_tags")
@@ -3563,7 +3579,14 @@ async def test_referenced_by_extra_junction_permission_denied():
         }
     )
     _, details = await _junction_details(ds)
-    assert details["post_tags"] == (True, "post_tags", "tags", "tag_id", True, False)
+    assert details["post_tags"] == (
+        True,
+        "post_tags",
+        "tags",
+        "tag_id",
+        "plain",
+        False,
+    )
     assert details["post_cats"][-1] is True
 
 
@@ -4711,3 +4734,255 @@ async def test_relationships_resolved_once_per_request(movies_ds, monkeypatch):
     before = len(resolved)
     await movies_ds.client.get("/data/movies")
     assert len(resolved) > before
+
+
+# The kind of every table with exactly two single-column foreign keys, see
+# junction_kind() and the table in docs/many_to_many.rst
+_AB = "a references xs(id), b references ys(id)"
+JUNCTION_KIND_CASES = (
+    # Nothing but the two foreign keys, and perhaps an integer id
+    (f"j ({_AB})", "plain"),
+    (f"j (id integer primary key, {_AB})", "plain"),
+    (f"j ({_AB}, primary key (a, b))", "plain"),
+    (f"j ({_AB}, primary key (a, b)) without rowid", "plain"),
+    ("j (a integer primary key references xs(id), b references ys(id))", "plain"),
+    # Extra columns, each pair once
+    (f"j ({_AB}, role text, primary key (a, b))", "extra_columns"),
+    (f"j ({_AB}, role text, primary key (b, a)) without rowid", "extra_columns"),
+    (f"j (id integer primary key, {_AB}, role text, unique (a, b))", "extra_columns"),
+    (f"j (id integer primary key, {_AB}, role text, unique (b, a))", "extra_columns"),
+    (
+        f"j (id integer primary key, {_AB}, role text, unique (a, b)) without rowid",
+        "extra_columns",
+    ),
+    (f"j ({_AB}, role text, unique (a, b))", "extra_columns"),
+    # Columns of their own, and the same pair can appear more than once
+    (f"j (id integer primary key, {_AB}, note text)", "repeatable"),
+    (
+        f"j (id integer primary key, {_AB}, note text, unique (a, b, note))",
+        "repeatable",
+    ),
+    (f"j (id int primary key, {_AB})", "repeatable"),
+    (f"j (id text primary key, {_AB})", "repeatable"),
+    (
+        "j (a integer primary key references xs(id), b references ys(id), note text)",
+        "repeatable",
+    ),
+    (f"j ({_AB}, note text)", "repeatable"),
+    (f"j ({_AB}, n integer, primary key (a, b, n))", "repeatable"),
+    # Not two foreign keys: only through configuration
+    (f"j ({_AB}, c references xs(id))", "repeatable"),
+)
+
+
+@pytest.mark.parametrize("table,kind", JUNCTION_KIND_CASES)
+async def test_junction_kind(table, kind):
+    from datasette.m2m import junction_kind
+
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_m2m_junction_kind_" + str(abs(hash(table))))
+    await db.execute_write_script(
+        "create table xs (id integer primary key); "
+        "create table ys (id integer primary key); "
+        f"create table {table};"
+    )
+    assert await junction_kind(db, "j") == kind
+
+
+async def test_junction_kind_partial_unique_index_is_repeatable():
+    from datasette.m2m import junction_kind
+
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_m2m_junction_kind_partial")
+    await db.execute_write_script(
+        "create table xs (id integer primary key); "
+        "create table ys (id integer primary key); "
+        f"create table j (id integer primary key, {_AB}, note text); "
+        "create unique index j_pair on j(a, b) where note is not null;"
+    )
+    assert await junction_kind(db, "j") == "repeatable"
+    # Without the where clause the pair is unique
+    await db.execute_write_script(
+        "drop index j_pair; create unique index j_pair on j(a, b);"
+    )
+    assert await junction_kind(db, "j") == "extra_columns"
+
+
+@pytest.mark.skipif(
+    not supports_generated_columns(), reason="Generated columns need SQLite 3.31"
+)
+async def test_junction_kind_counts_generated_columns():
+    # A generated column is a column of its own, like any other: only hidden
+    # columns of virtual tables are not counted. With no key on the pair the
+    # pair can repeat
+    from datasette.m2m import junction_kind
+
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_m2m_junction_kind_generated")
+    await db.execute_write_script(
+        "create table xs (id integer primary key); "
+        "create table ys (id integer primary key); "
+        "create table j (a references xs(id), b references ys(id), "
+        "ab text generated always as (a || '-' || b));"
+    )
+    assert await junction_kind(db, "j") == "repeatable"
+
+
+# A junction table with extra columns whose primary key is its own id, with
+# a unique index on the pair: editable by default, with each link's junction
+# row found by the pair and addressed by its id
+MEMBERSHIPS_SCHEMA = """
+    create table users (id integer primary key, name text);
+    create table teams (id integer primary key, name text);
+    create table memberships (
+        id integer primary key,
+        user_id integer not null references users(id),
+        team_id integer not null references teams(id),
+        role text,
+        unique (user_id, team_id)
+    );
+    insert into users values (1, 'ada'), (2, 'grace');
+    insert into teams values (1, 'red'), (2, 'blue'), (3, 'green');
+    insert into memberships values (10, 1, 1, 'lead'), (11, 1, 2, null),
+        (12, 2, 1, 'member');
+"""
+
+
+async def _memberships_ds():
+    ds = Datasette(memory=True)
+    ds.root_enabled = True
+    db = ds.add_memory_database(
+        f"test_m2m_memberships_{time.monotonic_ns()}", name="data"
+    )
+    await db.execute_write_script(MEMBERSHIPS_SCHEMA)
+    await ds.invoke_startup()
+    return ds
+
+
+async def _memberships(ds):
+    return [
+        tuple(row)
+        for row in (
+            await ds.get_database("data").execute(
+                "select id, user_id, team_id, role from memberships order by id"
+            )
+        ).rows
+    ]
+
+
+async def test_unique_pair_junction_with_its_own_id_is_editable():
+    ds = await _memberships_ds()
+    root = _headers(_write_token(ds))
+    data = (await ds.client.get("/data/users/1.json?_extra=m2m", headers=root)).json()
+    memberships = data["m2m"]["memberships"]
+    assert memberships["junction_kind"] == "extra_columns"
+    assert memberships["unique_pair"] is True
+    assert (
+        memberships["can_add"],
+        memberships["can_remove"],
+        memberships["can_update"],
+    ) == (True, True, True)
+    assert [c["name"] for c in memberships["extra_columns"]] == ["role"]
+    # Each link's path is the junction row's own id
+    items = memberships["rows"]["1"]["items"]
+    assert {
+        item["value"]: [link["path"] for link in item["links"]] for item in items
+    } == {
+        1: ["10"],
+        2: ["11"],
+    }
+    # Shown from the teams side too, which has no index on team_id
+    data = (await ds.client.get("/data/teams/1.json?_extra=m2m", headers=root)).json()
+    assert data["m2m"]["memberships"]["junction_kind"] == "extra_columns"
+
+
+async def test_unique_pair_junction_link_api_add_update_remove():
+    ds = await _memberships_ds()
+    events = []
+
+    async def track(event):
+        events.append(event)
+
+    ds.track_event = track
+    response = await _post_m2m(
+        ds,
+        "/data/users/1/-/m2m/memberships",
+        {
+            "add": [{"value": 3, "through": {"role": "guest"}}],
+            "update": [{"value": 1, "through": {"role": "owner"}}],
+            "remove": [2],
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert await _memberships(ds) == [
+        (10, 1, 1, "owner"),
+        (12, 2, 1, "member"),
+        (13, 1, 3, "guest"),
+    ]
+    # Events carry the junction rows' real ids
+    assert sorted(
+        (e.name, getattr(e, "pks", None)) for e in events if e.table == "memberships"
+    ) == [("delete-row", [11]), ("insert-rows", None), ("update-row", [10])]
+    # Adding a pair that is already linked does not add a second row
+    response = await _post_m2m(ds, "/data/users/1/-/m2m/memberships", {"add": [1]})
+    assert response.status_code == 200, response.text
+    assert len(await _memberships(ds)) == 3
+
+
+async def test_unique_pair_junction_row_update_insert_and_delete():
+    ds = await _memberships_ds()
+    token = _write_token(ds)
+    response = await ds.client.post(
+        "/data/users/2/-/update",
+        json={
+            "update": {"name": "grace h"},
+            "m2m": {"memberships": {"add": [{"value": 2, "through": {"role": "x"}}]}},
+        },
+        headers=_headers(token),
+    )
+    assert response.status_code == 200, response.text
+    response = await ds.client.post(
+        "/data/users/-/insert",
+        json={
+            "row": {"id": 3, "name": "katherine"},
+            "m2m": {"memberships": {"add": [1]}},
+        },
+        headers=_headers(token),
+    )
+    assert response.status_code == 201, response.text
+    assert [r[1:] for r in await _memberships(ds)] == [
+        (1, 1, "lead"),
+        (1, 2, None),
+        (2, 1, "member"),
+        (2, 2, "x"),
+        (3, 1, None),
+    ]
+    response = await _delete(
+        ds, "/data/users/1/-/delete", {"delete_m2m": ["memberships"]}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["m2m_deleted"] == {"memberships": 2}
+    assert [r[1] for r in await _memberships(ds)] == [2, 2, 3]
+
+
+async def test_unique_pair_junction_can_be_removed():
+    ds = await _memberships_ds()
+    token = _write_token(ds)
+    data = (await ds.client.get("/data/users/-/m2m", headers=_headers(token))).json()
+    [junction] = data["junctions"]
+    assert junction["junction_kind"] == "extra_columns"
+    assert junction["can_remove"] is True
+    assert junction["read_only_reason"] is None
+    response = await ds.client.post(
+        "/data/users/-/m2m/-/drop",
+        json={"junction": "memberships"},
+        headers=_headers(token),
+    )
+    assert response.json()["extra_columns"] == ["role"]
+    response = await ds.client.post(
+        "/data/users/-/m2m/-/drop",
+        json={"junction": "memberships", "confirm": True},
+        headers=_headers(token),
+    )
+    assert response.status_code == 200, response.text
+    assert not await ds.get_database("data").table_exists("memberships")

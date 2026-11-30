@@ -155,7 +155,7 @@ async def test_create_relationship(ds):
         "create_label_column": "tag",
         "extra_columns": [],
         "unique_pair": True,
-        "simple_junction": True,
+        "junction_kind": "plain",
         "pill_columns": [],
         "pill_columns_more": 0,
         "pill_columns_error": None,
@@ -515,14 +515,16 @@ async def test_list_relationships(ds):
     assert movie_people["links"] == 2
     assert movie_people["other_table"] == "people"
     assert movie_people["extra_columns"] == ["role"]
-    assert movie_people["simple_junction"] is True
+    assert movie_people["junction_kind"] == "extra_columns"
     assert movie_people["can_remove"] is True
     assert movie_people["read_only_reason"] is None
     assert [r["name"] for r in movie_people["relationships"]] == ["movie_people"]
     reviews = junctions["reviews"]
-    assert reviews["simple_junction"] is False
+    assert reviews["junction_kind"] == "repeatable"
     assert reviews["can_remove"] is False
-    assert reviews["read_only_reason"].startswith("Not a simple junction table")
+    assert reviews["read_only_reason"].startswith(
+        "It is a repeatable junction table, where the same rows can be linked"
+    )
     # Without create-table
     data = (await _get(ds, "/data/movies/-/m2m", _token(ds, ["vt", "dt"]))).json()
     assert data["can_create"] is False
@@ -617,9 +619,9 @@ async def test_remove_new_relationship_and_its_index(ds):
             {"junction": "reviews", "confirm": True},
             400,
             (
-                "Cannot remove reviews: it is not a simple junction table, so its "
-                "rows may hold data of their own. Drop the table itself if you want "
-                "to delete it"
+                "Cannot remove reviews: it is a repeatable junction table, where "
+                "the same rows can be linked more than once, so its rows may hold "
+                "data of their own. Drop the table itself if you want to delete it"
             ),
         ),
         (
@@ -970,9 +972,10 @@ async def test_alter_add_m2m_errors_before_writing(ds):
     response = await _alter(ds, "movies", [{"op": "add_m2m", "args": {"bad": 1}}])
     assert response.status_code == 400
     assert response.json()["errors"] == ["operations.0: Invalid keys: bad"]
-    # Only simple junction tables of this table can be dropped
+    # Only junction tables of this table whose links can be edited can be
+    # dropped
     for junction, error in (
-        ("reviews", "Cannot remove reviews: it is not a simple junction table"),
+        ("reviews", "Cannot remove reviews: it is a repeatable junction table"),
         ("tags", "tags is not a many-to-many junction table for movies"),
     ):
         response = await _alter(

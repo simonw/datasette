@@ -108,7 +108,7 @@ async def test_real_relationships_detected(ds):
     assert sorted(m2m) == ["posts_authors", "posts_tags"]
     tags = m2m["posts_tags"]
     assert tags["unique_pair"] is True
-    assert tags["simple_junction"] is True
+    assert tags["junction_kind"] == "plain"
     assert sorted(item["label"] for item in tags["rows"]["1"]["items"]) == [
         "a",
         "b",

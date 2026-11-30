@@ -959,7 +959,7 @@ The available table extras are listed below.
             "create_label_column": null,
             "extra_columns": [],
             "unique_pair": false,
-            "simple_junction": true,
+            "junction_kind": "plain",
             "pill_columns": [],
             "pill_columns_more": 0,
             "pill_columns_error": null,
@@ -1316,7 +1316,7 @@ The following extras are available for row JSON responses.
         ]
 
 ``referenced_by``
-    Like ``foreign_key_tables``, but each ``count`` stops at 10,000, with ``count_capped`` set to ``true`` if there are more, and the counts are subject to the ``facet_time_limit_ms`` time limit. If that is exceeded every ``count`` is ``null``. Each item also has the ``reference`` name to pass to the row delete API's ``clear_references``, such as ``reviews.user_id``, the foreign key's ``on_delete`` action from the schema (``NO ACTION`` unless one is declared), ``can_clear`` and ``cannot_clear_reason``: ``not nullable``, ``part of primary key``, ``permission`` (no ``update-row`` on that table) or ``immutable``, or ``null`` if it can be cleared. ``junction`` is ``true`` if the other table is the junction table of a many-to-many relationship of this table, through that foreign key, whose links the row delete API's ``delete_m2m`` can delete: a simple junction table, or a relationship listed in the ``m2m`` configuration. This does not depend on whether the ``m2m`` configuration shows the relationship, or on SQLite's JSON functions. Those items also have the relationship name for ``delete_m2m`` as ``m2m``, the related table as ``m2m_table``, the junction table's foreign key to it as ``m2m_column``, ``simple_junction`` and ``can_delete``, whether the actor can delete the junction table's rows. For other items ``junction`` is ``false`` and those keys are ``null``. Used by the row delete dialog to say what refers to the row. (May execute additional queries.)
+    Like ``foreign_key_tables``, but each ``count`` stops at 10,000, with ``count_capped`` set to ``true`` if there are more, and the counts are subject to the ``facet_time_limit_ms`` time limit. If that is exceeded every ``count`` is ``null``. Each item also has the ``reference`` name to pass to the row delete API's ``clear_references``, such as ``reviews.user_id``, the foreign key's ``on_delete`` action from the schema (``NO ACTION`` unless one is declared), ``can_clear`` and ``cannot_clear_reason``: ``not nullable``, ``part of primary key``, ``permission`` (no ``update-row`` on that table) or ``immutable``, or ``null`` if it can be cleared. ``junction`` is ``true`` if the other table is the junction table of a many-to-many relationship of this table, through that foreign key, whose links the row delete API's ``delete_m2m`` can delete: a junction table whose links can be edited, or a relationship listed in the ``m2m`` configuration. This does not depend on whether the ``m2m`` configuration shows the relationship, or on SQLite's JSON functions. Those items also have the relationship name for ``delete_m2m`` as ``m2m``, the related table as ``m2m_table``, the junction table's foreign key to it as ``m2m_column``, ``junction_kind`` and ``can_delete``, whether the actor can delete the junction table's rows. For other items ``junction`` is ``false`` and those keys are ``null``. Used by the row delete dialog to say what refers to the row. (May execute additional queries.)
 
     ``GET /fixtures/simple_primary_key/1.json?_extra=referenced_by``
 
@@ -1338,7 +1338,7 @@ The following extras are available for row JSON responses.
             "m2m": null,
             "m2m_table": null,
             "m2m_column": null,
-            "simple_junction": null,
+            "junction_kind": null,
             "can_delete": null
           },
           {
@@ -1356,7 +1356,7 @@ The following extras are available for row JSON responses.
             "m2m": null,
             "m2m_table": null,
             "m2m_column": null,
-            "simple_junction": null,
+            "junction_kind": null,
             "can_delete": null
           },
           {
@@ -1374,7 +1374,7 @@ The following extras are available for row JSON responses.
             "m2m": null,
             "m2m_table": null,
             "m2m_column": null,
-            "simple_junction": null,
+            "junction_kind": null,
             "can_delete": null
           },
           {
@@ -1392,7 +1392,7 @@ The following extras are available for row JSON responses.
             "m2m": null,
             "m2m_table": null,
             "m2m_column": null,
-            "simple_junction": null,
+            "junction_kind": null,
             "can_delete": null
           },
           {
@@ -1410,7 +1410,7 @@ The following extras are available for row JSON responses.
             "m2m": null,
             "m2m_table": null,
             "m2m_column": null,
-            "simple_junction": null,
+            "junction_kind": null,
             "can_delete": null
           }
         ]
@@ -1440,7 +1440,7 @@ The following extras are available for row JSON responses.
             "create_label_column": null,
             "extra_columns": [],
             "unique_pair": false,
-            "simple_junction": true,
+            "junction_kind": "plain",
             "pill_columns": [],
             "pill_columns_more": 0,
             "pill_columns_error": null,
@@ -1751,7 +1751,7 @@ The m2m extra
           "create_label_column": "tag",
           "extra_columns": [],
           "unique_pair": false,
-          "simple_junction": true,
+          "junction_kind": "plain",
           "pill_columns": [],
           "pill_columns_more": 0,
           "pill_columns_error": null,
@@ -1830,13 +1830,13 @@ Each relationship is keyed by its :ref:`name <many_to_many_names>` and has the f
 ``autocomplete_url``
     The :ref:`autocomplete endpoint <TableAutocompleteView>` for searching the related table for rows to link, or ``null`` if ``other_column`` is not its primary key.
 ``can_add``, ``can_remove`` and ``can_update``
-    Whether the current actor can add links, remove them, or change their extra columns, which requires the :ref:`actions_insert_row`, :ref:`actions_delete_row` or :ref:`actions_update_row` permission on the junction table. All three are ``false`` in an immutable database, and for a relationship through a junction table that is not simple (``simple_junction`` is ``false``) unless the relationship is listed in the :ref:`m2m table configuration <table_configuration_m2m>`.
+    Whether the current actor can add links, remove them, or change their extra columns, which requires the :ref:`actions_insert_row`, :ref:`actions_delete_row` or :ref:`actions_update_row` permission on the junction table. All three are ``false`` in an immutable database, and for a relationship through a :ref:`repeatable junction table <many_to_many_repeatable>` (``junction_kind`` is ``repeatable``) unless the relationship is listed in the :ref:`m2m table configuration <table_configuration_m2m>`.
 ``can_create`` and ``create_label_column``
     ``can_create`` is ``true`` if the current actor can create a new row of the related table from just a label, and link it, using a :ref:`create item <M2MWriteView_create>` in the link API. ``create_label_column`` is the column that the label is for, the related table's :ref:`label column <table_configuration_label_column>`, if rows can be created from a label, otherwise ``null``. Creating needs ``can_add``, the :ref:`actions_insert_row` permission on the related table, and a related table that a row can be made for from its label alone: it has a label column, its primary key is the single column ``other_column``, which is either an ``INTEGER`` primary key that SQLite assigns or the label column itself (such as a ``slug text primary key``), and every other column can be null, has a default or is generated. :ref:`Extra columns <many_to_many_extra_columns>` of the junction table that are required do not stop it, since they are set for the new link.
 ``extra_columns``
     The junction table's :ref:`extra columns <many_to_many_extra_columns>`, such as a ``role``, or an empty list if it has none. Each one is an object with the column's ``name``, its declared ``type`` (an empty string if it has none), ``notnull`` (``true`` if the column is ``NOT NULL``), ``has_default`` (``true`` if it has a default value), ``default`` (the default as a SQL expression, or ``null``), ``sqlite_type`` (the type affinity, such as ``TEXT``), ``column_type`` (an assigned :ref:`column type <table_configuration_column_types>` as ``{"type", "config"}``, or ``null``) and ``autocomplete_url`` (an :ref:`autocomplete endpoint <TableAutocompleteView>` if the column is a foreign key to a table with a single-column primary key, otherwise ``null``). A column that is ``notnull`` without a default must be given a value when a link is added.
-``simple_junction``
-    ``true`` if the junction table is a :ref:`simple junction table <many_to_many_detection>`. Unless they are configured, the links of relationships through other junction tables cannot be added, removed or changed through the relationship, by the link write API or the ``m2m`` key of the row APIs; the junction table's rows can still be changed with the ordinary row APIs.
+``junction_kind``
+    The :ref:`kind of junction table <many_to_many_detection>`: ``plain`` for a plain junction table, ``extra_columns`` for a junction table with extra columns, or ``repeatable`` for a repeatable junction table. Unless they are configured, the links of relationships through :ref:`repeatable junction tables <many_to_many_repeatable>` cannot be added, removed or changed through the relationship, by the link write API or the ``m2m`` key of the row APIs; the junction table's rows can still be changed with the ordinary row APIs.
 ``unique_pair``
     ``true`` if the junction table can link a pair of rows only once: its primary key, or a unique index without a ``where`` clause, is exactly the two foreign key columns, in either order. If it is ``false`` the same pair can be linked more than once, and removing the related row with the link API removes every link between them.
 ``pill_columns``, ``pill_columns_more`` and ``pill_columns_error``
@@ -3010,13 +3010,13 @@ Deleting many-to-many links along with a row
 
 ``delete_m2m`` deletes the row's :ref:`many-to-many links <many_to_many>`: the rows in junction tables that point at it. It is a list of :ref:`relationship names <many_to_many_names>`, the same names used by the :ref:`?_m2m.NAME= filters <json_api_table_m2m>` and the ``m2m`` key of the :ref:`row update <RowUpdateView_m2m>` and :ref:`row insert <TableInsertView_m2m>` APIs. The relationships of a table are listed, with their names, by the :ref:`m2m extra <json_api_m2m_extra>` and by :ref:`the relationships API <M2MRelationshipsView>`, ``GET /<database>/<table>/-/m2m``, which also lists relationships that the :ref:`m2m table configuration <table_configuration_m2m>` does not show. An empty list deletes no links.
 
-A relationship can be named if links can be removed through it with the :ref:`write API <M2MWriteView>`: its junction table must be a :ref:`simple junction table <many_to_many_detection>`, or the relationship must be listed in the :ref:`m2m table configuration <table_configuration_m2m>`, such as a configured ``reviews`` table whose rows have data of their own. A relationship the configuration does not show can still be named, if it is a simple junction table. Every junction table row that points at the row is deleted, however many there are, including every row for a pair of rows that is linked more than once, along with the values of its :ref:`extra columns <many_to_many_extra_columns>`. For a :ref:`self-referential junction table <many_to_many_self_referential>`, name both relationships, such as ``related_movies.related_id`` and ``related_movies.movie_id``, to delete the junction rows that point at the row from either column.
+A relationship can be named if links can be removed through it with the :ref:`write API <M2MWriteView>`: its junction table must be a plain junction table or a junction table with extra columns (:ref:`many_to_many_detection`), or the relationship must be listed in the :ref:`m2m table configuration <table_configuration_m2m>`, such as a configured ``reviews`` table whose rows have data of their own. A relationship the configuration does not show can still be named, if its junction table is one of those two kinds. Every junction table row that points at the row is deleted, however many there are, including every row for a pair of rows that is linked more than once, along with the values of its :ref:`extra columns <many_to_many_extra_columns>`. For a :ref:`self-referential junction table <many_to_many_self_referential>`, name both relationships, such as ``related_movies.related_id`` and ``related_movies.movie_id``, to delete the junction rows that point at the row from either column.
 
 Each named relationship needs the :ref:`actions_delete_row` permission on its junction table, and the database must not be :ref:`immutable <performance_immutable_mode>`. The errors are:
 
 - ``delete_m2m must be a list of relationship names``, ``400``, for anything that is not a list of strings, including ``true``, ``false`` and ``null``.
 - ``Not a many-to-many relationship of movies: nope. Use one of: movie_actors, ...``, ``400``, for an unknown name.
-- ``Cannot delete links through reviews: not a simple junction table. ...``, ``400``, for a relationship through a junction table that is not simple and is not configured, since its links cannot be changed through the relationship. Delete those rows with the junction table's own row delete API, or clear their foreign key with ``clear_references``.
+- ``Cannot delete links through reviews: it is a repeatable junction table, where the same rows can be linked more than once. ...``, ``400``, for a relationship through a :ref:`repeatable junction table <many_to_many_repeatable>` that is not configured, since its links cannot be changed through the relationship. Delete those rows with the junction table's own row delete API, or clear their foreign key with ``clear_references``.
 - ``Permission denied: need delete-row on movie_genres``, ``403``.
 - ``Database is immutable``, ``403``.
 
@@ -3063,7 +3063,7 @@ To link a row to rows in another table through a :ref:`many-to-many relationship
         "remove": [9]
     }
 
-``<row-pks>`` is the :ref:`tilde-encoded <internals_tilde_encoding>` primary key of the row. ``<relationship>`` is a :ref:`relationship name <many_to_many_names>`, such as ``movie_tags`` or ``related_movies.related_id``. This can be any relationship that can be used with the :ref:`?_m2m.NAME= filters <json_api_table_m2m>`, including ones that are not shown on the table's pages, as long as its junction table is a :ref:`simple junction table <many_to_many_detection>` or the relationship is listed in the :ref:`m2m table configuration <table_configuration_m2m>` for the table.
+``<row-pks>`` is the :ref:`tilde-encoded <internals_tilde_encoding>` primary key of the row. ``<relationship>`` is a :ref:`relationship name <many_to_many_names>`, such as ``movie_tags`` or ``related_movies.related_id``. This can be any relationship that can be used with the :ref:`?_m2m.NAME= filters <json_api_table_m2m>`, including ones that are not shown on the table's pages, as long as its junction table is a plain junction table or a junction table with extra columns (:ref:`many_to_many_detection`), or the relationship is listed in the :ref:`m2m table configuration <table_configuration_m2m>` for the table.
 
 ``add``, ``update`` and ``remove`` are all optional lists, each of up to 1,000 items. Their values are for the junction table column that points at the related table - usually primary keys of rows in the related table - and must be strings or numbers.
 
@@ -3150,7 +3150,7 @@ Any errors will use the :ref:`standard error format <json_api_errors>`, and noth
 - ``400`` when adding, if a ``NOT NULL`` extra column without a default value is not given a value, for example ``Cannot add 7 through movie_crew: column job must be set, for example {"value": 7, "through": {"job": ...}}``.
 - ``400`` when updating a value that is not linked, for example ``Cannot update 3: it is not linked to this row``, or when updating through a junction table that can link the same pair more than once.
 - ``400`` if the column the relationship links with, usually the primary key but possibly another unique column such as a ``slug``, is ``null`` in the row: ``Row has no value in slug to link from``. The row edit dialog shows no link editor for such a row, since the :ref:`m2m extra <json_api_m2m_extra>` has no entry for it in ``rows``.
-- ``400`` if the junction table is not a simple junction table and the relationship is not configured, for example ``Cannot edit links through reviews: it is not a simple junction table, ...``. The ``simple_junction`` key of the :ref:`m2m extra <json_api_m2m_extra>` says which relationships these are.
+- ``400`` if the junction table is a :ref:`repeatable junction table <many_to_many_repeatable>` and the relationship is not configured, for example ``Cannot edit links through reviews: it is a repeatable junction table, where the same rows can be linked more than once. ...``. The ``junction_kind`` key of the :ref:`m2m extra <json_api_m2m_extra>` says which relationships these are (``repeatable``).
 - ``400`` if SQLite rejects the change, for example setting a ``NOT NULL`` column to ``null``. Insert rows into the junction table directly using the :ref:`insert API <TableInsertView>` instead.
 - ``403`` if the actor does not have permission to add, remove or update links, for example ``Permission denied: need update-row on movie_tags``, or if the database is immutable.
 - ``404`` if the database, table or row does not exist, or if there is no relationship with that name that the actor can see.
@@ -3235,7 +3235,7 @@ Listing a table's many-to-many relationships
                 "links": 93,
                 "links_capped": false,
                 "links_timed_out": false,
-                "simple_junction": true,
+                "junction_kind": "plain",
                 "extra_columns": [],
                 "displayed": true,
                 "can_remove": true,
@@ -3258,7 +3258,7 @@ Listing a table's many-to-many relationships
                         "create_label_column": "tag",
                         "extra_columns": [],
                         "unique_pair": true,
-                        "simple_junction": true,
+                        "junction_kind": "plain",
                         "pill_columns": [],
                         "pill_columns_more": 0,
                         "pill_columns_error": null,
@@ -3284,7 +3284,7 @@ Each junction table is listed once, with the relationships through it in ``relat
 - ``links`` is the number of rows in the junction table, counted up to 10,000. ``links_capped`` is ``true`` if there are more than that. If counting takes longer than :ref:`setting_facet_time_limit_ms`, ``links`` is ``null`` and ``links_timed_out`` is ``true``.
 - ``extra_columns`` lists the names of the junction table's :ref:`extra columns <many_to_many_extra_columns>`.
 - ``displayed`` is ``false`` for relationships that the table's pages do not show, because the :ref:`m2m table configuration <table_configuration_m2m>` lists the table's relationships and does not include them. ``m2m_config`` is ``"list"`` for a table with a list like that, ``"off"`` for ``m2m: false`` and ``null`` otherwise.
-- ``can_remove`` is ``true`` if the actor can :ref:`remove the relationship <M2MDropView>`: the junction table must be a :ref:`simple junction table <many_to_many_detection>` and the actor needs :ref:`actions_drop_table` on it. ``read_only_reason`` explains why a junction table that is not simple cannot be removed this way.
+- ``can_remove`` is ``true`` if the actor can :ref:`remove the relationship <M2MDropView>`: the junction table must be a plain junction table or a junction table with extra columns (:ref:`many_to_many_detection`), and the actor needs :ref:`actions_drop_table` on it. ``junction_kind`` is ``plain``, ``extra_columns`` or ``repeatable``, and ``read_only_reason`` explains why a :ref:`repeatable junction table <many_to_many_repeatable>` cannot be removed this way.
 - ``can_create`` is ``true`` if the actor can :ref:`create relationships <M2MCreateView>`, which needs :ref:`actions_create_table`. Only then is ``names_in_use`` included: the names of the tables and views in the database that the actor can view, and of the indexes and triggers on those tables, so a client can suggest a junction table name that is free. Names of tables the actor cannot view are left out, so a suggested name can still be taken: the create API then says that name is not available.
 
 This requires the :ref:`actions_view_table` permission on the table, and only lists junction tables and related tables the actor can view.
@@ -3346,7 +3346,7 @@ For ``movies`` and ``tags`` this creates:
     );
     CREATE INDEX idx_movies_tags_tags_id ON movies_tags (tags_id);
 
-The junction table has a column for each table, named ``<table>_id``, with the same declared type as the primary key it references, so a table with a ``text`` primary key gets a ``TEXT`` column. Its primary key is those two columns, which also indexes the first one, and the index on the second is for looking up links from the other table. It is a :ref:`simple junction table <many_to_many_detection>` with no :ref:`extra columns <many_to_many_extra_columns>`: add those later using the :ref:`alter table API <TableAlterView>`. The junction table for ``movies`` and ``movies`` is called ``movies_movies``, and its columns are ``movies_id`` and ``related_movies_id``.
+The junction table has a column for each table, named ``<table>_id``, with the same declared type as the primary key it references, so a table with a ``text`` primary key gets a ``TEXT`` column. Its primary key is those two columns, which also indexes the first one, and the index on the second is for looking up links from the other table. It is a :ref:`plain junction table <many_to_many_detection>`, with no :ref:`extra columns <many_to_many_extra_columns>`: add those later using the :ref:`alter table API <TableAlterView>`. The junction table for ``movies`` and ``movies`` is called ``movies_movies``, and its columns are ``movies_id`` and ``related_movies_id``.
 
 Everything is created in a single write transaction. If successful this returns a ``201`` status code and a description of the new relationships in ``m2m``, keyed by relationship name, in the format of the :ref:`relationships API <M2MRelationshipsView>`. A self-referential junction table has two relationships, one in each direction.
 
@@ -3380,7 +3380,7 @@ Everything is created in a single write transaction. If successful this returns 
                 "create_label_column": "tag",
                 "extra_columns": [],
                 "unique_pair": true,
-                "simple_junction": true,
+                "junction_kind": "plain",
                 "pill_columns": [],
                 "pill_columns_more": 0,
                 "pill_columns_error": null,
@@ -3427,7 +3427,7 @@ To remove a :ref:`many-to-many relationship <many_to_many>`, make a ``POST`` to 
         "confirm": true
     }
 
-Only :ref:`simple junction tables <many_to_many_detection>` can be removed this way, since the rows of other junction tables hold data of their own. Use the :ref:`drop table API <TableDropView>` to drop one of those.
+Only plain junction tables and junction tables with extra columns (:ref:`many_to_many_detection`) can be removed this way, since the rows of :ref:`repeatable junction tables <many_to_many_repeatable>` hold data of their own. Use the :ref:`drop table API <TableDropView>` to drop one of those.
 
 ``confirm`` must be the JSON boolean ``true`` for the junction table to be dropped. Without it, or with ``"confirm": false``, nothing is dropped and the response says what would be deleted:
 
@@ -3450,7 +3450,7 @@ Any errors will use the :ref:`standard error format <json_api_errors>`:
 
 - ``400`` if the junction table is not a junction table for the table, for example ``tags is not a many-to-many junction table for movies``, or the actor cannot view it.
 - ``400`` ``confirm must be true or false`` if ``confirm`` is any other value, such as ``"true"``, ``1`` or ``null``. Nothing is dropped.
-- ``400`` if it is not a simple junction table, for example ``Cannot remove reviews: it is not a simple junction table, so its rows may hold data of their own. Drop the table itself if you want to delete it``.
+- ``400`` for a :ref:`repeatable junction table <many_to_many_repeatable>`, for example ``Cannot remove reviews: it is a repeatable junction table, where the same rows can be linked more than once, so its rows may hold data of their own. Drop the table itself if you want to delete it``.
 - ``403`` ``Permission denied: need drop-table on movie_actors``, or if the database is immutable.
 
 This requires the :ref:`actions_drop_table` permission on the junction table, and :ref:`actions_view_table` on the table and the junction table.
@@ -3861,7 +3861,7 @@ Supported operations:
 * ``set_foreign_keys`` replaces all foreign key constraints on the table. ``args`` accepts ``foreign_keys``, a list of objects that each have ``column``, ``fk_table`` and optional ``fk_column``. An empty list removes all foreign key constraints.
 * ``reorder_columns`` reorders columns. ``args`` accepts ``columns``, a list of one or more column names. Columns omitted from this list will appear afterwards in their existing order.
 * ``add_m2m`` creates a :ref:`many-to-many relationship <many_to_many>` between this table and another table, by creating a junction table. ``args`` takes the same keys as the :ref:`create relationship API <M2MCreateView>`: ``other_table`` or ``new_table``, and an optional junction table ``name``. See :ref:`TableAlterView_m2m`.
-* ``drop_m2m`` removes a many-to-many relationship by dropping its junction table, as the :ref:`remove relationship API <M2MDropView>` does. ``args`` accepts ``junction``, the name of a :ref:`simple junction table <many_to_many_detection>` of this table.
+* ``drop_m2m`` removes a many-to-many relationship by dropping its junction table, as the :ref:`remove relationship API <M2MDropView>` does. ``args`` accepts ``junction``, the name of a plain junction table or a junction table with extra columns (:ref:`many_to_many_detection`) of this table.
 
 ``default`` is always treated as a literal value. ``default_expr`` accepts the values shown in :ref:`default_expr values <json_api_default_expr_values>` and is rendered as the corresponding SQLite default expression.
 
@@ -3935,7 +3935,7 @@ Permissions:
 - A request that has only ``add_m2m`` and ``drop_m2m`` operations does not need :ref:`actions_alter_table`, since it does not change the table itself. It needs the same permissions as the :ref:`create relationship <M2MCreateView>` and :ref:`remove relationship <M2MDropView>` APIs.
 - Any other operation needs :ref:`actions_alter_table` on the table, as well as the permissions for the relationship operations.
 - ``add_m2m`` needs :ref:`actions_view_table` on the table, :ref:`actions_create_table` on the database and :ref:`actions_view_table` on the other table.
-- ``drop_m2m`` needs :ref:`actions_view_table` on the table and :ref:`actions_drop_table` on the junction table, which must be a :ref:`simple junction table <many_to_many_detection>` of the table.
+- ``drop_m2m`` needs :ref:`actions_view_table` on the table and :ref:`actions_drop_table` on the junction table, which must be a plain junction table or a junction table with extra columns (:ref:`many_to_many_detection`) of the table.
 
 The response has these extra keys when the request has relationship operations: ``created_tables`` and ``dropped_tables`` list the tables that were created and dropped, ``m2m`` describes the new relationships, as the :ref:`create relationship API <M2MCreateView>` does, ``m2m_config`` says if the table's configuration lists its relationships, and ``m2m_dropped`` has the ``junction``, ``row_count`` (the number of rows deleted) and ``relationships`` of each junction table that was dropped. ``altered`` is ``false`` if the table's own schema did not change.
 

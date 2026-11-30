@@ -90,18 +90,6 @@ function databaseCreateTableData() {
   );
 }
 
-function tableCreateColumnTypes() {
-  var data = databaseCreateTableData() || {};
-  return data.columnTypes && data.columnTypes.length
-    ? data.columnTypes
-    : ["text", "integer", "float", "blob"];
-}
-
-function tableCreateDefaultExpressions() {
-  var data = databaseCreateTableData() || {};
-  return data.defaultExpressions || [];
-}
-
 var SQLITE_COLUMN_TYPE_LABELS = {
   float: "floating point number",
   real: "floating point number",
@@ -478,13 +466,32 @@ function normalizeSchemaDialogPrimaryKeyRows(state, prefix) {
     });
 }
 
-function tableCreateCustomColumnTypes() {
-  var data = databaseCreateTableData() || {};
-  return data.customColumnTypes || [];
+// The create table dialog's options come from the database page, the alter
+// table dialog's from the table page
+function schemaDialogData(prefix) {
+  return (
+    (prefix === "table-alter" ? tableAlterData() : databaseCreateTableData()) ||
+    {}
+  );
 }
 
-function tableCreateCustomColumnType(name) {
-  var options = tableCreateCustomColumnTypes();
+function schemaDialogColumnTypes(prefix) {
+  var data = schemaDialogData(prefix);
+  return data.columnTypes && data.columnTypes.length
+    ? data.columnTypes
+    : ["text", "integer", "float", "blob"];
+}
+
+function schemaDialogDefaultExpressions(prefix) {
+  return schemaDialogData(prefix).defaultExpressions || [];
+}
+
+function schemaDialogCustomColumnTypes(prefix) {
+  return schemaDialogData(prefix).customColumnTypes || [];
+}
+
+function schemaDialogCustomColumnType(prefix, name) {
+  var options = schemaDialogCustomColumnTypes(prefix);
   for (var i = 0; i < options.length; i += 1) {
     if (options[i].name === name) {
       return options[i];
@@ -493,28 +500,12 @@ function tableCreateCustomColumnType(name) {
   return null;
 }
 
-function tableCreateCustomTypeAppliesToSqliteType(option, sqliteType) {
+function customTypeAppliesToSqliteType(option, sqliteType) {
   return (
     option &&
     option.sqliteTypes &&
     option.sqliteTypes.indexOf(sqliteType) !== -1
   );
-}
-
-function tableCreateDialogRows(state) {
-  return schemaDialogRows(state, "table-create");
-}
-
-function tableCreateRowIsPrimaryKey(row) {
-  return schemaDialogRowIsPrimaryKey(row, "table-create");
-}
-
-function tableCreateFirstNonPrimaryRow(state) {
-  return schemaDialogFirstNonPrimaryRow(state, "table-create");
-}
-
-function updateTableCreateMoveButtons(state) {
-  updateSchemaDialogMoveButtons(state, "table-create");
 }
 
 function schemaDialogTypeAffinity(type) {
@@ -813,31 +804,14 @@ async function loadSchemaDialogForeignKeyTargets(state, prefix, url, options) {
   }
 }
 
-function syncTableCreateForeignKeyOptions(row, state) {
-  syncSchemaDialogForeignKeyOptions(row, state, "table-create", {
-    filterByType: false,
-  });
-}
-
-function syncTableCreateCustomTypeAndForeignKey(row, state) {
-  syncSchemaDialogCustomTypeAndForeignKey(row, state, "table-create");
-}
-
-function refreshTableCreateForeignKeyControls(state) {
-  tableCreateDialogRows(state).forEach(function (row) {
-    syncTableCreateForeignKeyOptions(row, state);
-    syncTableCreateCustomTypeAndForeignKey(row, state);
-  });
-}
-
 function updateTableCreateColumnRules(state) {
   normalizeSchemaDialogPrimaryKeyRows(state, "table-create");
-  tableCreateDialogRows(state).forEach(function (row) {
-    syncTableCreateForeignKeyOptions(row, state);
-    syncTableCreateCustomTypeAndForeignKey(row, state);
+  schemaDialogRows(state, "table-create").forEach(function (row) {
+    syncSchemaColumnForeignKeyOptions(row, state, "table-create");
+    syncSchemaDialogCustomTypeAndForeignKey(row, state, "table-create");
     syncSchemaDialogDefaultControls(row, "table-create");
   });
-  updateTableCreateMoveButtons(state);
+  updateSchemaDialogMoveButtons(state, "table-create");
 }
 
 async function loadTableCreateForeignKeyTargets(state) {
@@ -908,7 +882,7 @@ function tableCreateDialogSignature(state) {
       ? state.dataPkSelect.value
       : TABLE_CREATE_AUTOMATIC_PK,
     m2m: tableCreateM2MSignature(state),
-    columns: tableCreateDialogRows(state).map(function (row) {
+    columns: schemaDialogRows(state, "table-create").map(function (row) {
       return {
         name: row.querySelector(".table-create-column-name").value,
         type: row.querySelector(".table-create-column-type").value,
@@ -942,19 +916,6 @@ function tableCreateDialogHasChanges(state) {
   );
 }
 
-function clearTableCreateDialogError(state) {
-  state.error.hidden = true;
-  state.error.textContent = "";
-  state.dialog.removeAttribute("aria-describedby");
-}
-
-function showTableCreateDialogError(state, message) {
-  state.error.hidden = false;
-  state.error.textContent = message;
-  state.dialog.setAttribute("aria-describedby", "table-create-error");
-  state.error.focus();
-}
-
 function setTableCreateDialogSaving(state, isSaving) {
   state.isSaving = isSaving;
   state.modal.busy = isSaving;
@@ -982,217 +943,482 @@ function setTableCreateDialogSaving(state, isSaving) {
     updateTableCreateColumnRules(state);
   }
   updateTableCreateDialogButtons(state);
-  updateTableCreateMoveButtons(state);
+  updateSchemaDialogMoveButtons(state, "table-create");
 }
 
-function tableCreateSelectTypeValue(select, type) {
-  var options = tableCreateColumnTypes();
-  populateSqliteColumnTypeSelect(select, type, options);
+function clearSchemaDialogError(state) {
+  state.error.hidden = true;
+  state.error.textContent = "";
+  state.dialog.removeAttribute("aria-describedby");
 }
 
-function updateTableCreateCustomColumnTypePlaceholder(select) {
-  updateSelectPlaceholder(select, "table-create-input-placeholder");
+function showSchemaDialogError(state, message) {
+  state.error.hidden = false;
+  state.error.textContent = message;
+  state.dialog.setAttribute("aria-describedby", state.error.id);
+  state.error.focus();
 }
 
-function createTableCustomColumnTypeSelect() {
-  var options = tableCreateCustomColumnTypes();
-  return createCustomColumnTypeSelect(
-    options,
-    "table-create-input table-create-custom-column-type",
-    "table-create-input-placeholder",
+// Asks before closing a dialog with changes, see confirmDiscardInDialog()
+function confirmDiscardSchemaDialogChanges(hasChanges, message) {
+  return hasChanges ? confirmDiscardInDialog(message) : true;
+}
+
+function syncSchemaColumnForeignKeyOptions(row, state, prefix) {
+  syncSchemaDialogForeignKeyOptions(row, state, prefix, {
+    filterByType: false,
+  });
+}
+
+function syncSchemaDialogCustomTypeForSqliteType(row, prefix) {
+  var typeSelect = row.querySelector("." + prefix + "-column-type");
+  var customTypeSelect = row.querySelector(
+    "." + prefix + "-custom-column-type",
   );
-}
-
-function syncTableCreateCustomTypeForSqliteType(row) {
-  var typeSelect = row.querySelector(".table-create-column-type");
-  var customTypeSelect = row.querySelector(".table-create-custom-column-type");
   if (!typeSelect || !customTypeSelect || !customTypeSelect.value) {
     return;
   }
-  var option = tableCreateCustomColumnType(customTypeSelect.value);
-  if (!tableCreateCustomTypeAppliesToSqliteType(option, typeSelect.value)) {
+  var option = schemaDialogCustomColumnType(prefix, customTypeSelect.value);
+  if (!customTypeAppliesToSqliteType(option, typeSelect.value)) {
     customTypeSelect.value = "";
-    updateTableCreateCustomColumnTypePlaceholder(customTypeSelect);
+    updateSelectPlaceholder(customTypeSelect, prefix + "-input-placeholder");
   }
 }
 
-function createTableColumnRow(state, column) {
+function createSchemaDialogCheck(
+  prefix,
+  modifier,
+  inputClass,
+  checked,
+  title,
+  text,
+) {
+  return el(
+    "label",
+    { class: prefix + "-detail-check " + prefix + "-" + modifier },
+    el("input", { type: "checkbox", class: inputClass, checked: checked }),
+    el("span", null, el("strong", { text: title }), text),
+  );
+}
+
+function createSchemaDialogDetailField(
+  prefix,
+  modifier,
+  id,
+  labelText,
+  help,
+  control,
+) {
+  return el(
+    "div",
+    { class: prefix + "-detail-field " + prefix + "-" + modifier },
+    el("label", {
+      class: prefix + "-detail-label",
+      attrs: { for: id },
+      text: labelText,
+    }),
+    help,
+    control,
+  );
+}
+
+// The values a column row starts with. The create table dialog passes
+// {name, type, customType, notNull, primaryKey, defaultValue, defaultExpr,
+// expanded}; the alter table dialog passes a column from the table page
+// ({name, type, column_type, notnull, is_pk, has_default, default,
+// default_expr, foreign_key}) with existing: true, or {type} for a new one.
+function schemaColumnRowValues(prefix, column) {
+  if (prefix !== "table-alter") {
+    return {
+      customType: column && column.customType ? column.customType : "",
+      notNull: !!(column && column.notNull),
+      primaryKey: !!(column && column.primaryKey),
+      defaultValue: column && column.defaultValue,
+      defaultExpr: column && column.defaultExpr,
+      foreignKey: "",
+    };
+  }
+  var existing = !!(column && column.existing);
+  var defaultExpr =
+    existing && column.has_default && column.default_expr
+      ? column.default_expr
+      : "";
+  return {
+    existing: existing,
+    customType:
+      existing && column.column_type ? column.column_type.type || "" : "",
+    notNull: !!(column && column.notnull),
+    primaryKey: !!(column && column.is_pk),
+    defaultValue:
+      existing && column.has_default && !defaultExpr && column.default !== null
+        ? String(column.default)
+        : "",
+    defaultExpr: defaultExpr,
+    foreignKey:
+      existing && column.foreign_key
+        ? foreignKeyTargetKey(column.foreign_key)
+        : "",
+  };
+}
+
+// The alter table dialog remembers each existing column's original
+// definition on its row, to work out what changed
+function schemaColumnRowDataset(column, values) {
+  var existing = values.existing;
+  return {
+    existing: existing ? "1" : "0",
+    originalName: existing ? column.name || "" : "",
+    originalType: existing ? column.type || "text" : "",
+    originalNotNull: existing && column.notnull ? "1" : "0",
+    originalHasDefault: existing && column.has_default ? "1" : "0",
+    originalDefault: values.defaultValue,
+    originalDefaultExpr: values.defaultExpr,
+    originalPk: existing && column.is_pk ? "1" : "0",
+    originalCustomType: values.customType,
+    originalForeignKey: values.foreignKey,
+  };
+}
+
+// One column of the create table or alter table dialog: name, type, move
+// and remove buttons, and "Advanced options" with the custom type, default,
+// not null, primary key and foreign key. prefix is "table-create" or
+// "table-alter"; see schemaColumnRowValues() for column.
+//
+// The two dialogs differ in what follows a change: the alter table dialog
+// re-checks whether its Review button is enabled after every change, while
+// the create table dialog re-applies its column rules (primary keys first,
+// foreign key and default controls) after one that can move rows. The alter
+// table dialog also records dropped existing columns, labels their button
+// "Drop column" and selects a column's current foreign key; choosing a
+// custom type clears the foreign key in the create table dialog first, while
+// in the alter table dialog an existing foreign key wins.
+function createSchemaColumnRow(state, column, prefix) {
+  var alter = prefix === "table-alter";
   var index = state.nextColumnIndex;
   state.nextColumnIndex += 1;
+  var values = schemaColumnRowValues(prefix, column);
+  var columnTypes = schemaDialogColumnTypes(prefix);
+  var defaultExpressions = schemaDialogDefaultExpressions(prefix);
+  var placeholderClass = prefix + "-input-placeholder";
 
-  var row = el("div", { class: "table-create-column-row" });
-
-  var main = el("div", { class: "table-create-column-main" });
-
+  var row = el("div", {
+    class: prefix + "-column-row",
+    dataset: alter ? schemaColumnRowDataset(column, values) : {},
+  });
   var details = el("div", {
-    class: "table-create-column-details",
-    id: "table-create-column-details-" + index,
+    class: prefix + "-column-details",
+    id: prefix + "-column-details-" + index,
     hidden: !(column && column.expanded),
   });
+  var expandButton = createSchemaDialogMoreOptionsButton(prefix, details);
 
-  var expandButton = createSchemaDialogMoreOptionsButton(
-    "table-create",
-    details,
-  );
-
-  var nameId = "table-create-column-name-" + index;
-  var nameLabel = el("label", {
-    class: "table-create-column-label",
-    attrs: { for: nameId },
-    text: "Column",
-  });
-
+  var nameId = prefix + "-column-name-" + index;
   var nameInput = el("input", {
     id: nameId,
-    class: "table-create-input table-create-column-name",
+    class: prefix + "-input " + prefix + "-column-name",
     type: "text",
     required: true,
     autocomplete: "off",
     placeholder: "column name",
     value: column && column.name ? column.name : "",
   });
-
   var typeSelect = el("select", {
-    class: "table-create-input table-create-column-type",
+    class: prefix + "-input " + prefix + "-column-type",
     attrs: { "aria-label": "Column type" },
   });
-  tableCreateSelectTypeValue(typeSelect, column && column.type);
+  populateSqliteColumnTypeSelect(
+    typeSelect,
+    column && column.type,
+    columnTypes,
+  );
 
   var customTypeSelect = null;
-  var customTypeField = null;
-  if (tableCreateCustomColumnTypes().length) {
-    var customTypeId = "table-create-column-custom-type-" + index;
-    customTypeField = el("div", {
-      class: "table-create-detail-field table-create-custom-type-field",
-    });
-    var customTypeLabel = el("label", {
-      class: "table-create-detail-label",
-      attrs: { for: customTypeId },
-      text: "Custom type",
-    });
-    var customTypeHelpId = "table-create-column-custom-type-help-" + index;
-    var customTypeHelp = el("p", {
-      id: customTypeHelpId,
-      class: "table-create-detail-help",
-      text: "Controls how Datasette displays and edits this column",
-    });
-    customTypeSelect = createTableCustomColumnTypeSelect();
-    customTypeSelect.id = customTypeId;
+  if (schemaDialogCustomColumnTypes(prefix).length) {
+    var customTypeHelpId = prefix + "-column-custom-type-help-" + index;
+    customTypeSelect = createCustomColumnTypeSelect(
+      schemaDialogCustomColumnTypes(prefix),
+      prefix + "-input " + prefix + "-custom-column-type",
+      placeholderClass,
+    );
+    customTypeSelect.id = prefix + "-column-custom-type-" + index;
     customTypeSelect.setAttribute("aria-describedby", customTypeHelpId);
-    customTypeSelect.value =
-      column && column.customType ? column.customType : "";
-    updateTableCreateCustomColumnTypePlaceholder(customTypeSelect);
-    customTypeField.appendChild(customTypeLabel);
-    customTypeField.appendChild(customTypeHelp);
-    customTypeField.appendChild(customTypeSelect);
+    customTypeSelect.value = values.customType;
+    updateSelectPlaceholder(customTypeSelect, placeholderClass);
+    details.appendChild(
+      createSchemaDialogDetailField(
+        prefix,
+        "custom-type-field",
+        customTypeSelect.id,
+        "Custom type",
+        el("p", {
+          id: customTypeHelpId,
+          class: prefix + "-detail-help",
+          text: "Controls how Datasette displays and edits this column",
+        }),
+        customTypeSelect,
+      ),
+    );
   }
 
-  var pkLabel = el("label", {
-    class: "table-create-detail-check table-create-primary-key",
-  });
-  var pkInput = el("input", {
-    type: "checkbox",
-    class: "table-create-primary-key-input",
-    checked: !!(column && column.primaryKey),
-  });
-  var pkText = el("span");
-  var pkStrong = el("strong", { text: "Primary key" });
-  pkText.appendChild(pkStrong);
-  pkText.appendChild(
-    document.createTextNode(" This ID uniquely identifies the record"),
+  var defaultControls = createSchemaDialogDefaultControls(
+    prefix,
+    index,
+    defaultExpressions,
+    { defaultValue: values.defaultValue, defaultExpr: values.defaultExpr },
   );
-  pkLabel.appendChild(pkInput);
-  pkLabel.appendChild(pkText);
+  var defaultInput = defaultControls.defaultInput;
+  var defaultExprSelect = defaultControls.defaultExprSelect;
 
-  var foreignKeyId = "table-create-column-foreign-key-" + index;
-  var foreignKeyHelpId = "table-create-column-foreign-key-help-" + index;
-  var foreignKeyField = el("div", {
-    class: "table-create-detail-field table-create-foreign-key-field",
-  });
-  var foreignKeyLabel = el("label", {
-    class: "table-create-detail-label",
-    attrs: { for: foreignKeyId },
-    text: "Foreign key",
-  });
-  var foreignKeyHelp = el("p", {
-    id: foreignKeyHelpId,
-    class: "table-create-detail-help",
-    text: "Link this column to another table.",
-  });
+  var notNullLabel = createSchemaDialogCheck(
+    prefix,
+    "not-null",
+    prefix + "-not-null-input",
+    values.notNull,
+    "Not null",
+    " This value cannot be left unset",
+  );
+  var pkLabel = createSchemaDialogCheck(
+    prefix,
+    "primary-key",
+    prefix + "-primary-key-input",
+    values.primaryKey,
+    "Primary key",
+    " This ID uniquely identifies the record",
+  );
+  var notNullInput = notNullLabel.querySelector("input");
+  var pkInput = pkLabel.querySelector("input");
+
+  var foreignKeyId = prefix + "-column-foreign-key-" + index;
+  var foreignKeyHelpId = prefix + "-column-foreign-key-help-" + index;
   var foreignKeySelect = el("select", {
     id: foreignKeyId,
-    class: "table-create-input table-create-foreign-key-target",
+    class: prefix + "-input " + prefix + "-foreign-key-target",
     attrs: {
       "aria-label": "Foreign key target",
       "aria-describedby": foreignKeyHelpId,
     },
+    dataset: alter ? { selectedKey: values.foreignKey } : {},
   });
-  foreignKeyField.appendChild(foreignKeyLabel);
-  foreignKeyField.appendChild(foreignKeyHelp);
-  foreignKeyField.appendChild(foreignKeySelect);
+  if (alter && column && column.foreign_key) {
+    foreignKeySelect.dataset.currentFkTable = column.foreign_key.fk_table;
+    foreignKeySelect.dataset.currentFkColumn = column.foreign_key.fk_column;
+    appendForeignKeyTargetOption(foreignKeySelect, {
+      fk_table: column.foreign_key.fk_table,
+      fk_column: column.foreign_key.fk_column,
+      type: column.type || "text",
+    });
+    foreignKeySelect.value = values.foreignKey;
+  }
 
-  var notNullLabel = el("label", {
-    class: "table-create-detail-check table-create-not-null",
-  });
-  var notNullInput = el("input", {
-    type: "checkbox",
-    class: "table-create-not-null-input",
-    checked: !!(column && column.notNull),
-  });
-  var notNullText = el("span");
-  var notNullStrong = el("strong", { text: "Not null" });
-  notNullText.appendChild(notNullStrong);
-  notNullText.appendChild(
-    document.createTextNode(" This value cannot be left unset"),
-  );
-  notNullLabel.appendChild(notNullInput);
-  notNullLabel.appendChild(notNullText);
-
-  var defaultControls = createSchemaDialogDefaultControls(
-    "table-create",
-    index,
-    tableCreateDefaultExpressions(),
-    {
-      defaultValue: column && column.defaultValue,
-      defaultExpr: column && column.defaultExpr,
-    },
-  );
-
-  var moveControls = createSchemaDialogMoveControls("table-create");
-
+  var moveControls = createSchemaDialogMoveControls(prefix);
+  var removeLabel = alter && values.existing ? "Drop column" : "Remove column";
   var removeButton = createSchemaDialogIconButton(
-    "table-create",
+    prefix,
     "remove-column",
-    "Remove column",
-    "Remove column",
+    removeLabel,
+    removeLabel,
     COLUMN_MOVE_ICONS.remove,
   );
 
-  main.appendChild(nameLabel);
-  main.appendChild(nameInput);
-  main.appendChild(typeSelect);
-  main.appendChild(moveControls.controls);
-  main.appendChild(removeButton);
-  main.appendChild(expandButton);
-
-  if (customTypeField) {
-    details.appendChild(customTypeField);
-  }
   details.appendChild(defaultControls.controls);
   details.appendChild(notNullLabel);
   details.appendChild(pkLabel);
-  details.appendChild(foreignKeyField);
-  row.appendChild(main);
+  details.appendChild(
+    createSchemaDialogDetailField(
+      prefix,
+      "foreign-key-field",
+      foreignKeyId,
+      "Foreign key",
+      el("p", {
+        id: foreignKeyHelpId,
+        class: prefix + "-detail-help",
+        text: "Link this column to another table.",
+      }),
+      foreignKeySelect,
+    ),
+  );
+  row.appendChild(
+    el(
+      "div",
+      { class: prefix + "-column-main" },
+      el("label", {
+        class: prefix + "-column-label",
+        attrs: { for: nameId },
+        text: "Column",
+      }),
+      nameInput,
+      typeSelect,
+      moveControls.controls,
+      removeButton,
+      expandButton,
+    ),
+  );
   row.appendChild(details);
+
+  // After any change: the alter table dialog's Review button depends on
+  // whether anything changed
+  function changed() {
+    if (alter) {
+      updateTableAlterSaveButtonState(state);
+    }
+  }
+  // After a change that can move rows or change which are primary keys
+  function rowsChanged() {
+    if (alter) {
+      updateSchemaDialogMoveButtons(state, prefix);
+      updateTableAlterSaveButtonState(state);
+    } else {
+      updateTableCreateColumnRules(state);
+    }
+  }
+  function foreignKeyChanged() {
+    syncSchemaColumnForeignKeyOptions(row, state, prefix);
+    syncSchemaDialogCustomTypeAndForeignKey(row, state, prefix);
+  }
+
+  [
+    nameInput,
+    typeSelect,
+    notNullInput,
+    defaultInput,
+    defaultExprSelect,
+    pkInput,
+    foreignKeySelect,
+  ]
+    .concat(customTypeSelect ? [customTypeSelect] : [])
+    .forEach(function (control) {
+      ["input", "change"].forEach(function (type) {
+        control.addEventListener(type, function () {
+          clearSchemaDialogError(state);
+          changed();
+        });
+      });
+    });
+
+  defaultInput.addEventListener("input", function () {
+    if (defaultInput.value) {
+      defaultExprSelect.value = "";
+      syncSchemaDialogDefaultControls(row, prefix);
+    }
+    changed();
+  });
+  defaultExprSelect.addEventListener("change", function () {
+    if (defaultExprSelect.value) {
+      defaultInput.value = "";
+    }
+    if (
+      applyDefaultExpressionColumnType(
+        row,
+        prefix,
+        defaultExpressions,
+        columnTypes,
+      )
+    ) {
+      syncSchemaDialogCustomTypeForSqliteType(row, prefix);
+      foreignKeyChanged();
+    }
+    syncSchemaDialogDefaultControls(row, prefix);
+    changed();
+  });
+  pkInput.addEventListener("change", function () {
+    if (alter) {
+      normalizeSchemaDialogPrimaryKeyRows(state, prefix);
+    }
+    rowsChanged();
+  });
+  expandButton.addEventListener("click", function () {
+    toggleSchemaDialogMoreOptions(expandButton, details);
+  });
+  typeSelect.addEventListener("change", function () {
+    syncSchemaDialogCustomTypeForSqliteType(row, prefix);
+    foreignKeyChanged();
+    changed();
+  });
+  if (customTypeSelect) {
+    customTypeSelect.addEventListener("change", function () {
+      updateSelectPlaceholder(customTypeSelect, placeholderClass);
+      if (!alter && customTypeSelect.value) {
+        foreignKeySelect.value = "";
+        foreignKeySelect.dataset.selectedKey = "";
+      }
+      var option = schemaDialogCustomColumnType(prefix, customTypeSelect.value);
+      if (
+        option &&
+        option.fixedSqliteType &&
+        columnTypes.indexOf(option.fixedSqliteType) !== -1
+      ) {
+        typeSelect.value = option.fixedSqliteType;
+        syncSchemaColumnForeignKeyOptions(row, state, prefix);
+      }
+      syncSchemaDialogCustomTypeAndForeignKey(row, state, prefix);
+      changed();
+    });
+  }
+  foreignKeySelect.addEventListener("change", function () {
+    handleSchemaDialogForeignKeyChange(row, state, prefix, {
+      columnTypes: columnTypes,
+      foreignKeyOptions: { filterByType: false },
+      matchType: true,
+    });
+    changed();
+  });
+
+  // Moves within the non-primary-key rows, which come after the primary
+  // key rows
+  function moveRow(canMove, move) {
+    if (
+      state.isSaving ||
+      schemaDialogRowIsPrimaryKey(row, prefix) ||
+      !canMove
+    ) {
+      return;
+    }
+    move();
+    clearSchemaDialogError(state);
+    rowsChanged();
+    nameInput.focus();
+  }
+  moveControls.topButton.addEventListener("click", function () {
+    var first = schemaDialogFirstNonPrimaryRow(state, prefix);
+    moveRow(first && first !== row, function () {
+      state.columnList.insertBefore(row, first);
+    });
+  });
+  moveControls.upButton.addEventListener("click", function () {
+    var previous = row.previousElementSibling;
+    moveRow(
+      previous && !schemaDialogRowIsPrimaryKey(previous, prefix),
+      function () {
+        state.columnList.insertBefore(row, previous);
+      },
+    );
+  });
+  moveControls.downButton.addEventListener("click", function () {
+    var next = row.nextElementSibling;
+    moveRow(next, function () {
+      state.columnList.insertBefore(next, row);
+    });
+  });
+  moveControls.bottomButton.addEventListener("click", function () {
+    var last = state.columnList.lastElementChild;
+    moveRow(last && last !== row, function () {
+      state.columnList.appendChild(row);
+    });
+  });
 
   removeButton.addEventListener("click", function () {
     if (state.isSaving) {
       return;
     }
+    if (row.dataset.existing === "1") {
+      state.deletedColumns.push(row.dataset.originalName);
+    }
     row.remove();
-    clearTableCreateDialogError(state);
-    updateTableCreateColumnRules(state);
-    var nextInput = state.columnList.querySelector(".table-create-column-name");
+    clearSchemaDialogError(state);
+    rowsChanged();
+    var nextInput = state.columnList.querySelector(
+      "." + prefix + "-column-name",
+    );
     if (nextInput) {
       nextInput.focus();
     } else {
@@ -1200,146 +1426,66 @@ function createTableColumnRow(state, column) {
     }
   });
 
-  nameInput.addEventListener("input", function () {
-    clearTableCreateDialogError(state);
-  });
-  typeSelect.addEventListener("change", function () {
-    clearTableCreateDialogError(state);
-    syncTableCreateCustomTypeForSqliteType(row);
-    syncTableCreateForeignKeyOptions(row, state);
-    syncTableCreateCustomTypeAndForeignKey(row, state);
-  });
-  if (customTypeSelect) {
-    customTypeSelect.addEventListener("change", function () {
-      clearTableCreateDialogError(state);
-      updateTableCreateCustomColumnTypePlaceholder(customTypeSelect);
-      if (customTypeSelect.value) {
-        foreignKeySelect.value = "";
-        foreignKeySelect.dataset.selectedKey = "";
-      }
-      var option = tableCreateCustomColumnType(customTypeSelect.value);
-      if (
-        option &&
-        option.fixedSqliteType &&
-        tableCreateColumnTypes().indexOf(option.fixedSqliteType) !== -1
-      ) {
-        typeSelect.value = option.fixedSqliteType;
-        syncTableCreateForeignKeyOptions(row, state);
-      }
-      syncTableCreateCustomTypeAndForeignKey(row, state);
-    });
+  syncSchemaDialogDefaultControls(row, prefix);
+  if (alter) {
+    foreignKeyChanged();
   }
-  pkInput.addEventListener("change", function () {
-    clearTableCreateDialogError(state);
-    updateTableCreateColumnRules(state);
-  });
-  notNullInput.addEventListener("change", function () {
-    clearTableCreateDialogError(state);
-  });
-  defaultControls.defaultInput.addEventListener("input", function () {
-    if (defaultControls.defaultInput.value) {
-      defaultControls.defaultExprSelect.value = "";
-      syncSchemaDialogDefaultControls(row, "table-create");
-    }
-    clearTableCreateDialogError(state);
-  });
-  defaultControls.defaultExprSelect.addEventListener("change", function () {
-    if (defaultControls.defaultExprSelect.value) {
-      defaultControls.defaultInput.value = "";
-    }
-    if (
-      applyDefaultExpressionColumnType(
-        row,
-        "table-create",
-        tableCreateDefaultExpressions(),
-        tableCreateColumnTypes(),
-      )
-    ) {
-      syncTableCreateCustomTypeForSqliteType(row);
-      syncTableCreateForeignKeyOptions(row, state);
-      syncTableCreateCustomTypeAndForeignKey(row, state);
-    }
-    syncSchemaDialogDefaultControls(row, "table-create");
-    clearTableCreateDialogError(state);
-  });
-  foreignKeySelect.addEventListener("change", function () {
-    clearTableCreateDialogError(state);
-    handleSchemaDialogForeignKeyChange(row, state, "table-create", {
-      columnTypes: tableCreateColumnTypes(),
-      foreignKeyOptions: { filterByType: false },
-      matchType: true,
-    });
-  });
-
-  expandButton.addEventListener("click", function () {
-    toggleSchemaDialogMoreOptions(expandButton, details);
-  });
-
-  moveControls.topButton.addEventListener("click", function () {
-    var first = tableCreateFirstNonPrimaryRow(state);
-    if (
-      state.isSaving ||
-      tableCreateRowIsPrimaryKey(row) ||
-      !first ||
-      first === row
-    ) {
-      return;
-    }
-    state.columnList.insertBefore(row, first);
-    clearTableCreateDialogError(state);
-    updateTableCreateColumnRules(state);
-    row.querySelector(".table-create-column-name").focus();
-  });
-
-  moveControls.upButton.addEventListener("click", function () {
-    var previous = row.previousElementSibling;
-    if (
-      state.isSaving ||
-      tableCreateRowIsPrimaryKey(row) ||
-      !previous ||
-      tableCreateRowIsPrimaryKey(previous)
-    ) {
-      return;
-    }
-    state.columnList.insertBefore(row, previous);
-    clearTableCreateDialogError(state);
-    updateTableCreateColumnRules(state);
-    row.querySelector(".table-create-column-name").focus();
-  });
-
-  moveControls.downButton.addEventListener("click", function () {
-    var next = row.nextElementSibling;
-    if (state.isSaving || tableCreateRowIsPrimaryKey(row) || !next) {
-      return;
-    }
-    state.columnList.insertBefore(next, row);
-    clearTableCreateDialogError(state);
-    updateTableCreateColumnRules(state);
-    row.querySelector(".table-create-column-name").focus();
-  });
-
-  moveControls.bottomButton.addEventListener("click", function () {
-    var last = state.columnList.lastElementChild;
-    if (
-      state.isSaving ||
-      tableCreateRowIsPrimaryKey(row) ||
-      !last ||
-      last === row
-    ) {
-      return;
-    }
-    state.columnList.appendChild(row);
-    clearTableCreateDialogError(state);
-    updateTableCreateColumnRules(state);
-    row.querySelector(".table-create-column-name").focus();
-  });
-
-  syncSchemaDialogDefaultControls(row, "table-create");
   return row;
 }
 
+// Sets the custom column types chosen in a create or alter table dialog,
+// one request each, once the table exists, to the URL urlFor() returns.
+// errorPrefix starts the message if one fails.
+async function assignSchemaDialogColumnTypes(assignments, urlFor, errorPrefix) {
+  if (!assignments.length) {
+    return;
+  }
+  var url = urlFor();
+  if (!url) {
+    throw new Error("Could not find the set column type URL.");
+  }
+  for (var i = 0; i < assignments.length; i += 1) {
+    var assignment = assignments[i];
+    var response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        column: assignment.column,
+        column_type: assignment.columnType
+          ? {
+              type: assignment.columnType,
+            }
+          : null,
+      }),
+    });
+    var data = null;
+    try {
+      data = await response.json();
+    } catch (_error) {
+      data = null;
+    }
+    if (!response.ok || (data && data.ok === false)) {
+      var error = rowMutationRequestError(response, data);
+      throw new Error(
+        errorPrefix +
+          " could not set custom type for " +
+          assignment.column +
+          ": " +
+          error.message,
+      );
+    }
+  }
+}
+
 function addTableCreateColumn(state, column) {
-  var row = createTableColumnRow(state, column || { type: "text" });
+  var row = createSchemaColumnRow(
+    state,
+    column || { type: "text" },
+    "table-create",
+  );
   state.columnList.appendChild(row);
   updateTableCreateColumnRules(state);
   return row;
@@ -1375,7 +1521,7 @@ function showTableCreateDataMode(state) {
     return;
   }
   state.mode = "data";
-  clearTableCreateDialogError(state);
+  clearSchemaDialogError(state);
   updateTableCreateDialogButtons(state);
   if (state.dataPreviewReady && state.dataPkSelect) {
     state.dataPkSelect.focus();
@@ -1389,7 +1535,7 @@ function showTableCreateManualMode(state) {
     return;
   }
   state.mode = "manual";
-  clearTableCreateDialogError(state);
+  clearSchemaDialogError(state);
   updateTableCreateDialogButtons(state);
   var firstInput = state.columnList.querySelector(".table-create-column-name");
   if (firstInput) {
@@ -1405,7 +1551,7 @@ function collectTableCreatePayload(state) {
     columns: [],
   };
   var primaryKeys = [];
-  tableCreateDialogRows(state).forEach(function (row) {
+  schemaDialogRows(state, "table-create").forEach(function (row) {
     var name = row.querySelector(".table-create-column-name").value.trim();
     var type = row.querySelector(".table-create-column-type").value;
     var column = { name: name, type: type };
@@ -1449,7 +1595,7 @@ function collectTableCreatePayload(state) {
 
 function collectTableCreateColumnTypeAssignments(state) {
   var assignments = [];
-  tableCreateDialogRows(state).forEach(function (row) {
+  schemaDialogRows(state, "table-create").forEach(function (row) {
     var customTypeSelect = row.querySelector(
       ".table-create-custom-column-type",
     );
@@ -1474,7 +1620,7 @@ function validateTableCreatePayload(payload) {
     return "At least one column is required.";
   }
   var seen = {};
-  var supportedTypes = tableCreateColumnTypes();
+  var supportedTypes = schemaDialogColumnTypes("table-create");
   for (var i = 0; i < payload.columns.length; i += 1) {
     var column = payload.columns[i];
     if (!column.name) {
@@ -1514,13 +1660,14 @@ function validateTableCreateTableName(tableName) {
 function validateTableCreateColumnTypeAssignments(assignments) {
   for (var i = 0; i < assignments.length; i += 1) {
     var assignment = assignments[i];
-    var option = tableCreateCustomColumnType(assignment.columnType);
+    var option = schemaDialogCustomColumnType(
+      "table-create",
+      assignment.columnType,
+    );
     if (!option) {
       return "Unknown custom column type: " + assignment.columnType;
     }
-    if (
-      !tableCreateCustomTypeAppliesToSqliteType(option, assignment.sqliteType)
-    ) {
+    if (!customTypeAppliesToSqliteType(option, assignment.sqliteType)) {
       return (
         "Custom type " +
         assignment.columnType +
@@ -1867,7 +2014,7 @@ function renderTableCreateDataPreview(state, preview) {
     preview.rows,
   );
   pkSelect.addEventListener("change", function () {
-    clearTableCreateDialogError(state);
+    clearSchemaDialogError(state);
   });
   state.dataPkSelect = pkSelect;
   pkField.appendChild(pkLabel);
@@ -1938,15 +2085,15 @@ async function loadTableCreateDataTextFile(state, file) {
     }
     state.dataTextarea.value = text;
     state.dataTextarea.dispatchEvent(new Event("input", { bubbles: true }));
-    clearTableCreateDialogError(state);
+    clearSchemaDialogError(state);
     state.dataTextarea.focus();
   } catch (_error) {
-    showTableCreateDialogError(state, "Could not read that text file.");
+    showSchemaDialogError(state, "Could not read that text file.");
   }
 }
 
 function previewTableCreateDataRows(state) {
-  clearTableCreateDialogError(state);
+  clearSchemaDialogError(state);
   resetTableCreateDataPreview(state);
   try {
     var preview = parseCreateTableDataRows(state.dataTextarea.value);
@@ -1956,10 +2103,7 @@ function previewTableCreateDataRows(state) {
     renderTableCreateDataPreview(state, preview);
     updateTableCreateDialogButtons(state);
   } catch (error) {
-    showTableCreateDialogError(
-      state,
-      error.message || "Could not preview rows.",
-    );
+    showSchemaDialogError(state, error.message || "Could not preview rows.");
     updateTableCreateDialogButtons(state);
   }
 }
@@ -2022,64 +2166,19 @@ function tableCreateSetColumnTypeUrl(responseData, payload) {
   return url.toString();
 }
 
-async function assignTableCreateColumnTypes(
-  responseData,
-  payload,
-  assignments,
-) {
-  if (!assignments.length) {
-    return;
-  }
-  var url = tableCreateSetColumnTypeUrl(responseData, payload);
-  if (!url) {
-    throw new Error("Could not find the set column type URL.");
-  }
-  for (var i = 0; i < assignments.length; i += 1) {
-    var assignment = assignments[i];
-    var response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({
-        column: assignment.column,
-        column_type: {
-          type: assignment.columnType,
-        },
-      }),
-    });
-    var data = null;
-    try {
-      data = await response.json();
-    } catch (_error) {
-      data = null;
-    }
-    if (!response.ok || (data && data.ok === false)) {
-      var error = rowMutationRequestError(response, data);
-      throw new Error(
-        "Created table, but could not set custom type for " +
-          assignment.column +
-          ": " +
-          error.message,
-      );
-    }
-  }
-}
-
 async function createTableFromDataPreview(state) {
   var data = databaseCreateTableData();
   if (!data || !data.path) {
-    showTableCreateDialogError(state, "Could not find the create table URL.");
+    showSchemaDialogError(state, "Could not find the create table URL.");
     return;
   }
   var payload = collectTableCreateDataPayload(state);
   var validationError = validateTableCreateDataPayload(payload, state);
   if (validationError) {
-    showTableCreateDialogError(state, validationError);
+    showSchemaDialogError(state, validationError);
     return;
   }
-  clearTableCreateDialogError(state);
+  clearSchemaDialogError(state);
   setTableCreateDialogSaving(state, true);
   try {
     var response = await fetch(data.path, {
@@ -2110,10 +2209,7 @@ async function createTableFromDataPreview(state) {
     }
   } catch (error) {
     setTableCreateDialogSaving(state, false);
-    showTableCreateDialogError(
-      state,
-      error.message || "Could not create table",
-    );
+    showSchemaDialogError(state, error.message || "Could not create table");
   }
 }
 
@@ -2123,7 +2219,7 @@ async function saveTableCreateDialog(state) {
   }
   var data = databaseCreateTableData();
   if (!data || !data.path) {
-    showTableCreateDialogError(state, "Could not find the create table URL.");
+    showSchemaDialogError(state, "Could not find the create table URL.");
     return;
   }
   if (tableCreateIsDataMode(state)) {
@@ -2134,19 +2230,19 @@ async function saveTableCreateDialog(state) {
     }
     return;
   }
-  clearTableCreateDialogError(state);
+  clearSchemaDialogError(state);
   var payload = collectTableCreatePayload(state);
   var columnTypeAssignments = collectTableCreateColumnTypeAssignments(state);
   var validationError = validateTableCreatePayload(payload);
   if (validationError) {
-    showTableCreateDialogError(state, validationError);
+    showSchemaDialogError(state, validationError);
     return;
   }
   var columnTypeValidationError = validateTableCreateColumnTypeAssignments(
     columnTypeAssignments,
   );
   if (columnTypeValidationError) {
-    showTableCreateDialogError(state, columnTypeValidationError);
+    showSchemaDialogError(state, columnTypeValidationError);
     return;
   }
   if (m2mSchemaInlineFormHasChoice(state)) {
@@ -2157,7 +2253,7 @@ async function saveTableCreateDialog(state) {
   }
   var m2mValidationError = validateTableCreateM2M(state, payload);
   if (m2mValidationError) {
-    showTableCreateDialogError(state, m2mValidationError);
+    showSchemaDialogError(state, m2mValidationError);
     return;
   }
   if (state.m2mStaged.length) {
@@ -2184,10 +2280,12 @@ async function saveTableCreateDialog(state) {
     if (!response.ok || (responseData && responseData.ok === false)) {
       throw rowMutationRequestError(response, responseData);
     }
-    await assignTableCreateColumnTypes(
-      responseData,
-      payload,
+    await assignSchemaDialogColumnTypes(
       columnTypeAssignments,
+      function () {
+        return tableCreateSetColumnTypeUrl(responseData, payload);
+      },
+      "Created table, but",
     );
     var tableUrl =
       responseData.table_url ||
@@ -2200,10 +2298,7 @@ async function saveTableCreateDialog(state) {
     }
   } catch (error) {
     setTableCreateDialogSaving(state, false);
-    showTableCreateDialogError(
-      state,
-      error.message || "Could not create table",
-    );
+    showSchemaDialogError(state, error.message || "Could not create table");
   }
 }
 
@@ -2218,13 +2313,6 @@ function confirmDiscardInDialog(message) {
     cancelLabel: "Keep editing",
     danger: true,
   });
-}
-
-function confirmDiscardTableCreateChanges(state) {
-  if (!tableCreateDialogHasChanges(state)) {
-    return true;
-  }
-  return confirmDiscardInDialog("Discard this new table?");
 }
 
 function ensureTableCreateDialog(manager) {
@@ -2343,7 +2431,7 @@ function ensureTableCreateDialog(manager) {
       return;
     }
     var row = addTableCreateColumn(tableCreateDialogState, { type: "text" });
-    clearTableCreateDialogError(tableCreateDialogState);
+    clearSchemaDialogError(tableCreateDialogState);
     row.querySelector(".table-create-column-name").focus();
   });
 
@@ -2378,7 +2466,7 @@ function ensureTableCreateDialog(manager) {
   );
 
   tableCreateDialogState.tableName.addEventListener("input", function () {
-    clearTableCreateDialogError(tableCreateDialogState);
+    clearSchemaDialogError(tableCreateDialogState);
     // Junction table names follow the table name
     renderTableCreateM2M(tableCreateDialogState);
     if (tableCreateDialogState.m2mForm) {
@@ -2457,17 +2545,20 @@ function ensureTableCreateDialog(manager) {
 
   tableCreateDialogState.dataTextarea.addEventListener("input", function () {
     resetTableCreateDataPreview(tableCreateDialogState);
-    clearTableCreateDialogError(tableCreateDialogState);
+    clearSchemaDialogError(tableCreateDialogState);
     updateTableCreateDialogButtons(tableCreateDialogState);
   });
 
   modal.beforeClose = function (source) {
-    return confirmDiscardTableCreateChanges(tableCreateDialogState);
+    return confirmDiscardSchemaDialogChanges(
+      tableCreateDialogHasChanges(tableCreateDialogState),
+      "Discard this new table?",
+    );
   };
 
   dialog.addEventListener("close", function () {
     var state = tableCreateDialogState;
-    clearTableCreateDialogError(state);
+    clearSchemaDialogError(state);
     setTableCreateDialogSaving(state, false);
   });
 
@@ -2491,7 +2582,7 @@ function openTableCreateDialog(button, manager) {
   state.manager = manager;
 
   state.title.textContent = "Create a table in " + data.databaseName;
-  clearTableCreateDialogError(state);
+  clearSchemaDialogError(state);
   resetTableCreateDialog(state);
   loadTableCreateForeignKeyTargets(state).then(function () {
     if (state.m2mForm) {
@@ -2634,54 +2725,9 @@ function tableAlterData() {
   return tablePageData().alterTable;
 }
 
-function tableAlterColumnTypes() {
-  var data = tableAlterData() || {};
-  return data.columnTypes && data.columnTypes.length
-    ? data.columnTypes
-    : ["text", "integer", "float", "blob"];
-}
-
-function tableAlterDefaultExpressions() {
-  var data = tableAlterData() || {};
-  return data.defaultExpressions || [];
-}
-
 function tableAlterForeignKeyTargetsUrl() {
   var data = tableAlterData() || {};
   return data.foreignKeyTargetsPath || null;
-}
-
-function tableAlterCustomColumnTypes() {
-  var data = tableAlterData() || {};
-  return data.customColumnTypes || [];
-}
-
-function tableAlterCustomColumnType(name) {
-  var options = tableAlterCustomColumnTypes();
-  for (var i = 0; i < options.length; i += 1) {
-    if (options[i].name === name) {
-      return options[i];
-    }
-  }
-  return null;
-}
-
-function tableAlterCustomTypeAppliesToSqliteType(option, sqliteType) {
-  return (
-    option &&
-    option.sqliteTypes &&
-    option.sqliteTypes.indexOf(sqliteType) !== -1
-  );
-}
-
-function tableAlterDialogRows(state) {
-  return schemaDialogRows(state, "table-alter");
-}
-
-function syncTableAlterForeignKeyOptions(row, state) {
-  syncSchemaDialogForeignKeyOptions(row, state, "table-alter", {
-    filterByType: false,
-  });
 }
 
 function tableAlterRowSignature(row) {
@@ -2726,7 +2772,7 @@ function tableAlterDialogSignature(state) {
   }
   return JSON.stringify({
     tableName: state.tableNameInput ? state.tableNameInput.value.trim() : "",
-    columns: tableAlterDialogRows(state).map(tableAlterRowSignature),
+    columns: schemaDialogRows(state, "table-alter").map(tableAlterRowSignature),
     deletedColumns: state.deletedColumns.slice(),
     m2mAdded: tableAlterM2MPlan(state).map(function (planned) {
       return planned.request;
@@ -2753,35 +2799,6 @@ function updateTableAlterSaveButtonState(state) {
       tableAlterDialogSignature(state) === state.initialSignature &&
       !m2mSchemaInlineFormHasChoice(state)) ||
     tableAlterReviewNeedsConfirmation(state);
-}
-
-function tableAlterRowIsPrimaryKey(row) {
-  return schemaDialogRowIsPrimaryKey(row, "table-alter");
-}
-
-function tableAlterFirstNonPrimaryRow(state) {
-  return schemaDialogFirstNonPrimaryRow(state, "table-alter");
-}
-
-function updateTableAlterMoveButtons(state) {
-  updateSchemaDialogMoveButtons(state, "table-alter");
-}
-
-function normalizeTableAlterPrimaryKeyRows(state) {
-  normalizeSchemaDialogPrimaryKeyRows(state, "table-alter");
-}
-
-function clearTableAlterDialogError(state) {
-  state.error.hidden = true;
-  state.error.textContent = "";
-  state.dialog.removeAttribute("aria-describedby");
-}
-
-function showTableAlterDialogError(state, message) {
-  state.error.hidden = false;
-  state.error.textContent = message;
-  state.dialog.setAttribute("aria-describedby", "table-alter-error");
-  state.error.focus();
 }
 
 function setTableAlterDialogSaving(state, isSaving) {
@@ -2820,7 +2837,7 @@ function setTableAlterDialogSaving(state, isSaving) {
       });
     refreshSchemaDialogForeignKeyControls(state, "table-alter");
   }
-  updateTableAlterMoveButtons(state);
+  updateSchemaDialogMoveButtons(state, "table-alter");
   updateTableAlterSaveButtonState(state);
 }
 
@@ -2828,430 +2845,12 @@ function tableAlterSaveButtonText(state) {
   return state && state.mode === "review" ? "Apply changes" : "Review changes";
 }
 
-function tableAlterSelectTypeValue(select, type) {
-  var options = tableAlterColumnTypes();
-  populateSqliteColumnTypeSelect(select, type, options);
-}
-
-function updateTableAlterCustomColumnTypePlaceholder(select) {
-  updateSelectPlaceholder(select, "table-alter-input-placeholder");
-}
-
-function createTableAlterCustomColumnTypeSelect() {
-  var options = tableAlterCustomColumnTypes();
-  return createCustomColumnTypeSelect(
-    options,
-    "table-alter-input table-alter-custom-column-type",
-    "table-alter-input-placeholder",
-  );
-}
-
-function syncTableAlterCustomTypeForSqliteType(row) {
-  var typeSelect = row.querySelector(".table-alter-column-type");
-  var customTypeSelect = row.querySelector(".table-alter-custom-column-type");
-  if (!typeSelect || !customTypeSelect || !customTypeSelect.value) {
-    return;
-  }
-  var option = tableAlterCustomColumnType(customTypeSelect.value);
-  if (!tableAlterCustomTypeAppliesToSqliteType(option, typeSelect.value)) {
-    customTypeSelect.value = "";
-    updateTableAlterCustomColumnTypePlaceholder(customTypeSelect);
-  }
-}
-
-function createTableAlterColumnRow(state, column) {
-  var index = state.nextColumnIndex;
-  state.nextColumnIndex += 1;
-  var existing = !!(column && column.existing);
-  var originalName = existing ? column.name || "" : "";
-  var originalCustomType =
-    existing && column.column_type ? column.column_type.type || "" : "";
-  var originalDefaultExpr =
-    existing && column.has_default && column.default_expr
-      ? column.default_expr
-      : "";
-  var originalDefault =
-    existing &&
-    column.has_default &&
-    !originalDefaultExpr &&
-    column.default !== null
-      ? String(column.default)
-      : "";
-  var originalForeignKey =
-    existing && column.foreign_key
-      ? foreignKeyTargetKey(column.foreign_key)
-      : "";
-
-  var row = el("div", {
-    class: "table-alter-column-row",
-    dataset: {
-      existing: existing ? "1" : "0",
-      originalName: originalName,
-      originalType: existing ? column.type || "text" : "",
-      originalNotNull: existing && column.notnull ? "1" : "0",
-      originalHasDefault: existing && column.has_default ? "1" : "0",
-      originalDefault: originalDefault,
-      originalDefaultExpr: originalDefaultExpr,
-      originalPk: existing && column.is_pk ? "1" : "0",
-      originalCustomType: originalCustomType,
-      originalForeignKey: originalForeignKey,
-    },
-  });
-
-  var main = el("div", { class: "table-alter-column-main" });
-
-  var details = el("div", {
-    class: "table-alter-column-details",
-    id: "table-alter-column-details-" + index,
-    hidden: !(column && column.expanded),
-  });
-
-  var expandButton = createSchemaDialogMoreOptionsButton(
-    "table-alter",
-    details,
-  );
-
-  var nameId = "table-alter-column-name-" + index;
-  var nameLabel = el("label", {
-    class: "table-alter-column-label",
-    attrs: { for: nameId },
-    text: "Column",
-  });
-
-  var nameInput = el("input", {
-    id: nameId,
-    class: "table-alter-input table-alter-column-name",
-    type: "text",
-    required: true,
-    autocomplete: "off",
-    placeholder: "column name",
-    value: column && column.name ? column.name : "",
-  });
-
-  var typeSelect = el("select", {
-    class: "table-alter-input table-alter-column-type",
-    attrs: { "aria-label": "Column type" },
-  });
-  tableAlterSelectTypeValue(typeSelect, column && column.type);
-
-  var customTypeSelect = null;
-  var customTypeField = null;
-  if (tableAlterCustomColumnTypes().length) {
-    var customTypeId = "table-alter-column-custom-type-" + index;
-    customTypeField = el("div", {
-      class: "table-alter-detail-field table-alter-custom-type-field",
-    });
-    var customTypeLabel = el("label", {
-      class: "table-alter-detail-label",
-      attrs: { for: customTypeId },
-      text: "Custom type",
-    });
-    var customTypeHelpId = "table-alter-column-custom-type-help-" + index;
-    var customTypeHelp = el("p", {
-      id: customTypeHelpId,
-      class: "table-alter-detail-help",
-      text: "Controls how Datasette displays and edits this column",
-    });
-    customTypeSelect = createTableAlterCustomColumnTypeSelect();
-    customTypeSelect.id = customTypeId;
-    customTypeSelect.setAttribute("aria-describedby", customTypeHelpId);
-    customTypeSelect.value = originalCustomType;
-    updateTableAlterCustomColumnTypePlaceholder(customTypeSelect);
-    customTypeField.appendChild(customTypeLabel);
-    customTypeField.appendChild(customTypeHelp);
-    customTypeField.appendChild(customTypeSelect);
-  }
-
-  var notNullLabel = el("label", {
-    class: "table-alter-detail-check table-alter-not-null",
-  });
-  var notNullInput = el("input", {
-    type: "checkbox",
-    class: "table-alter-not-null-input",
-    checked: !!(column && column.notnull),
-  });
-  var notNullText = el("span");
-  var notNullStrong = el("strong", { text: "Not null" });
-  notNullText.appendChild(notNullStrong);
-  notNullText.appendChild(
-    document.createTextNode(" This value cannot be left unset"),
-  );
-  notNullLabel.appendChild(notNullInput);
-  notNullLabel.appendChild(notNullText);
-
-  var defaultControls = createSchemaDialogDefaultControls(
-    "table-alter",
-    index,
-    tableAlterDefaultExpressions(),
-    {
-      defaultValue: originalDefault,
-      defaultExpr: originalDefaultExpr,
-    },
-  );
-  var defaultInput = defaultControls.defaultInput;
-  var defaultExprSelect = defaultControls.defaultExprSelect;
-
-  var foreignKeyId = "table-alter-column-foreign-key-" + index;
-  var foreignKeyHelpId = "table-alter-column-foreign-key-help-" + index;
-  var foreignKeyField = el("div", {
-    class: "table-alter-detail-field table-alter-foreign-key-field",
-  });
-  var foreignKeyLabel = el("label", {
-    class: "table-alter-detail-label",
-    attrs: { for: foreignKeyId },
-    text: "Foreign key",
-  });
-  var foreignKeyHelp = el("p", {
-    id: foreignKeyHelpId,
-    class: "table-alter-detail-help",
-    text: "Link this column to another table.",
-  });
-  var foreignKeySelect = el("select", {
-    id: foreignKeyId,
-    class: "table-alter-input table-alter-foreign-key-target",
-    attrs: {
-      "aria-label": "Foreign key target",
-      "aria-describedby": foreignKeyHelpId,
-    },
-    dataset: { selectedKey: originalForeignKey },
-  });
-  if (column && column.foreign_key) {
-    foreignKeySelect.dataset.currentFkTable = column.foreign_key.fk_table;
-    foreignKeySelect.dataset.currentFkColumn = column.foreign_key.fk_column;
-    appendForeignKeyTargetOption(foreignKeySelect, {
-      fk_table: column.foreign_key.fk_table,
-      fk_column: column.foreign_key.fk_column,
-      type: column.type || "text",
-    });
-    foreignKeySelect.value = originalForeignKey;
-  }
-  foreignKeyField.appendChild(foreignKeyLabel);
-  foreignKeyField.appendChild(foreignKeyHelp);
-  foreignKeyField.appendChild(foreignKeySelect);
-
-  var pkLabel = el("label", {
-    class: "table-alter-detail-check table-alter-primary-key",
-  });
-  var pkInput = el("input", {
-    type: "checkbox",
-    class: "table-alter-primary-key-input",
-    checked: !!(column && column.is_pk),
-  });
-  var pkText = el("span");
-  var pkStrong = el("strong", { text: "Primary key" });
-  pkText.appendChild(pkStrong);
-  pkText.appendChild(
-    document.createTextNode(" This ID uniquely identifies the record"),
-  );
-  pkLabel.appendChild(pkInput);
-  pkLabel.appendChild(pkText);
-
-  var moveControls = createSchemaDialogMoveControls("table-alter");
-
-  var removeButton = createSchemaDialogIconButton(
-    "table-alter",
-    "remove-column",
-    existing ? "Drop column" : "Remove column",
-    existing ? "Drop column" : "Remove column",
-    COLUMN_MOVE_ICONS.remove,
-  );
-  main.appendChild(nameLabel);
-  main.appendChild(nameInput);
-  main.appendChild(typeSelect);
-  main.appendChild(moveControls.controls);
-  main.appendChild(removeButton);
-  main.appendChild(expandButton);
-
-  if (customTypeField) {
-    details.appendChild(customTypeField);
-  }
-  details.appendChild(defaultControls.controls);
-  details.appendChild(notNullLabel);
-  details.appendChild(pkLabel);
-  details.appendChild(foreignKeyField);
-  row.appendChild(main);
-  row.appendChild(details);
-
-  var controls = [
-    nameInput,
-    typeSelect,
-    notNullInput,
-    defaultInput,
-    defaultExprSelect,
-    pkInput,
-    foreignKeySelect,
-  ];
-  if (customTypeSelect) {
-    controls.push(customTypeSelect);
-  }
-  controls.forEach(function (control) {
-    control.addEventListener("input", function () {
-      clearTableAlterDialogError(state);
-      updateTableAlterSaveButtonState(state);
-    });
-    control.addEventListener("change", function () {
-      clearTableAlterDialogError(state);
-      updateTableAlterSaveButtonState(state);
-    });
-  });
-
-  defaultInput.addEventListener("input", function () {
-    if (defaultInput.value) {
-      defaultExprSelect.value = "";
-      syncSchemaDialogDefaultControls(row, "table-alter");
-    }
-    updateTableAlterSaveButtonState(state);
-  });
-  defaultExprSelect.addEventListener("change", function () {
-    if (defaultExprSelect.value) {
-      defaultInput.value = "";
-    }
-    if (
-      applyDefaultExpressionColumnType(
-        row,
-        "table-alter",
-        tableAlterDefaultExpressions(),
-        tableAlterColumnTypes(),
-      )
-    ) {
-      syncTableAlterCustomTypeForSqliteType(row);
-      syncTableAlterForeignKeyOptions(row, state);
-      syncSchemaDialogCustomTypeAndForeignKey(row, state, "table-alter");
-    }
-    syncSchemaDialogDefaultControls(row, "table-alter");
-    updateTableAlterSaveButtonState(state);
-  });
-  pkInput.addEventListener("change", function () {
-    normalizeTableAlterPrimaryKeyRows(state);
-    updateTableAlterMoveButtons(state);
-    updateTableAlterSaveButtonState(state);
-  });
-
-  expandButton.addEventListener("click", function () {
-    toggleSchemaDialogMoreOptions(expandButton, details);
-  });
-
-  typeSelect.addEventListener("change", function () {
-    syncTableAlterCustomTypeForSqliteType(row);
-    syncTableAlterForeignKeyOptions(row, state);
-    syncSchemaDialogCustomTypeAndForeignKey(row, state, "table-alter");
-    updateTableAlterSaveButtonState(state);
-  });
-  if (customTypeSelect) {
-    customTypeSelect.addEventListener("change", function () {
-      updateTableAlterCustomColumnTypePlaceholder(customTypeSelect);
-      var option = tableAlterCustomColumnType(customTypeSelect.value);
-      if (
-        option &&
-        option.fixedSqliteType &&
-        tableAlterColumnTypes().indexOf(option.fixedSqliteType) !== -1
-      ) {
-        typeSelect.value = option.fixedSqliteType;
-        syncTableAlterForeignKeyOptions(row, state);
-      }
-      syncSchemaDialogCustomTypeAndForeignKey(row, state, "table-alter");
-      updateTableAlterSaveButtonState(state);
-    });
-  }
-  foreignKeySelect.addEventListener("change", function () {
-    handleSchemaDialogForeignKeyChange(row, state, "table-alter", {
-      columnTypes: tableAlterColumnTypes(),
-      foreignKeyOptions: { filterByType: false },
-      matchType: true,
-    });
-    updateTableAlterSaveButtonState(state);
-  });
-
-  moveControls.topButton.addEventListener("click", function () {
-    var first = tableAlterFirstNonPrimaryRow(state);
-    if (
-      state.isSaving ||
-      tableAlterRowIsPrimaryKey(row) ||
-      !first ||
-      first === row
-    ) {
-      return;
-    }
-    state.columnList.insertBefore(row, first);
-    clearTableAlterDialogError(state);
-    updateTableAlterMoveButtons(state);
-    updateTableAlterSaveButtonState(state);
-    row.querySelector(".table-alter-column-name").focus();
-  });
-
-  moveControls.upButton.addEventListener("click", function () {
-    var previous = row.previousElementSibling;
-    if (
-      state.isSaving ||
-      tableAlterRowIsPrimaryKey(row) ||
-      !previous ||
-      tableAlterRowIsPrimaryKey(previous)
-    ) {
-      return;
-    }
-    state.columnList.insertBefore(row, previous);
-    clearTableAlterDialogError(state);
-    updateTableAlterMoveButtons(state);
-    updateTableAlterSaveButtonState(state);
-    row.querySelector(".table-alter-column-name").focus();
-  });
-
-  moveControls.downButton.addEventListener("click", function () {
-    var next = row.nextElementSibling;
-    if (state.isSaving || tableAlterRowIsPrimaryKey(row) || !next) {
-      return;
-    }
-    state.columnList.insertBefore(next, row);
-    clearTableAlterDialogError(state);
-    updateTableAlterMoveButtons(state);
-    updateTableAlterSaveButtonState(state);
-    row.querySelector(".table-alter-column-name").focus();
-  });
-
-  moveControls.bottomButton.addEventListener("click", function () {
-    var last = state.columnList.lastElementChild;
-    if (
-      state.isSaving ||
-      tableAlterRowIsPrimaryKey(row) ||
-      !last ||
-      last === row
-    ) {
-      return;
-    }
-    state.columnList.appendChild(row);
-    clearTableAlterDialogError(state);
-    updateTableAlterMoveButtons(state);
-    updateTableAlterSaveButtonState(state);
-    row.querySelector(".table-alter-column-name").focus();
-  });
-
-  removeButton.addEventListener("click", function () {
-    if (state.isSaving) {
-      return;
-    }
-    if (row.dataset.existing === "1") {
-      state.deletedColumns.push(row.dataset.originalName);
-    }
-    row.remove();
-    clearTableAlterDialogError(state);
-    updateTableAlterMoveButtons(state);
-    updateTableAlterSaveButtonState(state);
-    var nextInput = state.columnList.querySelector(".table-alter-column-name");
-    if (nextInput) {
-      nextInput.focus();
-    } else {
-      state.addColumnButton.focus();
-    }
-  });
-
-  syncSchemaDialogDefaultControls(row, "table-alter");
-  syncTableAlterForeignKeyOptions(row, state);
-  syncSchemaDialogCustomTypeAndForeignKey(row, state, "table-alter");
-  return row;
-}
-
 function addTableAlterColumn(state, column) {
-  var row = createTableAlterColumnRow(state, column || { type: "text" });
+  var row = createSchemaColumnRow(
+    state,
+    column || { type: "text" },
+    "table-alter",
+  );
   state.columnList.appendChild(row);
   return row;
 }
@@ -3275,13 +2874,13 @@ function resetTableAlterDialog(state, data) {
       }),
     );
   });
-  normalizeTableAlterPrimaryKeyRows(state);
+  normalizeSchemaDialogPrimaryKeyRows(state, "table-alter");
   state.initialSignature = tableAlterDialogSignature(state);
   showTableAlterEditor(state);
 }
 
 function collectTableAlterRows(state) {
-  return tableAlterDialogRows(state).map(function (row) {
+  return schemaDialogRows(state, "table-alter").map(function (row) {
     var signature = tableAlterRowSignature(row);
     signature.originalType = row.dataset.originalType || "";
     signature.originalNotNull = row.dataset.originalNotNull === "1";
@@ -3310,7 +2909,7 @@ function validateTableAlterRows(state, rows) {
     return "At least one column is required.";
   }
   var seen = {};
-  var supportedTypes = tableAlterColumnTypes();
+  var supportedTypes = schemaDialogColumnTypes("table-alter");
   for (var i = 0; i < rows.length; i += 1) {
     var row = rows[i];
     var name = row.name.trim();
@@ -3329,11 +2928,11 @@ function validateTableAlterRows(state, rows) {
       return "Unsupported column type: " + row.type;
     }
     if (row.customType) {
-      var option = tableAlterCustomColumnType(row.customType);
+      var option = schemaDialogCustomColumnType("table-alter", row.customType);
       if (!option) {
         return "Unknown custom column type: " + row.customType;
       }
-      if (!tableAlterCustomTypeAppliesToSqliteType(option, row.type)) {
+      if (!customTypeAppliesToSqliteType(option, row.type)) {
         return (
           "Custom type " +
           row.customType +
@@ -3361,7 +2960,7 @@ function validateTableAlterRows(state, rows) {
 
 function collectTableAlterColumnTypeAssignments(rows) {
   var assignments = [];
-  if (!tableAlterCustomColumnTypes().length) {
+  if (!schemaDialogCustomColumnTypes("table-alter").length) {
     return assignments;
   }
   rows.forEach(function (row) {
@@ -3593,7 +3192,10 @@ function tableAlterQuotedName(name) {
 }
 
 function tableAlterReadableDefaultExpression(value) {
-  return defaultExpressionLabelForValue(tableAlterDefaultExpressions(), value);
+  return defaultExpressionLabelForValue(
+    schemaDialogDefaultExpressions("table-alter"),
+    value,
+  );
 }
 
 function tableAlterReadableValue(value) {
@@ -3796,49 +3398,6 @@ function tableAlterSetColumnTypeUrl(tableUrl) {
   return url.toString();
 }
 
-async function assignTableAlterColumnTypes(assignments, tableUrl) {
-  if (!assignments.length) {
-    return;
-  }
-  var url = tableAlterSetColumnTypeUrl(tableUrl);
-  if (!url) {
-    throw new Error("Could not find the set column type URL.");
-  }
-  for (var i = 0; i < assignments.length; i += 1) {
-    var assignment = assignments[i];
-    var response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({
-        column: assignment.column,
-        column_type: assignment.columnType
-          ? {
-              type: assignment.columnType,
-            }
-          : null,
-      }),
-    });
-    var data = null;
-    try {
-      data = await response.json();
-    } catch (_error) {
-      data = null;
-    }
-    if (!response.ok || (data && data.ok === false)) {
-      var error = rowMutationRequestError(response, data);
-      throw new Error(
-        "Saved schema changes, but could not set custom type for " +
-          assignment.column +
-          ": " +
-          error.message,
-      );
-    }
-  }
-}
-
 function tableAlterResultRenamesTable(result) {
   return !!(
     result &&
@@ -3862,7 +3421,7 @@ function showTableAlterEditor(state) {
   state.dropConfirmButton.hidden = true;
   state.saveButton.hidden = false;
   state.saveButton.textContent = tableAlterSaveButtonText(state);
-  updateTableAlterMoveButtons(state);
+  updateSchemaDialogMoveButtons(state, "table-alter");
   updateTableAlterSaveButtonState(state);
 }
 
@@ -3873,7 +3432,7 @@ function showTableAlterDropConfirmation(state) {
   if (state.isSaving || !data || !data.dropPath) {
     return;
   }
-  clearTableAlterDialogError(state);
+  clearSchemaDialogError(state);
   state.mode = "drop";
   state.reviewResult = null;
   state.fields.hidden = true;
@@ -3976,17 +3535,17 @@ async function applyTableAlterChanges(state, result) {
     return;
   }
   if (!result) {
-    showTableAlterDialogError(state, "Could not find the reviewed changes.");
+    showSchemaDialogError(state, "Could not find the reviewed changes.");
     return;
   }
   var data = tableAlterData();
   if (!data || !data.path) {
-    showTableAlterDialogError(state, "Could not find the alter table URL.");
+    showSchemaDialogError(state, "Could not find the alter table URL.");
     return;
   }
-  clearTableAlterDialogError(state);
+  clearSchemaDialogError(state);
   if (result.error) {
-    showTableAlterDialogError(state, result.error);
+    showSchemaDialogError(state, result.error);
     return;
   }
   setTableAlterDialogSaving(state, true);
@@ -4011,9 +3570,12 @@ async function applyTableAlterChanges(state, result) {
       }
     }
     var tableUrl = responseData && responseData.table_url;
-    await assignTableAlterColumnTypes(
+    await assignSchemaDialogColumnTypes(
       result.columnTypeAssignments || [],
-      tableUrl,
+      function () {
+        return tableAlterSetColumnTypeUrl(tableUrl);
+      },
+      "Saved schema changes, but",
     );
     state.modal.close({ restoreFocus: false });
     if (tableAlterResultRenamesTable(result) && tableUrl) {
@@ -4023,7 +3585,7 @@ async function applyTableAlterChanges(state, result) {
     }
   } catch (error) {
     setTableAlterDialogSaving(state, false);
-    showTableAlterDialogError(state, error.message || "Could not alter table");
+    showSchemaDialogError(state, error.message || "Could not alter table");
   }
 }
 
@@ -4047,7 +3609,7 @@ async function dropTableFromAlterDialog(state) {
   if (!data || !data.dropPath || state.mode !== "drop") {
     return;
   }
-  clearTableAlterDialogError(state);
+  clearSchemaDialogError(state);
   setTableAlterDialogSaving(state, true);
   try {
     var response = await fetch(data.dropPath, {
@@ -4071,7 +3633,7 @@ async function dropTableFromAlterDialog(state) {
     window.location.href = tableAlterDatabaseUrl() || "/";
   } catch (error) {
     setTableAlterDialogSaving(state, false);
-    showTableAlterDialogError(state, error.message || "Could not drop table");
+    showSchemaDialogError(state, error.message || "Could not drop table");
   }
 }
 
@@ -4081,13 +3643,13 @@ async function saveTableAlterDialog(state) {
   }
   if (state.mode === "review") {
     if (!state.reviewResult) {
-      showTableAlterDialogError(state, "Could not find the reviewed changes.");
+      showSchemaDialogError(state, "Could not find the reviewed changes.");
       return;
     }
     await applyTableAlterChanges(state, state.reviewResult);
     return;
   }
-  clearTableAlterDialogError(state);
+  clearSchemaDialogError(state);
   if (m2mSchemaInlineFormHasChoice(state)) {
     // A relationship that was chosen but not added yet
     if (!stageM2MSchemaInlineForm(state)) {
@@ -4096,17 +3658,10 @@ async function saveTableAlterDialog(state) {
   }
   var result = collectTableAlterPayload(state);
   if (result.error) {
-    showTableAlterDialogError(state, result.error);
+    showSchemaDialogError(state, result.error);
     return;
   }
   showTableAlterReview(state, result);
-}
-
-function confirmDiscardTableAlterChanges(state) {
-  if (!tableAlterDialogHasChanges(state)) {
-    return true;
-  }
-  return confirmDiscardInDialog("Discard table changes?");
 }
 
 function ensureTableAlterDialog(manager) {
@@ -4222,7 +3777,7 @@ function ensureTableAlterDialog(manager) {
   });
 
   tableAlterDialogState.tableNameInput.addEventListener("input", function () {
-    clearTableAlterDialogError(tableAlterDialogState);
+    clearSchemaDialogError(tableAlterDialogState);
     // Junction table names for new relationships follow the table name
     renderTableAlterM2M(tableAlterDialogState);
     if (tableAlterDialogState.m2mForm) {
@@ -4240,8 +3795,8 @@ function ensureTableAlterDialog(manager) {
       existing: false,
       expanded: true,
     });
-    clearTableAlterDialogError(tableAlterDialogState);
-    updateTableAlterMoveButtons(tableAlterDialogState);
+    clearSchemaDialogError(tableAlterDialogState);
+    updateSchemaDialogMoveButtons(tableAlterDialogState, "table-alter");
     updateTableAlterSaveButtonState(tableAlterDialogState);
     row.querySelector(".table-alter-column-name").focus();
   });
@@ -4265,7 +3820,7 @@ function ensureTableAlterDialog(manager) {
     if (tableAlterDialogState.isSaving) {
       return;
     }
-    clearTableAlterDialogError(tableAlterDialogState);
+    clearSchemaDialogError(tableAlterDialogState);
     showTableAlterEditor(tableAlterDialogState);
     var firstName = tableAlterDialogState.columnList.querySelector(
       ".table-alter-column-name",
@@ -4278,13 +3833,16 @@ function ensureTableAlterDialog(manager) {
   modal.beforeClose = function (source) {
     return (
       source === "cancel" ||
-      confirmDiscardTableAlterChanges(tableAlterDialogState)
+      confirmDiscardSchemaDialogChanges(
+        tableAlterDialogHasChanges(tableAlterDialogState),
+        "Discard table changes?",
+      )
     );
   };
 
   dialog.addEventListener("close", function () {
     var state = tableAlterDialogState;
-    clearTableAlterDialogError(state);
+    clearSchemaDialogError(state);
     setTableAlterDialogSaving(state, false);
   });
 
@@ -4308,7 +3866,7 @@ function openTableAlterDialog(button, manager) {
   state.manager = manager;
 
   state.title.textContent = "Alter table " + data.tableName;
-  clearTableAlterDialogError(state);
+  clearSchemaDialogError(state);
   // Nothing is staged until the dialog is opened again
   resetTableAlterM2M(state);
   resetTableAlterDialog(state, data);
@@ -11865,7 +11423,7 @@ function renderTableAlterM2M(state, focus) {
 
 function tableAlterM2MChanged(state, message) {
   m2mSchemaSetStatus(state.m2mSection, message);
-  clearTableAlterDialogError(state);
+  clearSchemaDialogError(state);
   updateTableAlterSaveButtonState(state);
 }
 

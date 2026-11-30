@@ -350,8 +350,32 @@ class M2MWritePlan:
             displayed=displayed,
             relation=relation,
         )
+        # What the actor may not do is said before what is wrong with the
+        # body: only its shape is checked first, to see what it asks for
+        if not db.is_mutable:
+            raise M2MWriteError("Database is immutable", 403)
         add, remove, update = _check_lists(data)
         plan.remove = remove
+        if add and not displayed.can_add:
+            raise M2MWriteError(
+                f"Permission denied: need insert-row on {relation.junction}", 403
+            )
+        if remove and not displayed.can_remove:
+            raise M2MWriteError(
+                f"Permission denied: need delete-row on {relation.junction}", 403
+            )
+        if update and not displayed.can_update:
+            raise M2MWriteError(
+                f"Permission denied: need update-row on {relation.junction}", 403
+            )
+        wants_create = any(
+            isinstance(item, dict) and item.get("create") is not None for item in add
+        )
+        if wants_create and displayed.create_label_column and not displayed.can_create:
+            raise M2MWriteError(
+                f"Permission denied: need insert-row on {relation.other_table}",
+                403,
+            )
 
         extra_columns = {c.name: c for c in displayed.extra_columns}
 
@@ -376,20 +400,6 @@ class M2MWritePlan:
         if ct_errors:
             raise M2MWriteError(ct_errors)
 
-        if not db.is_mutable:
-            raise M2MWriteError("Database is immutable", 403)
-        if add and not displayed.can_add:
-            raise M2MWriteError(
-                f"Permission denied: need insert-row on {relation.junction}", 403
-            )
-        if remove and not displayed.can_remove:
-            raise M2MWriteError(
-                f"Permission denied: need delete-row on {relation.junction}", 403
-            )
-        if update and not displayed.can_update:
-            raise M2MWriteError(
-                f"Permission denied: need update-row on {relation.junction}", 403
-            )
         creates = [item.create for item in add_items if item.create is not None]
         if creates:
             if not displayed.create_label_column:

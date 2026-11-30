@@ -562,3 +562,40 @@ async def test_add_another_link_where_a_pair_can_be_linked_twice():
     )
     assert response.status_code == 200, response.text
     assert response.json()["added"] == 0
+
+
+@pytest.mark.parametrize(
+    "body,permission",
+    (
+        ({"add": [{"value": 3, "through": {"nope": 1}}]}, "insert-row"),
+        ({"add": [{"value": 3, "wrong": 1}]}, "insert-row"),
+        ({"update": [{"value": 1, "through": {"nope": 1}}]}, "update-row"),
+        ({"update": [1]}, "update-row"),
+        ({"add": [{"create": {"nope": "x"}}]}, "insert-row"),
+    ),
+)
+async def test_link_write_permission_is_checked_before_the_items(body, permission):
+    # An actor who may not make the change is told so, whatever is wrong
+    # with the items they sent
+    ds = await _ds()
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "reader"})}
+    response = await ds.client.post(
+        "/data/posts/1/-/m2m/post_notes",
+        json=body,
+        cookies=cookies,
+        headers={"Content-Type": "application/json", "Origin": "http://localhost"},
+    )
+    assert response.status_code == 403, response.text
+    assert response.json()["errors"] == [
+        f"Permission denied: need {permission} on post_notes"
+    ]
+    # The same bodies are a 400 for an actor who has the permission
+    response = await ds.client.post(
+        "/data/posts/1/-/m2m/post_notes",
+        json=body,
+        headers={
+            "Authorization": f"Bearer {_token(ds)}",
+            "Content-Type": "application/json",
+        },
+    )
+    assert response.status_code == 400, response.text

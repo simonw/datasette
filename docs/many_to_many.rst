@@ -116,15 +116,19 @@ The ``junction_kind`` key of the :ref:`m2m extra <json_api_m2m_extra>` says whic
 Repeatable junction tables
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A repeatable junction table, such as ``reviews (id, movie_id, user_id, stars, body)``, has columns of its own, and the same pair of rows can appear in it more than once: a user can review a movie twice. Relationships through repeatable junction tables are shown, and can be filtered and faceted by, with one pill for each link. Links through a repeatable junction table can't be edited from the related rows, because a row can be linked to the same row several times; edit them on the junction table itself. The row edit and insert dialogs of the two tables have no link field for them, the link :ref:`write API <M2MWriteView>` and the ``m2m`` key of the row update and insert APIs refuse them, and deleting a row does not delete them unless they are named. Their rows are edited like those of any other table, on the junction table's own pages or with the ordinary row APIs: a review is edited on the ``reviews`` table. The right half of each split pill links to the junction table row, where it can be edited.
+A repeatable junction table has columns of its own and can link the same pair of rows more than once. In ``reviews (id, movie_id, user_id, stars, body)`` a user can review a movie twice.
 
-They are also only shown if the foreign key column that points at the table is indexed, as the first column of an index without a ``where`` clause. Tables like these are often large tables of data, where showing the relationship without an index would make the page slow:
+Relationships through these tables are shown with one pill for each link, and can be filtered and faceted. They differ from other relationships in three ways:
 
-.. code-block:: sql
+- **Links are edited on the junction table, not from the related rows.** A review is edited on the ``reviews`` table, and the right half of each split pill links to its row there. The row edit and insert dialogs have no field for these links, and the link :ref:`write API <M2MWriteView>` and the ``m2m`` key of the row update and insert APIs refuse them.
+- **Deleting a row does not delete its links.** The :ref:`delete row dialog <many_to_many_deleting>` offers to clear the column that points at the deleted row instead, and the row delete API refuses to delete them.
+- **The relationship is only shown if the foreign key column that points at the table is indexed**, as the first column of an index without a ``where`` clause. These are often large tables, where showing the relationship without an index would make the page slow:
 
-    create index reviews_movie_id on reviews(movie_id);
+  .. code-block:: sql
 
-Listing a relationship in the :ref:`m2m table configuration <table_configuration_m2m>` lets actors with the :ref:`permissions <many_to_many_permissions>` add, remove and change its links from the rows they link, whatever the kind of its junction table, and shows it whether or not it is indexed.
+      create index reviews_movie_id on reviews(movie_id);
+
+Listing the relationship in the :ref:`m2m table configuration <table_configuration_m2m>` changes all three: its links can then be added, changed and removed from the rows they link, given the :ref:`permissions <many_to_many_permissions>`, they can be deleted along with a row, and the relationship is shown whether or not it is indexed.
 
 Tables that are not junction tables
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

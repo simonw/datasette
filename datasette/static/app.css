@@ -2644,7 +2644,8 @@ navigation-search .hint-text kbd {
     font-family: monospace;
 }
 
-navigation-search .visually-hidden {
+navigation-search .visually-hidden,
+.m2m-visually-hidden {
     border: 0;
     clip: rect(0 0 0 0);
     height: 1px;
@@ -4149,7 +4150,9 @@ dialog.row-edit-dialog {
     gap: 5px;
 }
 
-.row-edit-input {
+.row-edit-input,
+.m2m-editor-input,
+.m2m-editor-filter-input {
     box-sizing: border-box;
     width: 100%;
     min-width: 0;
@@ -4168,7 +4171,9 @@ textarea.row-edit-input {
     line-height: 1.45;
 }
 
-.row-edit-input:focus {
+.row-edit-input:focus,
+.m2m-editor-input:focus,
+.m2m-editor-filter-input:focus {
     border-color: var(--accent);
     outline: 3px solid rgba(26, 86, 219, 0.12);
 }
@@ -7766,25 +7771,8 @@ a.m2m-total:is(:link, :visited) {
 .m2m-editor datasette-autocomplete {
     max-width: none;
 }
-.m2m-editor-input,
-.m2m-editor-filter-input {
-    box-sizing: border-box;
-    width: 100%;
-    min-width: 0;
-    border: 1px solid var(--rule);
-    border-radius: 5px;
-    padding: 8px 10px;
-    color: var(--ink);
-    background: #fff;
-    font: inherit;
-}
 .m2m-editor datasette-autocomplete input[type="text"].m2m-editor-input {
     max-width: none;
-}
-.m2m-editor-input:focus,
-.m2m-editor-filter-input:focus {
-    border-color: var(--accent);
-    outline: 3px solid rgba(26, 86, 219, 0.12);
 }
 .m2m-editor-bar {
     display: flex;
@@ -7855,17 +7843,6 @@ a.m2m-total:is(:link, :visited) {
 }
 .m2m-chip-removed .m2m-chip-extra {
     color: inherit;
-}
-.m2m-visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    margin: -1px;
-    padding: 0;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-    border: 0;
 }
 .m2m-chip-label a:is(:link, :visited, :hover, :focus, :active) {
     color: inherit;

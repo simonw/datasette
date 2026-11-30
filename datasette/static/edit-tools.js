@@ -360,10 +360,10 @@ function m2mNumberText(count) {
   return Number(count).toLocaleString("en-US");
 }
 
-// The junction_kind values of the three kinds of junction table
+// The junction_kind values of the two kinds of junction table whose links
+// can be edited without configuration. The third is "repeatable"
 var M2M_JUNCTION_PLAIN = "plain";
 var M2M_JUNCTION_EXTRA_COLUMNS = "extra_columns";
-var M2M_JUNCTION_REPEATABLE = "repeatable";
 
 // Links can be added, removed and changed through plain junction tables
 // and junction tables with extra columns without configuration. Not

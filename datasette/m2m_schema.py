@@ -68,7 +68,7 @@ class M2MCreated:
     created_tables: list = field(default_factory=list)
 
 
-def parse_m2m_create_body(data, allowed_keys=("other_table", "new_table", "name")):
+def parse_m2m_create_body(data):
     """
     Parse ``{"other_table": "tags", "name": "movies_tags"}`` or
     ``{"new_table": {"table": "tags", "label_column": "name"}}`` into an
@@ -76,7 +76,7 @@ def parse_m2m_create_body(data, allowed_keys=("other_table", "new_table", "name"
     """
     if not isinstance(data, dict):
         raise M2MSchemaError("JSON must be an object")
-    invalid = sorted(set(data) - set(allowed_keys))
+    invalid = sorted(set(data) - {"other_table", "new_table", "name"})
     if invalid:
         raise M2MSchemaError("Invalid keys: {}".format(", ".join(invalid)))
     has_other = data.get("other_table") is not None
@@ -172,7 +172,7 @@ def junction_column_names(table, other_table):
     return near, f"{other_table}_id"
 
 
-def single_primary_key(conn, table, role="table"):
+def single_primary_key(conn, table):
     """
     ``(column, declared_type)`` of the single-column primary key of
     ``table``, raising ``M2MSchemaError`` if it is a view, has no primary

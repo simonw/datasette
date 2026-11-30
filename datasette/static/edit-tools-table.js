@@ -4932,7 +4932,8 @@ function collectTableAlterM2MOperations(state, rows) {
   var removals = [];
   (state.m2mRemoved || []).forEach(function (name) {
     operations.push({ op: "drop_m2m", args: { junction: name } });
-    removals.push(tableAlterM2MJunction(state, name) || { junction: name });
+    // Only listed junction tables can be staged for removal
+    removals.push(tableAlterM2MJunction(state, name));
   });
   plan.forEach(function (planned) {
     operations.push({ op: "add_m2m", args: planned.request });
@@ -5119,9 +5120,6 @@ function renderTableAlterM2MRemovalReview(
 // The number of rows in a junction table, from the drop table API without
 // "confirm"
 async function fetchTableAlterM2MRemovePreview(state, junction) {
-  if (!junction.junction_url) {
-    throw new Error(junction.junction + " is not in the list of relationships");
-  }
   var response = await fetch(junction.junction_url + "/-/drop", {
     method: "POST",
     headers: {

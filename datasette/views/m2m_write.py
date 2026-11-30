@@ -76,12 +76,6 @@ class _ItemError(ValueError):
     pass
 
 
-class _NotLinked(Exception):
-    def __init__(self, value):
-        super().__init__(value)
-        self.value = value
-
-
 def _valid_extra_value(value):
     return value is None or isinstance(value, (int, float, str, bytes))
 

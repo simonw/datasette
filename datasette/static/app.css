@@ -8054,7 +8054,7 @@ button.m2m-editor-more[hidden],
 
 /* Relationships section of the create table and alter table dialogs, see
    "Many-to-many relationships in the create table and alter table dialogs"
-   in edit-tools.js. Light blue, like the many-to-many pills. */
+   in edit-tools-table.js. Light blue, like the many-to-many pills. */
 .m2m-schema-section {
     display: grid;
     gap: 8px;

@@ -273,7 +273,7 @@ async def test_editor_gets_full_values():
     )
     cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
     # The URL the row edit dialog loads the row and its links from, see
-    # rowJsonUrl() in edit-tools.js
+    # rowJsonUrl() in edit-tools-rows.js
     response = await ds.client.get(
         "/data/posts/1.json?_extra=columns,column_types,column_details,m2m"
         "&_m2m_size=20&_m2m_full=1",
@@ -322,7 +322,7 @@ async def test_editor_gets_full_values():
         body,
     ]
     # In the JS, the row JSON URL asks for full values
-    js = (await ds.client.get("/-/static/edit-tools.js")).text
+    js = (await ds.client.get("/-/static/edit-tools-rows.js")).text
     assert 'url.searchParams.set("_m2m_full", "1");' in js
 
 

@@ -10,7 +10,7 @@
 {% if table_page_data.foreignKeys or (m2m_sections or [])|selectattr("can_add")|list %}
 <script src="{{ static('autocomplete.js') }}" defer></script>
 {% endif %}
-<script src="{{ static('edit-tools-loader.js') }}" data-edit-tools-src="{{ static('edit-tools.js') }}" defer></script>
+{% include "_edit_tools_loader.html" %}
 {% endif %}
 <script src="{{ static('row-fields.js') }}" defer></script>
 {% endblock %}

@@ -47,11 +47,11 @@ from .base import BaseView
 from .row import _resolve_row_and_check_permission
 from .table import _validate_column_types
 
-# Most values that can be added, updated or removed in one list of a request
-M2M_MAX_WRITE_VALUES = 1000
-# Most add, update and remove items in all, across every relationship, in
-# the m2m key of one row update or row insert request
-M2M_MAX_REQUEST_VALUES = 1000
+# Most add, update and remove items in all in one request: across the three
+# lists of a link API request, or across every relationship and list in the
+# m2m key of a row update or row insert request. The link editor has its own
+# copy, M2M_MAX_REQUEST_ITEMS in edit-tools-links.js
+M2M_MAX_WRITE_ITEMS = 1000
 # Values to add checked per query: one bound parameter each, below the 999
 # that SQLite before 3.32 allows
 _ADD_CHECK_CHUNK = 500
@@ -259,11 +259,19 @@ def _check_lists(data):
     for key, values in (("add", add), ("remove", remove), ("update", update)):
         if not isinstance(values, list):
             raise M2MWriteError(f"{key} must be a list")
-        if len(values) > M2M_MAX_WRITE_VALUES:
-            raise M2MWriteError(f"{key} can have at most {M2M_MAX_WRITE_VALUES} values")
+    check_m2m_item_count(len(add) + len(remove) + len(update))
     if not all(_valid_value(v) for v in remove):
         raise M2MWriteError("remove must be a list of strings or numbers")
     return add, remove, update
+
+
+def check_m2m_item_count(total):
+    "Raise ``M2MWriteError`` if a request has too many items in all"
+    if total > M2M_MAX_WRITE_ITEMS:
+        raise M2MWriteError(
+            f"A request can have at most {M2M_MAX_WRITE_ITEMS} add, update and "
+            f"remove items in all, got {total}"
+        )
 
 
 def count_m2m_items(data):
@@ -868,12 +876,7 @@ async def prepare_row_m2m(datasette, request, db, table, m2m):
             "m2m must be an object mapping relationship names to objects "
             'with "add", "update" and "remove" lists'
         )
-    total = sum(count_m2m_items(body) for body in m2m.values())
-    if total > M2M_MAX_REQUEST_VALUES:
-        raise M2MWriteError(
-            f"m2m can have at most {M2M_MAX_REQUEST_VALUES} add, update and "
-            f"remove items in all, got {total}"
-        )
+    check_m2m_item_count(sum(count_m2m_items(body) for body in m2m.values()))
     # As for the link API, which needs view-table on the table
     if m2m and not await datasette.allowed(
         action="view-table",

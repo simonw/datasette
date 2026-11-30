@@ -13,7 +13,9 @@
 var M2M_EDITOR_PAGE_SIZE = 50;
 
 // The row update and insert APIs accept at most this many add, update and
-// remove items in all, across every relationship, in one request
+// remove items in all, across every relationship, in one request. The same
+// as M2M_MAX_WRITE_ITEMS in datasette/views/m2m_write.py, which also limits
+// the link API: change both together
 var M2M_MAX_REQUEST_ITEMS = 1000;
 
 var m2mEditorCount = 0;

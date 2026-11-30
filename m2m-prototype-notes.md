@@ -184,7 +184,7 @@ The row page shows up to 20 items. Its template context has `m2m_sections`.
 - Each added value is looked up in the other table, and the stored value is the other table's own value, so `"2"` sent for an integer key is stored as `2`. Missing values give 400 `Values not found in genres.id: 99`. Nothing is written in that case. The lookup runs inside the write transaction, one `with v(i, value) as (values ...)` query per 500 values (no JSON1 needed, under the 999-variable limit of old SQLite), so a value deleted from the other table meanwhile is not linked. The row itself is also read again by primary key inside the transaction (`reread_row()`), with its linking column taken from there; a row deleted meanwhile gives 404 `Row not found: it was deleted before the links were written`, for the link API and the `m2m` key of row update.
 - Adding a value that is already linked does nothing (`insert ... where not exists`).
 - If the junction has other NOT NULL columns without defaults, adding gives 400 `Cannot add links through movie_awards: column year must be set, so insert rows into the movie_awards table directly`.
-- Each list can have at most 1,000 values. Values must be strings or numbers.
+- The three lists can have at most 1,000 items in all (`M2M_MAX_WRITE_ITEMS`). Values must be strings or numbers.
 - Events: `InsertRowsEvent(table=junction, num_rows=added)`, and one `DeleteRowEvent(table=junction, pks=<that junction row's primary key>)` per junction row deleted (compound key in primary key order, `[id]`, or `[rowid]` for a keyless junction), keys read by a select inside the delete's transaction (`delete_rows_returning_pks()`, no `RETURNING` since that needs 3.35). Fired after commit, ordered by removal value then key. Interim: thousands of links means thousands of events, tracked in https://github.com/simonw/datasette/issues/3141.
 - Response:
 
@@ -315,7 +315,7 @@ The shape is decided per relationship by `unique_pair`, so a client branches onc
 
 ### Write API
 
-`POST .../-/m2m/NAME` takes `add`, `remove` and `update` (each optional, at most 1,000 items):
+`POST .../-/m2m/NAME` takes `add`, `remove` and `update` (each optional, at most 1,000 items in all):
 
 ```json
 {"add": [5, {"value": 7, "through": {"role": "Lead"}}],
@@ -570,7 +570,7 @@ The row edit and insert dialogs save the row and every relationship's changes wi
 - Decision: update may be omitted (or `{}`) when `m2m` is given; without `m2m` it is still required. A links-only request needs `view-table` on the table plus the junction permissions, not `update-row` (same as the link API): `RowUpdateView` reads the body only after `update-row` is denied, and retries with `view-table` if it is links-only. A links-only request fires no `update-row` event for the table. `m2m` with column changes needs `update-row` and `view-table`.
 - Decision: insert accepts `m2m` only for exactly one row (`row` or a one-item `rows`); several rows, `ignore`, `replace` and upsert are 400. `alter: true` is allowed with both (the added column is rolled back if a link fails). The inserted row is read back inside the write to get the linking value even without `return`.
 - Refused: changing the column a relationship links with (normally the pk) in the same request as its links.
-- Cap: at most 1,000 add/update/remove items in all across the `m2m` key (`M2M_MAX_REQUEST_VALUES`); the link API's per-list 1,000 is unchanged. The dialog refuses to send more, with an error in the dialog, rather than splitting (which would break atomicity).
+- Cap: at most 1,000 add/update/remove items in all across the `m2m` key (`M2M_MAX_WRITE_ITEMS`, the same limit as the link API's three lists together). The dialog refuses to send more, with an error in the dialog, rather than splitting (which would break atomicity).
 - Events after commit: the row's event (if columns changed / inserted), then each relationship's events in body order, in the link API's order.
 - Response: the usual response plus `m2m: {name: <link API response>}`.
 

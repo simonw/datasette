@@ -738,7 +738,7 @@ Limits
    * - Characters of each text value of an extra column shown in pills and the ``m2m`` extra
      - 100, unless ``?_m2m_truncate=0``
    * - ``add``, ``update`` and ``remove`` items in one request
-     - 1,000 in each list for the link API, 1,000 in all for the ``m2m`` key of the row update and row insert APIs
+     - 1,000 in all, across the three lists of the link API, or across every relationship in the ``m2m`` key of the row update and row insert APIs
    * - Relationships created with one create table request
      - 20
 

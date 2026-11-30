@@ -2604,7 +2604,7 @@ The ``m2m`` key inserts a row along with its :ref:`many-to-many links <many_to_m
 
 - The row is inserted, then each relationship's links are written, in the order given. If anything fails, nothing is inserted.
 - ``m2m`` can only be used when inserting exactly one row, and not with ``"ignore": true``, ``"replace": true`` or the :ref:`upsert API <TableUpsertView>`.
-- All of the relationships together can have at most 1,000 ``add``, ``update`` and ``remove`` items.
+- All of the relationships together can have at most 1,000 ``add``, ``update`` and ``remove`` items, the same limit as the link API. A request with more is a ``400`` error, such as ``A request can have at most 1000 add, update and remove items in all, got 1001``.
 - Everything else is as described for the link API: the values to link must exist, required extra columns must be given values, and so on.
 
 The response gains an ``m2m`` object with, for each relationship, what the link API returns for it.
@@ -2825,7 +2825,7 @@ The ``m2m`` key changes the row's :ref:`many-to-many links <many_to_many>` along
 - The columns are updated first, then each relationship's links are changed, in the order given. If anything fails, nothing is changed.
 - ``update`` can be left out, or be ``{}``, to change only links.
 - A request cannot change both the column that a relationship links with, usually the primary key, and that relationship's links.
-- All of the relationships together can have at most 1,000 ``add``, ``update`` and ``remove`` items.
+- All of the relationships together can have at most 1,000 ``add``, ``update`` and ``remove`` items, the same limit as the link API. A request with more is a ``400`` error, such as ``A request can have at most 1000 add, update and remove items in all, got 1001``.
 
 The response has an ``m2m`` object with, for each relationship, what the :ref:`link API <M2MWriteView>` returns for it.
 
@@ -2949,7 +2949,7 @@ To link a row to rows in another table through a :ref:`many-to-many relationship
 
 ``<row-pks>`` is the :ref:`tilde-encoded <internals_tilde_encoding>` primary key of the row, and ``<relationship>`` is a :ref:`relationship name <many_to_many_names>`, such as ``movie_tags``. The relationship does not have to be one that is shown on the table's pages, but its junction table must be a plain junction table or a junction table with extra columns (:ref:`many_to_many_detection`), or the relationship must be listed in the :ref:`m2m table configuration <table_configuration_m2m>`.
 
-``add``, ``update`` and ``remove`` are all optional lists, each of up to 1,000 items. Their values are keys of rows in the related table, as strings or numbers.
+``add``, ``update`` and ``remove`` are all optional lists, with up to 1,000 items in all: a request with more is a ``400`` error, such as ``A request can have at most 1000 add, update and remove items in all, got 1001``. Their values are keys of rows in the related table, as strings or numbers.
 
 - ``remove`` is a list of values.
 - ``add`` is a list of values, or of objects with a ``value`` and a ``through`` object that sets the junction table's :ref:`extra columns <many_to_many_extra_columns>` for the new link. An item can also be ``{"create": {"<label column>": "<label>"}}`` to :ref:`create a row of the related table <M2MWriteView_create>` and link it.

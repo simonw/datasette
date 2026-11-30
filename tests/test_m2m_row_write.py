@@ -479,9 +479,9 @@ async def test_update_validation(ds):
 
 
 async def test_size_cap(ds):
-    from datasette.views.m2m_write import M2M_MAX_REQUEST_VALUES
+    from datasette.views.m2m_write import M2M_MAX_WRITE_ITEMS
 
-    assert M2M_MAX_REQUEST_VALUES == 1000
+    assert M2M_MAX_WRITE_ITEMS == 1000
     # Removing values that are not linked is allowed, so this is the limit
     # across relationships and lists
     m2m = {
@@ -494,7 +494,10 @@ async def test_size_cap(ds):
     response = await _post(ds, UPDATE, {"m2m": m2m})
     assert response.status_code == 400
     assert response.json()["errors"] == [
-        "m2m can have at most 1000 add, update and remove items in all, got 1001"
+        (
+            "A request can have at most 1000 add, update and remove items in all, "
+            "got 1001"
+        )
     ]
 
 

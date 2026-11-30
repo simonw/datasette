@@ -1757,24 +1757,47 @@ async def test_m2m_write_add_remove(movies_ds):
             400,
             "JSON must be a dictionary",
         ),
-        # At most M2M_MAX_WRITE_VALUES values in each list
+        # At most M2M_MAX_WRITE_ITEMS items in all
         (
             "/data/movies/1/-/m2m/movie_genres",
             {"add": [1] * 1001},
             400,
-            "add can have at most 1000 values",
+            (
+                "A request can have at most 1000 add, update and remove items "
+                "in all, got 1001"
+            ),
         ),
         (
             "/data/movies/1/-/m2m/movie_genres",
             {"remove": [1] * 1001},
             400,
-            "remove can have at most 1000 values",
+            (
+                "A request can have at most 1000 add, update and remove items "
+                "in all, got 1001"
+            ),
         ),
         (
             "/data/movies/1/-/m2m/movie_actors",
             {"update": [{"value": 1, "through": {"role": "x"}}] * 1001},
             400,
-            "update can have at most 1000 values",
+            (
+                "A request can have at most 1000 add, update and remove items "
+                "in all, got 1001"
+            ),
+        ),
+        # Under 1000 in each list, but over 1000 together
+        (
+            "/data/movies/1/-/m2m/movie_actors",
+            {
+                "add": [1] * 400,
+                "remove": [2] * 400,
+                "update": [{"value": 3, "through": {"role": "x"}}] * 201,
+            },
+            400,
+            (
+                "A request can have at most 1000 add, update and remove items "
+                "in all, got 1001"
+            ),
         ),
         (
             "/data/movies/1/-/m2m/movie_genres",

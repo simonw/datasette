@@ -2467,33 +2467,6 @@ async function fetchUpdatedRowElement(state) {
   return findDataRowElement(doc, state.currentRowId);
 }
 
-function rowPathFromRowData(row, primaryKeys, columns) {
-  if (!row) {
-    return null;
-  }
-  var keys = primaryKeys && primaryKeys.length ? primaryKeys : ["rowid"];
-  // SQLite will not convert a text value for a column with no declared type,
-  // so numbers in those columns have to be encoded with their type
-  var untyped = {};
-  (columns || []).forEach(function (column) {
-    untyped[column.name] = column.sqlite_type === "BLOB";
-  });
-  var bits = [];
-  for (var i = 0; i < keys.length; i += 1) {
-    var key = keys[i];
-    // A row with a null primary key has no row path
-    var bit =
-      typeof row[key] === "undefined"
-        ? null
-        : encodeKeyValue(row[key], untyped[key]);
-    if (bit === null) {
-      return null;
-    }
-    bits.push(bit);
-  }
-  return bits.join(",");
-}
-
 function addInsertedRowToPage(rowElement) {
   var importedRow = document.importNode(rowElement, true);
   var firstRow = document.querySelector("[data-row]");
@@ -2663,14 +2636,9 @@ async function sendRowEditSaveRequest(url, payload, m2mChanges) {
 
 // After a row was inserted: the context shows it, and closes the dialog
 async function handleRowInsertSaved(state, data) {
-  var insertData = state.context.insertData() || {};
-  var insertedRowData =
-    data && data.rows && data.rows.length ? data.rows[0] : null;
-  var insertedRowId = rowPathFromRowData(
-    insertedRowData,
-    insertData.primaryKeys || [],
-    insertData.columns || [],
-  );
+  // The insert API returns the path of each row it returns
+  var insertedRowId =
+    data && data.row_paths && data.row_paths.length ? data.row_paths[0] : null;
   await state.context.rowInserted(state, insertedRowId);
 }
 

@@ -483,6 +483,65 @@ async def test_insert_rows(ds_write, return_rows):
     assert response.json()["ok"] is True
     if return_rows:
         assert response.json()["rows"] == actual_rows
+        assert response.json()["row_paths"] == [str(i + 1) for i in range(20)]
+    else:
+        assert "row_paths" not in response.json()
+
+
+@pytest.mark.parametrize(
+    "create_sql,rows,expected",
+    (
+        # A compound primary key, tilde-encoded
+        (
+            "create table t (a text, b text, primary key (a, b))",
+            [{"a": "x/y", "b": "z"}, {"a": "", "b": "q"}],
+            ["x~2Fy,z", "$empty,q"],
+        ),
+        # No primary key: the rowid
+        ("create table t (name text)", [{"name": "one"}, {"name": "two"}], ["1", "2"]),
+        # A key column with no declared type needs its numbers typed, and a
+        # binary key is hex
+        (
+            "create table t (k primary key, name text) without rowid",
+            [
+                {"k": 5, "name": "int"},
+                {"k": {"$base64": True, "encoded": "AP8="}, "name": "blob"},
+            ],
+            ["i:5", "b:00ff"],
+        ),
+    ),
+)
+@pytest.mark.parametrize("upsert", (False, True))
+async def test_insert_and_upsert_return_row_paths(
+    tmp_path, create_sql, rows, expected, upsert
+):
+    if upsert and "primary key" not in create_sql:
+        pytest.skip("upsert needs a primary key")
+    db_path = str(tmp_path / "data.db")
+    conn = sqlite3.connect(db_path)
+    conn.execute(create_sql)
+    conn.close()
+    ds = Datasette([db_path])
+    ds.root_enabled = True
+    try:
+        response = await ds.client.post(
+            "/data/t/-/{}".format("upsert" if upsert else "insert"),
+            json={"rows": rows, "return": True},
+            headers=_headers(write_token(ds)),
+        )
+        assert response.status_code == (200 if upsert else 201), response.text
+        data = response.json()
+        assert sorted(data["row_paths"]) == sorted(expected)
+        assert len(data["row_paths"]) == len(data["rows"])
+        # Each one is the path of that row's page, in the order of rows
+        for row, row_path in zip(data["rows"], data["row_paths"]):
+            fetched = await ds.client.get(
+                f"/data/t/{row_path}.json", headers=_headers(write_token(ds))
+            )
+            assert fetched.status_code == 200, row_path
+            assert fetched.json()["row"] == row
+    finally:
+        ds.close()
 
 
 async def test_insert_rows_post_body_too_large(tmp_path_factory):

@@ -1410,6 +1410,16 @@ class TableInsertView(BaseView):
                 result["rows"] = fetched_rows.dicts()
             else:
                 result["rows"] = rows
+            # The path of each returned row, like the row_paths table extra
+            typed_pks = untyped_columns(await db.table_column_details(table_name))
+            result["row_paths"] = [
+                (
+                    None
+                    if row_has_null_primary_key(row, pks)
+                    else path_from_row_pks(row, pks, False, typed_columns=typed_pks)
+                )
+                for row in result["rows"]
+            ]
         # We track the number of rows requested, but do not attempt to show which were actually
         # inserted or upserted v.s. ignored
         if upsert:

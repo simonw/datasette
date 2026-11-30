@@ -2495,8 +2495,11 @@ If successful, this will return a ``201`` status code and the newly inserted row
                 "column1": "value1",
                 "column2": "value2"
             }
-        ]
+        ],
+        "row_paths": ["1"]
     }
+
+``row_paths`` has the path of each returned row, in the same order, as used in its row page URL and by the :ref:`row_paths table extra <json_api_extras_table>`: ``/<database>/<table>/1`` here. A row with a ``null`` primary key has no row page, so its path is ``null``.
 
 To insert multiple rows at a time, use the same API method but send a list of dictionaries as the ``"rows"`` key:
 
@@ -2543,7 +2546,7 @@ To return the newly inserted rows, add the ``"return": true`` key to the request
         "return": true
     }
 
-This will return the same ``"rows"`` key as the single row example above. There is a small performance penalty for using this option.
+This will return the same ``"rows"`` and ``"row_paths"`` keys as the single row example above. There is a small performance penalty for using this option.
 
 If the table does not have an explicit primary key, each returned row will include the ``rowid`` that SQLite assigned to it. You can also set the ``rowid`` yourself by including it as a key in the row.
 
@@ -2723,7 +2726,8 @@ This will return the following:
                 "title": "Item 3",
                 "description": "Description for 3"
             }
-        ]
+        ],
+        "row_paths": ["1", "2", "3"]
     }
 
 When using upsert you must provide the primary key column (or columns if the table has a compound primary key) for every row, or you will get a ``400`` error:

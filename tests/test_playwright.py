@@ -5767,10 +5767,10 @@ def test_m2m_edit_dialog_cannot_stage_a_hidden_link(page, m2m_server):
         const item = rowEditDialogState.m2mEditors.find(
             (item) => item.relation.junction === "movie_crew"
         );
-        item.editor.added.set("7", {
+        m2mStageAdd(item.editor, {
             value: 7, label: "Person 7", url: null, throughRows: [],
-            junctionRows: 1, through: {}, unconfirmed: true,
-        });
+            junctionRows: 1,
+        }, true);
     }""")
     dialog.locator(".row-edit-save").click()
     crew.locator(".m2m-chip-form").wait_for()

@@ -130,12 +130,15 @@ function m2mExtraValuesText(values, max) {
 // staged edit applied, or the values set for a new link
 function m2mItemShownValues(editor, item, kind) {
   if (kind === "new") {
-    return item.through || {};
+    var add = m2mStagedGet(editor, "add", m2mItemKey(item));
+    return (add && add.through) || {};
   }
   var values = Object.assign({}, (item.throughRows || [])[0] || {});
   var edit =
-    kind === "edited" ? editor.edited.get(m2mValueKey(item.value)) : null;
-  return edit ? Object.assign(values, edit) : values;
+    kind === "edited"
+      ? m2mStagedGet(editor, "update", m2mValueKey(item.value))
+      : null;
+  return edit ? Object.assign(values, edit.through) : values;
 }
 
 // "2", or "10+" when there are more junction rows than were fetched
@@ -357,48 +360,133 @@ function m2mItemFromEntry(item) {
   };
 }
 
-function m2mEditorHasChanges(editor) {
-  return (
-    editor.added.size > 0 ||
-    editor.removed.size > 0 ||
-    m2mEditorUpdates(editor).length > 0
-  );
+// Staged changes
+//
+// Everything Save will send is one ordered map, editor.staged, of entries
+// {kind, key, item, through, unconfirmed}:
+//
+// - kind "add": a link to an existing row of the other table, "create": a
+//   link to a new row of it, made from a label, "update": new values for a
+//   linked row's extra columns, "remove": a link to delete
+// - key: the chip's key, see m2mItemKey()
+// - item: the chip's item (for "update" and "remove", the linked item;
+//   for "update", null if the link was no longer loaded when its form was
+//   applied)
+// - through: the extra column values to set, for "add", "create" and
+//   "update"
+// - unconfirmed: for "add" and "create", true until the link's extra
+//   columns form is first confirmed
+//
+// A link can have both an "update" and a "remove": the removal wins, and
+// undoing it brings the edit back. The map's order is the order things were
+// staged in, which is the order of the chips and of the request's lists.
+
+// The request list an entry of this kind goes in: "add", "update" or
+// "remove". "add" and "create" share it, and an id, as a chip can only be
+// one of them.
+function m2mStagedList(kind) {
+  return kind === "create" ? "add" : kind;
 }
 
-// Staged edits of extra columns, apart from links that will be removed,
-// as items for the write API's update list
-function m2mEditorUpdates(editor) {
-  var updates = [];
-  editor.edited.forEach(function (through, key) {
-    if (!editor.removed.has(key)) {
-      updates.push({ value: JSON.parse(key), through: through });
+function m2mStagedId(kind, key) {
+  return m2mStagedList(kind) + " " + key;
+}
+
+// The entry of this kind for key, or null. "add" also finds "create".
+function m2mStagedGet(editor, kind, key) {
+  return editor.staged.get(m2mStagedId(kind, key)) || null;
+}
+
+// Stages entry. One replacing an entry keeps its place, like Map.set().
+function m2mStagedPut(editor, entry) {
+  editor.staged.set(m2mStagedId(entry.kind, entry.key), entry);
+  if ((entry.kind === "remove" || entry.kind === "update") && entry.item) {
+    // Links the filter or paging would not show are shown anyway while
+    // staged, in the order they were first staged. Like the staged map,
+    // setting an existing key keeps its place.
+    editor.stagedLinks.set(entry.key, entry.item);
+  }
+  return entry;
+}
+
+function m2mStagedDelete(editor, kind, key) {
+  editor.staged.delete(m2mStagedId(kind, key));
+}
+
+// The staged entries, in order, that Save will send: an "update" of a link
+// that will be removed is left out
+function m2mStagedEntries(editor) {
+  var entries = [];
+  editor.staged.forEach(function (entry) {
+    if (entry.kind !== "update" || !m2mStagedGet(editor, "remove", entry.key)) {
+      entries.push(entry);
     }
   });
-  return updates;
+  return entries;
 }
 
+// Stages a new link to item: an existing row of the other table, or a new
+// one when item.create is its label
+function m2mStageAdd(editor, item, unconfirmed) {
+  return m2mStagedPut(editor, {
+    kind: item.create !== undefined ? "create" : "add",
+    key: m2mItemKey(item),
+    item: item,
+    through: {},
+    unconfirmed: !!unconfirmed,
+  });
+}
+
+// The staged new links, in order
+function m2mStagedAdds(editor) {
+  return m2mStagedEntries(editor).filter(function (entry) {
+    return entry.kind === "add" || entry.kind === "create";
+  });
+}
+
+// {add, remove, update}: how many items of each list Save will send
+function m2mStagedCounts(editor) {
+  var counts = { add: 0, remove: 0, update: 0 };
+  m2mStagedEntries(editor).forEach(function (entry) {
+    counts[m2mStagedList(entry.kind)] += 1;
+  });
+  return counts;
+}
+
+function m2mEditorHasChanges(editor) {
+  return m2mStagedEntries(editor).length > 0;
+}
+
+// One staged entry as an item of the write API's add, update or remove list
+function m2mStagedRequestItem(editor, entry) {
+  var through = entry.through || {};
+  var hasThrough = Object.keys(through).length > 0;
+  if (entry.kind === "remove") {
+    return entry.item.value;
+  }
+  if (entry.kind === "update") {
+    return { value: JSON.parse(entry.key), through: through };
+  }
+  if (entry.kind === "create") {
+    // A new row of the other table, created from its label
+    var create = {};
+    create[editor.relation.create_label_column] = entry.item.create;
+    return hasThrough
+      ? { create: create, through: through }
+      : { create: create };
+  }
+  return hasThrough
+    ? { value: entry.item.value, through: through }
+    : entry.item.value;
+}
+
+// The staged changes as the write API's lists, each in the order staged
 function m2mEditorDelta(editor) {
-  return {
-    add: Array.from(editor.added.values()).map(function (item) {
-      var hasThrough = item.through && Object.keys(item.through).length;
-      if (item.create !== undefined) {
-        // A new row of the other table, created from its label
-        var create = {};
-        create[editor.relation.create_label_column] = item.create;
-        return hasThrough
-          ? { create: create, through: item.through }
-          : { create: create };
-      }
-      if (hasThrough) {
-        return { value: item.value, through: item.through };
-      }
-      return item.value;
-    }),
-    remove: Array.from(editor.removed.values()).map(function (item) {
-      return item.value;
-    }),
-    update: m2mEditorUpdates(editor),
-  };
+  var delta = { add: [], remove: [], update: [] };
+  m2mStagedEntries(editor).forEach(function (entry) {
+    delta[m2mStagedList(entry.kind)].push(m2mStagedRequestItem(editor, entry));
+  });
+  return delta;
 }
 
 function m2mEditorSetMessage(editor, message, isError, isDeletion) {
@@ -413,7 +501,8 @@ function m2mEditorSummaryText(editor) {
   var tableName = editor.relation.table;
   var bits = [];
   var total = editor.total;
-  if (!total && !editor.added.size) {
+  var counts = m2mStagedCounts(editor);
+  if (!total && !counts.add) {
     bits.push(editor.insertMode ? "No links yet" : "Nothing linked yet");
   } else if (total) {
     bits.push(
@@ -435,15 +524,14 @@ function m2mEditorSummaryText(editor) {
     }
   }
   var changes = [];
-  if (editor.added.size) {
-    changes.push(editor.added.size + " to add");
+  if (counts.add) {
+    changes.push(counts.add + " to add");
   }
-  if (editor.removed.size) {
-    changes.push(editor.removed.size + " to remove");
+  if (counts.remove) {
+    changes.push(counts.remove + " to remove");
   }
-  var updates = m2mEditorUpdates(editor).length;
-  if (updates) {
-    changes.push(updates + " to change");
+  if (counts.update) {
+    changes.push(counts.update + " to change");
   }
   if (changes.length) {
     bits.push(changes.join(", "));
@@ -654,27 +742,54 @@ function m2mEditorRender(editor, focus) {
   }
 }
 
+// The chips to show, in order, as {item, kind}: the new links, then the
+// links with a staged removal or edit that the filter or paging would not
+// show, then the visible links. Every staged change is shown, whatever the
+// filter, so everything Save will send is in view and the summary matches
+// the chips.
+function m2mEditorChipRows(editor) {
+  var rows = m2mStagedAdds(editor).map(function (entry) {
+    return { item: entry.item, kind: "new" };
+  });
+  var visible = m2mEditorVisibleItems(editor);
+  var shown = new Set(
+    visible.map(function (item) {
+      return m2mValueKey(item.value);
+    }),
+  );
+  var links = [];
+  editor.stagedLinks.forEach(function (item, key) {
+    if (
+      !shown.has(key) &&
+      (m2mStagedGet(editor, "remove", key) ||
+        m2mStagedGet(editor, "update", key))
+    ) {
+      links.push(item);
+    }
+  });
+  links.concat(visible).forEach(function (item) {
+    rows.push({ item: item, kind: m2mLinkKind(editor, item) });
+  });
+  return rows;
+}
+
+// "removed", "edited" or "linked". A staged removal wins over a staged
+// edit, which comes back on undo.
+function m2mLinkKind(editor, item) {
+  var key = m2mValueKey(item.value);
+  if (m2mStagedGet(editor, "remove", key)) {
+    return "removed";
+  }
+  return m2mStagedGet(editor, "update", key) ? "edited" : "linked";
+}
+
 // Fills the list with a chip for every staged and visible link, and the
 // open form, if any
 function m2mEditorRenderChips(editor, list) {
   list.textContent = "";
-  // Every staged change is shown, whatever the filter
-  editor.added.forEach(function (item) {
-    list.appendChild(m2mCreateChip(editor, item, "new"));
+  m2mEditorChipRows(editor).forEach(function (row) {
+    list.appendChild(m2mCreateChip(editor, row.item, row.kind));
   });
-  var visible = m2mEditorVisibleItems(editor);
-  m2mEditorStagedNotVisible(editor, visible)
-    .concat(visible)
-    .forEach(function (item) {
-      var key = m2mValueKey(item.value);
-      // A staged removal wins over a staged edit, which comes back on undo
-      var kind = editor.removed.has(key)
-        ? "removed"
-        : editor.edited.has(key)
-          ? "edited"
-          : "linked";
-      list.appendChild(m2mCreateChip(editor, item, kind));
-    });
   if (editor.form) {
     // The form for one link goes directly after its chip
     var formChip = null;
@@ -704,7 +819,7 @@ function m2mEditorRenderControls(editor) {
   }
   editor.summary.textContent = m2mEditorSummaryText(editor);
   if (editor.newLinksNote) {
-    editor.newLinksNote.hidden = !editor.added.size;
+    editor.newLinksNote.hidden = !m2mStagedCounts(editor).add;
   }
 }
 
@@ -792,28 +907,9 @@ function m2mEditorFindItem(editor, key) {
       return items[i];
     }
   }
-  return (editor.stagedItems && editor.stagedItems.get(key)) || null;
-}
-
-// Links with a staged removal or edit that the filter or paging would
-// not show: they are shown anyway, after the links to add, so everything
-// Save will send is in view and the summary matches the chips
-function m2mEditorStagedNotVisible(editor, visible) {
-  var shown = new Set(
-    visible.map(function (item) {
-      return m2mValueKey(item.value);
-    }),
-  );
-  var items = [];
-  editor.stagedItems.forEach(function (item, key) {
-    if (
-      !shown.has(key) &&
-      (editor.removed.has(key) || editor.edited.has(key))
-    ) {
-      items.push(item);
-    }
-  });
-  return items;
+  // A link that the filter or paging no longer shows, staged to be
+  // removed or changed at some point
+  return editor.stagedLinks.get(key) || null;
 }
 
 function m2mEditorHandleChipAction(editor, button) {
@@ -830,18 +926,18 @@ function m2mEditorHandleChipAction(editor, button) {
   }
   if (action === "unedit") {
     var editedItem = m2mEditorFindItem(editor, key);
-    editor.edited.delete(key);
+    m2mStagedDelete(editor, "update", key);
     m2mEditorSetMessage(
       editor,
       "Changes to " + (editedItem ? editedItem.label : "it") + " undone.",
     );
     m2mEditorRender(editor, { key: key });
   } else if (action === "unadd") {
-    var addedItem = editor.added.get(key);
-    editor.added.delete(key);
+    var added = m2mStagedGet(editor, "add", key);
+    m2mStagedDelete(editor, "add", key);
     m2mEditorSetMessage(
       editor,
-      (addedItem ? addedItem.label : "It") + " will not be added.",
+      (added ? added.item.label : "It") + " will not be added.",
     );
     m2mEditorRender(editor, { index: index });
   } else if (action === "remove") {
@@ -849,8 +945,7 @@ function m2mEditorHandleChipAction(editor, button) {
     if (!item) {
       return;
     }
-    editor.removed.set(key, item);
-    editor.stagedItems.set(key, item);
+    m2mStagedPut(editor, { kind: "remove", key: key, item: item });
     m2mEditorSetMessage(
       editor,
       m2mSentence(
@@ -863,11 +958,11 @@ function m2mEditorHandleChipAction(editor, button) {
     );
     m2mEditorRender(editor, { key: key });
   } else if (action === "undo") {
-    var removedItem = editor.removed.get(key);
-    editor.removed.delete(key);
+    var removed = m2mStagedGet(editor, "remove", key);
+    m2mStagedDelete(editor, "remove", key);
     m2mEditorSetMessage(
       editor,
-      (removedItem ? removedItem.label : "It") + " will stay linked.",
+      (removed ? removed.item.label : "It") + " will stay linked.",
     );
     m2mEditorRender(editor, { key: key });
   }
@@ -921,10 +1016,10 @@ function m2mEditorAddRow(editor, row) {
   var value = pks[otherColumn];
   var key = m2mValueKey(value);
   var label = m2mDisplayLabel(row.label, value);
-  if (editor.removed.has(key)) {
-    editor.removed.delete(key);
+  if (m2mStagedGet(editor, "remove", key)) {
+    m2mStagedDelete(editor, "remove", key);
     m2mEditorSetMessage(editor, label + " will stay linked.");
-  } else if (editor.added.has(key)) {
+  } else if (m2mStagedGet(editor, "add", key)) {
     m2mEditorSetMessage(editor, label + " is already going to be added.");
     m2mEditorFlashChip(editor, key);
     return;
@@ -936,16 +1031,18 @@ function m2mEditorAddRow(editor, row) {
     if (!m2mEditorFinishOpenForm(editor, label)) {
       return false;
     }
-    editor.added.set(key, {
-      value: value,
-      label: label,
-      url: m2mOtherRowUrl(editor, value),
-      throughRows: [],
-      junctionRows: 1,
-      through: {},
+    m2mStageAdd(
+      editor,
+      {
+        value: value,
+        label: label,
+        url: m2mOtherRowUrl(editor, value),
+        throughRows: [],
+        junctionRows: 1,
+      },
       // Until its form is first confirmed, cancelling it means "don't add"
-      unconfirmed: m2mExtraEditable(editor),
-    });
+      m2mExtraEditable(editor),
+    );
     m2mEditorSetMessage(
       editor,
       label +
@@ -983,7 +1080,7 @@ function m2mEditorAddCreate(editor, label) {
     return;
   }
   var key = m2mItemKey({ create: label });
-  if (editor.added.has(key)) {
+  if (m2mStagedGet(editor, "create", key)) {
     m2mEditorSetMessage(editor, label + " is already going to be created.");
     m2mEditorFlashChip(editor, key);
     return;
@@ -991,16 +1088,18 @@ function m2mEditorAddCreate(editor, label) {
   if (!m2mEditorFinishOpenForm(editor, label)) {
     return false;
   }
-  editor.added.set(key, {
-    value: null,
-    create: label,
-    label: label,
-    url: null,
-    throughRows: [],
-    junctionRows: 1,
-    through: {},
-    unconfirmed: m2mExtraEditable(editor),
-  });
+  m2mStageAdd(
+    editor,
+    {
+      value: null,
+      create: label,
+      label: label,
+      url: null,
+      throughRows: [],
+      junctionRows: 1,
+    },
+    m2mExtraEditable(editor),
+  );
   m2mEditorSetMessage(
     editor,
     "A new " +
@@ -1128,13 +1227,15 @@ function m2mEditorOpenForm(editor, key) {
       return;
     }
   }
-  var isNew = editor.added.has(key);
-  var item = isNew ? editor.added.get(key) : m2mEditorFindItem(editor, key);
+  var added = m2mStagedGet(editor, "add", key);
+  var isNew = !!added;
+  var item = isNew ? added.item : m2mEditorFindItem(editor, key);
   if (!item) {
     return;
   }
   var original = isNew ? {} : (item.throughRows || [])[0] || {};
-  var staged = isNew ? item.through || {} : editor.edited.get(key) || {};
+  var stagedEntry = added || m2mStagedGet(editor, "update", key);
+  var staged = (stagedEntry && stagedEntry.through) || {};
   m2mEditorCount += 1;
   var idPrefix = "m2m-form-" + m2mEditorCount;
   var form = m2mEditorBuildForm(
@@ -1436,8 +1537,11 @@ function m2mEditorApplyForm(editor, options) {
     return false;
   }
   if (form.isNew) {
-    form.item.through = result.values;
-    form.item.unconfirmed = false;
+    var added = m2mStagedGet(editor, "add", form.key);
+    if (added) {
+      added.through = result.values;
+      added.unconfirmed = false;
+    }
     m2mEditorSetMessage(
       editor,
       label +
@@ -1446,11 +1550,12 @@ function m2mEditorApplyForm(editor, options) {
           : " will be added when you save."),
     );
   } else if (Object.keys(result.values).length) {
-    editor.edited.set(form.key, result.values);
-    var editedLink = m2mEditorFindItem(editor, form.key);
-    if (editedLink) {
-      editor.stagedItems.set(form.key, editedLink);
-    }
+    m2mStagedPut(editor, {
+      kind: "update",
+      key: form.key,
+      item: m2mEditorFindItem(editor, form.key),
+      through: result.values,
+    });
     m2mEditorSetMessage(
       editor,
       m2mSentence(
@@ -1471,7 +1576,7 @@ function m2mEditorApplyForm(editor, options) {
       ),
     );
   } else {
-    editor.edited.delete(form.key);
+    m2mStagedDelete(editor, "update", form.key);
     m2mEditorSetMessage(editor, "No changes to " + label + ".");
   }
   editor.form = null;
@@ -1493,9 +1598,10 @@ function m2mEditorCancelForm(editor) {
     return;
   }
   editor.form = null;
-  if (form.isNew && form.item.unconfirmed) {
+  var added = form.isNew ? m2mStagedGet(editor, "add", form.key) : null;
+  if (added && added.unconfirmed) {
     // Cancelling the form of a link that was just chosen does not add it
-    editor.added.delete(form.key);
+    m2mStagedDelete(editor, "add", form.key);
     m2mEditorSetMessage(editor, form.item.label + " will not be added.");
     m2mEditorRender(editor);
     if (editor.input) {
@@ -1522,10 +1628,10 @@ async function m2mEditorAnnotateSuggestions(editor, rows) {
       return;
     }
     var key = m2mValueKey(pks[otherColumn]);
-    if (editor.added.has(key)) {
+    if (m2mStagedGet(editor, "add", key)) {
       row._disabled = true;
       row._note = "added";
-    } else if (editor.removed.has(key)) {
+    } else if (m2mStagedGet(editor, "remove", key)) {
       row._note = "removed, choose to keep";
     } else if (editor.linkedKeys.has(key)) {
       row._disabled = true;
@@ -1689,13 +1795,11 @@ function m2mEditorReset(editor, entry) {
   editor.hasMore = editor.loaded.length < editor.total || editor.totalCapped;
   editor.allLinkedLoaded = !editor.hasMore;
   editor.next = null;
-  editor.added = new Map();
-  editor.removed = new Map();
-  // key -> {column: value} for links whose extra columns will be updated
-  editor.edited = new Map();
-  // key -> item for every link with a staged removal or edit, so it is
-  // shown whatever the filter and paging show
-  editor.stagedItems = new Map();
+  // Every staged change, see m2mStagedPut()
+  editor.staged = new Map();
+  // key -> item for every link that has had a removal or edit staged,
+  // never pruned, see m2mStagedPut()
+  editor.stagedLinks = new Map();
   editor.form = null;
   editor.filterText = "";
   editor.filterItems = null;
@@ -2211,21 +2315,15 @@ function m2mEditorIncompleteAdd(editor) {
     return null;
   }
   var required = editor.requiredExtraColumns;
-  var incomplete = null;
-  editor.added.forEach(function (item, key) {
-    if (incomplete !== null) {
-      return;
-    }
-    var through = item.through || {};
+  var incomplete = m2mStagedAdds(editor).find(function (entry) {
+    var through = entry.through || {};
     var missing = required.some(function (column) {
       var value = through[column.name];
       return value === null || value === undefined || value === "";
     });
-    if (item.unconfirmed || missing) {
-      incomplete = key;
-    }
+    return entry.unconfirmed || missing;
   });
-  return incomplete;
+  return incomplete ? incomplete.key : null;
 }
 
 // Applies every open extra columns form, and checks every staged new link,
@@ -2242,7 +2340,7 @@ function applyRowEditM2MForms(state) {
     } else {
       var key = m2mEditorIncompleteAdd(item.editor);
       if (key !== null) {
-        label = item.editor.added.get(key).label;
+        label = m2mStagedGet(item.editor, "add", key).item.label;
         m2mEditorOpenForm(item.editor, key);
         m2mEditorSetMessage(
           item.editor,

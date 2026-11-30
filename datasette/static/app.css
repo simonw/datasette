@@ -277,8 +277,9 @@ em {
 }
 /* end reset */
 
-/* Shared modal CSS variables */
+/* Shared CSS variables */
 :root {
+    --link-visited: #7b5a8c;
     --modal-backdrop-bg: rgba(0, 0, 0, 0.5);
     --modal-backdrop-blur: blur(4px);
     --modal-border-radius: 0.75rem;
@@ -423,7 +424,7 @@ a:link {
 	text-decoration: underline;
 }
 a:visited {
-	color: #54AC8E;
+	color: var(--link-visited);
 	text-decoration: underline;
 }
 a:hover,
@@ -824,7 +825,6 @@ table.rows-and-columns {
     --card: #ffffff;
     --slate: #536978;
     --link: #276890;
-    --link-visited: #2d7a62;
     /* #f3f8ff over white, but translucent so the scroll-edge shadows
        still show through on the hovered row. */
     --row-hover: rgba(0, 110, 255, 0.047);
@@ -858,8 +858,7 @@ table.rows-and-columns td em.row-link-empty {
     font-size: inherit;
     font-style: italic;
 }
-/* Links keep Datasette's colour and its no-underline table style, with an
-   underline on hover. Visited is darkened from #54AC8E to pass AA. */
+/* Links keep Datasette's no-underline table style, with an underline on hover. */
 table.rows-and-columns td a:link {
     color: var(--link);
     text-decoration: none;
@@ -6226,7 +6225,6 @@ button.column-menu-trigger[aria-expanded="true"] {
     --rule: #d8e6f5;
     --muted: #6b6b6b;
     --link: #276890;
-    --link-visited: #2d7a62;
     --accent: #1a56db;
     box-sizing: border-box;
     max-width: 60rem;

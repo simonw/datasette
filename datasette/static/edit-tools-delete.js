@@ -56,6 +56,14 @@ function ensureRowDeleteDialog(manager) {
     return null;
   }
 
+  var modal = createRowDeleteDialogModal();
+  rowDeleteDialogState = rowDeleteDialogStateFor(modal, manager);
+  bindRowDeleteDialog(modal);
+  return rowDeleteDialogState;
+}
+
+// The dialog's markup, appended to the page
+function createRowDeleteDialogModal() {
   var modal = DatasetteModal.create();
   var dialog = modal.dialog;
   dialog.id = ROW_DELETE_DIALOG_ID;
@@ -93,8 +101,12 @@ function ensureRowDeleteDialog(manager) {
     </div>
   `;
   document.body.appendChild(modal);
+  return modal;
+}
 
-  rowDeleteDialogState = {
+function rowDeleteDialogStateFor(modal, manager) {
+  var dialog = modal.dialog;
+  return {
     modal: modal,
     dialog: dialog,
     title: dialog.querySelector(".modal-title"),
@@ -137,6 +149,11 @@ function ensureRowDeleteDialog(manager) {
     references: null,
     referencesLookup: 0,
   };
+}
+
+// The listeners read rowDeleteDialogState when they run, as they always have
+function bindRowDeleteDialog(modal) {
+  var dialog = modal.dialog;
 
   // The notes never change: the Delete button says what will be deleted
   dialog
@@ -174,71 +191,69 @@ function ensureRowDeleteDialog(manager) {
 
   rowDeleteDialogState.confirmButton.addEventListener(
     "click",
-    async function () {
-      var state = rowDeleteDialogState;
-      // Until the lookup has finished or failed, the dialog does not know
-      // what deleting the row would leave behind
-      if (state.isBusy || rowDeleteWaitingForReferences(state)) {
-        return;
-      }
-      clearRowDeleteDialogError(state);
-      setRowDeleteDialogBusy(state, true);
-
-      try {
-        var body = rowDeleteBodyToSend(state);
-        var request = {
-          method: "POST",
-          headers: {
-            Accept: "application/json",
-          },
-        };
-        if (body) {
-          request.headers["Content-Type"] = "application/json";
-          request.body = JSON.stringify(body);
-        }
-        var response = await fetch(state.currentDeleteUrl, request);
-        var data = null;
-        try {
-          data = await response.json();
-        } catch (_error) {
-          data = null;
-        }
-        if (!response.ok || (data && data.ok === false)) {
-          throw rowMutationRequestError(response, data);
-        }
-        if (data && data.redirect) {
-          state.modal.close({ restoreFocus: false });
-          location.href = data.redirect;
-          return;
-        }
-
-        var focusTarget = nextRowDeleteFocusTarget(
-          state.currentRow,
-          state.manager,
-        );
-        var statusMessage =
-          (state.currentPkPath
-            ? "Deleted row " + state.currentPkPath
-            : "Deleted row") +
-          rowDeleteM2MDeletedText(data && data.m2m_deleted) +
-          rowDeleteReferencesClearedText(data && data.references_cleared) +
-          ".";
-        state.modal.close({ restoreFocus: false });
-        state.currentRow.remove();
-        showRowMutationStatus(state.manager, statusMessage, false);
-        if (focusTarget && document.contains(focusTarget)) {
-          focusTarget.focus();
-        } else {
-          ensureRowMutationStatus(state.manager).focus();
-        }
-      } catch (error) {
-        setRowDeleteDialogBusy(state, false);
-        showRowDeleteDialogError(state, error.message || "Delete failed");
-      }
-    },
+    submitRowDeleteDialog,
   );
+}
 
-  return rowDeleteDialogState;
+// The Delete button's click listener
+async function submitRowDeleteDialog() {
+  var state = rowDeleteDialogState;
+  // Until the lookup has finished or failed, the dialog does not know
+  // what deleting the row would leave behind
+  if (state.isBusy || rowDeleteWaitingForReferences(state)) {
+    return;
+  }
+  clearRowDeleteDialogError(state);
+  setRowDeleteDialogBusy(state, true);
+
+  try {
+    var body = rowDeleteBodyToSend(state);
+    var request = {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+      },
+    };
+    if (body) {
+      request.headers["Content-Type"] = "application/json";
+      request.body = JSON.stringify(body);
+    }
+    var response = await fetch(state.currentDeleteUrl, request);
+    var data = null;
+    try {
+      data = await response.json();
+    } catch (_error) {
+      data = null;
+    }
+    if (!response.ok || (data && data.ok === false)) {
+      throw rowMutationRequestError(response, data);
+    }
+    if (data && data.redirect) {
+      state.modal.close({ restoreFocus: false });
+      location.href = data.redirect;
+      return;
+    }
+
+    var focusTarget = nextRowDeleteFocusTarget(state.currentRow, state.manager);
+    var statusMessage =
+      (state.currentPkPath
+        ? "Deleted row " + state.currentPkPath
+        : "Deleted row") +
+      rowDeleteM2MDeletedText(data && data.m2m_deleted) +
+      rowDeleteReferencesClearedText(data && data.references_cleared) +
+      ".";
+    state.modal.close({ restoreFocus: false });
+    state.currentRow.remove();
+    showRowMutationStatus(state.manager, statusMessage, false);
+    if (focusTarget && document.contains(focusTarget)) {
+      focusTarget.focus();
+    } else {
+      ensureRowMutationStatus(state.manager).focus();
+    }
+  } catch (error) {
+    setRowDeleteDialogBusy(state, false);
+    showRowDeleteDialogError(state, error.message || "Delete failed");
+  }
 }
 
 // The title is the question: "Delete row 44171283 from releases?" The
@@ -443,41 +458,10 @@ function rowDeleteReferencesFromJson(data) {
     }
     var key = relation.junction + "\u0000" + relation.near_column;
     junctionColumns[key] = true;
-    var reference = referencedBy.find(function (item) {
-      return (
-        item.other_table === relation.junction &&
-        item.other_column === relation.near_column
-      );
-    });
-    var entry = relation.rows ? Object.values(relation.rows)[0] : null;
-    var counted = !!entry && !relation.timed_out && !relation.error;
-    var link = {
-      name: name,
-      label: relation.label,
-      table: relation.table,
-      column: relation.column,
-      junction: relation.junction,
-      canRemove: !!relation.can_remove,
-      simple: simple,
-      extraColumns: (relation.extra_columns || []).map(function (column) {
-        return column.name;
-      }),
-      counted: counted,
-      total: counted ? entry.total : null,
-      totalCapped: counted && !!entry.total_capped,
-      // Junction rows, which is what deleting the links deletes
-      rows: reference && reference.count !== null ? reference.count : null,
-      rowsCapped: !!(reference && reference.count_capped),
-      // /db/junction?near_column=value, the rows that point at this row
-      referenceUrl: reference ? reference.link : null,
-      nearColumn: relation.near_column,
-      // "reviews.movie_id": the clear_references name, to keep the junction
-      // rows and set their foreign key to null instead
-      reference: reference && reference.reference ? reference.reference : null,
-      canClear: !!(reference && reference.can_clear && reference.reference),
-      onDelete: reference ? reference.on_delete || null : null,
-    };
-    var hasLinks = counted ? link.total > 0 || link.rows > 0 : link.rows !== 0;
+    var link = rowDeleteM2MLink(name, relation, simple, referencedBy);
+    var hasLinks = link.counted
+      ? link.total > 0 || link.rows > 0
+      : link.rows !== 0;
     if (hasLinks) {
       links.push(link);
     }
@@ -489,18 +473,7 @@ function rowDeleteReferencesFromJson(data) {
         item.count !== 0
       );
     })
-    .map(function (item) {
-      return {
-        table: item.other_table,
-        column: item.other_column,
-        reference: item.reference || null,
-        canClear: !!(item.can_clear && item.reference),
-        cannotClearReason: item.cannot_clear_reason || null,
-        count: item.count,
-        countCapped: !!item.count_capped,
-        url: item.link,
-      };
-    });
+    .map(rowDeleteOtherReference);
   return {
     links: links,
     // Through simple junction tables: deleted with the row by default
@@ -525,6 +498,59 @@ function rowDeleteReferencesFromJson(data) {
     }),
     // The row's own table, "users" in "which users row they belonged to"
     table: (data && data.table) || "",
+  };
+}
+
+// One relationship of rowDeleteReferencesFromJson(): the m2m entry, with
+// the referenced_by item for its junction table's foreign key to the row
+function rowDeleteM2MLink(name, relation, simple, referencedBy) {
+  var reference = referencedBy.find(function (item) {
+    return (
+      item.other_table === relation.junction &&
+      item.other_column === relation.near_column
+    );
+  });
+  var entry = relation.rows ? Object.values(relation.rows)[0] : null;
+  var counted = !!entry && !relation.timed_out && !relation.error;
+  return {
+    name: name,
+    label: relation.label,
+    table: relation.table,
+    column: relation.column,
+    junction: relation.junction,
+    canRemove: !!relation.can_remove,
+    simple: simple,
+    extraColumns: (relation.extra_columns || []).map(function (column) {
+      return column.name;
+    }),
+    counted: counted,
+    total: counted ? entry.total : null,
+    totalCapped: counted && !!entry.total_capped,
+    // Junction rows, which is what deleting the links deletes
+    rows: reference && reference.count !== null ? reference.count : null,
+    rowsCapped: !!(reference && reference.count_capped),
+    // /db/junction?near_column=value, the rows that point at this row
+    referenceUrl: reference ? reference.link : null,
+    nearColumn: relation.near_column,
+    // "reviews.movie_id": the clear_references name, to keep the junction
+    // rows and set their foreign key to null instead
+    reference: reference && reference.reference ? reference.reference : null,
+    canClear: !!(reference && reference.can_clear && reference.reference),
+    onDelete: reference ? reference.on_delete || null : null,
+  };
+}
+
+// A referenced_by item that is not one of the junction tables
+function rowDeleteOtherReference(item) {
+  return {
+    table: item.other_table,
+    column: item.other_column,
+    reference: item.reference || null,
+    canClear: !!(item.can_clear && item.reference),
+    cannotClearReason: item.cannot_clear_reason || null,
+    count: item.count,
+    countCapped: !!item.count_capped,
+    url: item.link,
   };
 }
 
@@ -711,19 +737,7 @@ function rowDeleteAppendParts(element, parts) {
 
 function renderRowDeleteReferences(state, references) {
   var box = state.referencesBox;
-  box.textContent = "";
-  state.linksOption.hidden = true;
-  state.linksCheckbox.checked = true;
-  state.dataOptions.textContent = "";
-  state.dataOptions.hidden = true;
-  state.dataGroups = [];
-  state.clearOptions.textContent = "";
-  state.clearOptions.hidden = true;
-  state.clearGroups = [];
-  state.outcome.textContent = "";
-  state.optionsIntro.textContent = "";
-  state.optionsIntro.hidden = true;
-  box.classList.remove("row-delete-references-loading");
+  resetRowDeleteReferences(state);
   if (references.loading) {
     box.hidden = false;
     box.classList.add("row-delete-references-loading");
@@ -752,6 +766,31 @@ function renderRowDeleteReferences(state, references) {
     references.leftBehind.length ||
     references.warnings.length
   );
+  renderRowDeleteReferenceLists(box, references, removable);
+  renderRowDeleteReferenceOptions(state, references);
+}
+
+// Empties the references box and the options under it
+function resetRowDeleteReferences(state) {
+  var box = state.referencesBox;
+  box.textContent = "";
+  state.linksOption.hidden = true;
+  state.linksCheckbox.checked = true;
+  state.dataOptions.textContent = "";
+  state.dataOptions.hidden = true;
+  state.dataGroups = [];
+  state.clearOptions.textContent = "";
+  state.clearOptions.hidden = true;
+  state.clearGroups = [];
+  state.outcome.textContent = "";
+  state.optionsIntro.textContent = "";
+  state.optionsIntro.hidden = true;
+  box.classList.remove("row-delete-references-loading");
+}
+
+// What links to the row, in the references box: removable is
+// references.removable followed by references.removableData
+function renderRowDeleteReferenceLists(box, references, removable) {
   if (removable.length) {
     // One line, "Linked to 19 rows via 6 tables", that opens to a line per
     // relationship. What can be deleted is in the options below it.
@@ -798,6 +837,10 @@ function renderRowDeleteReferences(state, references) {
       references.warnings.map(rowDeleteWarningFragment),
     );
   }
+}
+
+// The checkboxes and choices under the references, and the intro above them
+function renderRowDeleteReferenceOptions(state, references) {
   if (references.removable.length) {
     state.linksOption.hidden = false;
     state.linksCheckboxLabel.textContent =

@@ -1020,28 +1020,51 @@ function schemaColumnRowDataset(column, values) {
 // custom type clears the foreign key in the create table dialog first, while
 // in the alter table dialog an existing foreign key wins.
 function createSchemaColumnRow(state, column, prefix) {
+  var parts = buildSchemaColumnRow(state, column, prefix);
+  bindSchemaColumnRowClearError(state, parts);
+  bindSchemaColumnRowDefaults(state, prefix, parts);
+  bindSchemaColumnRowTypeAndKeys(state, prefix, parts);
+  bindSchemaColumnRowMoves(state, prefix, parts);
+  bindSchemaColumnRowRemove(state, prefix, parts);
+
+  syncSchemaDialogDefaultControls(parts.row, prefix);
+  if (parts.alter) {
+    schemaColumnRowForeignKeyChanged(state, prefix, parts);
+  }
+  return parts.row;
+}
+
+// Creates the elements of one column row for createSchemaColumnRow(),
+// returning them with the values they were made from
+function buildSchemaColumnRow(state, column, prefix) {
   var alter = prefix === "table-alter";
   var index = state.nextColumnIndex;
   state.nextColumnIndex += 1;
-  var values = schemaColumnRowValues(prefix, column);
-  var columnTypes = schemaDialogColumnTypes(prefix);
-  var defaultExpressions = schemaDialogDefaultExpressions(prefix);
-  var placeholderClass = prefix + "-input-placeholder";
+  var parts = {
+    alter: alter,
+    index: index,
+    values: schemaColumnRowValues(prefix, column),
+    columnTypes: schemaDialogColumnTypes(prefix),
+    defaultExpressions: schemaDialogDefaultExpressions(prefix),
+    placeholderClass: prefix + "-input-placeholder",
+  };
 
-  var row = el("div", {
+  parts.row = el("div", {
     class: prefix + "-column-row",
-    dataset: alter ? schemaColumnRowDataset(column, values) : {},
+    dataset: alter ? schemaColumnRowDataset(column, parts.values) : {},
   });
-  var details = el("div", {
+  parts.details = el("div", {
     class: prefix + "-column-details",
     id: prefix + "-column-details-" + index,
     hidden: !(column && column.expanded),
   });
-  var expandButton = createSchemaDialogMoreOptionsButton(prefix, details);
+  parts.expandButton = createSchemaDialogMoreOptionsButton(
+    prefix,
+    parts.details,
+  );
 
-  var nameId = prefix + "-column-name-" + index;
-  var nameInput = el("input", {
-    id: nameId,
+  parts.nameInput = el("input", {
+    id: prefix + "-column-name-" + index,
     class: prefix + "-input " + prefix + "-column-name",
     type: "text",
     required: true,
@@ -1049,54 +1072,54 @@ function createSchemaColumnRow(state, column, prefix) {
     placeholder: "column name",
     value: column && column.name ? column.name : "",
   });
-  var typeSelect = el("select", {
+  parts.typeSelect = el("select", {
     class: prefix + "-input " + prefix + "-column-type",
     attrs: { "aria-label": "Column type" },
   });
   populateSqliteColumnTypeSelect(
-    typeSelect,
+    parts.typeSelect,
     column && column.type,
-    columnTypes,
+    parts.columnTypes,
   );
 
-  var customTypeSelect = null;
+  buildSchemaColumnRowOptions(column, prefix, parts);
+
+  parts.moveControls = createSchemaDialogMoveControls(prefix);
+  var removeLabel =
+    alter && parts.values.existing ? "Drop column" : "Remove column";
+  parts.removeButton = createSchemaDialogIconButton(
+    prefix,
+    "remove-column",
+    removeLabel,
+    removeLabel,
+    COLUMN_MOVE_ICONS.remove,
+  );
+
+  appendSchemaColumnRowParts(prefix, parts);
+  return parts;
+}
+
+// The controls under "Advanced options" in a column row, added to parts:
+// the custom type (appended to the details straight away), the default,
+// not null, primary key and foreign key
+function buildSchemaColumnRowOptions(column, prefix, parts) {
+  var index = parts.index;
+  var values = parts.values;
+  parts.customTypeSelect = null;
   if (schemaDialogCustomColumnTypes(prefix).length) {
-    var customTypeHelpId = prefix + "-column-custom-type-help-" + index;
-    customTypeSelect = createCustomColumnTypeSelect(
-      schemaDialogCustomColumnTypes(prefix),
-      prefix + "-input " + prefix + "-custom-column-type",
-      placeholderClass,
-    );
-    customTypeSelect.id = prefix + "-column-custom-type-" + index;
-    customTypeSelect.setAttribute("aria-describedby", customTypeHelpId);
-    customTypeSelect.value = values.customType;
-    updateSelectPlaceholder(customTypeSelect, placeholderClass);
-    details.appendChild(
-      createSchemaDialogDetailField(
-        prefix,
-        "custom-type-field",
-        customTypeSelect.id,
-        "Custom type",
-        el("p", {
-          id: customTypeHelpId,
-          class: prefix + "-detail-help",
-          text: "Controls how Datasette displays and edits this column",
-        }),
-        customTypeSelect,
-      ),
-    );
+    parts.customTypeSelect = buildSchemaColumnRowCustomType(prefix, parts);
   }
 
-  var defaultControls = createSchemaDialogDefaultControls(
+  parts.defaultControls = createSchemaDialogDefaultControls(
     prefix,
     index,
-    defaultExpressions,
+    parts.defaultExpressions,
     { defaultValue: values.defaultValue, defaultExpr: values.defaultExpr },
   );
-  var defaultInput = defaultControls.defaultInput;
-  var defaultExprSelect = defaultControls.defaultExprSelect;
+  parts.defaultInput = parts.defaultControls.defaultInput;
+  parts.defaultExprSelect = parts.defaultControls.defaultExprSelect;
 
-  var notNullLabel = createSchemaDialogCheck(
+  parts.notNullLabel = createSchemaDialogCheck(
     prefix,
     "not-null",
     prefix + "-not-null-input",
@@ -1104,7 +1127,7 @@ function createSchemaColumnRow(state, column, prefix) {
     "Not null",
     " This value cannot be left unset",
   );
-  var pkLabel = createSchemaDialogCheck(
+  parts.pkLabel = createSchemaDialogCheck(
     prefix,
     "primary-key",
     prefix + "-primary-key-input",
@@ -1112,17 +1135,59 @@ function createSchemaColumnRow(state, column, prefix) {
     "Primary key",
     " This ID uniquely identifies the record",
   );
-  var notNullInput = notNullLabel.querySelector("input");
-  var pkInput = pkLabel.querySelector("input");
+  parts.notNullInput = parts.notNullLabel.querySelector("input");
+  parts.pkInput = parts.pkLabel.querySelector("input");
 
-  var foreignKeyId = prefix + "-column-foreign-key-" + index;
-  var foreignKeyHelpId = prefix + "-column-foreign-key-help-" + index;
+  parts.foreignKeySelect = buildSchemaColumnRowForeignKeySelect(
+    column,
+    prefix,
+    parts,
+  );
+}
+
+// The custom type select, appended to the row's details with its label
+// and help text
+function buildSchemaColumnRowCustomType(prefix, parts) {
+  var index = parts.index;
+  var placeholderClass = parts.placeholderClass;
+  var customTypeHelpId = prefix + "-column-custom-type-help-" + index;
+  var customTypeSelect = createCustomColumnTypeSelect(
+    schemaDialogCustomColumnTypes(prefix),
+    prefix + "-input " + prefix + "-custom-column-type",
+    placeholderClass,
+  );
+  customTypeSelect.id = prefix + "-column-custom-type-" + index;
+  customTypeSelect.setAttribute("aria-describedby", customTypeHelpId);
+  customTypeSelect.value = parts.values.customType;
+  updateSelectPlaceholder(customTypeSelect, placeholderClass);
+  parts.details.appendChild(
+    createSchemaDialogDetailField(
+      prefix,
+      "custom-type-field",
+      customTypeSelect.id,
+      "Custom type",
+      el("p", {
+        id: customTypeHelpId,
+        class: prefix + "-detail-help",
+        text: "Controls how Datasette displays and edits this column",
+      }),
+      customTypeSelect,
+    ),
+  );
+  return customTypeSelect;
+}
+
+// The foreign key select; in the alter table dialog it starts with the
+// column's current foreign key, if it has one
+function buildSchemaColumnRowForeignKeySelect(column, prefix, parts) {
+  var alter = parts.alter;
+  var values = parts.values;
   var foreignKeySelect = el("select", {
-    id: foreignKeyId,
+    id: prefix + "-column-foreign-key-" + parts.index,
     class: prefix + "-input " + prefix + "-foreign-key-target",
     attrs: {
       "aria-label": "Foreign key target",
-      "aria-describedby": foreignKeyHelpId,
+      "aria-describedby": prefix + "-column-foreign-key-help-" + parts.index,
     },
     dataset: alter ? { selectedKey: values.foreignKey } : {},
   });
@@ -1136,98 +1201,105 @@ function createSchemaColumnRow(state, column, prefix) {
     });
     foreignKeySelect.value = values.foreignKey;
   }
+  return foreignKeySelect;
+}
 
-  var moveControls = createSchemaDialogMoveControls(prefix);
-  var removeLabel = alter && values.existing ? "Drop column" : "Remove column";
-  var removeButton = createSchemaDialogIconButton(
-    prefix,
-    "remove-column",
-    removeLabel,
-    removeLabel,
-    COLUMN_MOVE_ICONS.remove,
-  );
-
-  details.appendChild(defaultControls.controls);
-  details.appendChild(notNullLabel);
-  details.appendChild(pkLabel);
+// Puts the column row's elements together: the details first, then the
+// main line and the details in the row
+function appendSchemaColumnRowParts(prefix, parts) {
+  var details = parts.details;
+  details.appendChild(parts.defaultControls.controls);
+  details.appendChild(parts.notNullLabel);
+  details.appendChild(parts.pkLabel);
   details.appendChild(
     createSchemaDialogDetailField(
       prefix,
       "foreign-key-field",
-      foreignKeyId,
+      parts.foreignKeySelect.id,
       "Foreign key",
       el("p", {
-        id: foreignKeyHelpId,
+        id: prefix + "-column-foreign-key-help-" + parts.index,
         class: prefix + "-detail-help",
         text: "Link this column to another table.",
       }),
-      foreignKeySelect,
+      parts.foreignKeySelect,
     ),
   );
-  row.appendChild(
+  parts.row.appendChild(
     el(
       "div",
       { class: prefix + "-column-main" },
       el("label", {
         class: prefix + "-column-label",
-        attrs: { for: nameId },
+        attrs: { for: parts.nameInput.id },
         text: "Column",
       }),
-      nameInput,
-      typeSelect,
-      moveControls.controls,
-      removeButton,
-      expandButton,
+      parts.nameInput,
+      parts.typeSelect,
+      parts.moveControls.controls,
+      parts.removeButton,
+      parts.expandButton,
     ),
   );
-  row.appendChild(details);
+  parts.row.appendChild(details);
+}
 
-  // After any change: the alter table dialog's Review button depends on
-  // whether anything changed
-  function changed() {
-    if (alter) {
-      updateTableAlterSaveButtonState(state);
-    }
+// After any change to a column row: the alter table dialog's Review button
+// depends on whether anything changed
+function schemaColumnRowChanged(state, parts) {
+  if (parts.alter) {
+    updateTableAlterSaveButtonState(state);
   }
-  // After a change that can move rows or change which are primary keys
-  function rowsChanged() {
-    if (alter) {
-      updateSchemaDialogMoveButtons(state, prefix);
-      updateTableAlterSaveButtonState(state);
-    } else {
-      updateTableCreateColumnRules(state);
-    }
-  }
-  function foreignKeyChanged() {
-    syncSchemaColumnForeignKeyOptions(row, state, prefix);
-    syncSchemaDialogCustomTypeAndForeignKey(row, state, prefix);
-  }
+}
 
+// After a change that can move column rows or change which are primary keys
+function schemaColumnRowRowsChanged(state, prefix, parts) {
+  if (parts.alter) {
+    updateSchemaDialogMoveButtons(state, prefix);
+    updateTableAlterSaveButtonState(state);
+  } else {
+    updateTableCreateColumnRules(state);
+  }
+}
+
+function schemaColumnRowForeignKeyChanged(state, prefix, parts) {
+  syncSchemaColumnForeignKeyOptions(parts.row, state, prefix);
+  syncSchemaDialogCustomTypeAndForeignKey(parts.row, state, prefix);
+}
+
+// Any input or change to a column row's controls clears the dialog's error
+function bindSchemaColumnRowClearError(state, parts) {
   [
-    nameInput,
-    typeSelect,
-    notNullInput,
-    defaultInput,
-    defaultExprSelect,
-    pkInput,
-    foreignKeySelect,
+    parts.nameInput,
+    parts.typeSelect,
+    parts.notNullInput,
+    parts.defaultInput,
+    parts.defaultExprSelect,
+    parts.pkInput,
+    parts.foreignKeySelect,
   ]
-    .concat(customTypeSelect ? [customTypeSelect] : [])
+    .concat(parts.customTypeSelect ? [parts.customTypeSelect] : [])
     .forEach(function (control) {
       ["input", "change"].forEach(function (type) {
         control.addEventListener(type, function () {
           clearSchemaDialogError(state);
-          changed();
+          schemaColumnRowChanged(state, parts);
         });
       });
     });
+}
 
+// A default value and a default expression replace each other
+function bindSchemaColumnRowDefaults(state, prefix, parts) {
+  var row = parts.row;
+  var defaultInput = parts.defaultInput;
+  var defaultExprSelect = parts.defaultExprSelect;
   defaultInput.addEventListener("input", function () {
     if (defaultInput.value) {
       defaultExprSelect.value = "";
       syncSchemaDialogDefaultControls(row, prefix);
     }
-    changed();
+    schemaColumnRowChanged(state, parts);
   });
   defaultExprSelect.addEventListener("change", function () {
     if (defaultExprSelect.value) {
@@ -1237,34 +1309,43 @@ function createSchemaColumnRow(state, column, prefix) {
       applyDefaultExpressionColumnType(
         row,
         prefix,
-        defaultExpressions,
-        columnTypes,
+        parts.defaultExpressions,
+        parts.columnTypes,
       )
     ) {
       syncSchemaDialogCustomTypeForSqliteType(row, prefix);
-      foreignKeyChanged();
+      schemaColumnRowForeignKeyChanged(state, prefix, parts);
     }
     syncSchemaDialogDefaultControls(row, prefix);
-    changed();
+    schemaColumnRowChanged(state, parts);
   });
-  pkInput.addEventListener("change", function () {
-    if (alter) {
+}
+
+// The primary key checkbox, "Advanced options" button, type, custom type
+// and foreign key
+function bindSchemaColumnRowTypeAndKeys(state, prefix, parts) {
+  var row = parts.row;
+  var typeSelect = parts.typeSelect;
+  var customTypeSelect = parts.customTypeSelect;
+  var foreignKeySelect = parts.foreignKeySelect;
+  parts.pkInput.addEventListener("change", function () {
+    if (parts.alter) {
       normalizeSchemaDialogPrimaryKeyRows(state, prefix);
     }
-    rowsChanged();
+    schemaColumnRowRowsChanged(state, prefix, parts);
   });
-  expandButton.addEventListener("click", function () {
-    toggleSchemaDialogMoreOptions(expandButton, details);
+  parts.expandButton.addEventListener("click", function () {
+    toggleSchemaDialogMoreOptions(parts.expandButton, parts.details);
   });
   typeSelect.addEventListener("change", function () {
     syncSchemaDialogCustomTypeForSqliteType(row, prefix);
-    foreignKeyChanged();
-    changed();
+    schemaColumnRowForeignKeyChanged(state, prefix, parts);
+    schemaColumnRowChanged(state, parts);
   });
   if (customTypeSelect) {
     customTypeSelect.addEventListener("change", function () {
-      updateSelectPlaceholder(customTypeSelect, placeholderClass);
-      if (!alter && customTypeSelect.value) {
+      updateSelectPlaceholder(customTypeSelect, parts.placeholderClass);
+      if (!parts.alter && customTypeSelect.value) {
         foreignKeySelect.value = "";
         foreignKeySelect.dataset.selectedKey = "";
       }
@@ -1272,48 +1353,62 @@ function createSchemaColumnRow(state, column, prefix) {
       if (
         option &&
         option.fixedSqliteType &&
-        columnTypes.indexOf(option.fixedSqliteType) !== -1
+        parts.columnTypes.indexOf(option.fixedSqliteType) !== -1
       ) {
         typeSelect.value = option.fixedSqliteType;
         syncSchemaColumnForeignKeyOptions(row, state, prefix);
       }
       syncSchemaDialogCustomTypeAndForeignKey(row, state, prefix);
-      changed();
+      schemaColumnRowChanged(state, parts);
     });
   }
   foreignKeySelect.addEventListener("change", function () {
     handleSchemaDialogForeignKeyChange(row, state, prefix, {
-      columnTypes: columnTypes,
+      columnTypes: parts.columnTypes,
       foreignKeyOptions: { filterByType: false },
       matchType: true,
     });
-    changed();
+    schemaColumnRowChanged(state, parts);
   });
+}
 
-  // Moves within the non-primary-key rows, which come after the primary
-  // key rows
-  function moveRow(canMove, move) {
-    if (
-      state.isSaving ||
-      schemaDialogRowIsPrimaryKey(row, prefix) ||
-      !canMove
-    ) {
-      return;
-    }
-    move();
-    clearSchemaDialogError(state);
-    rowsChanged();
-    nameInput.focus();
+// Moves a column row within the non-primary-key rows, which come after the
+// primary key rows
+function moveSchemaColumnRow(state, prefix, parts, canMove, move) {
+  if (
+    state.isSaving ||
+    schemaDialogRowIsPrimaryKey(parts.row, prefix) ||
+    !canMove
+  ) {
+    return;
   }
+  move();
+  clearSchemaDialogError(state);
+  schemaColumnRowRowsChanged(state, prefix, parts);
+  parts.nameInput.focus();
+}
+
+function bindSchemaColumnRowMoves(state, prefix, parts) {
+  var row = parts.row;
+  var moveControls = parts.moveControls;
   moveControls.topButton.addEventListener("click", function () {
     var first = schemaDialogFirstNonPrimaryRow(state, prefix);
-    moveRow(first && first !== row, function () {
-      state.columnList.insertBefore(row, first);
-    });
+    moveSchemaColumnRow(
+      state,
+      prefix,
+      parts,
+      first && first !== row,
+      function () {
+        state.columnList.insertBefore(row, first);
+      },
+    );
   });
   moveControls.upButton.addEventListener("click", function () {
     var previous = row.previousElementSibling;
-    moveRow(
+    moveSchemaColumnRow(
+      state,
+      prefix,
+      parts,
       previous && !schemaDialogRowIsPrimaryKey(previous, prefix),
       function () {
         state.columnList.insertBefore(row, previous);
@@ -1322,18 +1417,27 @@ function createSchemaColumnRow(state, column, prefix) {
   });
   moveControls.downButton.addEventListener("click", function () {
     var next = row.nextElementSibling;
-    moveRow(next, function () {
+    moveSchemaColumnRow(state, prefix, parts, next, function () {
       state.columnList.insertBefore(next, row);
     });
   });
   moveControls.bottomButton.addEventListener("click", function () {
     var last = state.columnList.lastElementChild;
-    moveRow(last && last !== row, function () {
-      state.columnList.appendChild(row);
-    });
+    moveSchemaColumnRow(
+      state,
+      prefix,
+      parts,
+      last && last !== row,
+      function () {
+        state.columnList.appendChild(row);
+      },
+    );
   });
+}
 
-  removeButton.addEventListener("click", function () {
+function bindSchemaColumnRowRemove(state, prefix, parts) {
+  var row = parts.row;
+  parts.removeButton.addEventListener("click", function () {
     if (state.isSaving) {
       return;
     }
@@ -1342,7 +1446,7 @@ function createSchemaColumnRow(state, column, prefix) {
     }
     row.remove();
     clearSchemaDialogError(state);
-    rowsChanged();
+    schemaColumnRowRowsChanged(state, prefix, parts);
     var nextInput = state.columnList.querySelector(
       "." + prefix + "-column-name",
     );
@@ -1352,12 +1456,6 @@ function createSchemaColumnRow(state, column, prefix) {
       state.addColumnButton.focus();
     }
   });
-
-  syncSchemaDialogDefaultControls(row, prefix);
-  if (alter) {
-    foreignKeyChanged();
-  }
-  return row;
 }
 
 // Sets the custom column types chosen in a create or alter table dialog,
@@ -2112,36 +2210,63 @@ async function saveTableCreateDialog(state) {
     return;
   }
   clearSchemaDialogError(state);
+  var prepared = prepareTableCreateRequest(state);
+  if (!prepared) {
+    return;
+  }
+  await submitTableCreateRequest(
+    state,
+    data,
+    prepared.payload,
+    prepared.columnTypeAssignments,
+  );
+}
+
+// The create table request for the columns and relationships in the
+// dialog, as {payload, columnTypeAssignments}, or null after showing why
+// it cannot be made. Adds a relationship that was chosen but not added yet.
+function prepareTableCreateRequest(state) {
   var payload = collectTableCreatePayload(state);
   var columnTypeAssignments = collectTableCreateColumnTypeAssignments(state);
   var validationError = validateTableCreatePayload(payload);
   if (validationError) {
     showSchemaDialogError(state, validationError);
-    return;
+    return null;
   }
   var columnTypeValidationError = validateTableCreateColumnTypeAssignments(
     columnTypeAssignments,
   );
   if (columnTypeValidationError) {
     showSchemaDialogError(state, columnTypeValidationError);
-    return;
+    return null;
   }
   if (m2mSchemaInlineFormHasChoice(state)) {
     // A relationship that was chosen but not added yet
     if (!stageTableCreateM2M(state)) {
-      return;
+      return null;
     }
   }
   var m2mValidationError = validateTableCreateM2M(state, payload);
   if (m2mValidationError) {
     showSchemaDialogError(state, m2mValidationError);
-    return;
+    return null;
   }
   if (state.m2mStaged.length) {
     payload.m2m = tableCreateM2MPlan(state).map(function (planned) {
       return planned.request;
     });
   }
+  return { payload: payload, columnTypeAssignments: columnTypeAssignments };
+}
+
+// Creates the table, sets its custom column types and goes to its page,
+// or shows the error
+async function submitTableCreateRequest(
+  state,
+  data,
+  payload,
+  columnTypeAssignments,
+) {
   setTableCreateDialogSaving(state, true);
   try {
     var response = await fetch(data.path, {
@@ -2192,6 +2317,42 @@ function ensureTableCreateDialog(manager) {
   }
 
   var modal = DatasetteModal.create();
+  var dialog = modal.dialog;
+  var createM2MSection = buildTableCreateDialog(modal);
+  tableCreateDialogState = tableCreateDialogInitialState(
+    modal,
+    manager,
+    createM2MSection,
+  );
+  bindTableCreateDialogEditor(tableCreateDialogState, modal);
+  bindTableCreateDataFile(tableCreateDialogState);
+  bindTableCreateDataDrop(tableCreateDialogState);
+
+  tableCreateDialogState.dataTextarea.addEventListener("input", function () {
+    resetTableCreateDataPreview(tableCreateDialogState);
+    clearSchemaDialogError(tableCreateDialogState);
+    updateTableCreateDialogButtons(tableCreateDialogState);
+  });
+
+  modal.beforeClose = function (source) {
+    return confirmDiscardSchemaDialogChanges(
+      tableCreateDialogHasChanges(tableCreateDialogState),
+      "Discard this new table?",
+    );
+  };
+
+  dialog.addEventListener("close", function () {
+    var state = tableCreateDialogState;
+    clearSchemaDialogError(state);
+    setTableCreateDialogSaving(state, false);
+  });
+
+  return tableCreateDialogState;
+}
+
+// Fills in the create table dialog and adds it to the page, returning its
+// relationships section
+function buildTableCreateDialog(modal) {
   var dialog = modal.dialog;
   dialog.id = TABLE_CREATE_DIALOG_ID;
   dialog.className = "table-create-dialog";
@@ -2246,8 +2407,13 @@ function ensureTableCreateDialog(manager) {
       dialog.querySelector(".table-create-data"),
     );
   document.body.appendChild(modal);
+  return createM2MSection;
+}
 
-  tableCreateDialogState = {
+// The create table dialog's state: its elements, and what it is creating
+function tableCreateDialogInitialState(modal, manager, createM2MSection) {
+  var dialog = modal.dialog;
+  return {
     modal: modal,
     dialog: dialog,
     form: dialog.querySelector(".table-create-form"),
@@ -2284,153 +2450,109 @@ function ensureTableCreateDialog(manager) {
     m2mStaged: [],
     m2mForm: null,
   };
+}
 
-  createM2MSection.addButton.addEventListener("click", function () {
-    showTableCreateM2MForm(tableCreateDialogState);
+// The relationships add button, the form's submit, the add column and
+// Cancel buttons, the links between the two modes and the table name
+function bindTableCreateDialogEditor(state, modal) {
+  state.m2mSection.addButton.addEventListener("click", function () {
+    showTableCreateM2MForm(state);
   });
 
-  tableCreateDialogState.form.addEventListener("submit", function (ev) {
+  state.form.addEventListener("submit", function (ev) {
     ev.preventDefault();
-    saveTableCreateDialog(tableCreateDialogState);
+    saveTableCreateDialog(state);
   });
 
-  tableCreateDialogState.addColumnButton.addEventListener("click", function () {
-    if (tableCreateDialogState.isSaving) {
+  state.addColumnButton.addEventListener("click", function () {
+    if (state.isSaving) {
       return;
     }
-    var row = addTableCreateColumn(tableCreateDialogState, { type: "text" });
-    clearSchemaDialogError(tableCreateDialogState);
+    var row = addTableCreateColumn(state, { type: "text" });
+    clearSchemaDialogError(state);
     row.querySelector(".table-create-column-name").focus();
   });
 
-  tableCreateDialogState.cancelButton.addEventListener("click", function () {
+  state.cancelButton.addEventListener("click", function () {
     if (
-      tableCreateIsDataMode(tableCreateDialogState) &&
-      tableCreateDialogState.dataPreviewReady &&
-      !tableCreateDialogState.isSaving
+      tableCreateIsDataMode(state) &&
+      state.dataPreviewReady &&
+      !state.isSaving
     ) {
-      resetTableCreateDataPreview(tableCreateDialogState);
-      updateTableCreateDialogButtons(tableCreateDialogState);
-      tableCreateDialogState.dataTextarea.focus();
+      resetTableCreateDataPreview(state);
+      updateTableCreateDialogButtons(state);
+      state.dataTextarea.focus();
       return;
     }
     modal.requestClose("cancel");
   });
 
-  tableCreateDialogState.createFromDataLink.addEventListener(
-    "click",
-    function (ev) {
-      ev.preventDefault();
-      showTableCreateDataMode(tableCreateDialogState);
-    },
-  );
+  state.createFromDataLink.addEventListener("click", function (ev) {
+    ev.preventDefault();
+    showTableCreateDataMode(state);
+  });
 
-  tableCreateDialogState.manualCreateLink.addEventListener(
-    "click",
-    function (ev) {
-      ev.preventDefault();
-      showTableCreateManualMode(tableCreateDialogState);
-    },
-  );
+  state.manualCreateLink.addEventListener("click", function (ev) {
+    ev.preventDefault();
+    showTableCreateManualMode(state);
+  });
 
-  tableCreateDialogState.tableName.addEventListener("input", function () {
-    clearSchemaDialogError(tableCreateDialogState);
+  state.tableName.addEventListener("input", function () {
+    clearSchemaDialogError(state);
     // Junction table names follow the table name
-    renderTableCreateM2M(tableCreateDialogState);
-    if (tableCreateDialogState.m2mForm) {
-      tableCreateDialogState.m2mForm.populate();
+    renderTableCreateM2M(state);
+    if (state.m2mForm) {
+      state.m2mForm.populate();
     }
   });
+}
 
-  tableCreateDialogState.dataOpenFileButton.addEventListener(
-    "click",
-    function () {
-      tableCreateDialogState.dataFileInput.click();
-    },
-  );
+// The "open a file" button and its file input
+function bindTableCreateDataFile(state) {
+  state.dataOpenFileButton.addEventListener("click", function () {
+    state.dataFileInput.click();
+  });
 
-  tableCreateDialogState.dataFileInput.addEventListener(
-    "change",
-    async function (ev) {
-      var files = ev.target.files;
-      await loadTableCreateDataTextFile(
-        tableCreateDialogState,
-        files && files.length ? files[0] : null,
-      );
-      ev.target.value = "";
-    },
-  );
-
-  tableCreateDialogState.dataTextarea.addEventListener(
-    "dragenter",
-    function (ev) {
-      ev.preventDefault();
-      tableCreateDialogState.dataTextarea.classList.add(
-        "table-create-data-drop-target",
-      );
-    },
-  );
-
-  tableCreateDialogState.dataTextarea.addEventListener(
-    "dragover",
-    function (ev) {
-      ev.preventDefault();
-      tableCreateDialogState.dataTextarea.classList.add(
-        "table-create-data-drop-target",
-      );
-    },
-  );
-
-  tableCreateDialogState.dataTextarea.addEventListener(
-    "dragleave",
-    function () {
-      tableCreateDialogState.dataTextarea.classList.remove(
-        "table-create-data-drop-target",
-      );
-    },
-  );
-
-  tableCreateDialogState.dataTextarea.addEventListener(
-    "drop",
-    async function (ev) {
-      ev.preventDefault();
-      tableCreateDialogState.dataTextarea.classList.remove(
-        "table-create-data-drop-target",
-      );
-      var files = ev.dataTransfer && ev.dataTransfer.files;
-      if (!files || !files.length) {
-        return;
-      }
-      await loadTableCreateDataTextFile(tableCreateDialogState, files[0]);
-    },
-  );
-
-  tableCreateDialogState.dataTextarea.addEventListener("dragend", function () {
-    tableCreateDialogState.dataTextarea.classList.remove(
-      "table-create-data-drop-target",
+  state.dataFileInput.addEventListener("change", async function (ev) {
+    var files = ev.target.files;
+    await loadTableCreateDataTextFile(
+      state,
+      files && files.length ? files[0] : null,
     );
+    ev.target.value = "";
+  });
+}
+
+// Dropping a file onto the data textarea
+function bindTableCreateDataDrop(state) {
+  var textarea = state.dataTextarea;
+  textarea.addEventListener("dragenter", function (ev) {
+    ev.preventDefault();
+    textarea.classList.add("table-create-data-drop-target");
   });
 
-  tableCreateDialogState.dataTextarea.addEventListener("input", function () {
-    resetTableCreateDataPreview(tableCreateDialogState);
-    clearSchemaDialogError(tableCreateDialogState);
-    updateTableCreateDialogButtons(tableCreateDialogState);
+  textarea.addEventListener("dragover", function (ev) {
+    ev.preventDefault();
+    textarea.classList.add("table-create-data-drop-target");
   });
 
-  modal.beforeClose = function (source) {
-    return confirmDiscardSchemaDialogChanges(
-      tableCreateDialogHasChanges(tableCreateDialogState),
-      "Discard this new table?",
-    );
-  };
-
-  dialog.addEventListener("close", function () {
-    var state = tableCreateDialogState;
-    clearSchemaDialogError(state);
-    setTableCreateDialogSaving(state, false);
+  textarea.addEventListener("dragleave", function () {
+    textarea.classList.remove("table-create-data-drop-target");
   });
 
-  return tableCreateDialogState;
+  textarea.addEventListener("drop", async function (ev) {
+    ev.preventDefault();
+    textarea.classList.remove("table-create-data-drop-target");
+    var files = ev.dataTransfer && ev.dataTransfer.files;
+    if (!files || !files.length) {
+      return;
+    }
+    await loadTableCreateDataTextFile(state, files[0]);
+  });
+
+  textarea.addEventListener("dragend", function () {
+    textarea.classList.remove("table-create-data-drop-target");
+  });
 }
 
 function openTableCreateDialog(button, manager) {
@@ -2827,59 +2949,93 @@ function collectTableAlterPayload(state) {
   }
   var columnTypeAssignments = collectTableAlterColumnTypeAssignments(rows);
   rows.forEach(function (row) {
-    var name = row.name.trim();
-    if (!row.existing) {
-      var addArgs = {
-        name: name,
-        type: row.type,
-        not_null: row.notNull,
-      };
-      if (row.defaultExpr) {
-        addArgs.default_expr = row.defaultExpr;
-      } else if (row.defaultValue || row.notNull) {
-        addArgs.default = row.defaultValue;
-      }
-      operations.push({ op: "add_column", args: addArgs });
-      return;
-    }
-
-    var originalName = row.originalName;
-    if (name !== originalName) {
-      operations.push({
-        op: "rename_column",
-        args: { name: originalName, to: name },
-      });
-    }
-
-    var alterArgs = { name: originalName };
-    if (row.type !== row.originalType) {
-      alterArgs.type = row.type;
-    }
-    if (row.notNull !== row.originalNotNull) {
-      alterArgs.not_null = row.notNull;
-    }
-    if (row.defaultExpr !== row.originalDefaultExpr) {
-      if (row.defaultExpr) {
-        alterArgs.default_expr = row.defaultExpr;
-      } else {
-        alterArgs.default = row.defaultValue === "" ? null : row.defaultValue;
-      }
-    } else if (row.originalHasDefault) {
-      if (row.defaultValue !== row.originalDefault) {
-        alterArgs.default = row.defaultValue === "" ? null : row.defaultValue;
-      }
-    } else if (row.defaultValue) {
-      alterArgs.default = row.defaultValue;
-    }
-    if (Object.keys(alterArgs).length > 1) {
-      operations.push({ op: "alter_column", args: alterArgs });
-    }
+    tableAlterColumnOperations(row).forEach(function (operation) {
+      operations.push(operation);
+    });
   });
 
   state.deletedColumns.forEach(function (name) {
     operations.push({ op: "drop_column", args: { name: name } });
   });
 
+  tableAlterTableOperations(state, rows).forEach(function (operation) {
+    operations.push(operation);
+  });
+
+  var m2m = collectTableAlterM2MOperations(state, rows);
+  if (m2m.error) {
+    return { error: m2m.error };
+  }
+  operations = operations.concat(m2m.operations);
+
+  if (!operations.length && !columnTypeAssignments.length) {
+    return { error: "No changes to apply." };
+  }
+  return {
+    payload: operations.length ? { operations: operations } : null,
+    columnTypeAssignments: columnTypeAssignments,
+    m2m: m2m,
+  };
+}
+
+// The add_column operation for a new column row, or the rename_column and
+// alter_column operations for an existing one that changed
+function tableAlterColumnOperations(row) {
+  var operations = [];
+  var name = row.name.trim();
+  if (!row.existing) {
+    var addArgs = {
+      name: name,
+      type: row.type,
+      not_null: row.notNull,
+    };
+    if (row.defaultExpr) {
+      addArgs.default_expr = row.defaultExpr;
+    } else if (row.defaultValue || row.notNull) {
+      addArgs.default = row.defaultValue;
+    }
+    operations.push({ op: "add_column", args: addArgs });
+    return operations;
+  }
+
+  var originalName = row.originalName;
+  if (name !== originalName) {
+    operations.push({
+      op: "rename_column",
+      args: { name: originalName, to: name },
+    });
+  }
+
+  var alterArgs = { name: originalName };
+  if (row.type !== row.originalType) {
+    alterArgs.type = row.type;
+  }
+  if (row.notNull !== row.originalNotNull) {
+    alterArgs.not_null = row.notNull;
+  }
+  if (row.defaultExpr !== row.originalDefaultExpr) {
+    if (row.defaultExpr) {
+      alterArgs.default_expr = row.defaultExpr;
+    } else {
+      alterArgs.default = row.defaultValue === "" ? null : row.defaultValue;
+    }
+  } else if (row.originalHasDefault) {
+    if (row.defaultValue !== row.originalDefault) {
+      alterArgs.default = row.defaultValue === "" ? null : row.defaultValue;
+    }
+  } else if (row.defaultValue) {
+    alterArgs.default = row.defaultValue;
+  }
+  if (Object.keys(alterArgs).length > 1) {
+    operations.push({ op: "alter_column", args: alterArgs });
+  }
+  return operations;
+}
+
+// The set_primary_key, reorder_columns and set_foreign_keys operations,
+// for those that changed
+function tableAlterTableOperations(state, rows) {
+  var operations = [];
   var pkColumns = rows
     .filter(function (row) {
       return row.pk;
@@ -2910,21 +3066,7 @@ function collectTableAlterPayload(state) {
       },
     });
   }
-
-  var m2m = collectTableAlterM2MOperations(state, rows);
-  if (m2m.error) {
-    return { error: m2m.error };
-  }
-  operations = operations.concat(m2m.operations);
-
-  if (!operations.length && !columnTypeAssignments.length) {
-    return { error: "No changes to apply." };
-  }
-  return {
-    payload: operations.length ? { operations: operations } : null,
-    columnTypeAssignments: columnTypeAssignments,
-    m2m: m2m,
-  };
+  return operations;
 }
 
 function tableAlterQuotedName(name) {
@@ -2954,29 +3096,7 @@ function tableAlterOperationSummary(operation) {
     };
   }
   if (operation.op === "add_column") {
-    var addDetails = ["as " + args.type];
-    if (args.not_null) {
-      addDetails.push("with values required");
-    }
-    if (args.default_expr) {
-      addDetails.push(
-        "defaulting to " +
-          tableAlterReadableDefaultExpression(args.default_expr),
-      );
-    } else if (Object.prototype.hasOwnProperty.call(args, "default")) {
-      addDetails.push(
-        "with default value " + tableAlterReadableValue(args.default),
-      );
-    }
-    return {
-      text:
-        "Add column " +
-        tableAlterQuotedName(args.name) +
-        " " +
-        addDetails.join(", ") +
-        ".",
-      damaging: false,
-    };
+    return tableAlterAddColumnSummary(args);
   }
   if (operation.op === "rename_column") {
     return {
@@ -2990,35 +3110,7 @@ function tableAlterOperationSummary(operation) {
     };
   }
   if (operation.op === "alter_column") {
-    var changes = [];
-    if (args.type) {
-      changes.push("set type to " + args.type);
-    }
-    if (Object.prototype.hasOwnProperty.call(args, "not_null")) {
-      changes.push(
-        args.not_null ? "not null (require values)" : "allow unset values",
-      );
-    }
-    if (args.default_expr) {
-      changes.push(
-        "default to " + tableAlterReadableDefaultExpression(args.default_expr),
-      );
-    } else if (Object.prototype.hasOwnProperty.call(args, "default")) {
-      changes.push(
-        args.default === null
-          ? "remove the default value"
-          : "set default value to " + tableAlterReadableValue(args.default),
-      );
-    }
-    return {
-      text:
-        "Change column " +
-        tableAlterQuotedName(args.name) +
-        ": " +
-        changes.join(", ") +
-        ".",
-      damaging: false,
-    };
+    return tableAlterAlterColumnSummary(args);
   }
   if (operation.op === "drop_column") {
     return {
@@ -3045,28 +3137,92 @@ function tableAlterOperationSummary(operation) {
     };
   }
   if (operation.op === "set_foreign_keys") {
-    var foreignKeys = args.foreign_keys || [];
-    return {
-      text: foreignKeys.length
-        ? "Set foreign keys to " +
-          foreignKeys
-            .map(function (foreignKey) {
-              return (
-                tableAlterQuotedName(foreignKey.column) +
-                " -> " +
-                foreignKey.fk_table +
-                "." +
-                foreignKey.fk_column
-              );
-            })
-            .join(", ") +
-          "."
-        : "Remove all foreign keys.",
-      damaging: false,
-    };
+    return tableAlterSetForeignKeysSummary(args);
   }
   return {
     text: "Run " + operation.op + ".",
+    damaging: false,
+  };
+}
+
+// tableAlterOperationSummary() for an add_column operation's args
+function tableAlterAddColumnSummary(args) {
+  var addDetails = ["as " + args.type];
+  if (args.not_null) {
+    addDetails.push("with values required");
+  }
+  if (args.default_expr) {
+    addDetails.push(
+      "defaulting to " + tableAlterReadableDefaultExpression(args.default_expr),
+    );
+  } else if (Object.prototype.hasOwnProperty.call(args, "default")) {
+    addDetails.push(
+      "with default value " + tableAlterReadableValue(args.default),
+    );
+  }
+  return {
+    text:
+      "Add column " +
+      tableAlterQuotedName(args.name) +
+      " " +
+      addDetails.join(", ") +
+      ".",
+    damaging: false,
+  };
+}
+
+// tableAlterOperationSummary() for an alter_column operation's args
+function tableAlterAlterColumnSummary(args) {
+  var changes = [];
+  if (args.type) {
+    changes.push("set type to " + args.type);
+  }
+  if (Object.prototype.hasOwnProperty.call(args, "not_null")) {
+    changes.push(
+      args.not_null ? "not null (require values)" : "allow unset values",
+    );
+  }
+  if (args.default_expr) {
+    changes.push(
+      "default to " + tableAlterReadableDefaultExpression(args.default_expr),
+    );
+  } else if (Object.prototype.hasOwnProperty.call(args, "default")) {
+    changes.push(
+      args.default === null
+        ? "remove the default value"
+        : "set default value to " + tableAlterReadableValue(args.default),
+    );
+  }
+  return {
+    text:
+      "Change column " +
+      tableAlterQuotedName(args.name) +
+      ": " +
+      changes.join(", ") +
+      ".",
+    damaging: false,
+  };
+}
+
+// tableAlterOperationSummary() for a set_foreign_keys operation's args
+function tableAlterSetForeignKeysSummary(args) {
+  var foreignKeys = args.foreign_keys || [];
+  return {
+    text: foreignKeys.length
+      ? "Set foreign keys to " +
+        foreignKeys
+          .map(function (foreignKey) {
+            return (
+              tableAlterQuotedName(foreignKey.column) +
+              " -> " +
+              foreignKey.fk_table +
+              "." +
+              foreignKey.fk_column
+            );
+          })
+          .join(", ") +
+        "."
+      : "Remove all foreign keys.",
     damaging: false,
   };
 }
@@ -3414,6 +3570,38 @@ function ensureTableAlterDialog(manager) {
 
   var modal = DatasetteModal.create();
   var dialog = modal.dialog;
+  var alterM2MSection = buildTableAlterDialog(modal);
+  tableAlterDialogState = tableAlterDialogInitialState(
+    modal,
+    manager,
+    alterM2MSection,
+  );
+  bindTableAlterDialogEditor(tableAlterDialogState);
+  bindTableAlterDialogFooter(tableAlterDialogState, modal);
+
+  modal.beforeClose = function (source) {
+    return (
+      source === "cancel" ||
+      confirmDiscardSchemaDialogChanges(
+        tableAlterDialogHasChanges(tableAlterDialogState),
+        "Discard table changes?",
+      )
+    );
+  };
+
+  dialog.addEventListener("close", function () {
+    var state = tableAlterDialogState;
+    clearSchemaDialogError(state);
+    setTableAlterDialogSaving(state, false);
+  });
+
+  return tableAlterDialogState;
+}
+
+// Fills in the alter table dialog and adds it to the page, returning its
+// relationships section
+function buildTableAlterDialog(modal) {
+  var dialog = modal.dialog;
   dialog.id = TABLE_ALTER_DIALOG_ID;
   dialog.className = "table-alter-dialog";
   dialog.setAttribute("aria-labelledby", "table-alter-title");
@@ -3464,8 +3652,13 @@ function ensureTableAlterDialog(manager) {
       dialog.querySelector(".table-alter-table-options"),
     );
   document.body.appendChild(modal);
+  return alterM2MSection;
+}
 
-  tableAlterDialogState = {
+// The alter table dialog's state: its elements, and what it is editing
+function tableAlterDialogInitialState(modal, manager, alterM2MSection) {
+  var dialog = modal.dialog;
+  return {
     modal: modal,
     dialog: dialog,
     form: dialog.querySelector(".table-alter-form"),
@@ -3502,8 +3695,12 @@ function ensureTableAlterDialog(manager) {
     m2mRemovePreviews: {},
     m2mForm: null,
   };
+}
 
-  alterM2MSection.addButton.addEventListener("click", function () {
+// The relationships add button, the form's submit, the table name and the
+// add column button
+function bindTableAlterDialogEditor(state) {
+  state.m2mSection.addButton.addEventListener("click", function () {
     var state = tableAlterDialogState;
     if (!state.m2mData || state.m2mCannotAdd) {
       return;
@@ -3511,82 +3708,62 @@ function ensureTableAlterDialog(manager) {
     showM2MSchemaInlineForm(state, ensureTableAlterM2MForm(state));
   });
 
-  tableAlterDialogState.form.addEventListener("submit", function (ev) {
+  state.form.addEventListener("submit", function (ev) {
     ev.preventDefault();
-    saveTableAlterDialog(tableAlterDialogState);
+    saveTableAlterDialog(state);
   });
 
-  tableAlterDialogState.tableNameInput.addEventListener("input", function () {
-    clearSchemaDialogError(tableAlterDialogState);
+  state.tableNameInput.addEventListener("input", function () {
+    clearSchemaDialogError(state);
     // Junction table names for new relationships follow the table name
-    renderTableAlterM2M(tableAlterDialogState);
-    if (tableAlterDialogState.m2mForm) {
-      tableAlterDialogState.m2mForm.populate();
+    renderTableAlterM2M(state);
+    if (state.m2mForm) {
+      state.m2mForm.populate();
     }
-    updateTableAlterSaveButtonState(tableAlterDialogState);
+    updateTableAlterSaveButtonState(state);
   });
 
-  tableAlterDialogState.addColumnButton.addEventListener("click", function () {
-    if (tableAlterDialogState.isSaving) {
+  state.addColumnButton.addEventListener("click", function () {
+    if (state.isSaving) {
       return;
     }
-    var row = addTableAlterColumn(tableAlterDialogState, {
+    var row = addTableAlterColumn(state, {
       type: "text",
       existing: false,
       expanded: true,
     });
-    clearSchemaDialogError(tableAlterDialogState);
-    updateSchemaDialogMoveButtons(tableAlterDialogState, "table-alter");
-    updateTableAlterSaveButtonState(tableAlterDialogState);
+    clearSchemaDialogError(state);
+    updateSchemaDialogMoveButtons(state, "table-alter");
+    updateTableAlterSaveButtonState(state);
     row.querySelector(".table-alter-column-name").focus();
   });
+}
 
-  tableAlterDialogState.cancelButton.addEventListener("click", function () {
+// The Cancel, Drop table, confirm Drop table and Back buttons
+function bindTableAlterDialogFooter(state, modal) {
+  state.cancelButton.addEventListener("click", function () {
     modal.requestClose("cancel");
   });
 
-  tableAlterDialogState.dropButton.addEventListener("click", function () {
-    showTableAlterDropConfirmation(tableAlterDialogState);
+  state.dropButton.addEventListener("click", function () {
+    showTableAlterDropConfirmation(state);
   });
 
-  tableAlterDialogState.dropConfirmButton.addEventListener(
-    "click",
-    function () {
-      dropTableFromAlterDialog(tableAlterDialogState);
-    },
-  );
+  state.dropConfirmButton.addEventListener("click", function () {
+    dropTableFromAlterDialog(state);
+  });
 
-  tableAlterDialogState.backButton.addEventListener("click", function () {
-    if (tableAlterDialogState.isSaving) {
+  state.backButton.addEventListener("click", function () {
+    if (state.isSaving) {
       return;
     }
-    clearSchemaDialogError(tableAlterDialogState);
-    showTableAlterEditor(tableAlterDialogState);
-    var firstName = tableAlterDialogState.columnList.querySelector(
-      ".table-alter-column-name",
-    );
+    clearSchemaDialogError(state);
+    showTableAlterEditor(state);
+    var firstName = state.columnList.querySelector(".table-alter-column-name");
     if (firstName) {
       firstName.focus();
     }
   });
-
-  modal.beforeClose = function (source) {
-    return (
-      source === "cancel" ||
-      confirmDiscardSchemaDialogChanges(
-        tableAlterDialogHasChanges(tableAlterDialogState),
-        "Discard table changes?",
-      )
-    );
-  };
-
-  dialog.addEventListener("close", function () {
-    var state = tableAlterDialogState;
-    clearSchemaDialogError(state);
-    setTableAlterDialogSaving(state, false);
-  });
-
-  return tableAlterDialogState;
 }
 
 function openTableAlterDialog(button, manager) {
@@ -3731,8 +3908,118 @@ function m2mSchemaAppendText(element, parts) {
 // - newTableOption: label for linking a table being created to itself,
 //   or null
 function createM2MSchemaForm(options) {
-  var p = options.idPrefix;
-  var root = el("div", {
+  var root = buildM2MSchemaFormElement(options.idPrefix);
+  var form = {
+    element: root,
+    other: root.querySelector(".m2m-schema-other"),
+    newPanel: root.querySelector(".m2m-schema-new"),
+    newTable: root.querySelector(".m2m-schema-new-table"),
+    labelColumn: root.querySelector(".m2m-schema-label-column"),
+    newHint: root.querySelector(".m2m-schema-new-hint"),
+    junction: root.querySelector(".m2m-schema-junction"),
+    junctionHint: root.querySelector(".m2m-schema-junction-hint"),
+    error: root.querySelector(".m2m-schema-field-error"),
+    nameEdited: false,
+    options: options,
+  };
+  addM2MSchemaFormNaming(form);
+  addM2MSchemaFormActions(form);
+  bindM2MSchemaForm(form);
+  form.populate();
+  return form;
+}
+
+// form.otherTableName(), isNewTable(), taken() and suggestedName(), for
+// createM2MSchemaForm()
+function addM2MSchemaFormNaming(form) {
+  var options = form.options;
+  form.otherTableName = function () {
+    return m2mSchemaFormOtherTableName(form);
+  };
+
+  form.isNewTable = function () {
+    return form.other.value === M2M_SCHEMA_NEW_TABLE;
+  };
+
+  form.taken = function () {
+    var taken = Object.assign({}, options.takenNames());
+    if (form.isNewTable() && form.newTable.value.trim()) {
+      taken[form.newTable.value.trim().toLowerCase()] = true;
+    }
+    return taken;
+  };
+
+  form.suggestedName = function () {
+    var table = options.tableName();
+    var other = m2mSchemaFormOtherTableName(form);
+    if (!table || !other) {
+      return "";
+    }
+    return m2mSchemaSuggestName(table, other, form.taken());
+  };
+}
+
+// The rest of the form's methods, for createM2MSchemaForm()
+function addM2MSchemaFormActions(form) {
+  form.clearError = function () {
+    form.error.hidden = true;
+    form.error.textContent = "";
+    form.junction.removeAttribute("aria-invalid");
+  };
+
+  form.update = function () {
+    updateM2MSchemaForm(form);
+  };
+
+  form.populate = function () {
+    populateM2MSchemaForm(form);
+  };
+
+  form.reset = function () {
+    form.nameEdited = false;
+    form.other.value = "";
+    form.newTable.value = "";
+    form.labelColumn.value = "name";
+    form.populate();
+    form.other.value = "";
+    form.update();
+  };
+
+  form.setError = function (message, control) {
+    form.error.hidden = false;
+    form.error.textContent = message;
+    if (control === form.junction) {
+      form.junction.setAttribute("aria-invalid", "true");
+    }
+  };
+
+  // Returns {request, otherTable, junction, isNew, isSelf, nameEdited} or
+  // {error, control}
+  form.read = function () {
+    return readM2MSchemaForm(form);
+  };
+
+  form.validate = function () {
+    var result = form.read();
+    if (result.error) {
+      form.setError(result.error, result.control);
+      if (result.control) {
+        result.control.focus();
+      }
+    }
+    return result;
+  };
+
+  form.setDisabled = function (disabled) {
+    form.element.querySelectorAll("input, select").forEach(function (control) {
+      control.disabled = disabled;
+    });
+  };
+}
+
+// The fields of the relationship form, with ids starting with p
+function buildM2MSchemaFormElement(p) {
+  return el("div", {
     class: "m2m-schema-form",
     innerHTML: `
     <div class="m2m-schema-field">
@@ -3759,262 +4046,215 @@ function createM2MSchemaForm(options) {
     </div>
   `,
   });
-  var form = {
-    element: root,
-    other: root.querySelector(".m2m-schema-other"),
-    newPanel: root.querySelector(".m2m-schema-new"),
-    newTable: root.querySelector(".m2m-schema-new-table"),
-    labelColumn: root.querySelector(".m2m-schema-label-column"),
-    newHint: root.querySelector(".m2m-schema-new-hint"),
-    junction: root.querySelector(".m2m-schema-junction"),
-    junctionHint: root.querySelector(".m2m-schema-junction-hint"),
-    error: root.querySelector(".m2m-schema-field-error"),
-    nameEdited: false,
-    options: options,
-  };
+}
 
-  function thisTableName() {
-    return (options.thisTableName && options.thisTableName()) || null;
+function m2mSchemaFormThisTableName(form) {
+  return (form.options.thisTableName && form.options.thisTableName()) || null;
+}
+
+// True if the chosen table is the table itself, listed under its old name
+function m2mSchemaFormIsThisTable(form, value) {
+  var name = m2mSchemaFormThisTableName(form);
+  return !!name && m2mSchemaSameName(value, name);
+}
+
+function m2mSchemaFormOtherTableName(form) {
+  var value = form.other.value;
+  if (value === M2M_SCHEMA_NEW_TABLE) {
+    return form.newTable.value.trim();
   }
-
-  // True if the chosen table is the table itself, listed under its old name
-  function isThisTable(value) {
-    var name = thisTableName();
-    return !!name && m2mSchemaSameName(value, name);
+  if (
+    value === M2M_SCHEMA_THIS_TABLE ||
+    m2mSchemaFormIsThisTable(form, value)
+  ) {
+    return form.options.tableName();
   }
+  return value;
+}
 
-  function otherTableName() {
-    var value = form.other.value;
-    if (value === M2M_SCHEMA_NEW_TABLE) {
-      return form.newTable.value.trim();
-    }
-    if (value === M2M_SCHEMA_THIS_TABLE || isThisTable(value)) {
-      return options.tableName();
-    }
-    return value;
+// Shows the new table fields if a new table is chosen, suggests a junction
+// table name unless one was typed, and updates the hints
+function updateM2MSchemaForm(form) {
+  var options = form.options;
+  var isNew = form.isNewTable();
+  form.newPanel.hidden = !isNew;
+  if (!form.nameEdited) {
+    form.junction.value = form.suggestedName();
   }
-  form.otherTableName = otherTableName;
+  var label = form.labelColumn.value.trim() || "name";
+  form.newHint.textContent =
+    "Created with an integer id primary key and a text " +
+    label +
+    " column, which labels its rows.";
+  var table = options.tableName();
+  var other = m2mSchemaFormOtherTableName(form);
+  if (table && other) {
+    var columns = m2mSchemaColumnNames(table, other);
+    form.junctionHint.textContent =
+      "One row for each link, with the columns " +
+      columns[0] +
+      " and " +
+      columns[1] +
+      ". Add more columns to it later by altering it.";
+  } else {
+    form.junctionHint.textContent =
+      "One row for each link. Add more columns to it later by altering it.";
+  }
+  form.clearError();
+}
 
-  form.isNewTable = function () {
-    return form.other.value === M2M_SCHEMA_NEW_TABLE;
-  };
-
-  form.taken = function () {
-    var taken = Object.assign({}, options.takenNames());
-    if (form.isNewTable() && form.newTable.value.trim()) {
-      taken[form.newTable.value.trim().toLowerCase()] = true;
-    }
-    return taken;
-  };
-
-  form.suggestedName = function () {
-    var table = options.tableName();
-    var other = otherTableName();
-    if (!table || !other) {
-      return "";
-    }
-    return m2mSchemaSuggestName(table, other, form.taken());
-  };
-
-  form.clearError = function () {
-    form.error.hidden = true;
-    form.error.textContent = "";
-    form.junction.removeAttribute("aria-invalid");
-  };
-
-  form.update = function () {
-    var isNew = form.isNewTable();
-    form.newPanel.hidden = !isNew;
-    if (!form.nameEdited) {
-      form.junction.value = form.suggestedName();
-    }
-    var label = form.labelColumn.value.trim() || "name";
-    form.newHint.textContent =
-      "Created with an integer id primary key and a text " +
-      label +
-      " column, which labels its rows.";
-    var table = options.tableName();
-    var other = otherTableName();
-    if (table && other) {
-      var columns = m2mSchemaColumnNames(table, other);
-      form.junctionHint.textContent =
-        "One row for each link, with the columns " +
-        columns[0] +
-        " and " +
-        columns[1] +
-        ". Add more columns to it later by altering it.";
-    } else {
-      form.junctionHint.textContent =
-        "One row for each link. Add more columns to it later by altering it.";
-    }
-    form.clearError();
-  };
-
-  form.populate = function () {
-    var selected = form.other.value;
-    var table = thisTableName() || options.tableName();
-    form.other.textContent = "";
-    var placeholder = el("option", {
-      value: "",
-      text: options.targetsLoading() ? "Loading tables…" : "Choose a table",
+// Lists the tables that can be linked, keeping the chosen one if it is
+// still listed
+function populateM2MSchemaForm(form) {
+  var options = form.options;
+  var selected = form.other.value;
+  var table = m2mSchemaFormThisTableName(form) || options.tableName();
+  form.other.textContent = "";
+  var placeholder = el("option", {
+    value: "",
+    text: options.targetsLoading() ? "Loading tables…" : "Choose a table",
+  });
+  form.other.appendChild(placeholder);
+  if (options.newTableOption) {
+    var self = el("option", {
+      value: M2M_SCHEMA_THIS_TABLE,
+      text: options.newTableOption(),
     });
-    form.other.appendChild(placeholder);
-    if (options.newTableOption) {
-      var self = el("option", {
-        value: M2M_SCHEMA_THIS_TABLE,
-        text: options.newTableOption(),
+    form.other.appendChild(self);
+  }
+  var seen = {};
+  (options.targets() || [])
+    .slice()
+    .sort(function (a, b) {
+      return a.fk_table.localeCompare(b.fk_table);
+    })
+    .forEach(function (target) {
+      if (seen[target.fk_table.toLowerCase()]) {
+        return;
+      }
+      seen[target.fk_table.toLowerCase()] = true;
+      var option = el("option", {
+        value: target.fk_table,
+        text: m2mSchemaSameName(target.fk_table, table)
+          ? target.fk_table + " (this table)"
+          : target.fk_table,
       });
-      form.other.appendChild(self);
-    }
-    var seen = {};
-    (options.targets() || [])
-      .slice()
-      .sort(function (a, b) {
-        return a.fk_table.localeCompare(b.fk_table);
-      })
-      .forEach(function (target) {
-        if (seen[target.fk_table.toLowerCase()]) {
-          return;
-        }
-        seen[target.fk_table.toLowerCase()] = true;
-        var option = el("option", {
-          value: target.fk_table,
-          text: m2mSchemaSameName(target.fk_table, table)
-            ? target.fk_table + " (this table)"
-            : target.fk_table,
-        });
-        form.other.appendChild(option);
-      });
-    var newOption = el("option", {
-      value: M2M_SCHEMA_NEW_TABLE,
-      text: "A new table…",
+      form.other.appendChild(option);
     });
-    form.other.appendChild(newOption);
-    if (
-      selected &&
-      Array.prototype.some.call(form.other.options, function (option) {
-        return option.value === selected;
-      })
-    ) {
-      form.other.value = selected;
-    }
-    form.update();
-  };
+  var newOption = el("option", {
+    value: M2M_SCHEMA_NEW_TABLE,
+    text: "A new table…",
+  });
+  form.other.appendChild(newOption);
+  if (
+    selected &&
+    Array.prototype.some.call(form.other.options, function (option) {
+      return option.value === selected;
+    })
+  ) {
+    form.other.value = selected;
+  }
+  form.update();
+}
 
-  form.reset = function () {
-    form.nameEdited = false;
-    form.other.value = "";
-    form.newTable.value = "";
-    form.labelColumn.value = "name";
-    form.populate();
-    form.other.value = "";
-    form.update();
-  };
-
-  form.setError = function (message, control) {
-    form.error.hidden = false;
-    form.error.textContent = message;
-    if (control === form.junction) {
-      form.junction.setAttribute("aria-invalid", "true");
-    }
-  };
-
-  // Returns {request, otherTable, junction, isNew, isSelf, nameEdited} or
-  // {error, control}
-  form.read = function () {
-    var table = options.tableName();
-    var value = form.other.value;
-    if (!value) {
-      return { error: "Choose a table to link to.", control: form.other };
-    }
-    var other = otherTableName();
-    if (!other && value === M2M_SCHEMA_THIS_TABLE) {
-      return {
-        error: "Enter a name for the new table first.",
-        control: form.other,
-      };
-    }
-    var request = {};
-    var taken = options.takenNames();
-    if (value === M2M_SCHEMA_NEW_TABLE) {
-      if (!other) {
-        return {
-          error: "Enter a name for the new table.",
-          control: form.newTable,
-        };
-      }
-      if (taken[other.toLowerCase()] || m2mSchemaSameName(other, table)) {
-        return {
-          error:
-            other +
-            " already exists. Choose it from the list of tables instead.",
-          control: form.newTable,
-        };
-      }
-      var labelColumn = form.labelColumn.value.trim();
-      if (!labelColumn) {
-        return {
-          error: "Enter a name for the label column.",
-          control: form.labelColumn,
-        };
-      }
-      if (labelColumn.toLowerCase() === "id") {
-        return {
-          error:
-            "The label column cannot be called id, which is the new table's primary key.",
-          control: form.labelColumn,
-        };
-      }
-      request.new_table = { table: other, label_column: labelColumn };
-    } else {
-      request.other_table = other;
-    }
-    var junction = form.junction.value.trim();
-    if (!junction) {
-      return {
-        error: "Enter a name for the junction table.",
-        control: form.junction,
-      };
-    }
-    if (
-      form.taken()[junction.toLowerCase()] ||
-      m2mSchemaSameName(junction, table)
-    ) {
-      return {
-        error:
-          junction +
-          " already exists in this database. Choose another name for the junction table.",
-        control: form.junction,
-      };
-    }
-    request.name = junction;
+// For form.read(): {request, otherTable, junction, isNew, isSelf,
+// nameEdited} or {error, control}
+function readM2MSchemaForm(form) {
+  var options = form.options;
+  var table = options.tableName();
+  var value = form.other.value;
+  if (!value) {
+    return { error: "Choose a table to link to.", control: form.other };
+  }
+  var other = m2mSchemaFormOtherTableName(form);
+  if (!other && value === M2M_SCHEMA_THIS_TABLE) {
     return {
-      request: request,
-      otherTable: other,
-      junction: junction,
-      isNew: value === M2M_SCHEMA_NEW_TABLE,
-      isSelf: value === M2M_SCHEMA_THIS_TABLE || isThisTable(value),
-      nameEdited: form.nameEdited,
+      error: "Enter a name for the new table first.",
+      control: form.other,
     };
-  };
-
-  form.validate = function () {
-    var result = form.read();
-    if (result.error) {
-      form.setError(result.error, result.control);
-      if (result.control) {
-        result.control.focus();
-      }
+  }
+  var request = {};
+  var taken = options.takenNames();
+  if (value === M2M_SCHEMA_NEW_TABLE) {
+    var newTableError = readM2MSchemaFormNewTable(
+      form,
+      request,
+      other,
+      table,
+      taken,
+    );
+    if (newTableError) {
+      return newTableError;
     }
-    return result;
+  } else {
+    request.other_table = other;
+  }
+  var junction = form.junction.value.trim();
+  if (!junction) {
+    return {
+      error: "Enter a name for the junction table.",
+      control: form.junction,
+    };
+  }
+  if (
+    form.taken()[junction.toLowerCase()] ||
+    m2mSchemaSameName(junction, table)
+  ) {
+    return {
+      error:
+        junction +
+        " already exists in this database. Choose another name for the junction table.",
+      control: form.junction,
+    };
+  }
+  request.name = junction;
+  return {
+    request: request,
+    otherTable: other,
+    junction: junction,
+    isNew: value === M2M_SCHEMA_NEW_TABLE,
+    isSelf:
+      value === M2M_SCHEMA_THIS_TABLE || m2mSchemaFormIsThisTable(form, value),
+    nameEdited: form.nameEdited,
   };
+}
 
-  form.setDisabled = function (disabled) {
-    root.querySelectorAll("input, select").forEach(function (control) {
-      control.disabled = disabled;
-    });
-  };
+// Checks the new table fields and sets request.new_table, or returns
+// {error, control}
+function readM2MSchemaFormNewTable(form, request, other, table, taken) {
+  if (!other) {
+    return {
+      error: "Enter a name for the new table.",
+      control: form.newTable,
+    };
+  }
+  if (taken[other.toLowerCase()] || m2mSchemaSameName(other, table)) {
+    return {
+      error:
+        other + " already exists. Choose it from the list of tables instead.",
+      control: form.newTable,
+    };
+  }
+  var labelColumn = form.labelColumn.value.trim();
+  if (!labelColumn) {
+    return {
+      error: "Enter a name for the label column.",
+      control: form.labelColumn,
+    };
+  }
+  if (labelColumn.toLowerCase() === "id") {
+    return {
+      error:
+        "The label column cannot be called id, which is the new table's primary key.",
+      control: form.labelColumn,
+    };
+  }
+  request.new_table = { table: other, label_column: labelColumn };
+  return null;
+}
 
+function bindM2MSchemaForm(form) {
+  var options = form.options;
   form.other.addEventListener("change", function () {
     form.update();
     if (options.onChange) {
@@ -4030,8 +4270,6 @@ function createM2MSchemaForm(options) {
     form.nameEdited = form.junction.value.trim() !== "";
     form.clearError();
   });
-  form.populate();
-  return form;
 }
 
 function createM2MSchemaSection(idPrefix, intro) {
@@ -4423,98 +4661,128 @@ function renderTableAlterM2M(state, focus) {
   var table = tableAlterM2MTableName(state);
   var junctions = data.junctions || [];
   junctions.forEach(function (junction) {
-    var removed = state.m2mRemoved.indexOf(junction.junction) !== -1;
-    var otherLabel = tableAlterM2MOtherLabel(
-      state,
-      junction.other_table,
-      junction.self_referential,
-    );
-    var details = [];
-    if (junction.extra_columns && junction.extra_columns.length) {
-      details.push("Extra columns: " + junction.extra_columns.join(", ") + ".");
-    }
-    if (!junction.displayed) {
-      details.push("Not shown on this table's pages.");
-    }
-    if (junction.read_only_reason) {
-      details.push("Read-only. " + m2mSentence(junction.read_only_reason));
-    }
-    var action = null;
-    if (junction.can_remove) {
-      action = removed
-        ? {
-            text: "Undo",
-            className: "m2m-schema-undo",
-            label:
-              "Undo removing the relationship with " +
-              otherLabel +
-              " via " +
-              junction.junction,
-            onClick: function () {
-              unstageTableAlterM2MRemoval(state, junction);
-            },
-          }
-        : {
-            text: "Remove",
-            className: "m2m-schema-remove",
-            label:
-              "Remove the relationship with " +
-              otherLabel +
-              " via " +
-              junction.junction,
-            onClick: function () {
-              stageTableAlterM2MRemoval(state, junction);
-            },
-          };
-    }
-    section.list.appendChild(
-      createM2MSchemaItem({
-        otherLabel: otherLabel,
-        junction: junction.junction,
-        junctionUrl: junction.junction_url,
-        tags: [m2mSchemaLinksText(junction)],
-        badge: removed ? "Will be removed" : null,
-        kind: removed ? "removed" : null,
-        details: details,
-        action: action,
-      }),
-    );
+    section.list.appendChild(tableAlterM2MJunctionItem(state, junction));
   });
   tableAlterM2MPlan(state).forEach(function (planned, index) {
-    var otherLabel = tableAlterM2MOtherLabel(
-      state,
-      planned.otherTable,
-      planned.item.isSelf,
-    );
-    var note = m2mSchemaNotShownNote(
-      data.m2m_config,
-      m2mSchemaPlannedNames(planned, table),
-    );
     section.list.appendChild(
-      createM2MSchemaItem({
-        otherLabel: otherLabel,
-        junction: planned.junction,
-        tags: planned.item.isNew ? ["new table"] : [],
-        badge: "New",
-        kind: "new",
-        details: note ? [note] : [],
-        action: {
-          text: "Undo",
-          className: "m2m-schema-undo",
-          label:
-            "Don't add the relationship with " +
-            otherLabel +
-            " via " +
-            planned.junction,
-          onClick: function () {
-            unstageTableAlterM2M(state, index);
-          },
-        },
-      }),
+      tableAlterM2MPlannedItem(state, data, table, planned, index),
     );
   });
   var hasItems = junctions.length + state.m2mStaged.length > 0;
   section.list.hidden = !hasItems;
+  updateTableAlterM2MNotes(state, section, data);
+  var emptyText = "This table has no many-to-many relationships.";
+  if (!hasItems) {
+    m2mSchemaSetStatus(section, emptyText);
+  } else if (section.status.textContent === emptyText) {
+    m2mSchemaSetStatus(section, "");
+  }
+  if (focus) {
+    var item = section.list.querySelector(
+      '.m2m-schema-item[data-junction="' + CSS.escape(focus) + '"] button',
+    );
+    if (item) {
+      item.focus();
+    }
+  }
+}
+
+// The list entry for one of the table's existing junction tables, with a
+// Remove button, or Undo if it will be removed
+function tableAlterM2MJunctionItem(state, junction) {
+  var removed = state.m2mRemoved.indexOf(junction.junction) !== -1;
+  var otherLabel = tableAlterM2MOtherLabel(
+    state,
+    junction.other_table,
+    junction.self_referential,
+  );
+  var details = [];
+  if (junction.extra_columns && junction.extra_columns.length) {
+    details.push("Extra columns: " + junction.extra_columns.join(", ") + ".");
+  }
+  if (!junction.displayed) {
+    details.push("Not shown on this table's pages.");
+  }
+  if (junction.read_only_reason) {
+    details.push("Read-only. " + m2mSentence(junction.read_only_reason));
+  }
+  var action = null;
+  if (junction.can_remove) {
+    action = removed
+      ? {
+          text: "Undo",
+          className: "m2m-schema-undo",
+          label:
+            "Undo removing the relationship with " +
+            otherLabel +
+            " via " +
+            junction.junction,
+          onClick: function () {
+            unstageTableAlterM2MRemoval(state, junction);
+          },
+        }
+      : {
+          text: "Remove",
+          className: "m2m-schema-remove",
+          label:
+            "Remove the relationship with " +
+            otherLabel +
+            " via " +
+            junction.junction,
+          onClick: function () {
+            stageTableAlterM2MRemoval(state, junction);
+          },
+        };
+  }
+  return createM2MSchemaItem({
+    otherLabel: otherLabel,
+    junction: junction.junction,
+    junctionUrl: junction.junction_url,
+    tags: [m2mSchemaLinksText(junction)],
+    badge: removed ? "Will be removed" : null,
+    kind: removed ? "removed" : null,
+    details: details,
+    action: action,
+  });
+}
+
+// The list entry for a relationship that will be added, with an Undo
+// button
+function tableAlterM2MPlannedItem(state, data, table, planned, index) {
+  var otherLabel = tableAlterM2MOtherLabel(
+    state,
+    planned.otherTable,
+    planned.item.isSelf,
+  );
+  var note = m2mSchemaNotShownNote(
+    data.m2m_config,
+    m2mSchemaPlannedNames(planned, table),
+  );
+  return createM2MSchemaItem({
+    otherLabel: otherLabel,
+    junction: planned.junction,
+    tags: planned.item.isNew ? ["new table"] : [],
+    badge: "New",
+    kind: "new",
+    details: note ? [note] : [],
+    action: {
+      text: "Undo",
+      className: "m2m-schema-undo",
+      label:
+        "Don't add the relationship with " +
+        otherLabel +
+        " via " +
+        planned.junction,
+      onClick: function () {
+        unstageTableAlterM2M(state, index);
+      },
+    },
+  });
+}
+
+// The section's note on why relationships cannot be added or are not
+// shown, and whether its add button is shown
+function updateTableAlterM2MNotes(state, section, data) {
   var pks = data.primary_keys || [];
   var notes = [];
   var configNote = m2mSchemaConfigNote(data);
@@ -4533,20 +4801,6 @@ function renderTableAlterM2M(state, focus) {
   state.m2mCannotAdd = !(data.can_create && pks.length === 1);
   if (section.inline.hidden) {
     section.addButton.hidden = state.m2mCannotAdd;
-  }
-  var emptyText = "This table has no many-to-many relationships.";
-  if (!hasItems) {
-    m2mSchemaSetStatus(section, emptyText);
-  } else if (section.status.textContent === emptyText) {
-    m2mSchemaSetStatus(section, "");
-  }
-  if (focus) {
-    var item = section.list.querySelector(
-      '.m2m-schema-item[data-junction="' + CSS.escape(focus) + '"] button',
-    );
-    if (item) {
-      item.focus();
-    }
   }
 }
 
@@ -4685,143 +4939,172 @@ function collectTableAlterM2MOperations(state, rows) {
 function tableAlterM2MReviewItems(state, m2m) {
   var items = [];
   m2m.additions.forEach(function (planned) {
-    if (planned.item.isNew) {
-      var create = el("li");
-      appendTableAlterReviewText(
-        create,
-        "Create table " +
-          tableAlterQuotedName(planned.otherTable) +
-          " with columns " +
-          tableAlterQuotedName("id") +
-          ", " +
-          tableAlterQuotedName(planned.request.new_table.label_column) +
-          ".",
-      );
-      items.push({ element: create, damaging: false });
-    }
-    var li = el("li", {
-      class: "table-alter-review-m2m",
-      dataset: { junction: planned.junction },
-    });
-    appendTableAlterReviewText(
-      li,
-      "Create junction table " +
-        tableAlterQuotedName(planned.junction) +
-        " linking " +
-        m2m.table +
-        " to " +
-        (planned.item.isSelf ? "itself" : planned.otherTable) +
-        ".",
-    );
-    var note = m2mSchemaNotShownNote(
-      m2m.m2mConfig,
-      m2mSchemaPlannedNames(planned, m2m.table),
-    );
-    if (note) {
-      var noteElement = el("p", {
-        class: "table-alter-review-note",
-        text: note,
-      });
-      li.appendChild(noteElement);
-    }
-    items.push({ element: li, damaging: false });
+    items = items.concat(tableAlterM2MAdditionReviewItems(m2m, planned));
   });
   m2m.removals.forEach(function (junction) {
-    var li = el("li", {
-      class: "table-alter-review-damaging table-alter-review-m2m",
-      dataset: { junction: junction.junction },
-    });
-    var text = el("span", { class: "table-alter-review-m2m-text" });
-    li.appendChild(text);
-    var check = el("label", { class: "m2m-schema-confirm" });
-    var checkbox = el("input", {
-      type: "checkbox",
-      class: "m2m-schema-confirm-input",
-      disabled: true,
-      dataset: { loading: "1" },
-    });
-    var checkText = el("span");
-    check.appendChild(checkbox);
-    check.appendChild(checkText);
-    li.appendChild(check);
-    checkbox.addEventListener("change", function () {
-      updateTableAlterSaveButtonState(state);
-    });
-    var render = function (preview, error) {
-      text.textContent = "";
-      var count = preview ? preview.row_count : null;
-      var extra = preview
-        ? preview.extra_columns || []
-        : junction.extra_columns || [];
-      // Rows, not links: "deleting 21,466 rows and its role data"
-      var rowsText =
-        count === null
-          ? "all its rows"
-          : m2mNumberText(count) + (count === 1 ? " row" : " rows");
-      var deletes;
-      if (count === 0) {
-        deletes = extra.length
-          ? ", which has no rows, and its " +
-            m2mJoinNames(extra) +
-            " column" +
-            (extra.length === 1 ? "" : "s")
-          : ", which has no rows";
-      } else {
-        deletes =
-          ", deleting " +
-          rowsText +
-          (extra.length ? " and its " + m2mJoinNames(extra) + " data" : "");
-      }
-      appendTableAlterReviewText(
-        text,
-        "Drop junction table " +
-          tableAlterQuotedName(junction.junction) +
-          deletes +
-          ".",
-      );
-      if (!preview && !error) {
-        checkText.textContent =
-          "Counting the rows in " + junction.junction + "…";
-        return;
-      }
-      if (error) {
-        text.appendChild(
-          document.createTextNode(
-            " Could not count its rows: " + error.message,
-          ),
-        );
-      }
-      // "Confirm: delete movie_actors and its 21,466 rows", or just
-      // "Confirm: delete movie_actors" when it has no rows
-      checkText.textContent =
-        "Confirm: delete " +
-        junction.junction +
-        (count === null
-          ? " and all its rows"
-          : count
-            ? " and its " + rowsText
-            : "");
-      delete checkbox.dataset.loading;
-      checkbox.disabled = state.isSaving;
-      updateTableAlterSaveButtonState(state);
-    };
-    var cached = state.m2mRemovePreviews[junction.junction];
-    if (cached) {
-      render(cached);
-    } else {
-      render(null);
-      fetchTableAlterM2MRemovePreview(state, junction.junction).then(
-        function (preview) {
-          render(preview);
-        },
-        function (error) {
-          render(null, error);
-        },
-      );
-    }
-    items.push({ element: li, damaging: true, checkbox: checkbox });
+    items.push(tableAlterM2MRemovalReviewItem(state, junction));
   });
   return items;
+}
+
+// The review step lines for one relationship being added: creating its
+// new table, if it has one, then its junction table
+function tableAlterM2MAdditionReviewItems(m2m, planned) {
+  var items = [];
+  if (planned.item.isNew) {
+    var create = el("li");
+    appendTableAlterReviewText(
+      create,
+      "Create table " +
+        tableAlterQuotedName(planned.otherTable) +
+        " with columns " +
+        tableAlterQuotedName("id") +
+        ", " +
+        tableAlterQuotedName(planned.request.new_table.label_column) +
+        ".",
+    );
+    items.push({ element: create, damaging: false });
+  }
+  var li = el("li", {
+    class: "table-alter-review-m2m",
+    dataset: { junction: planned.junction },
+  });
+  appendTableAlterReviewText(
+    li,
+    "Create junction table " +
+      tableAlterQuotedName(planned.junction) +
+      " linking " +
+      m2m.table +
+      " to " +
+      (planned.item.isSelf ? "itself" : planned.otherTable) +
+      ".",
+  );
+  var note = m2mSchemaNotShownNote(
+    m2m.m2mConfig,
+    m2mSchemaPlannedNames(planned, m2m.table),
+  );
+  if (note) {
+    var noteElement = el("p", {
+      class: "table-alter-review-note",
+      text: note,
+    });
+    li.appendChild(noteElement);
+  }
+  items.push({ element: li, damaging: false });
+  return items;
+}
+
+// The review step line for a junction table being dropped, with a
+// checkbox to confirm it that is enabled once its rows have been counted
+function tableAlterM2MRemovalReviewItem(state, junction) {
+  var li = el("li", {
+    class: "table-alter-review-damaging table-alter-review-m2m",
+    dataset: { junction: junction.junction },
+  });
+  var text = el("span", { class: "table-alter-review-m2m-text" });
+  li.appendChild(text);
+  var check = el("label", { class: "m2m-schema-confirm" });
+  var checkbox = el("input", {
+    type: "checkbox",
+    class: "m2m-schema-confirm-input",
+    disabled: true,
+    dataset: { loading: "1" },
+  });
+  var checkText = el("span");
+  check.appendChild(checkbox);
+  check.appendChild(checkText);
+  li.appendChild(check);
+  checkbox.addEventListener("change", function () {
+    updateTableAlterSaveButtonState(state);
+  });
+  var parts = { text: text, checkbox: checkbox, checkText: checkText };
+  var cached = state.m2mRemovePreviews[junction.junction];
+  if (cached) {
+    renderTableAlterM2MRemovalReview(state, junction, parts, cached);
+  } else {
+    renderTableAlterM2MRemovalReview(state, junction, parts, null);
+    fetchTableAlterM2MRemovePreview(state, junction.junction).then(
+      function (preview) {
+        renderTableAlterM2MRemovalReview(state, junction, parts, preview);
+      },
+      function (error) {
+        renderTableAlterM2MRemovalReview(state, junction, parts, null, error);
+      },
+    );
+  }
+  return { element: li, damaging: true, checkbox: checkbox };
+}
+
+// What dropping a junction table deletes, after its name: ", deleting
+// 21,466 rows and its role data" - rows, not links
+function tableAlterM2MRemovalDeletesText(count, extra, rowsText) {
+  if (count === 0) {
+    return extra.length
+      ? ", which has no rows, and its " +
+          m2mJoinNames(extra) +
+          " column" +
+          (extra.length === 1 ? "" : "s")
+      : ", which has no rows";
+  }
+  return (
+    ", deleting " +
+    rowsText +
+    (extra.length ? " and its " + m2mJoinNames(extra) + " data" : "")
+  );
+}
+
+// Fills in a junction table's review step line, while its rows are being
+// counted (no preview or error), once they have been (preview) or if they
+// could not be (error)
+function renderTableAlterM2MRemovalReview(
+  state,
+  junction,
+  parts,
+  preview,
+  error,
+) {
+  var text = parts.text;
+  var checkbox = parts.checkbox;
+  var checkText = parts.checkText;
+  text.textContent = "";
+  var count = preview ? preview.row_count : null;
+  var extra = preview
+    ? preview.extra_columns || []
+    : junction.extra_columns || [];
+  var rowsText =
+    count === null
+      ? "all its rows"
+      : m2mNumberText(count) + (count === 1 ? " row" : " rows");
+  var deletes = tableAlterM2MRemovalDeletesText(count, extra, rowsText);
+  appendTableAlterReviewText(
+    text,
+    "Drop junction table " +
+      tableAlterQuotedName(junction.junction) +
+      deletes +
+      ".",
+  );
+  if (!preview && !error) {
+    checkText.textContent = "Counting the rows in " + junction.junction + "…";
+    return;
+  }
+  if (error) {
+    text.appendChild(
+      document.createTextNode(" Could not count its rows: " + error.message),
+    );
+  }
+  // "Confirm: delete movie_actors and its 21,466 rows", or just
+  // "Confirm: delete movie_actors" when it has no rows
+  checkText.textContent =
+    "Confirm: delete " +
+    junction.junction +
+    (count === null
+      ? " and all its rows"
+      : count
+        ? " and its " + rowsText
+        : "");
+  delete checkbox.dataset.loading;
+  checkbox.disabled = state.isSaving;
+  updateTableAlterSaveButtonState(state);
 }
 
 // What dropping a junction table deletes, from the remove relationship API

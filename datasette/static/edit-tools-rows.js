@@ -641,6 +641,28 @@ function createRowEditBinaryControlElement(control, value, options, labelId) {
   status.appendChild(size);
   status.appendChild(name);
 
+  var actions = createRowEditBinaryActions(control, wrapper);
+
+  var dropTarget = el("div", {
+    class: "row-edit-binary-drop-target",
+    text: "Drop or paste file contents",
+  });
+  bindRowEditBinaryDropAndPaste(control, wrapper);
+
+  control.type = "hidden";
+  control._rowEditBinaryWrapper = wrapper;
+  wrapper.appendChild(control);
+  wrapper.appendChild(preview);
+  wrapper.appendChild(status);
+  wrapper.appendChild(actions);
+  wrapper.appendChild(dropTarget);
+
+  updateRowEditBinaryDisplay(wrapper, control, "");
+  return wrapper;
+}
+
+// The "Attach file" and "Set NULL" buttons of a binary control
+function createRowEditBinaryActions(control, wrapper) {
   var actions = el("div", { class: "row-edit-binary-actions" });
   var fileLabel = el("label", {
     class: "row-edit-binary-file-button",
@@ -672,11 +694,11 @@ function createRowEditBinaryControlElement(control, value, options, labelId) {
     },
   });
   actions.appendChild(clearButton);
+  return actions;
+}
 
-  var dropTarget = el("div", {
-    class: "row-edit-binary-drop-target",
-    text: "Drop or paste file contents",
-  });
+// Dropping or pasting a file, or pasting text, onto a binary control
+function bindRowEditBinaryDropAndPaste(control, wrapper) {
   ["dragenter", "dragover"].forEach(function (eventName) {
     wrapper.addEventListener(eventName, function (ev) {
       ev.preventDefault();
@@ -707,17 +729,6 @@ function createRowEditBinaryControlElement(control, value, options, labelId) {
       setRowEditBinaryControlValue(control, pasted.encoded, pasted.name);
     }
   });
-
-  control.type = "hidden";
-  control._rowEditBinaryWrapper = wrapper;
-  wrapper.appendChild(control);
-  wrapper.appendChild(preview);
-  wrapper.appendChild(status);
-  wrapper.appendChild(actions);
-  wrapper.appendChild(dropTarget);
-
-  updateRowEditBinaryDisplay(wrapper, control, "");
-  return wrapper;
 }
 
 function columnTypeForContext(columnType) {
@@ -787,18 +798,7 @@ function createColumnFieldApi(options) {
       return valueFromRowEditControl(control);
     },
     setValue: function (value) {
-      if (
-        value !== null &&
-        typeof value !== "undefined" &&
-        typeof value === "object"
-      ) {
-        throw new TypeError(
-          "field.setValue() accepts strings, numbers, booleans or null; serialize objects before setting the field value",
-        );
-      }
-      field.stopUsingSqliteDefault();
-      control.value = valueToEditText(value);
-      control.dataset.currentValueKind = rowEditValueKind(value);
+      setColumnFieldValue(field, control, value);
     },
     getInitialValue: function () {
       return initialValueFromRowEditControl(control);
@@ -813,43 +813,17 @@ function createColumnFieldApi(options) {
       return control.dataset.useSqliteDefault === "1";
     },
     useSqliteDefault: function () {
-      if (
-        context.defaultExpression === null ||
-        typeof context.defaultExpression === "undefined"
-      ) {
-        return;
-      }
-      control.dataset.useSqliteDefault = "1";
-      control.disabled = true;
-      control.value = "";
-      control.dataset.currentValueKind = "null";
-      field.syncSqliteDefaultUi();
+      useColumnFieldSqliteDefault(field, control, context);
     },
     stopUsingSqliteDefault: function () {
-      if (control.dataset.useSqliteDefault !== "1") {
-        return;
-      }
-      control.dataset.useSqliteDefault = "0";
-      control.disabled = false;
-      field.syncSqliteDefaultUi();
+      stopColumnFieldSqliteDefault(field, control);
     },
     syncSqliteDefaultUi: function () {},
     markClean: function () {
       markRowEditControlClean(control);
     },
     setValidity: function (message) {
-      message = message || "";
-      control.setCustomValidity(message);
-      if (message) {
-        control.setAttribute("aria-invalid", "true");
-      } else {
-        control.removeAttribute("aria-invalid");
-      }
-      var validationMessage = ensureColumnFieldValidationMessage(field);
-      if (validationMessage) {
-        validationMessage.textContent = message;
-        validationMessage.hidden = !message;
-      }
+      setColumnFieldValidity(field, control, message);
     },
     clearValidity: function () {
       field.setValidity("");
@@ -857,6 +831,63 @@ function createColumnFieldApi(options) {
   };
   field.markClean();
   return field;
+}
+
+// field.setValue() of the column field API
+function setColumnFieldValue(field, control, value) {
+  if (
+    value !== null &&
+    typeof value !== "undefined" &&
+    typeof value === "object"
+  ) {
+    throw new TypeError(
+      "field.setValue() accepts strings, numbers, booleans or null; serialize objects before setting the field value",
+    );
+  }
+  field.stopUsingSqliteDefault();
+  control.value = valueToEditText(value);
+  control.dataset.currentValueKind = rowEditValueKind(value);
+}
+
+// field.useSqliteDefault() of the column field API
+function useColumnFieldSqliteDefault(field, control, context) {
+  if (
+    context.defaultExpression === null ||
+    typeof context.defaultExpression === "undefined"
+  ) {
+    return;
+  }
+  control.dataset.useSqliteDefault = "1";
+  control.disabled = true;
+  control.value = "";
+  control.dataset.currentValueKind = "null";
+  field.syncSqliteDefaultUi();
+}
+
+// field.stopUsingSqliteDefault() of the column field API
+function stopColumnFieldSqliteDefault(field, control) {
+  if (control.dataset.useSqliteDefault !== "1") {
+    return;
+  }
+  control.dataset.useSqliteDefault = "0";
+  control.disabled = false;
+  field.syncSqliteDefaultUi();
+}
+
+// field.setValidity() of the column field API
+function setColumnFieldValidity(field, control, message) {
+  message = message || "";
+  control.setCustomValidity(message);
+  if (message) {
+    control.setAttribute("aria-invalid", "true");
+  } else {
+    control.removeAttribute("aria-invalid");
+  }
+  var validationMessage = ensureColumnFieldValidationMessage(field);
+  if (validationMessage) {
+    validationMessage.textContent = message;
+    validationMessage.hidden = !message;
+  }
 }
 
 function ensureColumnFieldValidationMessage(field) {
@@ -1002,6 +1033,73 @@ function createRowEditField(column, value, isPk, columnType, index, options) {
   var pluginControl = isBinaryField
     ? null
     : makeColumnField(options.manager, context);
+  var control = createRowEditFieldControl(column, value, isPk, columnType, {
+    fieldId: fieldId,
+    metaId: metaId,
+    isBinaryField: isBinaryField,
+    pluginControl: pluginControl,
+    hasDefaultExpression: hasDefaultExpression,
+    useSqliteDefault: useSqliteDefault,
+    options: options,
+  });
+  var meta = createRowEditFieldMeta(value, control, isPk, columnType, {
+    metaId: metaId,
+    defaultExpression: defaultExpression,
+    hasDefaultExpression: hasDefaultExpression,
+    useSqliteDefault: useSqliteDefault,
+    options: options,
+  });
+  var fieldApi = createColumnFieldApi({
+    id: fieldId,
+    labelId: labelId,
+    descriptionId: metaId,
+    control: control,
+    meta: meta,
+    input: control,
+    form: options.form || null,
+    dialog: options.dialog || null,
+    context: context,
+  });
+  field._datasetteColumnFormField = fieldApi;
+  var pluginControlElement = renderColumnField(pluginControl, fieldApi);
+  var controlElement =
+    (isBinaryField &&
+      createRowEditBinaryControlElement(control, value, options, labelId)) ||
+    pluginControlElement ||
+    rowEditControlElement(control, options.autocompleteUrl);
+  if (options.autocompleteUrl && !pluginControlElement && !isBinaryField) {
+    bindRowEditForeignKeyMetaLink(control, controlElement, meta, options);
+  }
+
+  if (hasDefaultExpression) {
+    appendRowEditDefaultControls(controlWrap, controlElement, {
+      column: column,
+      control: control,
+      defaultExpression: defaultExpression,
+      fieldApi: fieldApi,
+      metaId: metaId,
+    });
+  } else {
+    controlWrap.appendChild(controlElement);
+  }
+  if (meta.textContent || options.autocompleteUrl) {
+    controlWrap.appendChild(meta);
+  }
+  field.appendChild(label);
+  field.appendChild(controlWrap);
+  return field;
+}
+
+// The row-edit-input element that holds a column's value, with its initial
+// value and state in its dataset
+function createRowEditFieldControl(column, value, isPk, columnType, parts) {
+  var options = parts.options;
+  var fieldId = parts.fieldId;
+  var metaId = parts.metaId;
+  var isBinaryField = parts.isBinaryField;
+  var pluginControl = parts.pluginControl;
+  var hasDefaultExpression = parts.hasDefaultExpression;
+  var useSqliteDefault = parts.useSqliteDefault;
   var useTextarea =
     !isBinaryField &&
     ((pluginControl && pluginControl.useTextarea === true) ||
@@ -1048,7 +1146,18 @@ function createRowEditField(column, value, isPk, columnType, index, options) {
   if (isPk && options.primaryKeyReadonly !== false) {
     control.readOnly = true;
   }
+  return control;
+}
 
+// The row-edit-field-meta element below a column's control: primary key,
+// required, default, current NULL value, custom type, and for a foreign key
+// a link to the referenced row. Also sets the control's NULL placeholder.
+function createRowEditFieldMeta(value, control, isPk, columnType, parts) {
+  var options = parts.options;
+  var metaId = parts.metaId;
+  var defaultExpression = parts.defaultExpression;
+  var hasDefaultExpression = parts.hasDefaultExpression;
+  var useSqliteDefault = parts.useSqliteDefault;
   var meta = el("span", { id: metaId, class: "row-edit-field-meta" });
   if (options.autocompleteUrl) {
     meta.classList.add("row-edit-field-meta-autocomplete");
@@ -1100,111 +1209,96 @@ function createRowEditField(column, value, isPk, columnType, index, options) {
     meta.appendChild(foreignKeyLinkWrap);
     updateRowEditFieldMetaHidden(meta);
   }
-  var fieldApi = createColumnFieldApi({
-    id: fieldId,
-    labelId: labelId,
-    descriptionId: metaId,
-    control: control,
-    meta: meta,
-    input: control,
-    form: options.form || null,
-    dialog: options.dialog || null,
-    context: context,
+  return meta;
+}
+
+// Keep the foreign key link in a column's meta in step with its value
+function bindRowEditForeignKeyMetaLink(control, controlElement, meta, options) {
+  control.addEventListener("input", function () {
+    setForeignKeyMetaLink(meta, options.autocompleteUrl, null);
   });
-  field._datasetteColumnFormField = fieldApi;
-  var pluginControlElement = renderColumnField(pluginControl, fieldApi);
-  var controlElement =
-    (isBinaryField &&
-      createRowEditBinaryControlElement(control, value, options, labelId)) ||
-    pluginControlElement ||
-    rowEditControlElement(control, options.autocompleteUrl);
-  if (options.autocompleteUrl && !pluginControlElement && !isBinaryField) {
-    control.addEventListener("input", function () {
-      setForeignKeyMetaLink(meta, options.autocompleteUrl, null);
-    });
-    control.addEventListener("change", function () {
-      resolveForeignKeyMetaLink(control, options.autocompleteUrl, meta);
-    });
-    controlElement.addEventListener(
-      "datasette-autocomplete-select",
-      function (ev) {
-        setForeignKeyMetaLink(
-          meta,
-          options.autocompleteUrl,
-          ev.detail && ev.detail.row,
-        );
-      },
-    );
+  control.addEventListener("change", function () {
     resolveForeignKeyMetaLink(control, options.autocompleteUrl, meta);
-  }
+  });
+  controlElement.addEventListener(
+    "datasette-autocomplete-select",
+    function (ev) {
+      setForeignKeyMetaLink(
+        meta,
+        options.autocompleteUrl,
+        ev.detail && ev.detail.row,
+      );
+    },
+  );
+  resolveForeignKeyMetaLink(control, options.autocompleteUrl, meta);
+}
 
-  if (hasDefaultExpression) {
-    var defaultBlock = el("div", {
-      class: "row-edit-default",
-      attrs: { "aria-describedby": metaId },
-    });
+// The "default <expression>" block with its "Set value" button, shown while
+// the field uses the SQLite default, and the control with its "Use default"
+// button, shown otherwise
+function appendRowEditDefaultControls(controlWrap, controlElement, parts) {
+  var column = parts.column;
+  var control = parts.control;
+  var defaultExpression = parts.defaultExpression;
+  var fieldApi = parts.fieldApi;
+  var metaId = parts.metaId;
+  var defaultBlock = el("div", {
+    class: "row-edit-default",
+    attrs: { "aria-describedby": metaId },
+  });
 
-    var defaultText = el(
-      "span",
-      { class: "row-edit-default-text" },
-      document.createTextNode("default "),
-    );
-    var defaultCode = el("code", {
-      class: "row-edit-default-code",
-      text: defaultExpression,
-    });
-    defaultText.appendChild(defaultCode);
+  var defaultText = el(
+    "span",
+    { class: "row-edit-default-text" },
+    document.createTextNode("default "),
+  );
+  var defaultCode = el("code", {
+    class: "row-edit-default-code",
+    text: defaultExpression,
+  });
+  defaultText.appendChild(defaultCode);
 
-    var setValueButton = el("button", {
-      type: "button",
-      class: "row-edit-default-button row-edit-default-set-value",
-      text: "Set value",
-      attrs: { "aria-label": "Set value for " + column },
-    });
+  var setValueButton = el("button", {
+    type: "button",
+    class: "row-edit-default-button row-edit-default-set-value",
+    text: "Set value",
+    attrs: { "aria-label": "Set value for " + column },
+  });
 
-    var customWrap = el("div", {
-      class: "row-edit-custom-value",
-      hidden: true,
-    });
+  var customWrap = el("div", {
+    class: "row-edit-custom-value",
+    hidden: true,
+  });
 
-    var useSqliteDefaultButton = el("button", {
-      type: "button",
-      class: "row-edit-default-button",
-      text: "Use default",
-      attrs: { "aria-label": "Use SQLite default for " + column },
-    });
+  var useSqliteDefaultButton = el("button", {
+    type: "button",
+    class: "row-edit-default-button",
+    text: "Use default",
+    attrs: { "aria-label": "Use SQLite default for " + column },
+  });
 
-    setValueButton.addEventListener("click", function () {
-      fieldApi.stopUsingSqliteDefault();
-      control.focus();
-    });
+  setValueButton.addEventListener("click", function () {
+    fieldApi.stopUsingSqliteDefault();
+    control.focus();
+  });
 
-    useSqliteDefaultButton.addEventListener("click", function () {
-      fieldApi.useSqliteDefault();
-      setValueButton.focus();
-    });
+  useSqliteDefaultButton.addEventListener("click", function () {
+    fieldApi.useSqliteDefault();
+    setValueButton.focus();
+  });
 
-    defaultBlock.appendChild(defaultText);
-    defaultBlock.appendChild(setValueButton);
-    customWrap.appendChild(controlElement);
-    customWrap.appendChild(useSqliteDefaultButton);
-    controlWrap.appendChild(defaultBlock);
-    controlWrap.appendChild(customWrap);
-    fieldApi.syncSqliteDefaultUi = function () {
-      var usingDefault = fieldApi.isUsingSqliteDefault();
-      defaultBlock.hidden = !usingDefault;
-      customWrap.hidden = usingDefault;
-    };
-    fieldApi.syncSqliteDefaultUi();
-  } else {
-    controlWrap.appendChild(controlElement);
-  }
-  if (meta.textContent || options.autocompleteUrl) {
-    controlWrap.appendChild(meta);
-  }
-  field.appendChild(label);
-  field.appendChild(controlWrap);
-  return field;
+  defaultBlock.appendChild(defaultText);
+  defaultBlock.appendChild(setValueButton);
+  customWrap.appendChild(controlElement);
+  customWrap.appendChild(useSqliteDefaultButton);
+  controlWrap.appendChild(defaultBlock);
+  controlWrap.appendChild(customWrap);
+  fieldApi.syncSqliteDefaultUi = function () {
+    var usingDefault = fieldApi.isUsingSqliteDefault();
+    defaultBlock.hidden = !usingDefault;
+    customWrap.hidden = usingDefault;
+  };
+  fieldApi.syncSqliteDefaultUi();
 }
 
 function clearRowEditDialogError(state) {
@@ -2338,15 +2432,7 @@ async function saveRowEditDialog(state) {
   setRowEditDialogSaving(state, true);
 
   try {
-    var url =
-      state.mode === "insert" ? state.currentInsertUrl : state.currentUpdateUrl;
-    if (!url) {
-      throw new Error(
-        state.mode === "insert"
-          ? "Could not find the row insert URL"
-          : "Could not find the row update URL",
-      );
-    }
+    var url = rowEditSaveUrl(state);
     var formValues = collectRowFormValues(state);
     var m2mChanges = rowEditM2MChanges(state);
     var hasRowChanges = Object.keys(formValues).length > 0;
@@ -2355,165 +2441,220 @@ async function saveRowEditDialog(state) {
       state.modal.close();
       return;
     }
-    // The row and its links are saved by one request, in one transaction:
-    // if any part fails nothing is saved, and the dialog stays open with
-    // everything still staged
-    var payload =
-      state.mode === "insert"
-        ? { row: formValues, return: true }
-        : { return: true };
-    if (state.mode === "edit" && hasRowChanges) {
-      payload.update = formValues;
-    }
-    if (m2mChanges.length) {
-      var m2mPayload = rowEditM2MPayload(m2mChanges);
-      if (m2mPayload.count > M2M_MAX_REQUEST_ITEMS) {
-        throw new Error(
-          "Too many changes to related rows to save at once: " +
-            m2mNumberText(m2mPayload.count) +
-            ", and at most " +
-            m2mNumberText(M2M_MAX_REQUEST_ITEMS) +
-            " can be saved together. Save some of them, then the rest.",
-        );
-      }
-      payload.m2m = m2mPayload.m2m;
-    }
-    if (state.mode === "edit" && !hasRowChanges) {
-      // Only links changed, so the row page does not say "Updated row"
-      var linksOnlyUrl = new URL(url, location.href);
-      linksOnlyUrl.searchParams.delete("_message");
-      url = linksOnlyUrl.toString();
-    }
+    var request = buildRowEditSaveRequest(
+      state,
+      url,
+      formValues,
+      m2mChanges,
+      hasRowChanges,
+    );
     clearRowEditM2MErrors(m2mChanges);
-    var response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify(payload),
-    });
-    var data = null;
-    try {
-      data = await response.json();
-    } catch (_error) {
-      data = null;
-    }
-    if (!response.ok || !data || data.ok === false) {
-      throw rowEditM2MRequestError(m2mChanges, response, data);
-    }
+    var data = await sendRowEditSaveRequest(
+      request.url,
+      request.payload,
+      m2mChanges,
+    );
     var linkResults = rowEditM2MResults(m2mChanges, data);
 
     if (state.mode === "insert") {
-      var insertData = tableInsertData() || {};
-      var insertedRowData =
-        data && data.rows && data.rows.length ? data.rows[0] : null;
-      var insertedRowId = rowPathFromRowData(
-        insertedRowData,
-        insertData.primaryKeys || [],
-        insertData.columns || [],
-      );
-      if (!insertedRowId) {
-        state.modal.close({ restoreFocus: false });
-        var missingIdStatus = showRowMutationStatus(
-          state.manager,
-          "Inserted row. Refresh the page to see it.",
-          false,
-        );
-        missingIdStatus.focus();
-        return;
-      }
-
-      state.currentRowId = insertedRowId;
-      state.currentFragmentUrl = rowFragmentUrlById(insertedRowId);
-      var insertedRow = null;
-      try {
-        insertedRow = await fetchUpdatedRowElement(state);
-      } catch (_error) {
-        state.modal.close({ restoreFocus: false });
-        var refreshFailedStatus = showRowMutationStatus(
-          state.manager,
-          "Inserted row, but could not refresh the table row. Refresh the page to see it.",
-          true,
-        );
-        refreshFailedStatus.focus();
-        return;
-      }
-      if (insertedRow) {
-        var insertedStatusMessage = insertedRowStatusMessage(
-          rowDisplayLabel(insertedRow),
-          rowTitleLabel(insertedRow),
-        );
-        var addedRow = addInsertedRowToPage(insertedRow);
-        state.modal.close({ restoreFocus: false });
-        showRowMutationStatus(state.manager, insertedStatusMessage, false);
-        if (addedRow) {
-          var insertedFocusTarget =
-            addedRow.querySelector('button[data-row-action="edit"]') ||
-            addedRow;
-          insertedFocusTarget.focus();
-        }
-      } else {
-        state.modal.close({ restoreFocus: false });
-        var filteredStatus = showRowMutationStatus(
-          state.manager,
-          "Inserted row. It does not match the current filters.",
-          false,
-        );
-        filteredStatus.focus();
-      }
+      await handleRowInsertSaved(state, data);
       return;
     }
 
-    markRowEditFieldsSaved(state);
-    var linkSummary = linkResults.length
-      ? " " + linkResults.join(". ") + "."
-      : "";
-
-    if (isRowPage()) {
-      state.modal.close({ restoreFocus: false });
-      location.reload();
-      return;
-    }
-
-    var updatedRow = await fetchUpdatedRowElement(state);
-    var focusTarget = null;
-    if (updatedRow && state.currentRow && document.contains(state.currentRow)) {
-      var importedRow = document.importNode(updatedRow, true);
-      state.currentRow.replaceWith(importedRow);
-      showRowMutationStatus(
-        state.manager,
-        (state.currentPkPath
-          ? "Updated row " + state.currentPkPath + "."
-          : "Updated row.") + linkSummary,
-        false,
-      );
-      focusTarget =
-        importedRow.querySelector('button[data-row-action="edit"]') ||
-        importedRow;
-    } else if (state.currentRow && document.contains(state.currentRow)) {
-      focusTarget =
-        nextRowActionFocusTarget(state.currentRow, "edit") ||
-        ensureRowMutationStatus(state.manager);
-      state.currentRow.remove();
-      showRowMutationStatus(
-        state.manager,
-        state.currentPkPath
-          ? "Updated row " +
-              state.currentPkPath +
-              ". It no longer matches the current filters."
-          : "Updated row. It no longer matches the current filters.",
-        false,
-      );
-    }
-
-    state.modal.close({ restoreFocus: false });
-    if (focusTarget && document.contains(focusTarget)) {
-      focusTarget.focus();
-    }
+    await handleRowUpdateSaved(state, linkResults);
   } catch (error) {
     setRowEditDialogSaving(state, false);
     showRowEditDialogError(state, error.message || "Could not save row");
+  }
+}
+
+// The URL the insert or edit row dialog saves to; throws if there is none
+function rowEditSaveUrl(state) {
+  var url =
+    state.mode === "insert" ? state.currentInsertUrl : state.currentUpdateUrl;
+  if (!url) {
+    throw new Error(
+      state.mode === "insert"
+        ? "Could not find the row insert URL"
+        : "Could not find the row update URL",
+    );
+  }
+  return url;
+}
+
+// The URL and JSON payload that save the row and its links; throws if there
+// are too many link changes to save at once
+function buildRowEditSaveRequest(
+  state,
+  url,
+  formValues,
+  m2mChanges,
+  hasRowChanges,
+) {
+  // The row and its links are saved by one request, in one transaction:
+  // if any part fails nothing is saved, and the dialog stays open with
+  // everything still staged
+  var payload =
+    state.mode === "insert"
+      ? { row: formValues, return: true }
+      : { return: true };
+  if (state.mode === "edit" && hasRowChanges) {
+    payload.update = formValues;
+  }
+  if (m2mChanges.length) {
+    var m2mPayload = rowEditM2MPayload(m2mChanges);
+    if (m2mPayload.count > M2M_MAX_REQUEST_ITEMS) {
+      throw new Error(
+        "Too many changes to related rows to save at once: " +
+          m2mNumberText(m2mPayload.count) +
+          ", and at most " +
+          m2mNumberText(M2M_MAX_REQUEST_ITEMS) +
+          " can be saved together. Save some of them, then the rest.",
+      );
+    }
+    payload.m2m = m2mPayload.m2m;
+  }
+  if (state.mode === "edit" && !hasRowChanges) {
+    // Only links changed, so the row page does not say "Updated row"
+    var linksOnlyUrl = new URL(url, location.href);
+    linksOnlyUrl.searchParams.delete("_message");
+    url = linksOnlyUrl.toString();
+  }
+  return { url: url, payload: payload };
+}
+
+// POST the save request; returns the response JSON, or throws an error
+// describing what failed
+async function sendRowEditSaveRequest(url, payload, m2mChanges) {
+  var response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+  var data = null;
+  try {
+    data = await response.json();
+  } catch (_error) {
+    data = null;
+  }
+  if (!response.ok || !data || data.ok === false) {
+    throw rowEditM2MRequestError(m2mChanges, response, data);
+  }
+  return data;
+}
+
+// After a row was inserted: show it in the table, or say why it is not
+// shown, and close the dialog
+async function handleRowInsertSaved(state, data) {
+  var insertData = tableInsertData() || {};
+  var insertedRowData =
+    data && data.rows && data.rows.length ? data.rows[0] : null;
+  var insertedRowId = rowPathFromRowData(
+    insertedRowData,
+    insertData.primaryKeys || [],
+    insertData.columns || [],
+  );
+  if (!insertedRowId) {
+    state.modal.close({ restoreFocus: false });
+    var missingIdStatus = showRowMutationStatus(
+      state.manager,
+      "Inserted row. Refresh the page to see it.",
+      false,
+    );
+    missingIdStatus.focus();
+    return;
+  }
+
+  state.currentRowId = insertedRowId;
+  state.currentFragmentUrl = rowFragmentUrlById(insertedRowId);
+  var insertedRow = null;
+  try {
+    insertedRow = await fetchUpdatedRowElement(state);
+  } catch (_error) {
+    state.modal.close({ restoreFocus: false });
+    var refreshFailedStatus = showRowMutationStatus(
+      state.manager,
+      "Inserted row, but could not refresh the table row. Refresh the page to see it.",
+      true,
+    );
+    refreshFailedStatus.focus();
+    return;
+  }
+  if (insertedRow) {
+    var insertedStatusMessage = insertedRowStatusMessage(
+      rowDisplayLabel(insertedRow),
+      rowTitleLabel(insertedRow),
+    );
+    var addedRow = addInsertedRowToPage(insertedRow);
+    state.modal.close({ restoreFocus: false });
+    showRowMutationStatus(state.manager, insertedStatusMessage, false);
+    if (addedRow) {
+      var insertedFocusTarget =
+        addedRow.querySelector('button[data-row-action="edit"]') || addedRow;
+      insertedFocusTarget.focus();
+    }
+  } else {
+    state.modal.close({ restoreFocus: false });
+    var filteredStatus = showRowMutationStatus(
+      state.manager,
+      "Inserted row. It does not match the current filters.",
+      false,
+    );
+    filteredStatus.focus();
+  }
+}
+
+// After a row was edited: show the updated row in the table (or reload the
+// row page), say what was saved, and close the dialog
+async function handleRowUpdateSaved(state, linkResults) {
+  markRowEditFieldsSaved(state);
+  var linkSummary = linkResults.length
+    ? " " + linkResults.join(". ") + "."
+    : "";
+
+  if (isRowPage()) {
+    state.modal.close({ restoreFocus: false });
+    location.reload();
+    return;
+  }
+
+  var updatedRow = await fetchUpdatedRowElement(state);
+  var focusTarget = null;
+  if (updatedRow && state.currentRow && document.contains(state.currentRow)) {
+    var importedRow = document.importNode(updatedRow, true);
+    state.currentRow.replaceWith(importedRow);
+    showRowMutationStatus(
+      state.manager,
+      (state.currentPkPath
+        ? "Updated row " + state.currentPkPath + "."
+        : "Updated row.") + linkSummary,
+      false,
+    );
+    focusTarget =
+      importedRow.querySelector('button[data-row-action="edit"]') ||
+      importedRow;
+  } else if (state.currentRow && document.contains(state.currentRow)) {
+    focusTarget =
+      nextRowActionFocusTarget(state.currentRow, "edit") ||
+      ensureRowMutationStatus(state.manager);
+    state.currentRow.remove();
+    showRowMutationStatus(
+      state.manager,
+      state.currentPkPath
+        ? "Updated row " +
+            state.currentPkPath +
+            ". It no longer matches the current filters."
+        : "Updated row. It no longer matches the current filters.",
+      false,
+    );
+  }
+
+  state.modal.close({ restoreFocus: false });
+  if (focusTarget && document.contains(focusTarget)) {
+    focusTarget.focus();
   }
 }
 
@@ -2654,7 +2795,21 @@ function ensureRowEditDialog(manager) {
   dialog.id = ROW_EDIT_DIALOG_ID;
   dialog.className = "row-edit-dialog";
   dialog.setAttribute("aria-labelledby", "row-edit-title");
-  dialog.innerHTML = `
+  dialog.innerHTML = rowEditDialogHtml();
+  document.body.appendChild(modal);
+
+  rowEditDialogState = createRowEditDialogState(modal, dialog, manager);
+  bindRowEditDialogFormEvents(modal);
+  bindRowEditBulkInsertFileEvents();
+  bindRowEditBulkInsertInputEvents();
+  bindRowEditDialogCloseEvents(modal, dialog);
+
+  return rowEditDialogState;
+}
+
+// The markup inside the insert / edit row dialog
+function rowEditDialogHtml() {
+  return `
     <div class="modal-header">
       <span class="modal-title" id="row-edit-title">Edit row</span>
     </div>
@@ -2698,9 +2853,11 @@ function ensureRowEditDialog(manager) {
       </div>
     </form>
   `;
-  document.body.appendChild(modal);
+}
 
-  rowEditDialogState = {
+// The initial rowEditDialogState for a newly built dialog
+function createRowEditDialogState(modal, dialog, manager) {
+  return {
     modal: modal,
     dialog: dialog,
     form: dialog.querySelector(".row-edit-form"),
@@ -2762,7 +2919,11 @@ function ensureRowEditDialog(manager) {
     isSaving: false,
     hasLoaded: false,
   };
+}
 
+// Save, cancel, and the links that switch between single and multiple
+// row insert
+function bindRowEditDialogFormEvents(modal) {
   rowEditDialogState.form.addEventListener("submit", function (ev) {
     ev.preventDefault();
     saveRowEditDialog(rowEditDialogState);
@@ -2792,7 +2953,10 @@ function ensureRowEditDialog(manager) {
     ev.preventDefault();
     showSingleRowInsert(rowEditDialogState);
   });
+}
 
+// Bulk insert: copying the template and opening a file
+function bindRowEditBulkInsertFileEvents() {
   rowEditDialogState.copyTemplateButton.addEventListener(
     "click",
     async function () {
@@ -2827,7 +2991,11 @@ function ensureRowEditDialog(manager) {
       ev.target.value = "";
     },
   );
+}
 
+// Bulk insert: dropping a file onto the textarea, editing it, and the
+// conflict mode select
+function bindRowEditBulkInsertInputEvents() {
   rowEditDialogState.bulkInsertTextarea.addEventListener(
     "dragenter",
     function (ev) {
@@ -2898,7 +3066,11 @@ function ensureRowEditDialog(manager) {
       updateRowEditDialogButtons(rowEditDialogState);
     },
   );
+}
 
+// Confirming before discarding changes, and resetting the dialog when it
+// closes
+function bindRowEditDialogCloseEvents(modal, dialog) {
   modal.beforeClose = function (source) {
     return (
       source === "cancel" || confirmDiscardRowEditChanges(rowEditDialogState)
@@ -2930,8 +3102,6 @@ function ensureRowEditDialog(manager) {
       }
     }
   });
-
-  return rowEditDialogState;
 }
 
 async function openRowEditDialog(button, manager) {

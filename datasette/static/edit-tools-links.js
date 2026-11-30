@@ -483,6 +483,32 @@ function m2mCreateChip(editor, item, kind) {
   }
   chip.dataset.key = key;
 
+  var editable = m2mChipEditable(editor, kind);
+  var describedBy = m2mChipBuildLabel(
+    editor,
+    chip,
+    item,
+    kind,
+    label,
+    editable,
+  );
+
+  if (kind !== "linked") {
+    var badge = el("span", { class: "m2m-chip-badge", text: kind });
+    chip.appendChild(badge);
+  }
+
+  m2mChipActions(editor, item, kind, label, editable).forEach(
+    function (action) {
+      chip.appendChild(m2mChipBuildButton(editor, action, key, describedBy));
+    },
+  );
+  return chip;
+}
+
+// Appends the chip's label (and the hidden description of its extra
+// columns) to chip, and returns the id of that description or null
+function m2mChipBuildLabel(editor, chip, item, kind, label, editable) {
   // The name links to the related row; the values after it open the form
   var text = el(kind === "removed" ? "s" : "span", { class: "m2m-chip-label" });
   var name;
@@ -498,7 +524,6 @@ function m2mCreateChip(editor, item, kind) {
   name.className = "m2m-chip-name";
   name.textContent = label;
   text.appendChild(name);
-  var editable = m2mChipEditable(editor, kind);
   var title = label;
   var describedBy = null;
   if (editor.extraColumns.length) {
@@ -526,16 +551,7 @@ function m2mCreateChip(editor, item, kind) {
       chip.appendChild(hidden);
       describedBy = hidden.id;
     }
-    if (kind === "removed") {
-      var detail = m2mRemovalDetail(editor, item);
-      if (detail) {
-        title += "\n\n" + m2mSentence("Will be removed when you save" + detail);
-      }
-    } else if (kind === "new" && !m2mExtraEditable(editor)) {
-      title += "\n" + m2mNewLinksNote(editor);
-    } else if (kind === "edited") {
-      title += "\n\nChanged, will be saved when you save.";
-    }
+    title += m2mChipStateNote(editor, item, kind);
   }
   if (item.create !== undefined) {
     title += "\n" + m2mCreateNote(editor);
@@ -545,12 +561,26 @@ function m2mCreateChip(editor, item, kind) {
     name.setAttribute("aria-describedby", describedBy);
   }
   chip.appendChild(text);
+  return describedBy;
+}
 
-  if (kind !== "linked") {
-    var badge = el("span", { class: "m2m-chip-badge", text: kind });
-    chip.appendChild(badge);
+// What will happen to a removed, new or edited chip, for its title
+function m2mChipStateNote(editor, item, kind) {
+  if (kind === "removed") {
+    var detail = m2mRemovalDetail(editor, item);
+    if (detail) {
+      return "\n\n" + m2mSentence("Will be removed when you save" + detail);
+    }
+  } else if (kind === "new" && !m2mExtraEditable(editor)) {
+    return "\n" + m2mNewLinksNote(editor);
+  } else if (kind === "edited") {
+    return "\n\nChanged, will be saved when you save.";
   }
+  return "";
+}
 
+// The buttons a chip offers, in order
+function m2mChipActions(editor, item, kind, label, editable) {
   var actions = [];
   if (editable) {
     actions.push({
@@ -578,31 +608,32 @@ function m2mCreateChip(editor, item, kind) {
   } else if (editor.canRemove) {
     actions.push({ name: "remove", text: "×", label: "Remove " + label });
   }
-  actions.forEach(function (action) {
-    var button = el("button", {
-      type: "button",
-      class: "m2m-chip-button m2m-chip-" + action.name,
-      dataset: { chipAction: action.name },
-      attrs: { "aria-label": action.label },
-      title: action.label,
-    });
-    if (describedBy) {
-      button.setAttribute("aria-describedby", describedBy);
-    }
-    if (action.name === "edit") {
-      button.setAttribute(
-        "aria-expanded",
-        editor.form && editor.form.key === key ? "true" : "false",
-      );
-    }
-    var glyph = el("span", {
-      attrs: { "aria-hidden": "true" },
-      text: action.text,
-    });
-    button.appendChild(glyph);
-    chip.appendChild(button);
+  return actions;
+}
+
+function m2mChipBuildButton(editor, action, key, describedBy) {
+  var button = el("button", {
+    type: "button",
+    class: "m2m-chip-button m2m-chip-" + action.name,
+    dataset: { chipAction: action.name },
+    attrs: { "aria-label": action.label },
+    title: action.label,
   });
-  return chip;
+  if (describedBy) {
+    button.setAttribute("aria-describedby", describedBy);
+  }
+  if (action.name === "edit") {
+    button.setAttribute(
+      "aria-expanded",
+      editor.form && editor.form.key === key ? "true" : "false",
+    );
+  }
+  var glyph = el("span", {
+    attrs: { "aria-hidden": "true" },
+    text: action.text,
+  });
+  button.appendChild(glyph);
+  return button;
 }
 
 function m2mEditorVisibleItems(editor) {
@@ -611,6 +642,21 @@ function m2mEditorVisibleItems(editor) {
 
 function m2mEditorRender(editor, focus) {
   var list = editor.chips;
+  m2mEditorRenderChips(editor, list);
+  m2mEditorRenderControls(editor);
+  if (editor.busy) {
+    // Chips rendered while saving, such as by a late response
+    m2mEditorDisableControls(editor);
+  }
+
+  if (focus) {
+    m2mEditorRenderFocus(editor, list, focus);
+  }
+}
+
+// Fills the list with a chip for every staged and visible link, and the
+// open form, if any
+function m2mEditorRenderChips(editor, list) {
   list.textContent = "";
   // Every staged change is shown, whatever the filter
   editor.added.forEach(function (item) {
@@ -643,7 +689,10 @@ function m2mEditorRender(editor, focus) {
     );
   }
   list.hidden = !list.children.length;
+}
 
+// The more button, filter box, summary and note below the chips
+function m2mEditorRenderControls(editor) {
   var hasMore = editor.filterText ? editor.filterHasMore : editor.hasMore;
   editor.moreButton.hidden = !hasMore;
   editor.moreButton.disabled = editor.isLoadingMore;
@@ -657,38 +706,35 @@ function m2mEditorRender(editor, focus) {
   if (editor.newLinksNote) {
     editor.newLinksNote.hidden = !editor.added.size;
   }
-  if (editor.busy) {
-    // Chips rendered while saving, such as by a late response
-    m2mEditorDisableControls(editor);
-  }
+}
 
-  if (focus) {
-    var target = null;
-    if (focus.key) {
-      list.querySelectorAll(".m2m-chip").forEach(function (chip) {
-        if (!target && chip.dataset.key === focus.key) {
-          target =
-            (focus.action &&
-              chip.querySelector(
-                '.m2m-chip-button[data-chip-action="' + focus.action + '"]',
-              )) ||
-            chip.querySelector(".m2m-chip-button:not(.m2m-chip-edit)") ||
-            chip.querySelector(".m2m-chip-button");
-        }
-      });
-    }
-    if (!target && typeof focus.index === "number") {
-      var buttons = list.querySelectorAll(
-        ".m2m-chip > .m2m-chip-button:not(.m2m-chip-edit)",
-      );
-      target =
-        buttons[Math.min(focus.index, buttons.length - 1)] ||
-        editor.input ||
-        null;
-    }
-    if (target) {
-      target.focus();
-    }
+// focus: {key, action} for a chip's button, or {index} for the nth chip
+function m2mEditorRenderFocus(editor, list, focus) {
+  var target = null;
+  if (focus.key) {
+    list.querySelectorAll(".m2m-chip").forEach(function (chip) {
+      if (!target && chip.dataset.key === focus.key) {
+        target =
+          (focus.action &&
+            chip.querySelector(
+              '.m2m-chip-button[data-chip-action="' + focus.action + '"]',
+            )) ||
+          chip.querySelector(".m2m-chip-button:not(.m2m-chip-edit)") ||
+          chip.querySelector(".m2m-chip-button");
+      }
+    });
+  }
+  if (!target && typeof focus.index === "number") {
+    var buttons = list.querySelectorAll(
+      ".m2m-chip > .m2m-chip-button:not(.m2m-chip-edit)",
+    );
+    target =
+      buttons[Math.min(focus.index, buttons.length - 1)] ||
+      editor.input ||
+      null;
+  }
+  if (target) {
+    target.focus();
   }
 }
 
@@ -1089,6 +1135,45 @@ function m2mEditorOpenForm(editor, key) {
   var staged = isNew ? item.through || {} : editor.edited.get(key) || {};
   m2mEditorCount += 1;
   var idPrefix = "m2m-form-" + m2mEditorCount;
+  var form = m2mEditorBuildForm(
+    editor,
+    key,
+    isNew,
+    item,
+    original,
+    staged,
+    idPrefix,
+  );
+  editor.form = form;
+  m2mEditorRender(editor);
+  m2mFocusFormField(form);
+  if (form.isNew && editor.requiredExtraColumns.length) {
+    m2mEditorSetMessage(
+      editor,
+      "Fill in " +
+        m2mJoinNames(
+          editor.requiredExtraColumns.map(function (column) {
+            return column.name;
+          }),
+        ) +
+        " for " +
+        item.label +
+        ", then choose Done.",
+    );
+  }
+}
+
+// Creates the form element with a field per extra column and its
+// listeners, and returns the form object
+function m2mEditorBuildForm(
+  editor,
+  key,
+  isNew,
+  item,
+  original,
+  staged,
+  idPrefix,
+) {
   var element = el("li", { class: "m2m-chip-form", attrs: { role: "group" } });
   var heading = el("p", {
     class: "m2m-chip-form-heading",
@@ -1104,47 +1189,16 @@ function m2mEditorOpenForm(editor, key) {
   element.appendChild(heading);
   var fields = [];
   editor.extraColumns.forEach(function (column, index) {
-    var has = Object.prototype.hasOwnProperty.call(staged, column.name);
-    // A new link has no current value, so its fields start blank
-    var value = has ? staged[column.name] : isNew ? "" : original[column.name];
-    if (typeof value === "undefined") {
-      value = null;
-    }
-    var hasDefault = column.default !== null && column.default !== undefined;
-    var field = createRowEditField(
-      column.name,
-      value,
-      false,
-      column.column_type || null,
+    var entry = m2mEditorCreateFormField(
+      editor,
+      column,
+      isNew,
+      original,
+      staged,
       idPrefix + "-" + index,
-      {
-        autocompleteUrl: column.autocomplete_url || null,
-        dialog: editor.dialog,
-        form: null,
-        manager: editor.manager,
-        mode: isNew ? "insert" : "edit",
-        notnull: column.notnull,
-        sqliteType: column.sqlite_type,
-        defaultExpression: isNew && hasDefault ? column.default : null,
-        useSqliteDefault: isNew && hasDefault && !has,
-        valueKind:
-          value === "" && isNew
-            ? /^(INTEGER|REAL|NUMERIC)$/.test(column.sqlite_type || "")
-              ? "number"
-              : "string"
-            : undefined,
-        omitIfBlank: isNew && !column.notnull,
-      },
     );
-    field.classList.add("m2m-chip-form-field");
-    var control = field.querySelector(".row-edit-input");
-    fields.push({
-      column: column,
-      field: field,
-      control: control,
-      api: field._datasetteColumnFormField,
-    });
-    element.appendChild(field);
+    fields.push(entry);
+    element.appendChild(entry.field);
   });
   var buttons = el("div", { class: "m2m-chip-form-buttons" });
   var done = el("button", {
@@ -1168,6 +1222,57 @@ function m2mEditorOpenForm(editor, key) {
     element: element,
     fields: fields,
   };
+  m2mEditorBindForm(editor, form, done, cancel);
+  return form;
+}
+
+// One extra column's field in the form, as {column, field, control, api}
+function m2mEditorCreateFormField(editor, column, isNew, original, staged, id) {
+  var has = Object.prototype.hasOwnProperty.call(staged, column.name);
+  // A new link has no current value, so its fields start blank
+  var value = has ? staged[column.name] : isNew ? "" : original[column.name];
+  if (typeof value === "undefined") {
+    value = null;
+  }
+  var hasDefault = column.default !== null && column.default !== undefined;
+  var field = createRowEditField(
+    column.name,
+    value,
+    false,
+    column.column_type || null,
+    id,
+    {
+      autocompleteUrl: column.autocomplete_url || null,
+      dialog: editor.dialog,
+      form: null,
+      manager: editor.manager,
+      mode: isNew ? "insert" : "edit",
+      notnull: column.notnull,
+      sqliteType: column.sqlite_type,
+      defaultExpression: isNew && hasDefault ? column.default : null,
+      useSqliteDefault: isNew && hasDefault && !has,
+      valueKind:
+        value === "" && isNew
+          ? /^(INTEGER|REAL|NUMERIC)$/.test(column.sqlite_type || "")
+            ? "number"
+            : "string"
+          : undefined,
+      omitIfBlank: isNew && !column.notnull,
+    },
+  );
+  field.classList.add("m2m-chip-form-field");
+  var control = field.querySelector(".row-edit-input");
+  return {
+    column: column,
+    field: field,
+    control: control,
+    api: field._datasetteColumnFormField,
+  };
+}
+
+function m2mEditorBindForm(editor, form, done, cancel) {
+  var element = form.element;
+  var fields = form.fields;
   done.addEventListener("click", function () {
     m2mEditorApplyForm(editor, { focus: true });
   });
@@ -1205,23 +1310,6 @@ function m2mEditorOpenForm(editor, key) {
       }
     });
   });
-  editor.form = form;
-  m2mEditorRender(editor);
-  m2mFocusFormField(form);
-  if (form.isNew && editor.requiredExtraColumns.length) {
-    m2mEditorSetMessage(
-      editor,
-      "Fill in " +
-        m2mJoinNames(
-          editor.requiredExtraColumns.map(function (column) {
-            return column.name;
-          }),
-        ) +
-        " for " +
-        item.label +
-        ", then choose Done.",
-    );
-  }
 }
 
 function m2mFocusFormField(form) {
@@ -1627,7 +1715,41 @@ function createM2MLinkEditor(relation, entry, options) {
   options = options || {};
   m2mEditorCount += 1;
   var idPrefix = "m2m-editor-" + m2mEditorCount;
-  var editor = {
+  var editor = m2mEditorCreateState(relation, entry, options);
+  // Required extra columns can only be filled in when the form is offered
+  if (editor.requiredExtraColumns.length && !m2mExtraEditable(editor)) {
+    editor.canAdd = false;
+  }
+
+  var element = el("div", { class: "m2m-editor" });
+  editor.element = element;
+
+  if (editor.canAdd) {
+    m2mEditorBuildAddBox(editor, idPrefix, options);
+  }
+  m2mEditorBuildNotes(editor);
+  m2mEditorBuildBar(editor, options);
+  m2mEditorBuildChipList(editor, options);
+
+  if (editor.newLinksNote) {
+    element.appendChild(editor.newLinksNote);
+  }
+
+  var message = el("p", {
+    class: "m2m-editor-message",
+    attrs: { role: "status", "aria-live": "polite" },
+    hidden: true,
+  });
+  element.appendChild(message);
+  editor.message = message;
+
+  m2mEditorReset(editor, entry);
+  return editor;
+}
+
+// The editor object before its elements are created
+function m2mEditorCreateState(relation, entry, options) {
+  return {
     relation: relation,
     entry: entry,
     insertMode: !!options.insertMode,
@@ -1660,135 +1782,136 @@ function createM2MLinkEditor(relation, entry, options) {
     newLinksNote: null,
     inputError: null,
   };
-  // Required extra columns can only be filled in when the form is offered
-  if (editor.requiredExtraColumns.length && !m2mExtraEditable(editor)) {
-    editor.canAdd = false;
-  }
+}
 
-  var element = el("div", { class: "m2m-editor" });
-  editor.element = element;
-
-  if (editor.canAdd) {
-    var autocomplete = el("datasette-autocomplete", {
-      class: "m2m-editor-add",
-      attrs: {
-        src: relation.autocomplete_url,
-        "suggest-on-focus": "",
-        "empty-message": "No matching " + relation.table + " rows",
-      },
-    });
-    var input = el("input", {
-      type: "text",
-      class: "m2m-editor-input",
-      id: idPrefix + "-add",
-      placeholder: "Add " + relation.table + "...",
-      attrs: {
-        "aria-label":
-          "Search " + relation.table + " to link" + (options.labelSuffix || ""),
-      },
-    });
-    autocomplete.appendChild(input);
-    // Shown when the dialog is saved with text left in the box
-    var inputError = el("p", {
-      class: "row-edit-field-validation-error m2m-editor-input-error",
-      id: idPrefix + "-add-error",
-      attrs: { role: "alert" },
+// The box for adding links, with its error message, appended to the
+// editor's element. Also creates the (not yet appended) new links note.
+function m2mEditorBuildAddBox(editor, idPrefix, options) {
+  var relation = editor.relation;
+  var element = editor.element;
+  var autocomplete = el("datasette-autocomplete", {
+    class: "m2m-editor-add",
+    attrs: {
+      src: relation.autocomplete_url,
+      "suggest-on-focus": "",
+      "empty-message": "No matching " + relation.table + " rows",
+    },
+  });
+  var input = el("input", {
+    type: "text",
+    class: "m2m-editor-input",
+    id: idPrefix + "-add",
+    placeholder: "Add " + relation.table + "...",
+    attrs: {
+      "aria-label":
+        "Search " + relation.table + " to link" + (options.labelSuffix || ""),
+    },
+  });
+  autocomplete.appendChild(input);
+  // Shown when the dialog is saved with text left in the box
+  var inputError = el("p", {
+    class: "row-edit-field-validation-error m2m-editor-input-error",
+    id: idPrefix + "-add-error",
+    attrs: { role: "alert" },
+    hidden: true,
+  });
+  editor.inputError = inputError;
+  input.setAttribute("aria-describedby", inputError.id);
+  m2mEditorBindAddBox(editor, autocomplete, input);
+  element.appendChild(autocomplete);
+  element.appendChild(inputError);
+  editor.input = input;
+  editor.autocomplete = autocomplete;
+  var newLinksNote = m2mExtraEditable(editor) ? "" : m2mNewLinksNote(editor);
+  if (newLinksNote) {
+    var addNote = el("p", {
+      class: "m2m-editor-note m2m-editor-new-links-note",
+      text: newLinksNote,
       hidden: true,
     });
-    editor.inputError = inputError;
-    input.setAttribute("aria-describedby", inputError.id);
-    autocomplete.prepareResults = async function (rows) {
-      var query = input.value;
-      rows = await m2mEditorAnnotateSuggestions(editor, rows);
-      var action = m2mEditorCreateAction(editor, query, rows);
-      return action ? rows.concat([action]) : rows;
-    };
-    autocomplete.addEventListener(
-      "datasette-autocomplete-select",
-      function (ev) {
-        ev.stopPropagation();
-        // The component has replaced the text with the chosen key
-        var typed = editor.typedText || "";
-        input.value = "";
-        m2mEditorSetInputError(editor, "");
-        if (m2mEditorAddRow(editor, ev.detail && ev.detail.row) === false) {
-          // Not staged: keep the text, to pick again once the form is done
-          input.value = typed;
-        }
-      },
-    );
-    autocomplete.addEventListener(
-      "datasette-autocomplete-action",
-      function (ev) {
-        ev.stopPropagation();
-        var row = ev.detail && ev.detail.row;
-        if (!row || row._action !== "create") {
-          return;
-        }
-        // The component has replaced the text with the chosen key
-        var typed = editor.typedText || "";
-        input.value = "";
-        m2mEditorSetInputError(editor, "");
-        if (m2mEditorAddCreate(editor, row.label) === false) {
-          input.value = typed;
-        }
-      },
-    );
-    input.addEventListener("input", function () {
-      editor.typedText = input.value;
-      if (!input.value.trim()) {
-        m2mEditorSetInputError(editor, "");
-      }
-    });
-    // A suggestion marked as already linked or added: say so
-    autocomplete.addEventListener(
-      "datasette-autocomplete-unavailable",
-      function (ev) {
-        ev.stopPropagation();
-        // The component has replaced the text with the chosen key
-        var typed = editor.typedText || "";
-        input.value = "";
-        m2mEditorSetInputError(editor, "");
-        autocomplete.close();
-        if (m2mEditorAddRow(editor, ev.detail && ev.detail.row) === false) {
-          input.value = typed;
-        }
-      },
-    );
-    // Enter picks a suggestion, and never submits the surrounding form
-    input.addEventListener("keydown", function (ev) {
-      if (ev.key === "Enter") {
-        ev.preventDefault();
-      }
-    });
-    input.addEventListener("change", function (ev) {
-      // The change event from choosing a suggestion is not a row edit
-      ev.stopPropagation();
-    });
-    // Clicking the box shows suggestions even if it already had focus
-    input.addEventListener("click", function () {
-      if (
-        autocomplete.listbox &&
-        autocomplete.listbox.hidden &&
-        autocomplete.scheduleSearch
-      ) {
-        autocomplete.scheduleSearch();
-      }
-    });
-    element.appendChild(autocomplete);
-    element.appendChild(inputError);
-    editor.input = input;
-    editor.autocomplete = autocomplete;
-    var newLinksNote = m2mExtraEditable(editor) ? "" : m2mNewLinksNote(editor);
-    if (newLinksNote) {
-      var addNote = el("p", {
-        class: "m2m-editor-note m2m-editor-new-links-note",
-        text: newLinksNote,
-        hidden: true,
-      });
-      editor.newLinksNote = addNote;
-    }
+    editor.newLinksNote = addNote;
   }
+}
+
+function m2mEditorBindAddBox(editor, autocomplete, input) {
+  autocomplete.prepareResults = async function (rows) {
+    var query = input.value;
+    rows = await m2mEditorAnnotateSuggestions(editor, rows);
+    var action = m2mEditorCreateAction(editor, query, rows);
+    return action ? rows.concat([action]) : rows;
+  };
+  autocomplete.addEventListener("datasette-autocomplete-select", function (ev) {
+    ev.stopPropagation();
+    // The component has replaced the text with the chosen key
+    var typed = editor.typedText || "";
+    input.value = "";
+    m2mEditorSetInputError(editor, "");
+    if (m2mEditorAddRow(editor, ev.detail && ev.detail.row) === false) {
+      // Not staged: keep the text, to pick again once the form is done
+      input.value = typed;
+    }
+  });
+  autocomplete.addEventListener("datasette-autocomplete-action", function (ev) {
+    ev.stopPropagation();
+    var row = ev.detail && ev.detail.row;
+    if (!row || row._action !== "create") {
+      return;
+    }
+    // The component has replaced the text with the chosen key
+    var typed = editor.typedText || "";
+    input.value = "";
+    m2mEditorSetInputError(editor, "");
+    if (m2mEditorAddCreate(editor, row.label) === false) {
+      input.value = typed;
+    }
+  });
+  input.addEventListener("input", function () {
+    editor.typedText = input.value;
+    if (!input.value.trim()) {
+      m2mEditorSetInputError(editor, "");
+    }
+  });
+  // A suggestion marked as already linked or added: say so
+  autocomplete.addEventListener(
+    "datasette-autocomplete-unavailable",
+    function (ev) {
+      ev.stopPropagation();
+      // The component has replaced the text with the chosen key
+      var typed = editor.typedText || "";
+      input.value = "";
+      m2mEditorSetInputError(editor, "");
+      autocomplete.close();
+      if (m2mEditorAddRow(editor, ev.detail && ev.detail.row) === false) {
+        input.value = typed;
+      }
+    },
+  );
+  // Enter picks a suggestion, and never submits the surrounding form
+  input.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+    }
+  });
+  input.addEventListener("change", function (ev) {
+    // The change event from choosing a suggestion is not a row edit
+    ev.stopPropagation();
+  });
+  // Clicking the box shows suggestions even if it already had focus
+  input.addEventListener("click", function () {
+    if (
+      autocomplete.listbox &&
+      autocomplete.listbox.hidden &&
+      autocomplete.scheduleSearch
+    ) {
+      autocomplete.scheduleSearch();
+    }
+  });
+}
+
+// Notes saying why values cannot be edited or links cannot be added
+function m2mEditorBuildNotes(editor) {
+  var relation = editor.relation;
+  var element = editor.element;
   if (editor.extraColumns.length && !editor.uniquePair) {
     // Values cannot be edited when a pair can be linked more than once
     var pairNote = el(
@@ -1841,7 +1964,10 @@ function createM2MLinkEditor(relation, entry, options) {
     });
     element.appendChild(note);
   }
+}
 
+// The summary, and the filter box when editing an existing row
+function m2mEditorBuildBar(editor, options) {
   var bar = el("div", { class: "m2m-editor-bar" });
   var summary = el("span", { class: "m2m-editor-summary" });
   bar.appendChild(summary);
@@ -1854,43 +1980,55 @@ function createM2MLinkEditor(relation, entry, options) {
       placeholder: "Filter linked",
       attrs: {
         "aria-label":
-          "Filter linked " + relation.table + (options.labelSuffix || ""),
+          "Filter linked " +
+          editor.relation.table +
+          (options.labelSuffix || ""),
       },
     });
     filterWrap.appendChild(filterInput);
     bar.appendChild(filterWrap);
     editor.filterWrap = filterWrap;
     editor.filterInput = filterInput;
-    var filterTimer = null;
-    filterInput.addEventListener("input", function () {
-      clearTimeout(filterTimer);
-      filterTimer = setTimeout(function () {
-        m2mEditorApplyFilter(editor);
-      }, 250);
-    });
-    filterInput.addEventListener("keydown", function (ev) {
-      if (ev.key === "Enter") {
-        ev.preventDefault();
-        clearTimeout(filterTimer);
-        m2mEditorApplyFilter(editor);
-      } else if (ev.key === "Escape" && filterInput.value) {
-        // Clear the filter rather than closing the dialog
-        ev.preventDefault();
-        filterInput.value = "";
-        clearTimeout(filterTimer);
-        m2mEditorApplyFilter(editor);
-      }
-    });
-    filterInput.addEventListener("change", function (ev) {
-      ev.stopPropagation();
-    });
+    m2mEditorBindFilter(editor, filterInput);
   }
-  element.appendChild(bar);
+  editor.element.appendChild(bar);
+}
 
+function m2mEditorBindFilter(editor, filterInput) {
+  // Shared by the listeners below
+  var filterTimer = null;
+  filterInput.addEventListener("input", function () {
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(function () {
+      m2mEditorApplyFilter(editor);
+    }, 250);
+  });
+  filterInput.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      clearTimeout(filterTimer);
+      m2mEditorApplyFilter(editor);
+    } else if (ev.key === "Escape" && filterInput.value) {
+      // Clear the filter rather than closing the dialog
+      ev.preventDefault();
+      filterInput.value = "";
+      clearTimeout(filterTimer);
+      m2mEditorApplyFilter(editor);
+    }
+  });
+  filterInput.addEventListener("change", function (ev) {
+    ev.stopPropagation();
+  });
+}
+
+// The list of chips and the button that loads more of them
+function m2mEditorBuildChipList(editor, options) {
+  var element = editor.element;
   var chips = el("ul", {
     class: "m2m-editor-chips",
     attrs: {
-      "aria-label": "Linked " + relation.table + (options.labelSuffix || ""),
+      "aria-label":
+        "Linked " + editor.relation.table + (options.labelSuffix || ""),
     },
     on: {
       click: function (ev) {
@@ -1918,21 +2056,6 @@ function createM2MLinkEditor(relation, entry, options) {
   });
   element.appendChild(more);
   editor.moreButton = more;
-
-  if (editor.newLinksNote) {
-    element.appendChild(editor.newLinksNote);
-  }
-
-  var message = el("p", {
-    class: "m2m-editor-message",
-    attrs: { role: "status", "aria-live": "polite" },
-    hidden: true,
-  });
-  element.appendChild(message);
-  editor.message = message;
-
-  m2mEditorReset(editor, entry);
-  return editor;
 }
 
 function m2mSaveResultText(relation, result) {

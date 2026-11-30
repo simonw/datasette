@@ -4404,8 +4404,8 @@ PILL_SCHEMA = """
         back blob,
         primary key (film_id, person_id)
     );
-    -- award is part of the primary key, so it is not counted. Detected,
-    -- read-only, through the primary key's index
+    -- award is part of the primary key but not a foreign key, so it is an
+    -- extra column. Detected, read-only, through the primary key's index
     create table film_awards (
         film_id integer not null references films(id),
         person_id integer not null references people(id),
@@ -4510,8 +4510,8 @@ async def test_m2m_pill_columns_default_rule():
         "film_notes": (["note", "pages"], 3),
         # Only blobs: nothing shown, both counted
         "film_scans": ([], 2),
-        # Primary key columns are neither shown nor counted
-        "film_awards": (["year"], 0),
+        # A primary key column that is not a foreign key is an extra column
+        "film_awards": (["award", "year"], 0),
     }
     assert all(m2m[name]["pill_columns_error"] is None for name in PILL_JUNCTIONS)
 
@@ -4550,7 +4550,7 @@ async def test_m2m_pill_html_table_page():
         ("Ann", "/data/people/1", "+2", "/data/film_scans/1,1")
     ]
     assert _pills(html, "film_awards") == [
-        ("Ann", "/data/people/1", "2001", "/data/film_awards/1,1,Oscar")
+        ("Ann", "/data/people/1", "Oscar · 2001", "/data/film_awards/1,1,Oscar")
     ]
     # A pair linked more than once: one split pill for each junction row
     # with a value, in primary key order, and one plain pill for those
@@ -5426,3 +5426,116 @@ async def test_unique_pair_junction_can_be_removed():
     )
     assert response.status_code == 200, response.text
     assert not await ds.get_database("data").table_exists("memberships")
+
+
+# A junction table column that is part of its primary key, but is not one
+# of the two foreign keys, is an extra column
+
+KEYED_EXTRA_SCHEMA = """
+    create table films (id integer primary key, title text);
+    create table people (id integer primary key, name text);
+    -- The pair is not unique: repeatable
+    create table film_credits (
+        film_id integer references films(id),
+        person_id integer references people(id),
+        role text,
+        primary key (film_id, person_id, role)
+    );
+    -- The pair is unique, so award identifies nothing on its own
+    create table film_awards (
+        film_id integer references films(id),
+        person_id integer references people(id),
+        award text,
+        primary key (film_id, person_id, award)
+    );
+    create unique index film_awards_pair on film_awards(film_id, person_id);
+    insert into films values (1, 'Alpha');
+    insert into people values (1, 'Ann'), (2, 'Bo'), (3, 'Cy');
+    insert into film_credits values (1, 1, 'Director'), (1, 1, 'Writer'),
+        (1, 2, 'Lead');
+    insert into film_awards values (1, 1, 'Oscar');
+"""
+
+
+async def _keyed_extra_ds():
+    ds = Datasette(
+        memory=True,
+        config={
+            "databases": {
+                "data": {"tables": {"films": {"m2m": ["film_credits", "film_awards"]}}}
+            }
+        },
+    )
+    ds.root_enabled = True
+    db = ds.add_memory_database("test_m2m_keyed_" + uuid.uuid4().hex, name="data")
+    await db.execute_write_script(KEYED_EXTRA_SCHEMA)
+    await ds.invoke_startup()
+    return ds
+
+
+async def test_primary_key_column_is_an_extra_column():
+    ds = await _keyed_extra_ds()
+    m2m = await _m2m_extra(ds, "/data/films/1.json?_extra=m2m")
+    credits = m2m["film_credits"]
+    assert credits["junction_kind"] == "repeatable"
+    assert [c["name"] for c in credits["extra_columns"]] == ["role"]
+    assert (credits["pill_columns"], credits["pill_columns_more"]) == (["role"], 0)
+    assert {
+        item["value"]: _throughs(item) for item in credits["rows"]["1"]["items"]
+    } == {1: [{"role": "Director"}, {"role": "Writer"}], 2: [{"role": "Lead"}]}
+    assert m2m["film_awards"]["junction_kind"] == "extra_columns"
+    assert m2m["film_awards"]["pill_columns"] == ["award"]
+    html = (await ds.client.get("/data/films")).text
+    assert _pills(html, "film_credits") == [
+        ("Bo", "/data/people/2", "Lead", "/data/film_credits/1,2,Lead"),
+        ("Ann", "/data/people/1", "Director", "/data/film_credits/1,1,Director"),
+        ("Ann", "/data/people/1", "Writer", "/data/film_credits/1,1,Writer"),
+    ]
+
+
+async def test_primary_key_extra_column_writes():
+    from datasette.events import UpdateRowEvent
+
+    ds = await _keyed_extra_ds()
+    events = []
+
+    async def track(event):
+        events.append(event)
+
+    ds.track_event = track
+    # Added with a value for it
+    response = await _post_m2m(
+        ds,
+        "/data/films/1/-/m2m/film_credits",
+        {"add": [{"value": 3, "through": {"role": "Editor"}}]},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["added"] == 1
+    # Not updated through a repeatable junction table: a pair does not
+    # identify one row
+    response = await _post_m2m(
+        ds,
+        "/data/films/1/-/m2m/film_credits",
+        {"update": [{"value": 2, "through": {"role": "Cameo"}}]},
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"][0].startswith(
+        "Cannot update links through film_credits"
+    )
+    # With a unique pair the update changes the row's primary key, and the
+    # event and link have the new one
+    response = await _post_m2m(
+        ds,
+        "/data/films/1/-/m2m/film_awards",
+        {"update": [{"value": 1, "through": {"award": "BAFTA"}}]},
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["updated"] == 1
+    assert [link["path"] for link in data["items"][0]["links"]] == ["1,1,BAFTA"]
+    assert [
+        (type(e), e.table, e.pks) for e in events if isinstance(e, UpdateRowEvent)
+    ] == [(UpdateRowEvent, "film_awards", [1, 1, "BAFTA"])]
+    # Removed by the pair, whatever the rest of the key
+    response = await _post_m2m(ds, "/data/films/1/-/m2m/film_credits", {"remove": [1]})
+    assert response.json()["removed"] == 2

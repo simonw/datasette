@@ -360,7 +360,7 @@ This gives two relationships, one in each direction:
 Extra columns
 ~~~~~~~~~~~~~
 
-A junction table's **extra columns** are all of its columns apart from its two foreign keys, a single-column ``INTEGER`` primary key and generated columns. They describe each link, such as the ``role`` column in ``movie_actors``, which records the part each actor played in each movie.
+A junction table's **extra columns** are all of its columns apart from its two foreign keys, a single-column ``INTEGER`` primary key and generated columns. They describe each link, such as the ``role`` column in ``movie_actors``, which records the part each actor played in each movie. A column of the junction table's primary key that is not one of its foreign keys is an extra column too, such as ``role`` in ``movie_actors (movie_id, person_id, role)`` with ``primary key (movie_id, person_id, role)``, where it tells apart the links between the same two rows.
 
 Their values are :ref:`shown in pills <many_to_many_pill_columns>` on the table and row pages, can be set and changed in the :ref:`row edit dialog <many_to_many_editing>`, and are returned by the JSON API as the ``through`` object of each link.
 
@@ -454,7 +454,7 @@ Pills
 
 Each related row is shown as a pill that links to its row page.
 
-If the junction table has :ref:`extra columns <many_to_many_extra_columns>`, not counting columns of its primary key, each link is shown as a split pill: the related row's label on the left, linking to that row, and on the right the link's values, linking to the junction table row that holds them.
+If the junction table has :ref:`extra columns <many_to_many_extra_columns>`, each link is shown as a split pill: the related row's label on the left, linking to that row, and on the right the link's values, linking to the junction table row that holds them.
 
 - The values shown are those of the first two extra columns, in table order, that hold text or numbers. ``BLOB`` columns are never shown.
 - If the junction table has more extra columns than that, the values end with "+N", where N is the number of extra columns not shown.

@@ -597,23 +597,10 @@ class M2MWritePlan:
             value, through = item.value, item.through
             where = f"{near_sql} = :near and " + far_matches(value, "far")
             params = {"near": near_value, "far": value}
-            pks = conn.execute(
-                "select {} from {} where {}".format(
-                    ", ".join(escape_sqlite(pk) for pk in junction_pks),
-                    junction_sql,
-                    where,
-                ),
-                params,
-            ).fetchall()
-            if not pks:
-                # The caller rolls back whatever was written before this
-                raise M2MWriteError(
-                    f"Cannot update {json.dumps(value)}: it is not linked to this row"
-                )
             columns = list(through)
             for i, column in enumerate(columns):
                 params[f"u{i}"] = through[column]
-            conn.execute(
+            cursor = conn.execute(
                 "update {} set {} where {}".format(
                     junction_sql,
                     ", ".join(
@@ -624,6 +611,21 @@ class M2MWritePlan:
                 ),
                 params,
             )
+            if not cursor.rowcount:
+                # The caller rolls back whatever was written before this
+                raise M2MWriteError(
+                    f"Cannot update {json.dumps(value)}: it is not linked to this row"
+                )
+            # Read after the update: an extra column can be part of the
+            # junction table's primary key, and the pair is unchanged
+            pks = conn.execute(
+                "select {} from {} where {}".format(
+                    ", ".join(escape_sqlite(pk) for pk in junction_pks),
+                    junction_sql,
+                    where,
+                ),
+                params,
+            ).fetchall()
             result.updated_pks.extend(list(row) for row in pks)
         for value, through, create_label in self.to_add:
             if create_label is not None:

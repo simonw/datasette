@@ -2359,14 +2359,16 @@ async def _has_null_keys_query(db, table_name, pks):
     )
     try:
         # This is an index lookup for the first primary key column, but can be
-        # a scan for the others. Without an answer, assume there are none.
+        # a scan for the others. Without an answer, assume there are some:
+        # the null-aware SQL is correct either way, while the other kind
+        # skips over null keys - counting the rows before a page wrongly.
         return bool(
             (
                 await db.execute(sql, custom_time_limit=db.ds.capped_time_limit_ms(20))
             ).first()
         )
     except (QueryInterrupted, sqlite3.OperationalError):
-        return False
+        return True
 
 
 def _cursor_key_columns(components, pks):

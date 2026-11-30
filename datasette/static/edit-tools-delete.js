@@ -466,6 +466,23 @@ function rowDeleteReferencesFromJson(data) {
       links.push(link);
     }
   });
+  // Junction tables that the m2m extra does not list: relationships hidden
+  // by the m2m configuration, or all of them when the m2m extra could not
+  // be worked out (m2m_error). referenced_by says which they are.
+  referencedBy.forEach(function (item) {
+    var key = item.other_table + "\u0000" + item.other_column;
+    if (!item.junction || !item.m2m || junctionColumns[key]) {
+      return;
+    }
+    if (item.simple_junction === false && !item.can_delete) {
+      // As above: listed with the other references
+      return;
+    }
+    junctionColumns[key] = true;
+    if (item.count !== 0) {
+      links.push(rowDeleteReferenceLink(item));
+    }
+  });
   var others = referencedBy
     .filter(function (item) {
       return (
@@ -537,6 +554,33 @@ function rowDeleteM2MLink(name, relation, simple, referencedBy) {
     reference: reference && reference.reference ? reference.reference : null,
     canClear: !!(reference && reference.can_clear && reference.reference),
     onDelete: reference ? reference.on_delete || null : null,
+  };
+}
+
+// A relationship of rowDeleteReferencesFromJson() known only from its
+// referenced_by item, which counts its junction rows rather than the
+// related rows
+function rowDeleteReferenceLink(item) {
+  var counted = item.count !== null && item.count !== undefined;
+  return {
+    name: item.m2m,
+    label: item.m2m_table,
+    table: item.m2m_table,
+    column: item.m2m_column,
+    junction: item.other_table,
+    canRemove: !!item.can_delete,
+    simple: item.simple_junction !== false,
+    extraColumns: [],
+    counted: counted,
+    total: counted ? item.count : null,
+    totalCapped: counted && !!item.count_capped,
+    rows: counted ? item.count : null,
+    rowsCapped: !!item.count_capped,
+    referenceUrl: item.link || null,
+    nearColumn: item.other_column,
+    reference: item.reference || null,
+    canClear: !!(item.can_clear && item.reference),
+    onDelete: item.on_delete || null,
   };
 }
 

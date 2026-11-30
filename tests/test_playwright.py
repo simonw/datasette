@@ -6988,6 +6988,152 @@ def test_m2m_relationship_that_is_not_simple_is_read_only(page, m2m_server):
     ).wait_for()
 
 
+@pytest.fixture
+def m2m_hidden_junction_server(tmp_path):
+    # posts shows only post_cats: post_tags and post_refs are simple
+    # junction tables hidden by the m2m configuration, and the anonymous
+    # actor cannot delete post_refs rows
+    db_path = tmp_path / "hidden.db"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript("""
+        create table posts (id integer primary key, title text);
+        create table tags (id integer primary key, name text);
+        create table cats (id integer primary key, name text);
+        create table post_tags (
+            id integer primary key,
+            post_id integer references posts(id),
+            tag_id integer references tags(id)
+        );
+        create table post_refs (
+            id integer primary key,
+            post_id integer references posts(id),
+            ref_id integer references posts(id)
+        );
+        create table post_cats (
+            post_id integer references posts(id),
+            cat_id integer references cats(id),
+            primary key (post_id, cat_id)
+        );
+        create table comments (
+            id integer primary key,
+            post_id integer references posts(id),
+            body text
+        );
+        insert into posts values (1, 'One'), (2, 'Two');
+        insert into tags values (1, 'a'), (2, 'b');
+        insert into cats values (1, 'x');
+        insert into post_tags (post_id, tag_id) values (1, 1), (1, 2);
+        insert into post_refs (post_id, ref_id) values (1, 2);
+        insert into post_cats values (1, 1);
+        insert into comments (post_id, body) values (1, 'Hi');
+        """)
+        conn.commit()
+    finally:
+        conn.close()
+    config_path = tmp_path / "datasette.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "databases": {
+                    "hidden": {
+                        "permissions": {"update-row": True, "delete-row": True},
+                        "tables": {
+                            "posts": {"m2m": ["post_cats"]},
+                            "post_refs": {"permissions": {"delete-row": False}},
+                        },
+                    }
+                }
+            }
+        )
+    )
+    port = find_free_port()
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "datasette",
+            str(db_path),
+            "--config",
+            str(config_path),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        wait_for_server(process, url)
+        yield url
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("m2m_unavailable", (False, True))
+def test_row_delete_dialog_hidden_junction_is_deleted_not_cleared(
+    page, m2m_hidden_junction_server, m2m_unavailable
+):
+    # A junction table that the m2m extra does not list, because the m2m
+    # configuration hides it, or because relationships could not be worked
+    # out at all (m2m_error), is still offered as linked rows to delete,
+    # never as a foreign key to clear
+    server = m2m_hidden_junction_server
+    if m2m_unavailable:
+
+        def degrade(route):
+            response = route.fetch()
+            data = response.json()
+            data["m2m"] = {}
+            data["m2m_error"] = "Could not detect many-to-many relationships"
+            route.fulfill(response=response, json=data)
+
+        page.route(lambda url: "_extra=m2m" in url, degrade)
+    page.goto(f"{server}hidden/posts?id=1")
+    page.locator('tr[data-row="1"] button[data-row-action="delete"]').click()
+    dialog = page.locator("#row-delete-dialog")
+    wait_for_delete_references(page)
+    # post_cats (1 row) and post_tags (2 rows); comments is an ordinary
+    # reference, so it can still be cleared
+    assert dialog.locator(".row-delete-links-checkbox-label").inner_text() == (
+        "Also delete 3 linked rows"
+    )
+    assert dialog.locator(".row-delete-links-checkbox").is_checked()
+    assert [
+        checkbox.get_attribute("value")
+        for checkbox in dialog.locator(".row-delete-clear-checkbox").all()
+    ] == ["comments.post_id"]
+    # post_refs rows cannot be deleted by this actor: a warning, no Clear
+    left = dialog.locator(".row-delete-links-left li").all_inner_texts()
+    assert len(left) == 1 and "via post_refs" in left[0]
+    with page.expect_request(
+        lambda request: request.method == "POST" and "/-/delete" in request.url
+    ) as request:
+        dialog.locator(".row-delete-confirm").click()
+    body = json.loads(request.value.post_data)
+    assert sorted(body["delete_m2m"]) == ["post_cats", "post_tags"]
+    assert body["clear_references"] == ["comments.post_id"]
+    dialog.wait_for(state="hidden")
+    counts = httpx2.get(
+        f"{server}hidden/-/query.json",
+        params={
+            "sql": "select (select count(*) from post_tags) as post_tags, "
+            "(select count(*) from post_refs where post_id = 1) as post_refs",
+            "_shape": "array",
+        },
+    ).json()[0]
+    assert counts == {"post_tags": 0, "post_refs": 1}
+
+
 @pytest.mark.playwright
 def test_row_delete_dialog_with_nothing_pointing_at_the_row(page, m2m_server):
     response = httpx2.post(

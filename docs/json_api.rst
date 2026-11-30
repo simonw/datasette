@@ -1316,7 +1316,7 @@ The following extras are available for row JSON responses.
         ]
 
 ``referenced_by``
-    Like ``foreign_key_tables``, but each ``count`` stops at 10,000, with ``count_capped`` set to ``true`` if there are more, and the counts are subject to the ``facet_time_limit_ms`` time limit. If that is exceeded every ``count`` is ``null``. Each item also has the ``reference`` name to pass to the row delete API's ``clear_references``, such as ``reviews.user_id``, the foreign key's ``on_delete`` action from the schema (``NO ACTION`` unless one is declared), ``can_clear`` and ``cannot_clear_reason``: ``not nullable``, ``part of primary key``, ``permission`` (no ``update-row`` on that table) or ``immutable``, or ``null`` if it can be cleared. Used by the row delete dialog to say what refers to the row. (May execute additional queries.)
+    Like ``foreign_key_tables``, but each ``count`` stops at 10,000, with ``count_capped`` set to ``true`` if there are more, and the counts are subject to the ``facet_time_limit_ms`` time limit. If that is exceeded every ``count`` is ``null``. Each item also has the ``reference`` name to pass to the row delete API's ``clear_references``, such as ``reviews.user_id``, the foreign key's ``on_delete`` action from the schema (``NO ACTION`` unless one is declared), ``can_clear`` and ``cannot_clear_reason``: ``not nullable``, ``part of primary key``, ``permission`` (no ``update-row`` on that table) or ``immutable``, or ``null`` if it can be cleared. ``junction`` is ``true`` if the other table is the junction table of a many-to-many relationship of this table, through that foreign key, whose links the row delete API's ``delete_m2m`` can delete: a simple junction table, or a relationship listed in the ``m2m`` configuration. This does not depend on whether the ``m2m`` configuration shows the relationship, or on SQLite's JSON functions. Those items also have the relationship name for ``delete_m2m`` as ``m2m``, the related table as ``m2m_table``, the junction table's foreign key to it as ``m2m_column``, ``simple_junction`` and ``can_delete``, whether the actor can delete the junction table's rows. For other items ``junction`` is ``false`` and those keys are ``null``. Used by the row delete dialog to say what refers to the row. (May execute additional queries.)
 
     ``GET /fixtures/simple_primary_key/1.json?_extra=referenced_by``
 
@@ -1333,7 +1333,13 @@ The following extras are available for row JSON responses.
             "reference": "complex_foreign_keys.f1",
             "on_delete": "NO ACTION",
             "can_clear": false,
-            "cannot_clear_reason": "permission"
+            "cannot_clear_reason": "permission",
+            "junction": false,
+            "m2m": null,
+            "m2m_table": null,
+            "m2m_column": null,
+            "simple_junction": null,
+            "can_delete": null
           },
           {
             "other_table": "complex_foreign_keys",
@@ -1345,7 +1351,13 @@ The following extras are available for row JSON responses.
             "reference": "complex_foreign_keys.f2",
             "on_delete": "NO ACTION",
             "can_clear": false,
-            "cannot_clear_reason": "permission"
+            "cannot_clear_reason": "permission",
+            "junction": false,
+            "m2m": null,
+            "m2m_table": null,
+            "m2m_column": null,
+            "simple_junction": null,
+            "can_delete": null
           },
           {
             "other_table": "complex_foreign_keys",
@@ -1357,7 +1369,13 @@ The following extras are available for row JSON responses.
             "reference": "complex_foreign_keys.f3",
             "on_delete": "NO ACTION",
             "can_clear": false,
-            "cannot_clear_reason": "permission"
+            "cannot_clear_reason": "permission",
+            "junction": false,
+            "m2m": null,
+            "m2m_table": null,
+            "m2m_column": null,
+            "simple_junction": null,
+            "can_delete": null
           },
           {
             "other_table": "foreign_key_references",
@@ -1369,7 +1387,13 @@ The following extras are available for row JSON responses.
             "reference": "foreign_key_references.foreign_key_with_blank_label",
             "on_delete": "NO ACTION",
             "can_clear": false,
-            "cannot_clear_reason": "permission"
+            "cannot_clear_reason": "permission",
+            "junction": false,
+            "m2m": null,
+            "m2m_table": null,
+            "m2m_column": null,
+            "simple_junction": null,
+            "can_delete": null
           },
           {
             "other_table": "foreign_key_references",
@@ -1381,7 +1405,13 @@ The following extras are available for row JSON responses.
             "reference": "foreign_key_references.foreign_key_with_label",
             "on_delete": "NO ACTION",
             "can_clear": false,
-            "cannot_clear_reason": "permission"
+            "cannot_clear_reason": "permission",
+            "junction": false,
+            "m2m": null,
+            "m2m_table": null,
+            "m2m_column": null,
+            "simple_junction": null,
+            "can_delete": null
           }
         ]
 
@@ -2971,7 +3001,7 @@ The response says how many junction table rows were deleted for each relationshi
 
 Everything happens in one transaction: the links are deleted and the references cleared first, then the row is deleted. If any part of it fails, such as a trigger that stops the row being deleted, nothing is changed, and the response is a ``400`` error. Every check described below is made before anything is written: if one fails, nothing is changed and the row is not deleted.
 
-To see what points at a row before deleting it, request the row JSON with ``?_extra=m2m,referenced_by&_m2m_size=0``. The ``m2m`` extra gives each relationship's name, its count and whether the actor can delete its links (``can_remove``), and the ``referenced_by`` extra counts the rows in each table that reference the row through a foreign key, up to 10,000, and says whether each can be cleared (``can_clear``, with a ``cannot_clear_reason``), its name for ``clear_references`` (``reference``) and its ``ON DELETE`` action (``on_delete``). This is what the row delete dialog uses.
+To see what points at a row before deleting it, request the row JSON with ``?_extra=m2m,referenced_by&_m2m_size=0``. The ``m2m`` extra gives each relationship's name, its count and whether the actor can delete its links (``can_remove``), and the ``referenced_by`` extra counts the rows in each table that reference the row through a foreign key, up to 10,000, and says whether each can be cleared (``can_clear``, with a ``cannot_clear_reason``), its name for ``clear_references`` (``reference``) and its ``ON DELETE`` action (``on_delete``). For a reference from a junction table whose links ``delete_m2m`` can delete, ``referenced_by`` also gives the relationship name (``m2m``) and whether the actor can delete them (``can_delete``), whether or not the ``m2m`` extra lists the relationship: it does not list relationships that the :ref:`m2m table configuration <table_configuration_m2m>` hides, and lists none without SQLite's JSON functions. This is what the row delete dialog uses.
 
 .. _RowDeleteView_delete_m2m:
 

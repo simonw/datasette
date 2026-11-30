@@ -12,6 +12,8 @@ from datasette.m2m import (
     M2M_ROW_DEFAULT_SIZE,
     M2M_TABLE_DEFAULT_SIZE,
     M2MUnavailable,
+    detected_m2m_relations_for_table,
+    displayed_m2m_relations_for_table,
     inline_m2m_rows,
     inline_m2m_through,
     m2m_data_for_rows,
@@ -1316,8 +1318,19 @@ class ReferencedByExtra(Extra):
         "one is declared), ``can_clear`` and ``cannot_clear_reason``: "
         "``not nullable``, ``part of primary key``, ``permission`` (no "
         "``update-row`` on that table) or ``immutable``, or ``null`` if it "
-        "can be cleared. Used by the row delete dialog to say what refers "
-        "to the row."
+        "can be cleared. ``junction`` is ``true`` if the other table is the "
+        "junction table of a many-to-many relationship of this table, through "
+        "that foreign key, whose links the row delete API's ``delete_m2m`` "
+        "can delete: a simple junction table, or a relationship listed in the "
+        "``m2m`` configuration. This does not depend on whether the ``m2m`` "
+        "configuration shows the relationship, or on SQLite's JSON functions. "
+        "Those items also have the relationship name for ``delete_m2m`` as "
+        "``m2m``, the related table as ``m2m_table``, the junction table's "
+        "foreign key to it as ``m2m_column``, ``simple_junction`` and "
+        "``can_delete``, whether the actor can delete the junction table's "
+        "rows. For other items ``junction`` is ``false`` and those keys are "
+        "``null``. Used by the row delete dialog to say what refers to the "
+        "row."
     )
     example = ExtraExample(
         "/fixtures/simple_primary_key/1.json?_extra=referenced_by",
@@ -1339,10 +1352,70 @@ class ReferencedByExtra(Extra):
         details = await reference_clear_details(
             context.datasette, context.db, context.table_name, context.request.actor
         )
+        junctions = await reference_junction_details(
+            context.datasette, context.request, context.db, context.table_name
+        )
         return [
-            {**item, **details.get((item["other_table"], item["other_column"]), {})}
+            {
+                **item,
+                **details.get((item["other_table"], item["other_column"]), {}),
+                **junctions.get(
+                    (item["other_table"], item["other_column"]), NOT_A_JUNCTION
+                ),
+            }
             for item in references
         ]
+
+
+NOT_A_JUNCTION = {
+    "junction": False,
+    "m2m": None,
+    "m2m_table": None,
+    "m2m_column": None,
+    "simple_junction": None,
+    "can_delete": None,
+}
+
+
+async def reference_junction_details(datasette, request, db, table):
+    """
+    For each junction table foreign key that references ``table``, keyed by
+    ``(junction, near_column)``: the many-to-many relationship whose links
+    ``delete_m2m`` can delete with a row of ``table``. These are the
+    relationships that are shown for the table, plus those that are
+    detected but hidden by its ``m2m`` configuration, as long as links can
+    be removed through them (configured, or a simple junction table). The
+    schema is enough to find them: SQLite's JSON functions are not needed.
+    """
+    try:
+        relations = list(
+            await displayed_m2m_relations_for_table(datasette, request, db.name, table)
+        )
+        relations += await detected_m2m_relations_for_table(
+            datasette, request, db.name, table
+        )
+    except Exception as e:  # noqa: BLE001
+        # Logged; the references are then listed without junction details
+        m2m_failed(e, "find the junction tables that reference " + table)
+        return {}
+    junctions = {}
+    for displayed in relations:
+        if not displayed.editable:
+            continue
+        relation = displayed.relation
+        key = (relation.junction, relation.near_column)
+        if key in junctions:
+            # Already found, with its displayed (possibly configured) details
+            continue
+        junctions[key] = {
+            "junction": True,
+            "m2m": displayed.name,
+            "m2m_table": relation.other_table,
+            "m2m_column": relation.far_column,
+            "simple_junction": displayed.simple_junction,
+            "can_delete": displayed.can_remove,
+        }
+    return junctions
 
 
 # Why a referencing column cannot be set to null, for clear_references

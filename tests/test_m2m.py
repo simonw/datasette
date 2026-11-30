@@ -3429,6 +3429,158 @@ async def test_referenced_by_extra_permission_to_clear(refs_ds):
     assert reasons["posts.author_id"] == "permission"
 
 
+JUNCTION_REFERENCES_SCHEMA = """
+    create table posts (id integer primary key, title text);
+    create table tags (id integer primary key, name text);
+    create table cats (id integer primary key, name text);
+    create table places (id integer primary key, name text);
+    -- Simple junction tables
+    create table post_tags (
+        id integer primary key,
+        post_id integer references posts(id),
+        tag_id integer references tags(id)
+    );
+    create table post_cats (
+        post_id integer references posts(id),
+        cat_id integer references cats(id),
+        primary key (post_id, cat_id)
+    );
+    -- Not simple: shown if configured, read-only if only detected
+    create table post_places (
+        id integer primary key,
+        post_id integer references posts(id),
+        place_id integer references places(id),
+        note text
+    );
+    create index post_places_post on post_places(post_id);
+    -- Not a junction table
+    create table comments (
+        id integer primary key,
+        post_id integer references posts(id),
+        body text
+    );
+    insert into posts values (1, 'One');
+    insert into tags values (1, 'a'), (2, 'b');
+    insert into cats values (1, 'x');
+    insert into places values (1, 'here');
+    insert into post_tags (post_id, tag_id) values (1, 1), (1, 2);
+    insert into post_cats values (1, 1);
+    insert into post_places (post_id, place_id, note) values (1, 1, 'n');
+    insert into comments (post_id, body) values (1, 'Hi');
+"""
+
+JUNCTION_KEYS = (
+    "junction",
+    "m2m",
+    "m2m_table",
+    "m2m_column",
+    "simple_junction",
+    "can_delete",
+)
+
+
+async def _junction_references_ds(tables_config):
+    ds = Datasette(
+        memory=True,
+        config={
+            "databases": {
+                "data": {
+                    "permissions": {
+                        "update-row": {"id": "root"},
+                        "delete-row": {"id": "root"},
+                    },
+                    "tables": tables_config,
+                }
+            }
+        },
+    )
+    ds.root_enabled = True
+    db = ds.add_memory_database("test_m2m_junction_references", name="data")
+    await db.execute_write_script(JUNCTION_REFERENCES_SCHEMA)
+    await ds.invoke_startup()
+    return ds
+
+
+async def _junction_details(ds):
+    response = await ds.client.get(
+        "/data/posts/1.json?_extra=m2m,referenced_by&_m2m_size=0",
+        cookies={"ds_actor": ds.client.actor_cookie({"id": "root"})},
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    return set(data["m2m"]), {
+        item["other_table"]: tuple(item[key] for key in JUNCTION_KEYS)
+        for item in data["referenced_by"]
+    }
+
+
+@pytest.mark.parametrize(
+    "m2m_config,shown",
+    (
+        (None, {"post_tags", "post_cats", "post_places"}),
+        (["post_cats"], {"post_cats"}),
+        (False, set()),
+    ),
+)
+async def test_referenced_by_extra_marks_junction_tables(m2m_config, shown):
+    # Whether or not the m2m configuration shows a relationship, its
+    # junction table's reference says it is one, with the delete_m2m name
+    tables = {} if m2m_config is None else {"posts": {"m2m": m2m_config}}
+    ds = await _junction_references_ds(tables)
+    m2m, details = await _junction_details(ds)
+    assert m2m == shown
+    assert details["post_tags"] == (True, "post_tags", "tags", "tag_id", True, True)
+    assert details["post_cats"] == (True, "post_cats", "cats", "cat_id", True, True)
+    # Not simple, so not a relationship whose links delete_m2m deletes; and
+    # an ordinary reference: unchanged
+    not_a_junction = (False, None, None, None, None, None)
+    assert details["post_places"] == not_a_junction
+    assert details["comments"] == not_a_junction
+
+
+async def test_referenced_by_extra_configured_junction_with_data():
+    # A configured relationship through a table with data of its own
+    ds = await _junction_references_ds({"posts": {"m2m": ["post_places", "post_cats"]}})
+    _, details = await _junction_details(ds)
+    assert details["post_places"] == (
+        True,
+        "post_places",
+        "places",
+        "place_id",
+        False,
+        True,
+    )
+    assert details["post_tags"][:2] == (True, "post_tags")
+
+
+async def test_referenced_by_extra_junction_permission_denied():
+    # No delete-row on the junction: still a junction table, which the
+    # dialog warns about rather than offering to clear
+    ds = await _junction_references_ds(
+        {
+            "posts": {"m2m": False},
+            "post_tags": {"permissions": {"delete-row": False}},
+        }
+    )
+    _, details = await _junction_details(ds)
+    assert details["post_tags"] == (True, "post_tags", "tags", "tag_id", True, False)
+    assert details["post_cats"][-1] is True
+
+
+async def test_row_delete_deletes_hidden_junction_rows():
+    # What the dialog sends for a relationship hidden by the m2m configuration
+    ds = await _junction_references_ds({"posts": {"m2m": ["post_cats"]}})
+    response = await _delete(
+        ds,
+        "/data/posts/1/-/delete",
+        {"delete_m2m": ["post_tags"], "clear_references": ["comments.post_id"]},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["m2m_deleted"] == {"post_tags": 2}
+    db = ds.get_database("data")
+    assert (await db.execute("select count(*) from post_tags")).single_value() == 0
+
+
 async def test_row_delete_clear_references_list(refs_ds):
     response = await _delete(
         refs_ds,

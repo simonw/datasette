@@ -232,6 +232,40 @@ async def test_row_delete_with_links_still_works(ds):
 
 
 @needs_json_for_permissions
+async def test_referenced_by_still_marks_junction_tables(ds):
+    # The delete dialog's lookup: with no m2m extra, referenced_by still
+    # says which references are junction table rows to delete with delete_m2m
+    response = await ds.client.get(
+        "/data/movies/1.json?_extra=m2m,referenced_by&_m2m_size=0",
+        cookies=_cookies(ds),
+    )
+    data = response.json()
+    assert data["m2m"] == {}
+    assert data["m2m_error"] == M2M_NEEDS_JSON
+    [item] = data["referenced_by"]
+    assert {
+        key: item[key]
+        for key in (
+            "other_table",
+            "junction",
+            "m2m",
+            "m2m_table",
+            "m2m_column",
+            "simple_junction",
+            "can_delete",
+        )
+    } == {
+        "other_table": "movie_actors",
+        "junction": True,
+        "m2m": "movie_actors",
+        "m2m_table": "people",
+        "m2m_column": "person_id",
+        "simple_junction": True,
+        "can_delete": True,
+    }
+
+
+@needs_json_for_permissions
 async def test_relationship_list_create_and_drop_still_work(ds):
     response = await ds.client.get("/data/movies/-/m2m", cookies=_cookies(ds))
     assert response.status_code == 200, response.text

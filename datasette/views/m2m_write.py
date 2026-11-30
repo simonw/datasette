@@ -11,7 +11,8 @@ and row insert APIs, which change a row and its links in one transaction:
 """
 
 import json
-from typing import NamedTuple
+from dataclasses import dataclass, field
+from typing import Any, NamedTuple
 
 from datasette.events import DeleteRowEvent, InsertRowsEvent, UpdateRowEvent
 from datasette.m2m import (
@@ -19,6 +20,8 @@ from datasette.m2m import (
     JUNCTION_REPEATABLE_DESCRIPTION,
     M2M_MAX_SIZE,
     M2M_ROW_DEFAULT_SIZE,
+    DisplayedM2M,
+    M2MRelation,
     _displayed_from_relation,
     column_is_unique,
     delete_rows_returning_pks,
@@ -290,6 +293,7 @@ class M2MWriteResult:
         return len(self.removed_pks)
 
 
+@dataclass
 class M2MWritePlan:
     """
     A checked request to change the links of one row through one
@@ -297,6 +301,28 @@ class M2MWritePlan:
     writing, ``write()`` makes the changes using a connection that is already
     in a transaction, and ``events()`` and ``response()`` describe them.
     """
+
+    datasette: Any
+    db: Any
+    # The table whose row is being linked
+    table: str
+    # The relationship, as the table's pages show it
+    displayed: DisplayedM2M
+    relation: M2MRelation
+    # Values of the other table's key to unlink
+    remove: list = field(default_factory=list)
+    # _LinkItem for each link whose extra columns change
+    update_items: list = field(default_factory=list)
+    # _LinkToAdd for each link to insert
+    to_add: list = field(default_factory=list)
+    # The junction table's primary key columns, or ["rowid"]
+    junction_pks: list = field(default_factory=list)
+    # True if a row with a label that exists is linked rather than created
+    label_unique: bool = False
+    # The relationship's name in the m2m key of a row insert or update
+    name: str | None = None
+    # Set by resolve_add_values(), which only needs to run once
+    add_values_resolved: bool = False
 
     @classmethod
     async def prepare(cls, datasette, request, db, table, displayed, data):
@@ -306,13 +332,14 @@ class M2MWritePlan:
         Does not need the row: the row insert API prepares the links before
         the row exists.
         """
-        plan = cls()
-        plan.datasette = datasette
-        plan.db = db
-        plan.table = table
-        plan.displayed = displayed
         relation = displayed.relation
-        plan.relation = relation
+        plan = cls(
+            datasette=datasette,
+            db=db,
+            table=table,
+            displayed=displayed,
+            relation=relation,
+        )
         add, remove, update = _check_lists(data)
         plan.remove = remove
 
@@ -447,7 +474,7 @@ class M2MWritePlan:
         the other table's own value, so "3" sent for an integer key is
         stored as 3. Raises ``M2MWriteError`` naming every missing value.
         """
-        if getattr(self, "_add_values_resolved", False):
+        if self.add_values_resolved:
             return
         relation = self.relation
         pending = [
@@ -483,7 +510,7 @@ class M2MWritePlan:
             link._replace(value=found[i]) if link.create_label is None else link
             for i, link in enumerate(self.to_add)
         ]
-        self._add_values_resolved = True
+        self.add_values_resolved = True
 
     def write(self, conn, near_value):
         """

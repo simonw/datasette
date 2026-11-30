@@ -423,3 +423,25 @@ async def test_table_schema_tilde_encoded_name(name, encoded):
     # A name with no table is still a 404
     missing = "/schema_tilde_db/" + tilde_encode("no.such/table") + "/-/schema.json"
     assert (await ds.client.get(missing)).status_code == 404
+
+
+@pytest.mark.parametrize("extension", ["", ".json", ".md"])
+async def test_schema_tilde_encoded_database_name(extension):
+    """Database names are tilde-decoded, as on the database page."""
+    ds = Datasette()
+    db = ds.add_memory_database("test_schema_tilde_database", name="release.v2")
+    create = "CREATE TABLE dogs (id INTEGER PRIMARY KEY)"
+    await db.execute_write(create)
+    encoded = tilde_encode("release.v2")
+    assert encoded == "release~2Ev2"
+
+    for path in (f"/{encoded}/-/schema", f"/{encoded}/dogs/-/schema"):
+        response = await ds.client.get(path + extension)
+        assert response.status_code == 200, path
+        assert create in response.text
+        if extension == ".json":
+            assert response.json()["database"] == "release.v2"
+
+    # A database that does not exist is still a 404
+    missing = "/" + tilde_encode("no.such") + "/-/schema" + extension
+    assert (await ds.client.get(missing)).status_code == 404

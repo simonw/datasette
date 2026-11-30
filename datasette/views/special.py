@@ -1731,7 +1731,8 @@ class DatabaseSchemaView(SchemaBaseView):
     name = "database_schema"
 
     async def get(self, request):
-        database_name = request.url_vars["database"]
+        # Database names are tilde-encoded in URLs, as on the database page
+        database_name = tilde_decode(request.url_vars["database"])
         format_ = request.url_vars.get("format") or "html"
 
         # Permission check comes first, so actors without view-database
@@ -1767,7 +1768,7 @@ class TableSchemaView(SchemaBaseView):
     name = "table_schema"
 
     async def get(self, request):
-        database_name = request.url_vars["database"]
+        database_name = tilde_decode(request.url_vars["database"])
         # Table names are tilde-encoded in URLs, as on the table page
         table_name = tilde_decode(request.url_vars["table"])
         format_ = request.url_vars.get("format") or "html"

@@ -1018,8 +1018,8 @@ def _junction_kind_for_shape(columns, pks, fk_columns, pair_is_unique):
     The kind of a table with the two single-column foreign keys
     ``fk_columns``, from its ``columns``, its primary key ``pks`` and
     whether each pair of linked rows can appear only once (see
-    ``_pair_is_unique()``). Hidden columns of virtual tables are not
-    counted; generated columns are.
+    ``_pair_is_unique()``). Hidden columns of virtual tables and generated
+    columns are not counted, as for ``junction_extra_columns()``.
 
     - ``JUNCTION_PLAIN``: no columns other than the two foreign keys, apart
       from an optional single-column ``INTEGER`` primary key
@@ -1031,7 +1031,11 @@ def _junction_kind_for_shape(columns, pks, fk_columns, pair_is_unique):
     fk_columns = set(fk_columns)
     if len(fk_columns) != 2:
         return JUNCTION_REPEATABLE
-    others = [c for c in columns if c.name not in fk_columns and not c.hidden]
+    others = [
+        c
+        for c in columns
+        if c.name not in fk_columns and not c.hidden and not c.generated
+    ]
     if not others:
         return JUNCTION_PLAIN
     if (

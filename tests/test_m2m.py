@@ -5257,10 +5257,10 @@ async def test_junction_kind_partial_unique_index_is_repeatable():
 @pytest.mark.skipif(
     not supports_generated_columns(), reason="Generated columns need SQLite 3.31"
 )
-async def test_junction_kind_counts_generated_columns():
-    # A generated column is a column of its own, like any other: only hidden
-    # columns of virtual tables are not counted. With no key on the pair the
-    # pair can repeat
+async def test_junction_kind_ignores_generated_columns():
+    # A generated column is not counted, as it is not an extra column: two
+    # foreign keys and a generated column make a plain junction table, even
+    # with no key on the pair
     from datasette.m2m import junction_kind
 
     ds = Datasette(memory=True)
@@ -5269,9 +5269,20 @@ async def test_junction_kind_counts_generated_columns():
         "create table xs (id integer primary key); "
         "create table ys (id integer primary key); "
         "create table j (a references xs(id), b references ys(id), "
+        "ab text generated always as (a || '-' || b)); "
+        "create table k (id integer primary key, a references xs(id), "
+        "b references ys(id), ab text generated always as (a || '-' || b) "
+        "stored); "
+        "create table e (a references xs(id), b references ys(id), note text, "
+        "ab text generated always as (a || '-' || b), primary key (a, b)); "
+        "create table r (a references xs(id), b references ys(id), note text, "
         "ab text generated always as (a || '-' || b));"
     )
-    assert await junction_kind(db, "j") == "repeatable"
+    assert await junction_kind(db, "j") == "plain"
+    assert await junction_kind(db, "k") == "plain"
+    # Real extra columns still count, with or without a unique pair
+    assert await junction_kind(db, "e") == "extra_columns"
+    assert await junction_kind(db, "r") == "repeatable"
 
 
 # A junction table with extra columns whose primary key is its own id, with

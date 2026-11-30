@@ -266,7 +266,7 @@ Plain junction tables and junction tables with extra columns are **junction tabl
 
 A plain junction table stays plain even if nothing stops a pair from appearing twice, since a second row with nothing but the same two keys says nothing more.
 
-Hidden columns of virtual tables are not counted as columns, but generated columns are. ``WITHOUT ROWID`` makes no difference.
+Hidden columns of virtual tables and generated columns are not counted as columns. ``WITHOUT ROWID`` makes no difference.
 
 Some examples, for a table with foreign keys ``a`` and ``b``:
 

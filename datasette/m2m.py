@@ -100,10 +100,9 @@ class M2MRelation:
     @property
     def name(self):
         "The relationship's name, as used in query string keys"
-        name = tilde_encode(self.junction)
-        if self.far_column_explicit:
-            name += "." + tilde_encode(self.far_column)
-        return name
+        return m2m_relation_name(
+            self.junction, self.far_column if self.far_column_explicit else None
+        )
 
     def subquery(self, far_sql):
         """
@@ -166,6 +165,19 @@ def m2m_filter_key(name, lookup="exact"):
     if parse_m2m_key(key)[2] != "exact" or name.rsplit("__", 1)[-1] == "exact":
         key += "__exact"
     return key
+
+
+def m2m_relation_name(junction, far_column):
+    """
+    The name of the relationship through ``junction``, with ``far_column``
+    if it is needed to identify it: the reverse of ``parse_m2m_name()``.
+    ``resolve_m2m_relation()`` with the same arguments gives a relationship
+    with this name.
+    """
+    name = tilde_encode(junction)
+    if far_column is not None:
+        name += "." + tilde_encode(far_column)
+    return name
 
 
 def parse_m2m_name(name):
@@ -1367,8 +1379,20 @@ async def _displayed_from_relation(
     )
 
 
-async def displayed_m2m_relations_for_table(datasette, request, database, table):
+async def displayed_m2m_relations_for_table(
+    datasette, request, database, table, only_name=None
+):
     "See ``_displayed_m2m_relations_for_table()``, worked out once per request"
+    if only_name is not None:
+        return await _memoized(
+            datasette,
+            request,
+            database,
+            ("displayed", table, only_name),
+            lambda: _displayed_m2m_relations_for_table(
+                datasette, request, database, table, only_name
+            ),
+        )
     return await _memoized(
         datasette,
         request,
@@ -1378,7 +1402,9 @@ async def displayed_m2m_relations_for_table(datasette, request, database, table)
     )
 
 
-async def _displayed_m2m_relations_for_table(datasette, request, database, table):
+async def _displayed_m2m_relations_for_table(
+    datasette, request, database, table, only_name=None
+):
     """
     The many-to-many relationships to show automatically on the table and
     row pages for ``table``.
@@ -1395,6 +1421,10 @@ async def _displayed_m2m_relations_for_table(datasette, request, database, table
 
     The actor must be able to view the junction table and the other table.
     Only tables with a single-column primary key are supported.
+
+    With ``only_name``, just the relationships of the list that are named
+    ``only_name``, in the same order: the others are not resolved, which
+    saves their permission checks when only one is wanted.
     """
     db = datasette.get_database(database)
     if not await db.table_exists(table):
@@ -1438,6 +1468,11 @@ async def _displayed_m2m_relations_for_table(datasette, request, database, table
                 continue
             try:
                 junction, far_column = parse_m2m_name(name)
+                if (
+                    only_name is not None
+                    and m2m_relation_name(junction, far_column) != only_name
+                ):
+                    continue
                 relation = await resolve_m2m_relation(
                     datasette, request, database, table, junction, far_column
                 )
@@ -1459,13 +1494,18 @@ async def _displayed_m2m_relations_for_table(datasette, request, database, table
                 displayed.append(item)
         return displayed
 
-    return await detected_m2m_relations_for_table(datasette, request, database, table)
+    return await detected_m2m_relations_for_table(
+        datasette, request, database, table, only_name
+    )
 
 
-async def detected_m2m_relations_for_table(datasette, request, database, table):
+async def detected_m2m_relations_for_table(
+    datasette, request, database, table, only_name=None
+):
     """
     The relationships that ``displayed_m2m_relations_for_table()`` shows for
     ``table`` when it has no ``m2m`` configuration: the heuristic alone.
+    With ``only_name``, just those named ``only_name``.
     """
     db = datasette.get_database(database)
     if not await db.table_exists(table):
@@ -1481,6 +1521,11 @@ async def detected_m2m_relations_for_table(datasette, request, database, table):
         else:
             far_columns = [None]
         for far_column in far_columns:
+            if (
+                only_name is not None
+                and m2m_relation_name(junction, far_column) != only_name
+            ):
+                continue
             try:
                 relation = await resolve_m2m_relation(
                     datasette, request, database, table, junction, far_column

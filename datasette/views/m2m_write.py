@@ -215,8 +215,10 @@ def _not_editable_message(displayed, table):
 
 
 async def _find_relation(datasette, request, db, table, name):
+    # Only the relationships with this name are resolved, not every one that
+    # the table page shows, each with its own permission checks
     for displayed in await displayed_m2m_relations_for_table(
-        datasette, request, db.name, table
+        datasette, request, db.name, table, only_name=name
     ):
         if displayed.name == name:
             return displayed

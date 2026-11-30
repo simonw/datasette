@@ -4704,7 +4704,11 @@ function tableAlterM2MJunctionItem(state, junction) {
     details.push("Not shown on this table's pages.");
   }
   if (junction.read_only_reason) {
-    details.push("Read-only. " + m2mSentence(junction.read_only_reason));
+    details.push(
+      "Can't be removed here. " +
+        m2mSentence(junction.read_only_reason) +
+        " Edit its rows, or drop it, on its own table page.",
+    );
   }
   var action = null;
   if (junction.can_remove) {

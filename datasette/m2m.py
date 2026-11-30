@@ -611,8 +611,9 @@ class DisplayedM2M:
     def editable(self):
         """
         Links can only be added, removed or changed through relationships
-        that are configured, or whose junction table is simple. Other
-        detected relationships are read-only.
+        that are configured, or whose junction table is simple. The links of
+        other detected relationships can only be changed by editing the
+        junction table's own rows.
         """
         return self.configured or self.simple_junction
 
@@ -1086,8 +1087,8 @@ async def _displayed_from_relation(
 
     ``configured`` is True for relationships listed in the table's ``m2m``
     configuration. Unless it is, a relationship whose junction table is not
-    simple (see ``junction_is_simple()``) is read-only: ``can_add``,
-    ``can_remove`` and ``can_update`` are all False.
+    simple (see ``junction_is_simple()``) cannot have its links changed
+    through it: ``can_add``, ``can_remove`` and ``can_update`` are all False.
 
     ``pill_config`` is the ``pill_columns`` key of the relationship's
     configuration entry, if it has one, see ``pill_columns_for()``.
@@ -1199,8 +1200,8 @@ async def _displayed_m2m_relations_for_table(datasette, request, database, table
     Without configuration these are the tables with exactly two
     single-column foreign keys, see ``_junction_candidates()``. Those that
     are not simple junction tables (``junction_is_simple()``) are only shown
-    if the foreign key column pointing at ``table`` is indexed, and are
-    read-only. The ``m2m`` table configuration key
+    if the foreign key column pointing at ``table`` is indexed, and their
+    links cannot be changed through them. The ``m2m`` table configuration key
     can be ``false`` to show none, or a list of relationship names
     (``"junction"`` or ``"junction.far_column"``), or dictionaries with
     ``name`` and an optional ``label``, to show exactly those.

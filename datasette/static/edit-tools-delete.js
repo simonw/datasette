@@ -452,8 +452,9 @@ function rowDeleteReferencesFromJson(data) {
     var relation = m2m[name];
     var simple = relation.simple_junction !== false;
     if (!simple && !relation.can_remove) {
-      // A read-only relationship through a table that is not a simple
-      // junction table: its rows are listed with the other references
+      // A relationship through a table that is not a simple junction
+      // table, whose links can't be deleted through it: its rows are listed
+      // with the other references
       return;
     }
     var key = relation.junction + "\u0000" + relation.near_column;

@@ -75,7 +75,7 @@ A junction table is a **simple junction table** if, as well as that:
 Other junction tables
 ~~~~~~~~~~~~~~~~~~~~~
 
-A table such as ``reviews (id, movie_id, user_id, stars, body)`` is a junction table, but not a simple one: it has other columns, and its primary key is not its two foreign keys. Its rows hold data of their own, not just links. Relationships through junction tables like this are shown, and can be used for filtering and faceting, but they are read-only: links cannot be added, removed or changed through them, in the row edit dialog or with the :ref:`write API <M2MWriteView>`, and deleting a row does not delete them.
+A table such as ``reviews (id, movie_id, user_id, stars, body)`` is a junction table, but not a simple one: it has other columns, and its primary key is not its two foreign keys. Its rows hold data of their own, not just links. Relationships through junction tables like this are shown, and can be filtered and faceted by. Their links cannot be added, removed or changed from the rows they link, though: the row edit and insert dialogs of the two tables have no link field for them, the link :ref:`write API <M2MWriteView>` and the ``m2m`` key of the row update and insert APIs refuse them, and deleting a row does not delete them. Their rows are edited like those of any other table, on the junction table's own pages or with the ordinary row APIs: a review is edited on the ``reviews`` table. The right half of each split pill links to the junction table row, where it can be edited. To edit the links from the rows they link, list the relationship in the :ref:`m2m table configuration <table_configuration_m2m>`.
 
 They are also only shown if the foreign key column that points at the table is indexed, as the first column of an index without a ``where`` clause. Tables like these are often large tables of data, where showing the relationship without an index would make the page slow:
 
@@ -83,7 +83,7 @@ They are also only shown if the foreign key column that points at the table is i
 
     create index reviews_movie_id on reviews(movie_id);
 
-Listing a relationship in the :ref:`m2m table configuration <table_configuration_m2m>` makes it editable, by actors with the :ref:`permissions <many_to_many_permissions>`, whether or not its junction table is simple, and shows it whether or not it is indexed. The ``simple_junction`` key of the :ref:`m2m extra <json_api_m2m_extra>` says whether a relationship's junction table is simple.
+Listing a relationship in the :ref:`m2m table configuration <table_configuration_m2m>` lets actors with the :ref:`permissions <many_to_many_permissions>` add, remove and change its links from the rows they link, whether or not its junction table is simple, and shows it whether or not it is indexed. The ``simple_junction`` key of the :ref:`m2m extra <json_api_m2m_extra>` says whether a relationship's junction table is simple.
 
 Tables that are not junction tables
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -143,7 +143,7 @@ Some junction tables can link the same pair of rows more than once. ``reviews (i
 Configuring relationships
 -------------------------
 
-The ``m2m`` table configuration key controls which relationships are shown for a table. Set it to ``false`` to show none, or to a list of relationship names to show exactly those, in that order, with optional labels and :ref:`pill columns <many_to_many_pill_columns>`. Listing a relationship also makes it editable when its junction table is not simple. See :ref:`table_configuration_m2m`.
+The ``m2m`` table configuration key controls which relationships are shown for a table. Set it to ``false`` to show none, or to a list of relationship names to show exactly those, in that order, with optional labels and :ref:`pill columns <many_to_many_pill_columns>`. Listing a relationship also lets its links be edited from the rows they link when its junction table is not simple. See :ref:`table_configuration_m2m`.
 
 .. _many_to_many_labels:
 
@@ -421,7 +421,7 @@ Removing a relationship drops its junction table, deleting all of its links and 
 In the alter table dialog
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The alter table dialog has a "Relationships" section after the columns. It lists the junction tables that link the table to other tables, each with the related table, the name of the junction table, linking to it, and the number of links, counted up to 10,000. It also names any extra columns, says if a relationship is not shown because of the table's configuration, and marks relationships through junction tables that are not :ref:`simple <many_to_many_detection>` as read-only.
+The alter table dialog has a "Relationships" section after the columns. It lists the junction tables that link the table to other tables, each with the related table, the name of the junction table, linking to it, and the number of links, counted up to 10,000. It also names any extra columns, says if a relationship is not shown because of the table's configuration, and says of each junction table that is not :ref:`simple <many_to_many_detection>` that it can't be removed here, since its rows may hold data of their own. Its rows can still be edited, and the table dropped, on its own table page.
 
 Nothing is created or dropped straight away. Changes to relationships are made in the dialog alongside changes to the columns, listed together under "Review changes", and applied together by "Apply changes", in a single transaction: if any of them fails, none of them are applied. "Cancel" discards all of them.
 

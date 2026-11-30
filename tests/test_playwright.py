@@ -7262,7 +7262,7 @@ def _m2m_schema_server(tmp_path, extra_tables=None):
             role text,
             primary key (movie_id, person_id)
         );
-        -- Not a simple junction table: listed, read-only
+        -- Not a simple junction table: listed, but can't be removed there
         create table reviews (
             id integer primary key,
             movie_id integer references movies(id),
@@ -7420,7 +7420,8 @@ def test_m2m_alter_dialog_stages_added_relationship(page, m2m_schema_server):
     assert "3 links" in actors.inner_text()
     assert "Extra columns: role." in actors.inner_text()
     reviews = section.locator('.m2m-schema-item[data-junction="reviews"]')
-    assert "Read-only. Not a simple junction table" in reviews.inner_text()
+    assert "Can't be removed here. Not a simple junction table" in reviews.inner_text()
+    assert "Edit its rows, or drop it, on its own table page." in reviews.inner_text()
     assert reviews.locator("button").count() == 0
     save = dialog.locator(".table-alter-save")
     assert save.is_disabled()

@@ -1836,7 +1836,7 @@ Each relationship is keyed by its :ref:`name <many_to_many_names>` and has the f
 ``extra_columns``
     The junction table's :ref:`extra columns <many_to_many_extra_columns>`, such as a ``role``, or an empty list if it has none. Each one is an object with the column's ``name``, its declared ``type`` (an empty string if it has none), ``notnull`` (``true`` if the column is ``NOT NULL``), ``has_default`` (``true`` if it has a default value), ``default`` (the default as a SQL expression, or ``null``), ``sqlite_type`` (the type affinity, such as ``TEXT``), ``column_type`` (an assigned :ref:`column type <table_configuration_column_types>` as ``{"type", "config"}``, or ``null``) and ``autocomplete_url`` (an :ref:`autocomplete endpoint <TableAutocompleteView>` if the column is a foreign key to a table with a single-column primary key, otherwise ``null``). A column that is ``notnull`` without a default must be given a value when a link is added.
 ``simple_junction``
-    ``true`` if the junction table is a :ref:`simple junction table <many_to_many_detection>`. Relationships through other junction tables are read-only unless they are configured.
+    ``true`` if the junction table is a :ref:`simple junction table <many_to_many_detection>`. Unless they are configured, the links of relationships through other junction tables cannot be added, removed or changed through the relationship, by the link write API or the ``m2m`` key of the row APIs; the junction table's rows can still be changed with the ordinary row APIs.
 ``unique_pair``
     ``true`` if the junction table can link a pair of rows only once: its primary key, or a unique index without a ``where`` clause, is exactly the two foreign key columns, in either order. If it is ``false`` the same pair can be linked more than once, and removing the related row with the link API removes every link between them.
 ``pill_columns``, ``pill_columns_more`` and ``pill_columns_error``
@@ -3016,7 +3016,7 @@ Each named relationship needs the :ref:`actions_delete_row` permission on its ju
 
 - ``delete_m2m must be a list of relationship names``, ``400``, for anything that is not a list of strings, including ``true``, ``false`` and ``null``.
 - ``Not a many-to-many relationship of movies: nope. Use one of: movie_actors, ...``, ``400``, for an unknown name.
-- ``Cannot delete links through reviews: not a simple junction table. ...``, ``400``, for a relationship through a junction table that is not simple and is not configured, since those relationships are read-only.
+- ``Cannot delete links through reviews: not a simple junction table. ...``, ``400``, for a relationship through a junction table that is not simple and is not configured, since its links cannot be changed through the relationship. Delete those rows with the junction table's own row delete API, or clear their foreign key with ``clear_references``.
 - ``Permission denied: need delete-row on movie_genres``, ``403``.
 - ``Database is immutable``, ``403``.
 

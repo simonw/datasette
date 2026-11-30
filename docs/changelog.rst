@@ -9,6 +9,9 @@ Changelog
 Unreleased
 ----------
 
+Many-to-many relationships
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 - Datasette now shows :ref:`many-to-many relationships <many_to_many>`. It detects junction tables - tables with exactly two single-column foreign keys - and adds a column to the table page for each relationship, up to the first 10 detected for a table unless its configuration lists them (:ref:`many_to_many_detection_limit`), showing up to five related rows for each row as pills, with a link to the full list, and a "Related rows" section to the row page. The "via" part of each relationship's heading links to the junction table, filtered to the row's links on the row page. Related rows are fetched with one extra query per relationship, subject to :ref:`setting_facet_time_limit_ms`, and need SQLite's JSON functions: without them relationships are not shown, and nothing fails. (:issue:`621`)
 
   - Pills for a junction table with :ref:`extra columns <many_to_many_extra_columns>` are split in two: the related row on the left, and on the right a link to the junction table row showing the values of its first two text or number columns, such as a ``role``, followed by "+N" for any others, with every value in its tooltip. See :ref:`many_to_many_pill_columns`.
@@ -22,23 +25,35 @@ Unreleased
   - The create table and alter table dialogs have a "Relationships" section, for creating relationships, which creates a junction table, and removing them, which drops it. See :ref:`many_to_many_creating`.
   - New ``?_extra=m2m`` and ``?_extra=m2m_through`` extras for table and row JSON, and a ``?_extra=foreign_key_details`` row extra. See :ref:`json_api_m2m`.
   - New APIs: ``POST /<database>/<table>/<row-pks>/-/m2m/<relationship>`` for adding, removing and changing links (:ref:`M2MWriteView`), and ``GET /<database>/<table>/-/m2m`` for listing a table's relationships (:ref:`M2MRelationshipsView`).
-  - New options for existing write APIs: an ``m2m`` key for the :ref:`row update <RowUpdateView_m2m>`, :ref:`row insert <TableInsertView_m2m>` and :ref:`create table <TableCreateView>` APIs, ``add_m2m`` and ``drop_m2m`` operations for the :ref:`alter table API <TableAlterView_m2m>`, which do not need ``alter-table`` on their own, and ``delete_m2m`` and ``clear_references`` keys for the :ref:`row delete API <RowDeleteView_delete_m2m>`. A row delete request sent as ``application/json`` must now have a valid JSON body; other bodies are ignored, as before.
+  - New options for existing write APIs: an ``m2m`` key for the :ref:`row update <RowUpdateView_m2m>`, :ref:`row insert <TableInsertView_m2m>` and :ref:`create table <TableCreateView>` APIs, ``add_m2m`` and ``drop_m2m`` operations for the :ref:`alter table API <TableAlterView_m2m>`, which do not need ``alter-table`` on their own, and ``delete_m2m`` and ``clear_references`` keys for the :ref:`row delete API <RowDeleteView_delete_m2m>`.
   - Custom table templates get ``m2m_columns`` and ``row.m2m_cells``, and row templates get ``m2m_sections``. Relationship columns have the CSS classes ``m2m-col`` and ``m2m-col-NAME`` and a ``data-m2m="NAME"`` attribute. See :ref:`customization_custom_templates`.
+
+Breaking changes
+~~~~~~~~~~~~~~~~
+
+- **Backwards incompatible:** the ``?_through={json}`` table filter has been removed, replaced by ``?_m2m.TABLE.COLUMN=value``. Unlike ``?_through=``, ``?_m2m.`` only matches against foreign key columns. For now table pages redirect ``?_through=`` to the equivalent ``?_m2m.`` URL, in every format, and return a ``400`` error for a ``?_through=`` that cannot be translated. The redirect will be removed in a later release. See the :ref:`upgrade guide <upgrade_guide_v1_through>`. (:issue:`621`)
+- **Backwards incompatible:** the :ref:`drop table API <TableDropView>` now only drops the table if ``confirm`` is the JSON boolean ``true``. Previously any truthy value, such as ``"false"``, ``"no"`` or ``1``, dropped the table. Clients that send something other than a boolean now get a ``400`` error, ``confirm must be true or false``, and the table is not dropped; ``false`` or no ``confirm`` still returns the preview.
+- **Backwards incompatible:** a request to the :ref:`row delete API <RowDeleteView>` sent as ``application/json`` must now have a valid JSON body, otherwise it returns a ``400`` error. A request with no body, or a body of another content type, deletes the row as before.
+
+Other features
+~~~~~~~~~~~~~~
 
 - The :ref:`/-/jump <JumpView>` endpoint has a new ``?database=`` parameter, for returning only the items that belong to a database, such as its tables.
 - New ``?_extra=row_paths`` table extra: the path of each row in ``rows``, as used in its row page URL, in the same order. The :ref:`insert <TableInsertView>` and :ref:`upsert <TableUpsertView>` APIs return the same ``row_paths`` list alongside ``rows`` when rows are returned.
 - The ``foreign_key_tables`` row extra, used for the "Referenced by" section of the row page, stops each ``count`` at 10,000, with a new ``count_capped`` key that is ``true`` if there are more, and counts under the :ref:`setting_facet_time_limit_ms` time limit. If counting takes too long every ``count`` is ``null``, rather than the list being empty.
-- A ``rename-table`` :ref:`event <events>` is no longer recorded when a single write drops one table and creates or rebuilds another. The new table can be given the storage that the dropped table had, which looked like a rename. A rename is now only reported if the table has the same definition before and after.
-- The :ref:`table schema <TableSchemaView>` pages, ``/<database>/<table>/-/schema`` and its ``.json`` and ``.md`` versions, find tables whose names are :ref:`tilde encoded <internals_tilde_encoding>` in the URL, such as names containing a ``/`` or a ``.``. They returned a 404 for those tables.
-- The database and table schema pages, ``/<database>/-/schema`` and ``/<database>/<table>/-/schema``, find databases whose names are :ref:`tilde encoded <internals_tilde_encoding>` in the URL, such as a database called ``release.v2``. They returned a 404 for those databases.
-- Datasette now depends on ``sqlite-utils>=4.2.2``. With earlier versions the :ref:`alter table API <TableAlterView>` could lose a table's ``UNIQUE`` constraints, ``CHECK`` constraints and column collations, and made a nullable column ``NOT NULL`` when asked to keep it nullable, and the :ref:`upsert API <TableUpsertView>` could overwrite values with ``NULL`` when rows in one request had different keys.
-- **Backwards incompatible:** the ``?_through={json}`` table filter has been removed, replaced by ``?_m2m.TABLE.COLUMN=value``. Unlike ``?_through=``, ``?_m2m.`` only matches against foreign key columns. For now table pages redirect ``?_through=`` to the equivalent ``?_m2m.`` URL, in every format, and return a ``400`` error for a ``?_through=`` that cannot be translated. The redirect will be removed in a later release. See the :ref:`upgrade guide <upgrade_guide_v1_through>`. (:issue:`621`)
-- The :ref:`drop table API <TableDropView>` now only drops the table if ``confirm`` is the JSON boolean ``true``. Previously any truthy value, such as ``"false"``, ``"no"`` or ``1``, dropped the table. Clients that send something other than a boolean now get a ``400`` error, ``confirm must be true or false``, and the table is not dropped; ``false`` or no ``confirm`` still returns the preview.
-- A write that drops one table and creates or rebuilds another no longer records a :class:`~datasette.events.RenameTableEvent` when the second table reuses the first one's storage.
-- The list of suggestions shown by Datasette's autocomplete fields is attached to its input, so it is placed correctly with the on-screen keyboard open in iOS Safari. A search response that arrives after a suggestion was chosen, or the box was closed or emptied, is ignored.
-- The :ref:`foreign key targets endpoint <DatabaseForeignKeyTargetsView>` used by the create and alter table dialogs no longer fails for a database with a table or view named ``pragma_table_info``.
 - Arbitrary SQL queries can now use ``explain`` and ``explain query plan`` with ``insert``, ``update``, ``delete`` and ``replace`` statements.
+- Datasette now depends on ``sqlite-utils>=4.2.2``. With earlier versions the :ref:`alter table API <TableAlterView>` could lose a table's ``UNIQUE`` constraints, ``CHECK`` constraints and column collations, and made a nullable column ``NOT NULL`` when asked to keep it nullable, and the :ref:`upsert API <TableUpsertView>` could overwrite values with ``NULL`` when rows in one request had different keys.
+
+Bug fixes
+~~~~~~~~~
+
 - Renaming a table using the :ref:`alter table API <TableAlterView>` or the alter table dialog now updates the foreign keys in other tables that reference it on every build of SQLite 3.26.0 or later. Previously those foreign keys were left pointing at the old name on builds where ``PRAGMA legacy_alter_table`` is on by default, including the SQLite that ships with macOS.
+- A ``rename-table`` :ref:`event <events>` is no longer recorded when a single write drops one table and creates or rebuilds another. The new table can be given the storage that the dropped table had, which looked like a rename. A rename is now only reported if the table has the same definition before and after.
+- The schema pages, ``/<database>/-/schema`` and ``/<database>/<table>/-/schema`` with their ``.json`` and ``.md`` versions, find databases and tables whose names are :ref:`tilde encoded <internals_tilde_encoding>` in the URL, such as a database called ``release.v2`` or a table name containing a ``/`` or a ``.``. They returned a 404 for those databases and tables.
+- The :ref:`foreign key targets endpoint <DatabaseForeignKeyTargetsView>` used by the create and alter table dialogs no longer fails for a database with a table or view named ``pragma_table_info``.
+- The list of suggestions shown by Datasette's autocomplete fields is attached to its input, so it is placed correctly with the on-screen keyboard open in iOS Safari. A search response that arrives after a suggestion was chosen, or the box was closed or emptied, is ignored.
+- Table pages no longer leave rows with a ``null`` primary key out of the count of rows before the current page, as used by ``?_count=before``, when the check for null primary keys runs out of time on a large table.
+- Long breadcrumbs in the header now wrap at word boundaries, including after each underscore in a database or table name, instead of breaking in the middle of a word. (:pr:`3128`)
 
 .. _v1_0_a44:
 

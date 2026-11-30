@@ -945,8 +945,8 @@ Returns a database object for reading and writing to the private :ref:`internal 
 
 .. _datasette_get_set_metadata:
 
-Getting and setting metadata
-----------------------------
+Getting, setting and deleting metadata
+--------------------------------------
 
 Metadata about the instance, databases, tables and columns is stored in tables in :ref:`internals_internal`. The following methods are the supported API for plugins to read and update that stored metadata.
 
@@ -1066,6 +1066,20 @@ await .set_column_metadata(self, database_name, resource_name, column_name, key,
 Adds a new metadata entry for the specified column.
 Any previous column-level metadata entry with the same ``key`` will be overwritten.
 Internally upserts the value into the  the ``metadata_columns`` table inside the :ref:`internal database <internals_internal>`.
+
+.. _datasette_delete_metadata:
+
+Deleting metadata
+~~~~~~~~~~~~~~~~~
+
+Plugins can use these methods to delete stored metadata.
+
+- ``await datasette.delete_instance_metadata(key=None)``
+- ``await datasette.delete_database_metadata(database_name, key=None)``
+- ``await datasette.delete_resource_metadata(database_name, resource_name, key=None)``
+- ``await datasette.delete_column_metadata(database_name, resource_name, column_name, key=None)``
+
+Pass a ``key`` to delete that entry. Omit ``key`` or pass ``None`` to clear the entries at the specified level. Deleting a missing entry succeeds.
 
 .. _datasette_stored_queries:
 
@@ -3021,7 +3035,7 @@ You can also set the ``DATASETTE_INTERNAL`` environment variable to specify this
 
 Datasette maintains tables called ``catalog_databases``, ``catalog_tables``, ``catalog_views``, ``catalog_columns``, ``catalog_indexes``, ``catalog_foreign_keys`` with details of the attached databases and their schemas. The ``hidden`` column on ``catalog_tables`` is ``1`` for :ref:`hidden tables <DatabaseView_hidden>`. These tables should not be considered a stable API - they may change between Datasette releases.
 
-Metadata is stored in tables ``metadata_instance``, ``metadata_databases``, ``metadata_resources`` and ``metadata_columns``. Plugins can interact with these tables via the :ref:`get_*_metadata() and set_*_metadata() methods <datasette_get_set_metadata>`.
+Metadata is stored in tables ``metadata_instance``, ``metadata_databases``, ``metadata_resources`` and ``metadata_columns``. Plugins can interact with these tables via the :ref:`get_*_metadata(), set_*_metadata() and delete_*_metadata() methods <datasette_get_set_metadata>`.
 
 The internal database is not exposed in the Datasette application by default, which means private data can safely be stored without worry of accidentally leaking information through the default Datasette interface and API. However, other plugins do have full read and write access to the internal database.
 

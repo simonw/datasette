@@ -311,6 +311,45 @@ async def test_apply_metadata_json():
     assert value == '{"nested": [1, 2, 3]}'
 
 
+@pytest.mark.parametrize(
+    "level, scope, other_scopes",
+    [
+        ("instance", (), []),
+        ("database", ("db",), [("other",)]),
+        ("resource", ("db", "items"), [("other", "items"), ("db", "notes")]),
+        (
+            "column",
+            ("db", "items", "name"),
+            [
+                ("other", "items", "name"),
+                ("db", "notes", "name"),
+                ("db", "items", "id"),
+            ],
+        ),
+    ],
+)
+async def test_delete_metadata(datasette, level, scope, other_scopes):
+    await datasette.refresh_schemas()
+    get_metadata = getattr(datasette, f"get_{level}_metadata")
+    set_metadata = getattr(datasette, f"set_{level}_metadata")
+    await set_metadata(*scope, "description", "Old description")
+    await set_metadata(*scope, "title", "Keep this")
+    for other_scope in other_scopes:
+        await set_metadata(*other_scope, "description", "Other description")
+
+    remaining_metadata = await get_metadata(*scope)
+    del remaining_metadata["description"]
+    delete_metadata = getattr(datasette, f"delete_{level}_metadata")
+    await delete_metadata(*scope, "description")
+    await delete_metadata(*scope, "description")
+    assert await get_metadata(*scope) == remaining_metadata
+
+    await delete_metadata(*scope)
+    assert await get_metadata(*scope) == {}
+    for other_scope in other_scopes:
+        assert await get_metadata(*other_scope) == {"description": "Other description"}
+
+
 async def test_allowed_resources_sql(datasette):
     result = await datasette.allowed_resources_sql(
         action="view-table",

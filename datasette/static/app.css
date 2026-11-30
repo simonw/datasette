@@ -3826,7 +3826,10 @@ dialog.row-delete-dialog {
     overflow-wrap: anywhere;
 }
 
-.row-delete-message .row-delete-label[hidden] {
+.row-delete-message .row-delete-label[hidden],
+.row-delete-message .row-delete-references[hidden],
+.row-delete-options-intro[hidden],
+.row-delete-links-option[hidden] {
     display: none;
 }
 
@@ -3873,12 +3876,9 @@ dialog.row-delete-dialog {
 }
 
 /* What links to the row, loaded when the dialog opens */
-.row-delete-message .row-delete-references {
+.row-delete-message .row-delete-references,
+.row-delete-message .row-delete-linked {
     margin: 0 0 0.6rem;
-}
-
-.row-delete-message .row-delete-references[hidden] {
-    display: none;
 }
 
 .row-delete-message .row-delete-checking {
@@ -3887,10 +3887,6 @@ dialog.row-delete-dialog {
 
 /* "Linked to 19 rows via 6 tables", which opens to a line per
    relationship */
-.row-delete-message .row-delete-linked {
-    margin: 0 0 0.6rem;
-}
-
 .row-delete-message .row-delete-linked-summary {
     padding: 2px 8px;
     border-left: 3px solid #c5d9f2;
@@ -3962,18 +3958,10 @@ dialog.row-delete-dialog {
     font-size: 0.9rem;
 }
 
-.row-delete-options-intro[hidden] {
-    display: none;
-}
-
 .row-delete-links-option {
     margin: 0;
     padding: 12px 24px 0;
     font-size: 0.95rem;
-}
-
-.row-delete-links-option[hidden] {
-    display: none;
 }
 
 .row-delete-links-choice {
@@ -7571,7 +7559,8 @@ table.rows-and-columns td[data-m2m] {
         margin-top: 0.2rem;
     }
 }
-a.m2m-item:is(:link, :visited) {
+a.m2m-item:is(:link, :visited),
+.m2m-schema-pill {
     display: inline-block;
     padding: 0 0.45rem;
     border: 1px solid #c5d9f2;
@@ -7580,19 +7569,24 @@ a.m2m-item:is(:link, :visited) {
     color: #1e4f8f;
     font-size: 0.8125rem;
     line-height: 1.5;
-    text-decoration: none;
     white-space: nowrap;
     /* Each name is truncated on its own, so the list is always all visible */
     max-width: min(16rem, 100%);
     overflow: hidden;
     text-overflow: ellipsis;
+}
+a.m2m-item:is(:link, :visited) {
+    text-decoration: none;
     vertical-align: top;
 }
 /* Pills look the same whether or not the linked row has been visited: these
    out-rank the visited link colours for table cells and row fields */
 table.rows-and-columns td a.m2m-item:is(:link, :visited),
 .row-field-value a.m2m-item:is(:link, :visited),
-.row-m2m a.m2m-item:is(:link, :visited) {
+.row-m2m a.m2m-item:is(:link, :visited),
+.m2m-item-split > a.m2m-item-label:is(:link, :visited),
+table.rows-and-columns td .m2m-item-split > a.m2m-item-label:is(:link, :visited),
+.row-m2m .m2m-item-split > a.m2m-item-label:is(:link, :visited) {
     color: #1e4f8f;
     text-decoration: none;
 }
@@ -7669,15 +7663,10 @@ a.m2m-item:hover {
     min-width: 2.75em;
     box-sizing: border-box;
 }
-/* #1e4f8f is 7.4:1 on #eef5fd. #4a6585 is 5.8:1 on #f8fbff, and 4.9:1 on
-   the #dbe9fb hover background. These out-rank the visited link colours
-   for table cells and row fields, as for plain pills */
-.m2m-item-split > a.m2m-item-label:is(:link, :visited),
-table.rows-and-columns td .m2m-item-split > a.m2m-item-label:is(:link, :visited),
-.row-m2m .m2m-item-split > a.m2m-item-label:is(:link, :visited) {
-    color: #1e4f8f;
-    text-decoration: none;
-}
+/* The label is #1e4f8f, like plain pills: 7.4:1 on #eef5fd. #4a6585 is
+   5.8:1 on #f8fbff, and 4.9:1 on the #dbe9fb hover background. These
+   out-rank the visited link colours for table cells and row fields, as for
+   plain pills */
 .m2m-item-split > .m2m-item-extra,
 table.rows-and-columns td .m2m-item-split > a.m2m-item-extra:is(:link, :visited),
 .row-m2m .m2m-item-split > a.m2m-item-extra:is(:link, :visited) {
@@ -7768,9 +7757,7 @@ a.m2m-total:is(:link, :visited) {
     opacity: 0.7;
     cursor: progress;
 }
-.m2m-editor datasette-autocomplete {
-    max-width: none;
-}
+.m2m-editor datasette-autocomplete,
 .m2m-editor datasette-autocomplete input[type="text"].m2m-editor-input {
     max-width: none;
 }
@@ -7785,9 +7772,6 @@ a.m2m-total:is(:link, :visited) {
 .m2m-editor-summary {
     color: var(--muted);
     font-size: 0.8rem;
-}
-.m2m-editor-filter[hidden] {
-    display: none;
 }
 .m2m-editor-filter-input {
     width: 11rem;
@@ -7808,9 +7792,6 @@ a.m2m-total:is(:link, :visited) {
 /* An open form is not squeezed into the scrolling list */
 .m2m-editor-chips:has(.m2m-chip-form) {
     max-height: none;
-}
-.m2m-editor-chips[hidden] {
-    display: none;
 }
 .m2m-chip {
     position: relative;
@@ -8003,9 +7984,6 @@ button.m2m-editor-more {
     justify-self: start;
     font-size: 0.85rem;
 }
-button.m2m-editor-more[hidden] {
-    display: none;
-}
 .m2m-editor-message,
 .m2m-editor-note {
     margin: 0;
@@ -8015,6 +7993,9 @@ button.m2m-editor-more[hidden] {
 .m2m-editor-note a:is(:link, :visited, :hover, :focus, :active) {
     color: #1e4f8f;
 }
+.m2m-editor-filter[hidden],
+.m2m-editor-chips[hidden],
+button.m2m-editor-more[hidden],
 .m2m-editor-message[hidden],
 .m2m-editor-note[hidden] {
     display: none;
@@ -8141,19 +8122,8 @@ button.m2m-editor-more[hidden] {
     margin: 0;
     order: 3;
 }
+/* Otherwise like a.m2m-item */
 .m2m-schema-pill {
-    display: inline-block;
-    padding: 0 0.45rem;
-    border: 1px solid #c5d9f2;
-    border-radius: 999px;
-    background: #eef5fd;
-    color: #1e4f8f;
-    font-size: 0.8125rem;
-    line-height: 1.5;
-    max-width: min(16rem, 100%);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
     vertical-align: bottom;
 }
 .m2m-schema-code {
@@ -8179,7 +8149,8 @@ a.m2m-schema-junction-link:hover .m2m-schema-code {
     white-space: nowrap;
 }
 .m2m-schema-remove,
-.m2m-schema-add {
+.m2m-schema-add,
+.m2m-schema-undo {
     appearance: none;
     border: 1px solid var(--rule);
     border-radius: 5px;
@@ -8208,18 +8179,22 @@ a.m2m-schema-junction-link:hover .m2m-schema-code {
 .m2m-schema-remove:hover,
 .m2m-schema-remove:focus,
 .m2m-schema-add:hover,
-.m2m-schema-add:focus {
+.m2m-schema-add:focus,
+.m2m-schema-undo:hover,
+.m2m-schema-undo:focus {
     background: #f8fafc;
 }
 .m2m-schema-remove:focus,
 .m2m-schema-add:focus,
+.m2m-schema-undo:focus,
 .m2m-schema-input:focus,
 .m2m-schema-confirm-input:focus {
     outline: 3px solid rgba(26, 86, 219, 0.12);
     outline-offset: 1px;
 }
 .m2m-schema-remove:disabled,
-.m2m-schema-add:disabled {
+.m2m-schema-add:disabled,
+.m2m-schema-undo:disabled {
     opacity: 0.55;
     cursor: not-allowed;
 }
@@ -8355,28 +8330,8 @@ select.m2m-schema-input {
     color: #9b1c1c;
 }
 .m2m-schema-undo {
-    appearance: none;
-    border: 1px solid var(--rule);
-    border-radius: 5px;
-    background: #fff;
     color: var(--accent);
-    cursor: pointer;
-    font: inherit;
-    font-size: 0.85rem;
-    line-height: 1.3;
     padding: 5px 10px;
-}
-.m2m-schema-undo:hover,
-.m2m-schema-undo:focus {
-    background: #f8fafc;
-}
-.m2m-schema-undo:focus {
-    outline: 3px solid rgba(26, 86, 219, 0.12);
-    outline-offset: 1px;
-}
-.m2m-schema-undo:disabled {
-    opacity: 0.55;
-    cursor: not-allowed;
 }
 :where(dialog.table-alter-dialog) .table-alter-review-m2m {
     overflow-wrap: anywhere;

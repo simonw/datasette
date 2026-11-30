@@ -5834,3 +5834,175 @@ async def test_foreign_key_index_matches_a_scan_of_every_foreign_key():
         "Post_Links",
         "post_tags",
     ]
+
+
+def _scan_incoming_foreign_key_details(conn, table):
+    # What the foreign_key_details extra used before the foreign keys were
+    # cached: a PRAGMA foreign_key_list and table_info for every table
+    from collections import Counter
+
+    from datasette.utils import escape_sqlite
+
+    tables = [
+        r[0] for r in conn.execute("select name from sqlite_master where type='table'")
+    ]
+    details = {}
+    for other_table in tables:
+        infos = conn.execute(
+            f"PRAGMA foreign_key_list({escape_sqlite(other_table)})"
+        ).fetchall()
+        id_counts = Counter(info[0] for info in infos)
+        columns = None
+        for id, _seq, table_name, from_, to_, _on_update, on_delete, _match in infos:
+            if table_name != table or id_counts[id] != 1:
+                continue
+            if columns is None:
+                columns = {
+                    row[1]: row
+                    for row in conn.execute(
+                        f"PRAGMA table_info({escape_sqlite(other_table)})"
+                    ).fetchall()
+                }
+            column_info = columns.get(from_)
+            details[(other_table, from_)] = {
+                "column": to_,
+                "on_delete": (on_delete or "NO ACTION").upper(),
+                "notnull": bool(column_info and column_info[3]),
+                "primary_key": bool(column_info and column_info[5]),
+            }
+    return dict(sorted(details.items()))
+
+
+INCOMING_SCHEMA = """
+create table people (id integer primary key, email text unique, name text);
+create table Places (code text primary key, a int, b int, unique (a, b));
+-- Two columns of the same table reference one table, and on delete actions
+create table messages (
+    id integer primary key,
+    sender_id integer not null references people(id) on delete cascade,
+    recipient_id integer references people(id) on delete set null,
+    -- A foreign key to a column that is not the primary key
+    sender_email text references people(email),
+    place text references places(code)
+);
+-- Self-reference, and foreign keys that name no column. (A table with
+-- foreign keys from one table that name a column and that do not would make
+-- get_all_foreign_keys() fail as it sorts None against a string.)
+create table employees (
+    id integer primary key,
+    manager_id integer references employees(id),
+    mentor_id integer references people,
+    person_id integer references people
+);
+-- Compound foreign keys are left out; differently spelled names are matched
+-- exactly, as get_all_foreign_keys() matches them
+create table visits (
+    person_id integer references PEOPLE(id),
+    a int, b int,
+    foreign key (a, b) references Places(a, b),
+    primary key (person_id, a)
+);
+-- Two foreign keys on the same column: the last one PRAGMA foreign_key_list
+-- lists, which is the first declared, wins
+create table doubled (
+    person_id integer references people(id) on delete restrict,
+    foreign key (person_id) references people(id) on delete cascade
+);
+create table unreferenced (id integer primary key);
+"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fixtures", (True, False))
+async def test_incoming_foreign_keys_match_a_scan_of_every_table(fixtures):
+    # The row page's foreign_key_tables and foreign_key_details come from
+    # the cached list of every foreign key: they must be exactly what
+    # get_all_foreign_keys() and a PRAGMA for every table gave
+    from datasette.m2m import (
+        incoming_foreign_key_details,
+        incoming_foreign_keys_for_table,
+    )
+    from datasette.utils import get_all_foreign_keys
+
+    if fixtures:
+        from .fixtures import make_ds
+
+        ds = await make_ds()
+        db = ds.get_database("fixtures")
+    else:
+        ds = Datasette()
+        db = ds.add_memory_database(f"incoming_{uuid.uuid4().hex}", name="data")
+        await db.execute_write_script(INCOMING_SCHEMA)
+    try:
+        all_foreign_keys = await db.execute_fn(get_all_foreign_keys)
+        checked = 0
+        for table in await db.table_names():
+            assert (
+                await incoming_foreign_keys_for_table(db, table)
+                == all_foreign_keys[table]["incoming"]
+            ), table
+            expected = await db.execute_fn(
+                lambda conn, table=table: _scan_incoming_foreign_key_details(
+                    conn, table
+                )
+            )
+            details = await incoming_foreign_key_details(db, table)
+            assert details == expected, table
+            assert list(details) == list(expected)
+            checked += len(expected)
+        assert checked
+    finally:
+        if fixtures:
+            ds.close()
+    if not fixtures:
+        assert await incoming_foreign_keys_for_table(db, "people") == [
+            {"other_table": "doubled", "column": "id", "other_column": "person_id"},
+            {"other_table": "doubled", "column": "id", "other_column": "person_id"},
+            {"other_table": "employees", "column": None, "other_column": "mentor_id"},
+            {"other_table": "employees", "column": None, "other_column": "person_id"},
+            {
+                "other_table": "messages",
+                "column": "email",
+                "other_column": "sender_email",
+            },
+            {"other_table": "messages", "column": "id", "other_column": "recipient_id"},
+            {"other_table": "messages", "column": "id", "other_column": "sender_id"},
+        ]
+        details = await incoming_foreign_key_details(db, "people")
+        assert details[("doubled", "person_id")]["on_delete"] == "RESTRICT"
+        assert details[("messages", "sender_id")] == {
+            "column": "id",
+            "on_delete": "CASCADE",
+            "notnull": True,
+            "primary_key": False,
+        }
+
+
+@pytest.mark.asyncio
+async def test_row_extras_share_the_incoming_foreign_keys(ds_client, monkeypatch):
+    # foreign_key_tables and foreign_key_details, which the row delete dialog
+    # asks for together, work out the incoming foreign keys once
+    from datasette.views.row import RowView
+
+    calls = []
+    original = RowView.incoming_foreign_keys
+
+    async def counting(self, *args, **kwargs):
+        calls.append(args)
+        return await original(self, *args, **kwargs)
+
+    monkeypatch.setattr(RowView, "incoming_foreign_keys", counting)
+    response = await ds_client.get(
+        "/fixtures/simple_primary_key/1.json?_extra=foreign_key_tables,foreign_key_details"
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["foreign_key_tables"]
+    assert [
+        {k: v for k, v in fk.items() if k not in ("count", "count_capped", "link")}
+        for fk in data["foreign_key_tables"]
+    ] == [
+        {k: fk[k] for k in ("other_table", "column", "other_column")}
+        for fk in data["foreign_key_details"]
+    ]
+    assert len(calls) == 1

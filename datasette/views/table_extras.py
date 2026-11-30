@@ -14,6 +14,7 @@ from datasette.m2m import (
     boolean_arg,
     detected_m2m_relations_for_table,
     displayed_m2m_relations_for_table,
+    incoming_foreign_key_details,
     m2m_data_for_rows,
     m2m_display_available,
     m2m_failed,
@@ -29,7 +30,6 @@ from datasette.resources import DatabaseResource, TableResource
 from datasette.utils import (
     await_me_maybe,
     call_with_supported_arguments,
-    get_incoming_foreign_key_details,
     row_has_null_primary_key,
     table_xinfo_hidden,
     to_css_class,
@@ -1468,9 +1468,7 @@ async def reference_clear_details(datasette, db, table, actor):
     it, setting it to null, when the row is deleted: ``can_clear``, with
     ``cannot_clear_reason`` saying why not.
     """
-    fk_details = await db.execute_fn(
-        lambda conn: get_incoming_foreign_key_details(conn, table)
-    )
+    fk_details = await incoming_foreign_key_details(db, table)
     can_update = {}
     details = {}
     for (other_table, other_column), fk in fk_details.items():

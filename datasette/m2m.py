@@ -401,6 +401,11 @@ class ForeignKey(NamedTuple):
     # The table's columns in the constraint: more than one for a compound key
     columns: tuple
     other_table: str
+    # The referenced columns of other_table, in the same order as columns,
+    # each None if the constraint does not name them (its primary key)
+    other_columns: tuple = ()
+    # The ON DELETE action as SQLite reports it, such as "NO ACTION"
+    on_delete: str | None = None
 
     @property
     def column(self):
@@ -475,22 +480,89 @@ def _all_foreign_keys_fn(conn):
                     table=table,
                     columns=tuple(row[3] for row in group),
                     other_table=group[0][2],
+                    other_columns=tuple(row[4] for row in group),
+                    on_delete=group[0][6],
                 )
             )
-    return tuple(result)
+    return _ForeignKeys(result)
 
 
-def _foreign_keys_index_fn(conn):
-    return _ForeignKeys(_all_foreign_keys_fn(conn))
+async def foreign_key_index(db):
+    """
+    A ``ForeignKey`` for every foreign key constraint in the database, as
+    ``_ForeignKeys``, which also indexes them by table. Cached until the
+    schema changes. Used for the row page's incoming foreign keys as well
+    as for many-to-many relationships.
+    """
+    return await db._cached_schema_lookup(("m2m_foreign_keys",), _all_foreign_keys_fn)
 
 
 async def _all_foreign_keys(db):
     """
-    A ``ForeignKey`` for every foreign key constraint in the database, as
-    ``_ForeignKeys``, which also indexes them by table. Cached until the
-    schema changes.
+    ``foreign_key_index()``, for finding many-to-many relationships. Tests
+    replace this to make that fail without breaking anything else.
     """
-    return await db._cached_schema_lookup(("m2m_foreign_keys",), _foreign_keys_index_fn)
+    return await foreign_key_index(db)
+
+
+async def incoming_foreign_keys_for_table(db, table):
+    """
+    The single-column foreign keys in any table that reference ``table``,
+    spelled exactly as it is, as
+    ``[{"other_table", "column", "other_column"}]``: the same list, in the
+    same order, as ``get_all_foreign_keys()[table]["incoming"]``, without
+    reading every table's foreign keys again. ``column`` is the referenced
+    column of ``table``, or None if the foreign key does not name one, and
+    ``other_column`` the referencing column of ``other_table``.
+    """
+    index = await foreign_key_index(db)
+    incoming = [
+        {
+            "other_table": fk.table,
+            "column": fk.other_columns[0],
+            "other_column": fk.column,
+        }
+        for fk in index.by_other_table.get(table.lower(), ())
+        if fk.other_table == table and len(fk.columns) == 1
+    ]
+    incoming.sort(key=lambda fk: (fk["other_table"], fk["column"], fk["other_column"]))
+    return incoming
+
+
+async def incoming_foreign_key_details(db, table):
+    """
+    The single-column foreign keys in any table that reference ``table``,
+    spelled exactly as it is, as ``{(other_table, other_column): details}``,
+    sorted by key. Each ``details`` has the referenced ``column`` of
+    ``table`` (None if the foreign key does not name one), the foreign
+    key's ``on_delete`` action ("NO ACTION" unless the schema declares
+    one), and whether the referencing column is ``notnull`` or part of its
+    table's ``primary_key``. If a table has more than one such foreign key
+    on the same column, the last one SQLite lists is used.
+    """
+    index = await foreign_key_index(db)
+    details = {}
+    for fk in index.by_other_table.get(table.lower(), ()):
+        if fk.other_table != table or len(fk.columns) != 1:
+            continue
+        # The columns PRAGMA table_info lists: not hidden or generated ones
+        column_info = next(
+            (
+                column
+                for column in await db.table_column_details(fk.table)
+                if column.name == fk.column
+                and not column.hidden
+                and not column.generated
+            ),
+            None,
+        )
+        details[(fk.table, fk.column)] = {
+            "column": fk.other_columns[0],
+            "on_delete": (fk.on_delete or "NO ACTION").upper(),
+            "notnull": bool(column_info and column_info.notnull),
+            "primary_key": bool(column_info and column_info.pk_position),
+        }
+    return dict(sorted(details.items()))
 
 
 async def _foreign_keys_of(db, table):

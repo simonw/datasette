@@ -17,6 +17,7 @@ from datasette.m2m import (
     delete_rows_returning_pks,
     detected_m2m_relations_for_table,
     displayed_m2m_relations_for_table,
+    incoming_foreign_keys_for_table,
     m2m_data_for_rows,
     m2m_failed,
     m2m_full_from_request,
@@ -659,6 +660,7 @@ class RowView(BaseView):
             extras.update(renderer_extras)
 
         # Process extras
+        incoming = _shared_within_request(self.incoming_foreign_keys)
         row_extra_context = RowExtraContext(
             datasette=self.ds,
             request=request,
@@ -674,8 +676,12 @@ class RowView(BaseView):
             params=resolved.params,
             extras=extras,
             extra_registry=table_extra_registry,
-            foreign_key_tables=self.foreign_key_tables,
-            incoming_foreign_keys=self.incoming_foreign_keys,
+            # Both extras of the row delete dialog need the incoming foreign
+            # keys and their permission checks: they are worked out once
+            foreign_key_tables=lambda *args, **kwargs: self.foreign_key_tables(
+                *args, incoming_foreign_keys=incoming, **kwargs
+            ),
+            incoming_foreign_keys=incoming,
         )
         data.update(await resolve_row_extras(extras, row_extra_context))
 
@@ -697,10 +703,11 @@ class RowView(BaseView):
         if len(pk_values) != 1:
             return []
         db = self.ds.databases[database]
-        all_foreign_keys = await db.get_all_foreign_keys()
         foreign_keys = []
         table_permissions = {}
-        for fk in all_foreign_keys[table]["incoming"]:
+        # The same as db.get_all_foreign_keys()[table]["incoming"], from the
+        # cached foreign keys rather than a PRAGMA for every table
+        for fk in await incoming_foreign_keys_for_table(db, table):
             other_table = fk["other_table"]
             if other_table not in table_permissions:
                 table_permissions[other_table] = await self.ds.allowed(
@@ -712,7 +719,9 @@ class RowView(BaseView):
                 foreign_keys.append(fk)
         return foreign_keys
 
-    async def foreign_key_tables(self, database, table, pk_values, *, actor):
+    async def foreign_key_tables(
+        self, database, table, pk_values, *, actor, incoming_foreign_keys=None
+    ):
         """
         Tables with foreign keys that reference this row, with a ``count``
         of the referencing rows and a ``link`` to them.
@@ -722,7 +731,7 @@ class RowView(BaseView):
         facet_time_limit_ms time limit. A timeout gives ``count: None`` for
         every item.
         """
-        foreign_keys = await self.incoming_foreign_keys(
+        foreign_keys = await (incoming_foreign_keys or self.incoming_foreign_keys)(
             database, table, pk_values, actor=actor
         )
         if len(foreign_keys) == 0:
@@ -773,6 +782,26 @@ class RowView(BaseView):
                 {**fk, "count": count, "count_capped": count_capped, "link": link}
             )
         return foreign_key_tables
+
+
+def _shared_within_request(fn):
+    """
+    ``fn``, an ``incoming_foreign_keys()`` method, for the extras of one
+    request: calls with the same arguments share one result, even while
+    they run at the same time. Each caller gets its own list.
+    """
+    results = {}
+
+    async def shared(database, table, pk_values, *, actor):
+        key = (database, table, tuple(pk_values))
+        if key not in results or results[key][0] is not actor:
+            results[key] = (
+                actor,
+                asyncio.ensure_future(fn(database, table, pk_values, actor=actor)),
+            )
+        return list(await asyncio.shield(results[key][1]))
+
+    return shared
 
 
 class RowError(Exception):

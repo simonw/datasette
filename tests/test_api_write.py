@@ -6,7 +6,11 @@ import sqlite_utils
 from datasette.app import Datasette
 from datasette.events import RenameTableEvent
 from datasette.utils import error_body, escape_sqlite, sqlite3
-from datasette.utils.sqlite import sqlite_version, supports_json
+from datasette.utils.sqlite import (
+    sqlite_version,
+    supports_generated_columns,
+    supports_json,
+)
 
 from .utils import last_event
 
@@ -1974,6 +1978,68 @@ async def test_foreign_key_targets_not_shadowed_by_pragma_table_info(tmp_path, k
         assert targets == [("owners", "id", "integer")]
     finally:
         ds.close()
+
+
+FOREIGN_KEY_TARGETS_SCHEMA = """
+create table owners (id integer primary key, name text);
+create table "Text Keys" (code TEXT primary key, name text);
+create table compound (a int, b int, primary key (a, b));
+create table no_pk (name text);
+create table untyped (k primary key);
+create table numeric_key (k decimal(10, 2) primary key) without rowid;
+create table real_key (k double precision primary key);
+create table blob_key (k blob primary key, v);
+create table rowid_alias (id INTEGER PRIMARY KEY autoincrement);
+create table _underscored (id integer primary key);
+create table mixedCase (Id varchar(20) primary key);
+create view a_view as select * from owners;
+"""
+
+
+@pytest.mark.parametrize(
+    "shadow",
+    (
+        None,
+        "create view pragma_table_info as select 1 as pk",
+        "create table PRAGMA_TABLE_INFO (cid, name, type, pk)",
+        "create temp view pragma_table_info as select 1 as pk",
+        "attach",
+    ),
+)
+def test_foreign_key_targets_query_matches_pragma_per_table(tmp_path, shadow):
+    # The single query over pragma_table_info() gives what a PRAGMA
+    # table_info statement for each table gives, and that is used instead
+    # whenever a relation named pragma_table_info could shadow the function
+    from datasette.views import table_create_alter
+
+    conn = sqlite3.connect(str(tmp_path / "data.db"))
+    conn.executescript(FOREIGN_KEY_TARGETS_SCHEMA)
+    if supports_generated_columns():
+        conn.execute(
+            "create table generated (id integer primary key, "
+            "doubled int generated always as (id * 2) virtual)"
+        )
+    if shadow == "attach":
+        other = sqlite3.connect(str(tmp_path / "other.db"))
+        other.execute("create view pragma_table_info as select 1 as pk")
+        other.close()
+        conn.execute("attach database ? as other", [str(tmp_path / "other.db")])
+    elif shadow:
+        conn.execute(shadow)
+    expected = table_create_alter._foreign_key_targets_one_table_at_a_time(conn)
+    assert table_create_alter._pragma_table_info_is_shadowed(conn) == bool(shadow)
+    assert table_create_alter._foreign_key_targets(conn) == expected
+    targets = {t["fk_table"]: (t["fk_column"], t["type"]) for t in expected}
+    assert targets["owners"] == ("id", "integer")
+    assert targets["Text Keys"] == ("code", "text")
+    assert targets["untyped"] == ("k", "blob")
+    assert targets["numeric_key"] == ("k", "numeric")
+    assert targets["real_key"] == ("k", "real")
+    assert targets["mixedCase"] == ("Id", "text")
+    assert "compound" not in targets
+    assert "no_pk" not in targets
+    assert "a_view" not in targets
+    conn.close()
 
 
 async def test_foreign_key_targets_permission_denied(ds_write):

@@ -31,6 +31,7 @@ from datasette.utils import (
     decode_write_json_rows,
     escape_sqlite,
     get_outbound_foreign_keys,
+    refresh_schema,
     table_column_details,
 )
 from datasette.utils.asgi import NotFound, PayloadTooLarge, Response
@@ -84,11 +85,57 @@ def _foreign_key_targets(conn):
     ``[{"fk_table", "fk_column", "type"}]`` for every table with a
     single-column primary key, ``type`` being that column's affinity.
 
-    This runs ``PRAGMA table_info`` statements rather than joining to the
-    ``pragma_table_info()`` table-valued function: that is resolved like an
-    ordinary relation name, so a table or view called ``pragma_table_info``
-    would shadow it, breaking this or spoofing the primary keys it reports.
+    One query joins ``sqlite_master`` to the ``pragma_table_info()``
+    table-valued function. That function is resolved like an ordinary
+    relation name, so a table or view called ``pragma_table_info`` (in any
+    attached database, any case) would shadow it, breaking the query or
+    spoofing the primary keys it reports: if there is one, this runs a
+    ``PRAGMA table_info`` statement for each table instead, which is much
+    slower with many tables.
     """
+    refresh_schema(conn)
+    if _pragma_table_info_is_shadowed(conn):
+        return _foreign_key_targets_one_table_at_a_time(conn)
+    pks = {}
+    for table, column, type_ in conn.execute(
+        "select m.name, p.name, p.type from sqlite_master as m "
+        "join pragma_table_info(m.name) as p "
+        "where m.type = 'table' and m.name not like 'sqlite_%' and p.pk > 0 "
+        "order by m.name"
+    ).fetchall():
+        pks.setdefault(table, []).append((column, type_))
+    return [
+        {
+            "fk_table": table,
+            "fk_column": columns[0][0],
+            "type": _sqlite_type_affinity(columns[0][1]),
+        }
+        for table, columns in pks.items()
+        if len(columns) == 1
+    ]
+
+
+def _pragma_table_info_is_shadowed(conn):
+    """
+    True if a table, view or anything else named ``pragma_table_info``, in
+    any letter case, exists in any database this connection has attached,
+    including ``temp``
+    """
+    # The PRAGMA statement, as pragma_database_list() could be shadowed too
+    schemas = [row[1] for row in conn.execute("PRAGMA database_list").fetchall()]
+    if "temp" not in schemas:
+        schemas.append("temp")
+    for schema in schemas:
+        if conn.execute(
+            f"select 1 from {escape_sqlite(schema)}.sqlite_master "
+            "where lower(name) = 'pragma_table_info' limit 1"
+        ).fetchall():
+            return True
+    return False
+
+
+def _foreign_key_targets_one_table_at_a_time(conn):
+    "``_foreign_key_targets()``, with a ``PRAGMA table_info`` for each table"
     targets = []
     for (table,) in conn.execute(
         "select name from sqlite_master where type = 'table' "

@@ -230,33 +230,25 @@ def _column_sql(column, declared_type, table, table_column):
     return " ".join(parts)
 
 
-def _name_taken_error(what, name, existing, visible_names):
-    """
-    The error for a name that is taken. It only says what has the name if
-    the actor can see it: see ``visible_schema_names()``.
-    """
+def _name_taken_error(what, name, existing):
+    "The error for a name that is taken, saying what has it"
     kind, existing_name = existing
-    if visible_names is not None and existing_name.lower() not in visible_names:
-        return M2MSchemaError(
-            f"Cannot create {what} {name}: that name is not available"
-        )
     return M2MSchemaError(
         f"Cannot create {what} {name}: {'an' if kind == 'index' else 'a'} {kind} "
         f"named {existing_name} already exists"
     )
 
 
-def create_m2m_in_conn(conn, table, create, visible_names=None):
+def create_m2m_in_conn(conn, table, create):
     """
     Create the junction table (and the other table, if asked) for a new
     relationship between ``table`` and ``create.other_table``, using the
     write connection ``conn``. Raises ``M2MSchemaError`` before changing
     anything if the request cannot be met. Returns ``M2MCreated``.
 
-    ``visible_names`` is the set of lower-cased names in the schema that the
-    actor can see, or ``None`` for all of them: a name that is taken by
-    something else is "not available", without saying what has it. Names
-    this creates are added to it.
+    A name that is given and taken, by a table, view, index or trigger, is
+    an error that says what has it. A name that is not given skips every
+    name in use.
     """
     table_pk, table_pk_type = single_primary_key(conn, table)
     names_in_use = _names_in_use(conn)
@@ -265,13 +257,9 @@ def create_m2m_in_conn(conn, table, create, visible_names=None):
     if create.create_other_table:
         existing = _schema_object(conn, other_table)
         if existing is not None:
-            error = _name_taken_error("table", other_table, existing, visible_names)
-            if "already exists" in error.message:
-                error.message += ". Use other_table to link to an existing table"
+            error = _name_taken_error("table", other_table, existing)
+            error.message += ". Use other_table to link to an existing table"
             raise error
-        if visible_names is not None:
-            # This request creates it, so a clash with it can be named
-            visible_names.add(other_table.lower())
     else:
         obj = _schema_object(conn, other_table)
         if obj is not None:
@@ -287,21 +275,12 @@ def create_m2m_in_conn(conn, table, create, visible_names=None):
                 "junction table",
                 junction,
                 existing or ("table", other_table),
-                visible_names,
             )
     else:
-        # Only the names the actor can see are skipped: choosing
-        # posts_tags_2 because of a posts_tags they cannot see would tell
-        # them it exists. A clash with a name they cannot see is the same
-        # "not available" error as for a name they gave, so the client asks
-        # for another name.
-        reserved = set(names_in_use if visible_names is None else visible_names)
+        reserved = set(names_in_use)
         if create.create_other_table:
             reserved.add(other_table.lower())
         junction = suggest_junction_name(table, other_table, reserved)
-        existing = _schema_object(conn, junction)
-        if existing is not None:
-            raise _name_taken_error("junction table", junction, existing, visible_names)
     if create.create_other_table:
         label_column = create.label_column or DEFAULT_LABEL_COLUMN
         other_schema = f"CREATE TABLE {escape_sqlite(other_table)} (\n   [id] INTEGER PRIMARY KEY,\n   {escape_sqlite(label_column)} TEXT\n)"
@@ -324,10 +303,6 @@ def create_m2m_in_conn(conn, table, create, visible_names=None):
         f"CREATE INDEX {escape_sqlite(index_name)} ON {escape_sqlite(junction)} ({escape_sqlite(far)})"
     )
     created_tables.append((junction, junction_schema))
-    if visible_names is not None:
-        visible_names.update(
-            name.lower() for name in (junction, index_name, other_table)
-        )
     return M2MCreated(
         junction=junction,
         table=table,

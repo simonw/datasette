@@ -7677,8 +7677,9 @@ def test_m2m_dialog_lookup_suggests_next_free_name(page, m2m_schema_server):
 @pytest.mark.playwright
 @pytest.mark.parametrize("failure", ["403", "network"])
 def test_m2m_dialog_lookup_failure_keeps_name(page, m2m_schema_server, failure):
-    # A lookup that cannot tell leaves the name for the server to check when
-    # the changes are applied, and the dialog shows its error
+    # A lookup that cannot tell leaves the suggested name as it is. The
+    # request leaves the name out, so the server chooses: movies_tags is
+    # taken, so it creates movies_tags_2
     dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
     held = hold_m2m_lookups(page)
     section = dialog.locator(".m2m-schema-section")
@@ -7697,17 +7698,15 @@ def test_m2m_dialog_lookup_failure_keeps_name(page, m2m_schema_server, failure):
     section.locator(".m2m-schema-inline-add").click()
     dialog.locator(".table-alter-save").click()
     dialog.locator(".table-alter-review-intro").wait_for()
-    dialog.locator(".table-alter-save").click()
-    error = dialog.locator(".table-alter-error")
-    error.wait_for()
-    assert (
-        "Cannot create junction table movies_tags: a table named movies_tags "
-        "already exists"
-    ) in error.inner_text()
-    # The relationship is still staged
-    dialog.get_by_role("button", name="Back").click()
-    staged = section.locator('.m2m-schema-item[data-junction="movies_tags"]')
-    assert "New" in staged.text_content()
+    with (
+        page.expect_request("**/m2m/movies/-/alter") as request,
+        page.expect_navigation(),
+    ):
+        dialog.locator(".table-alter-save").click()
+    assert json.loads(request.value.post_data)["operations"] == [
+        {"op": "add_m2m", "args": {"other_table": "tags"}}
+    ]
+    assert "movies_tags_2" in m2m_names(m2m_schema_server, "movies")
 
 
 @pytest.mark.playwright
@@ -7773,15 +7772,13 @@ def test_m2m_dialog_lookup_latest_choice_wins(page, m2m_schema_server):
 
 
 @pytest.mark.playwright
-def test_m2m_alter_dialog_name_not_available(page, m2m_schema_server_hidden):
-    # The dialog suggests movies_tags, since the table with that name is
-    # hidden. The server says it is not available, and the user can pick
-    # another name and save again
+def test_m2m_alter_dialog_hidden_name(page, m2m_schema_server_hidden):
+    # movies_tags is hidden, so looking it up gives a 403 and the dialog
+    # suggests it. The server chooses the next free name
     server = m2m_schema_server_hidden
     dialog = open_alter_dialog(page, f"{server}m2m/movies")
     section = dialog.locator(".m2m-schema-section")
     section.locator(".m2m-schema-add").click()
-    # Looking it up gives a 403, so the name is left for the server
     with page.expect_response("**/m2m/movies_tags/-/schema.json") as response:
         dialog.locator("#table-alter-m2m-other").select_option("tags")
     assert response.value.status == 403
@@ -7792,27 +7789,27 @@ def test_m2m_alter_dialog_name_not_available(page, m2m_schema_server_hidden):
     # The first click shows the review, the second applies the changes
     dialog.locator(".table-alter-save").click()
     dialog.locator(".table-alter-review-intro").wait_for()
+    with page.expect_navigation():
+        dialog.locator(".table-alter-save").click()
+    assert "movies_tags_2" in m2m_table_names(server)
+    # Typed, a hidden name is refused with the server's error, and the
+    # changes stay in the dialog
+    dialog = open_alter_dialog(page, f"{server}m2m/movies")
+    section.locator(".m2m-schema-add").click()
+    dialog.locator("#table-alter-m2m-other").select_option("genres")
+    junction.fill("movies_tags")
+    section.locator(".m2m-schema-inline-add").click()
+    dialog.locator(".table-alter-save").click()
+    dialog.locator(".table-alter-review-intro").wait_for()
     dialog.locator(".table-alter-save").click()
     error = dialog.locator(".table-alter-error")
     error.wait_for()
     assert (
-        "Cannot create junction table movies_tags: that name is not available"
-        in error.inner_text()
-    )
-    assert "_2" not in dialog.inner_text()
-    # Back to the form, where it is still staged: undo it and add it again
-    # with another name
+        "Cannot create junction table movies_tags: a table named movies_tags "
+        "already exists"
+    ) in error.inner_text()
     dialog.get_by_role("button", name="Back").click()
-    staged = section.locator('.m2m-schema-item[data-junction="movies_tags"]')
-    staged.locator(".m2m-schema-undo").click()
-    section.locator(".m2m-schema-add").click()
-    dialog.locator("#table-alter-m2m-other").select_option("tags")
-    junction.fill("movie_tag_links")
-    section.locator(".m2m-schema-inline-add").click()
-    dialog.locator(".table-alter-save").click()
-    with page.expect_navigation():
-        dialog.locator(".table-alter-save").click()
-    assert "movie_tag_links" in m2m_table_names(server)
+    assert section.locator('.m2m-schema-item[data-junction="movies_tags"]').count()
 
 
 @pytest.mark.playwright

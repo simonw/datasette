@@ -4545,7 +4545,10 @@ function m2mSchemaStagedItem(result) {
 
 // The staged relationships in order, with the junction names they will
 // use: names that were not typed by hand are worked out again for the
-// current table name, avoiding names in ``taken`` and each other's
+// current table name, avoiding names in ``taken`` and each other's. Their
+// requests only give a name that was typed: otherwise the server chooses
+// the same name, or the next free one if something the dialog cannot see,
+// such as an index or a table the actor cannot view, has it
 function m2mSchemaPlan(staged, table, taken) {
   taken = Object.assign({}, taken);
   if (table) {
@@ -4563,7 +4566,9 @@ function m2mSchemaPlan(staged, table, taken) {
     var request = item.isNew
       ? { new_table: item.request.new_table }
       : { other_table: other };
-    request.name = junction;
+    if (item.nameEdited) {
+      request.name = junction;
+    }
     return {
       item: item,
       otherTable: other,

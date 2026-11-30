@@ -90,59 +90,6 @@ async def relationship_metadata(datasette, request, db, table, created):
     return metadata
 
 
-async def visible_schema_names(datasette, actor, db):
-    """
-    The names in the schema of ``db`` that ``actor`` can know about, sorted:
-    tables and views they have ``view-table`` on, and the indexes and
-    triggers of those tables. Used when new junction tables are named, so
-    a clash with a name the actor cannot see does not reveal it.
-    """
-    rows = await db.execute(
-        "select type, name, tbl_name from sqlite_master "
-        "where name is not null order by name"
-    )
-    # One bulk permission query for every table and view, as the database
-    # page uses to list them, rather than a check for each one
-    page = await datasette.allowed_resources(
-        "view-table", actor, parent=db.name, limit=1000
-    )
-    can_view = {resource.child async for resource in page.all()}
-    # That query reads the internal catalog, which can be up to a second
-    # behind the schema (see refresh_schemas()): tables it does not know
-    # about yet, such as one created by the previous request, are checked
-    # one at a time
-    catalog = {
-        row[0]
-        for row in await datasette.get_internal_database().execute(
-            "select table_name from catalog_tables where database_name = :db "
-            "union select view_name from catalog_views where database_name = :db",
-            {"db": db.name},
-        )
-    }
-    for type_, name, _ in rows.rows:
-        if (
-            type_ in ("table", "view")
-            and name not in catalog
-            and await datasette.allowed(
-                action="view-table",
-                resource=TableResource(database=db.name, table=name),
-                actor=actor,
-            )
-        ):
-            can_view.add(name)
-    names = []
-    for type_, name, tbl_name in rows.rows:
-        table = name if type_ in ("table", "view") else tbl_name
-        if table in can_view:
-            names.append(name)
-    return names
-
-
-async def visible_schema_name_set(datasette, actor, db):
-    "``visible_schema_names()``, lower-cased, for ``create_m2m_in_conn()``"
-    return {name.lower() for name in await visible_schema_names(datasette, actor, db)}
-
-
 async def check_m2m_create_permissions(
     datasette, request, db, table, create, new_table=False
 ):

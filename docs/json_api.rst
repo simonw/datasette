@@ -3144,7 +3144,7 @@ Each junction table is listed once, with the relationships through it in ``relat
 - ``extra_columns`` lists the names of the junction table's :ref:`extra columns <many_to_many_extra_columns>`.
 - ``displayed`` is ``false`` for relationships that the table's pages do not show, because the :ref:`m2m table configuration <table_configuration_m2m>` lists the table's relationships and does not include them. ``m2m_config`` is ``"list"`` for a table with a list like that, ``"off"`` for ``m2m: false`` and ``null`` otherwise.
 - ``can_remove`` is ``true`` if the actor can remove the relationship with the ``drop_m2m`` operation of the :ref:`alter table API <TableAlterView_m2m>`: the junction table must be a plain junction table or a junction table with extra columns (:ref:`many_to_many_detection`), and the actor needs :ref:`actions_drop_table` on it. ``junction_kind`` is ``plain``, ``extra_columns`` or ``repeatable``; a :ref:`repeatable junction table <many_to_many_repeatable>` cannot be removed this way.
-- ``can_create`` is ``true`` if the actor can create relationships with the ``add_m2m`` operation of the :ref:`alter table API <TableAlterView_m2m>`, which needs :ref:`actions_create_table`. To suggest a junction table name that is not taken, a client can look up candidate names one at a time with the :ref:`table schema <TableSchemaView>` JSON, ``/<database>/<name>/-/schema.json``: a ``404`` means there is no table or view with that name. The ``add_m2m`` operation still refuses a name that is taken, including by an index or trigger, or by a table the actor cannot see.
+- ``can_create`` is ``true`` if the actor can create relationships with the ``add_m2m`` operation of the :ref:`alter table API <TableAlterView_m2m>`, which needs :ref:`actions_create_table`. To suggest a junction table name that is not taken, a client can look up candidate names one at a time with the :ref:`table schema <TableSchemaView>` JSON, ``/<database>/<name>/-/schema.json``: a ``404`` means there is no table or view with that name. A table the actor cannot view gives a ``403``, and indexes and triggers are not tables, so a client that leaves ``name`` out of the ``add_m2m`` operation lets the server choose a name that is free.
 
 This requires the :ref:`actions_view_table` permission on the table, and only lists junction tables and related tables the actor can view.
 
@@ -3625,7 +3625,7 @@ The ``args`` of an ``add_m2m`` operation describe one relationship, and must hav
 
 - ``other_table`` is an existing table to link to. It can be the table itself, for a :ref:`self-referential relationship <many_to_many_self_referential>`. Both tables must have a single-column primary key.
 - ``new_table`` creates the other table at the same time, for example ``{"table": "awards", "label_column": "name"}``. The new table has an ``id`` integer primary key and a text column named ``label_column``, which defaults to ``name`` and is used as its :ref:`label column <many_to_many_labels>`.
-- ``name``, the name of the junction table, is optional. It defaults to the names of the two tables joined by ``_`` in alphabetical order, such as ``movies_tags``, with ``_2``, ``_3`` and so on added if that name is taken. A ``name`` that is given must not exist already.
+- ``name``, the name of the junction table, is optional. It defaults to the names of the two tables joined by ``_`` in alphabetical order, such as ``movies_tags``, with ``_2``, ``_3`` and so on added if that name is taken by any table, view, index or trigger. A ``name`` that is given must not exist already: the error says what has that name.
 
 For ``{"other_table": "tags"}`` on ``movies`` this creates a :ref:`plain junction table <many_to_many_detection>`, with an index for looking up links from the other side. :ref:`many_to_many_creating` describes how its name, columns and index are chosen.
 
@@ -3679,7 +3679,7 @@ The ``m2m`` entries are abbreviated here.
 
 Errors for relationship operations use the :ref:`standard error format <json_api_errors>`, and nothing is changed:
 
-- ``400`` for ``args`` that are not in the format described above, a table that is a view or does not have a single-column primary key, a junction ``name`` or ``new_table`` that exists already, a ``drop_m2m`` table that is not a junction table of this table or is a repeatable junction table, or more than 20 ``add_m2m`` operations. If a name belongs to something the actor cannot view, the error is ``that name is not available``.
+- ``400`` for ``args`` that are not in the format described above, a table that is a view or does not have a single-column primary key, a junction ``name`` or ``new_table`` that exists already, a ``drop_m2m`` table that is not a junction table of this table or is a repeatable junction table, or more than 20 ``add_m2m`` operations. An error for a name that is taken says what has it, such as ``a table named movies_tags already exists``.
 - ``403`` for a missing permission, or if the database is immutable.
 - ``404`` if the table does not exist, or the other table does not exist or the actor cannot view it.
 

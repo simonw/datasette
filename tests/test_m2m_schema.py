@@ -1217,75 +1217,64 @@ async def test_table_schema_json_for_name_lookups(hidden_ds):
 
 async def test_add_m2m_with_hidden_name(hidden_ds):
     alice = _token(hidden_ds, actor_id="alice")
-    # A name taken by a table alice cannot see is not available, without
-    # saying what has it
-    for name in ("movies_tags", "SALARIES", "idx_salaries_ssn", "salaries_audit"):
+    # A name that is taken is an error that says what has it, whether or not
+    # alice can view it
+    for name, what in (
+        ("movies_tags", "a table named movies_tags"),
+        ("SALARIES", "a table named salaries"),
+        ("idx_salaries_ssn", "an index named idx_salaries_ssn"),
+        ("salaries_audit", "a trigger named salaries_audit"),
+        ("tags", "a table named tags"),
+    ):
         response = await _add_m2m(
             hidden_ds, "movies", {"other_table": "tags", "name": name}, alice
         )
         assert response.status_code == 400
         assert response.json()["errors"] == [
-            (
-                f"operations.0: Cannot create junction table {name}: that name is "
-                "not available"
-            )
+            f"operations.0: Cannot create junction table {name}: {what} already exists"
         ]
     response = await _add_m2m(
         hidden_ds, "movies", {"new_table": {"table": "salaries"}}, alice
     )
     assert response.json()["errors"] == [
-        "operations.0: Cannot create table salaries: that name is not available"
-    ]
-    # A name alice can see says what has it
-    response = await _add_m2m(
-        hidden_ds, "movies", {"other_table": "tags", "name": "tags"}, alice
-    )
-    assert response.json()["errors"] == [
         (
-            "operations.0: Cannot create junction table tags: a table named tags "
-            "already exists"
+            "operations.0: Cannot create table salaries: a table named salaries "
+            "already exists. Use other_table to link to an existing table"
         )
     ]
-    # Without a name the server picks one from the names alice can see. It
-    # is taken by a table she cannot see, so it is not available: picking
-    # movies_tags_2 would reveal that movies_tags exists
+    # Without a name the server skips every name in use, so movies_tags,
+    # which alice cannot view, gives movies_tags_2
     response = await _add_m2m(hidden_ds, "movies", {"other_table": "tags"}, alice)
-    assert response.status_code == 400, response.text
-    assert response.json()["errors"] == [
-        (
-            "operations.0: Cannot create junction table movies_tags: that name is "
-            "not available"
-        )
-    ]
-    # root can see it, so gets the next free name
-    response = await _add_m2m(hidden_ds, "movies", {"other_table": "tags"})
     assert response.status_code == 200, response.text
     assert response.json()["created_tables"] == ["movies_tags_2"]
 
 
-async def test_server_chosen_names_only_skip_visible_names(hidden_ds):
+async def test_server_chosen_names_skip_every_name_in_use(hidden_ds):
     alice = _token(hidden_ds, actor_id="alice")
     db = hidden_ds.get_database("data")
-    tables = hidden_ds.config["databases"]["data"]["tables"]
-    # alice can see movies_tags and movies_tags_2, but not movies_tags_3
-    del tables["movies_tags"]
-    await db.execute_write("create table movies_tags_2 (id integer primary key)")
-    await db.execute_write("create table movies_tags_3 (id integer primary key)")
-    tables["movies_tags_3"] = {"allow": {"id": "root"}}
-    response = await _add_m2m(hidden_ds, "movies", {"other_table": "tags"}, alice)
-    assert response.status_code == 400
-    assert response.json()["errors"] == [
-        (
-            "operations.0: Cannot create junction table movies_tags_3: that name "
-            "is not available"
-        )
-    ]
-    assert "movies_tags_4" not in await db.table_names()
-    # Once that is free, it is the name chosen
-    await db.execute_write("drop table movies_tags_3")
+    # A hidden table, a view, an index and a trigger with the names that
+    # would be chosen next
+    await db.execute_write_script("""
+        create table movies_tags_2 (id integer primary key);
+        create view movies_tags_3 as select 1;
+        create index movies_tags_4 on movies(title);
+        create trigger movies_tags_5 after update on movies begin select 1; end;
+        create table idx_movies_tags_6_tags_id (id integer primary key);
+    """)
+    hidden_ds.config["databases"]["data"]["tables"]["movies_tags_2"] = {
+        "allow": {"id": "root"}
+    }
     response = await _add_m2m(hidden_ds, "movies", {"other_table": "tags"}, alice)
     assert response.status_code == 200, response.text
-    assert response.json()["created_tables"] == ["movies_tags_3"]
+    assert response.json()["created_tables"] == ["movies_tags_6"]
+    # The index name skips them too
+    index = await db.execute(
+        "select name from sqlite_master where type = 'index' and tbl_name = ?",
+        ["movies_tags_6"],
+    )
+    assert [row[0] for row in index.rows if not row[0].startswith("sqlite_")] == [
+        "idx_movies_tags_6_tags_id_2"
+    ]
 
 
 async def test_create_table_and_alter_with_hidden_name(hidden_ds):
@@ -1303,25 +1292,26 @@ async def test_create_table_and_alter_with_hidden_name(hidden_ds):
     )
     assert response.status_code == 400
     assert response.json()["errors"] == [
-        "m2m.0: Cannot create junction table salaries: that name is not available"
+        "m2m.0: Cannot create junction table salaries: a table named salaries already exists"
     ]
-    # A table name alice cannot see
-    response = await _post(
-        hidden_ds,
-        "/data/-/create",
-        {
-            "table": "salaries",
-            "columns": [{"name": "id", "type": "integer"}],
-            "pk": "id",
-            "m2m": [{"other_table": "tags"}],
-        },
-        alice,
-    )
-    assert response.status_code == 400
-    assert response.json()["errors"] == [
-        "Cannot create table salaries: that name is not available"
-    ]
-    # The new table itself can be named
+    # A table that exists, whether or not alice can view it
+    for table in ("salaries", "movies"):
+        response = await _post(
+            hidden_ds,
+            "/data/-/create",
+            {
+                "table": table,
+                "columns": [{"name": "id", "type": "integer"}],
+                "pk": "id",
+                "m2m": [{"other_table": "tags"}],
+            },
+            alice,
+        )
+        assert response.status_code == 400
+        assert response.json()["errors"] == [
+            "m2m can only be used when creating a new table"
+        ]
+    # The new table itself
     response = await _post(
         hidden_ds,
         "/data/-/create",
@@ -1344,22 +1334,9 @@ async def test_create_table_and_alter_with_hidden_name(hidden_ds):
     )
     assert response.status_code == 400
     assert response.json()["errors"] == [
-        "operations.0: Cannot create junction table salaries: that name is not available"
+        "operations.0: Cannot create junction table salaries: a table named salaries already exists"
     ]
-    # Without a name, the server's choice is taken by a hidden table
-    response = await _alter(
-        hidden_ds,
-        "movies",
-        [{"op": "add_m2m", "args": {"other_table": "tags"}}],
-        alice,
-    )
-    assert response.status_code == 400
-    assert response.json()["errors"] == [
-        (
-            "operations.0: Cannot create junction table movies_tags: that name "
-            "is not available"
-        )
-    ]
+    # Without a name, a hidden table with the default name gives _2
     await hidden_ds.get_database("data").execute_write(
         "create table films_tags (id integer primary key)"
     )
@@ -1377,11 +1354,16 @@ async def test_create_table_and_alter_with_hidden_name(hidden_ds):
         },
         alice,
     )
-    assert response.status_code == 400
-    assert response.json()["errors"] == [
-        "m2m.0: Cannot create junction table films_tags: that name is not available"
-    ]
-    assert "films" not in await hidden_ds.get_database("data").table_names()
+    assert response.status_code == 201, response.text
+    assert response.json()["created_tables"] == ["films", "films_tags_2"]
+    response = await _alter(
+        hidden_ds,
+        "movies",
+        [{"op": "add_m2m", "args": {"other_table": "tags"}}],
+        alice,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["created_tables"] == ["movies_tags_2"]
 
 
 def _restricted_token(ds, tables):
@@ -1447,54 +1429,6 @@ async def test_create_relationship_actor_cannot_view_new_junction(ds):
     )
     assert response.status_code == 200
     assert list(response.json()["m2m"]) == ["movie_genre_links"]
-
-
-async def test_visible_schema_names_uses_one_bulk_permission_check(
-    hidden_ds, monkeypatch
-):
-    from datasette.resources import TableResource
-    from datasette.views.m2m_schema import visible_schema_names
-
-    db = hidden_ds.get_database("data")
-    for i in range(30):
-        await db.execute_write(f"create table extra_{i} (id integer primary key)")
-        await db.execute_write(f"create index extra_{i}_id on extra_{i}(id)")
-    hidden_ds.config["databases"]["data"]["tables"]["extra_3"] = {
-        "allow": {"id": "root"}
-    }
-    await hidden_ds.refresh_schemas()
-    actor = {"id": "alice"}
-    rows = await db.execute(
-        "select type, name, tbl_name from sqlite_master order by name"
-    )
-    expected = []
-    for type_, name, tbl_name in rows.rows:
-        table = name if type_ in ("table", "view") else tbl_name
-        if await hidden_ds.allowed(
-            action="view-table",
-            resource=TableResource(database="data", table=table),
-            actor=actor,
-        ):
-            expected.append(name)
-    calls = []
-    original = hidden_ds.allowed
-
-    async def allowed(*args, **kwargs):
-        calls.append(kwargs.get("resource"))
-        return await original(*args, **kwargs)
-
-    monkeypatch.setattr(hidden_ds, "allowed", allowed)
-    names = await visible_schema_names(hidden_ds, actor, db)
-    assert names == expected
-    assert "extra_3" not in names and "extra_3_id" not in names
-    assert "extra_4_id" in names
-    assert calls == []
-    # A table the internal catalog does not know about yet is still listed,
-    # with a check of its own
-    await db.execute_write("create table brand_new (id integer primary key)")
-    names = await visible_schema_names(hidden_ds, actor, db)
-    assert "brand_new" in names
-    assert [r.child for r in calls] == ["brand_new"]
 
 
 @pytest.mark.parametrize(

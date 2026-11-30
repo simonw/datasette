@@ -4,6 +4,7 @@ a table by a many-to-many relationship through a junction table.
 """
 
 import json
+import sqlite3
 import time
 import urllib.parse
 import uuid
@@ -958,6 +959,47 @@ async def test_m2m_facet_html(ds_client):
     assert ">Paranormal</a>" in response.text
 
 
+def _m2m_suggestions(data):
+    return [f["name"] for f in data["suggested_facets"] if f["type"] == "m2m"]
+
+
+@pytest.mark.parametrize("timed_out", (True, False))
+async def test_m2m_facet_timeout(movies_ds, monkeypatch, timed_out):
+    extras = "_extra=facet_results,facets_timed_out,suggested_facets"
+    # genre 1 is shared by two movies, so movie_genres is suggested
+    data = (await movies_ds.client.get("/data/movies.json?" + extras)).json()
+    assert "movie_genres" in _m2m_suggestions(data)
+    original_execute = movies_ds.execute
+    m2m_facet_sql = []
+
+    async def execute(db_name, sql, *args, **kwargs):
+        # The SQL of the m2m facet and of its suggestions
+        if "count(distinct j." in sql:
+            m2m_facet_sql.append(sql)
+            if timed_out:
+                raise QueryInterrupted(None, sql, {})
+            raise sqlite3.OperationalError("no such thing")
+        return await original_execute(db_name, sql, *args, **kwargs)
+
+    monkeypatch.setattr(movies_ds, "execute", execute)
+    # A suggestion that times out or fails is left out
+    data = (await movies_ds.client.get("/data/movies.json?" + extras)).json()
+    assert m2m_facet_sql
+    assert _m2m_suggestions(data) == []
+    if timed_out:
+        # A facet that times out is listed in facets_timed_out
+        response = await movies_ds.client.get(
+            "/data/movies.json?_facet_m2m=movie_genres&" + extras
+        )
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["facets_timed_out"] == ["movie_genres"]
+        assert "movie_genres" not in data["facet_results"]["results"]
+        assert _m2m_suggestions(data) == []
+        html = (await movies_ds.client.get("/data/movies?_facet_m2m=movie_genres")).text
+        assert "These facets timed out: movie_genres" in html
+
+
 # ---------------------------------------------------------------------------
 # Displaying many-to-many relationships on table and row pages
 # ---------------------------------------------------------------------------
@@ -1466,6 +1508,86 @@ async def test_m2m_timeout_does_not_break_page(movies_ds, monkeypatch):
     assert m2m["movie_actors"]["rows"] == {}
 
 
+@pytest.mark.parametrize(
+    "path", ("/data/movies.json?_extra=m2m", "/data/movies/1.json?_extra=m2m")
+)
+@pytest.mark.parametrize(
+    "size,error",
+    (
+        ("ten", "_m2m_size must be an integer"),
+        ("1.5", "_m2m_size must be an integer"),
+        ("-1", "_m2m_size must be a positive integer"),
+    ),
+)
+async def test_m2m_size_errors(movies_ds, path, size, error):
+    response = await movies_ds.client.get(f"{path}&_m2m_size={size}")
+    assert response.status_code == 400, response.text
+    assert response.json()["error"] == error
+
+
+async def test_m2m_query_error_does_not_break_page(movies_ds, monkeypatch):
+    async def fake_fetch(*args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(datasette.m2m, "fetch_m2m_items", fake_fetch)
+    for path in ("/data/movies.json?_extra=m2m", "/data/movies/1.json?_extra=m2m"):
+        m2m = await _m2m_extra(movies_ds, path)
+        actors = m2m["movie_actors"]
+        assert (actors["timed_out"], actors["error"], actors["rows"]) == (
+            False,
+            "database is locked",
+            {},
+        )
+    # The pages show the error as the title of "timed out"
+    expected = '<span class="m2m-timed-out" title="database is locked">timed out</span>'
+    for path in ("/data/movies", "/data/movies/1"):
+        response = await movies_ds.client.get(path)
+        assert response.status_code == 200
+        assert expected in response.text, path
+
+
+async def test_m2m_underscore_column_names():
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database(f"test_m2m_underscore_{uuid.uuid4().hex}", name="data")
+    await db.execute_write_script("""
+        -- A column with the name the m2m_through extra would use
+        create table posts (
+            id integer primary key,
+            title text,
+            [_m2m.post_tags.through] text
+        );
+        -- The junction table points at a unique column that is not the
+        -- primary key, and whose name starts with an underscore
+        create table tags (id integer primary key, _slug text unique, name text);
+        create table post_tags (
+            post_id integer references posts(id),
+            tag_slug text references tags(_slug),
+            note text,
+            primary key (post_id, tag_slug)
+        );
+        insert into posts values (1, 'One', 'mine');
+        insert into tags values (1, 'red', 'Red');
+        insert into post_tags values (1, 'red', 'hi');
+    """)
+    await ds.invoke_startup()
+    m2m = await _m2m_extra(ds, "/data/posts/1.json?_extra=m2m")
+    (item,) = m2m["post_tags"]["rows"]["1"]["items"]
+    # A column starting with _ needs __exact, or it would be taken for a
+    # special argument such as _sort
+    assert (item["value"], item["url"]) == ("red", "/data/tags?_slug__exact=red")
+    data = (await ds.client.get(item["url"].replace("?", ".json?"))).json()
+    assert [row["name"] for row in data["rows"]] == ["Red"]
+    # The m2m_through extra's column gets another _ so the table's own
+    # column of that name is kept
+    response = await ds.client.get(
+        "/data/posts.json?_m2m.post_tags=red&_extra=m2m_through&_nom2m=1"
+    )
+    assert response.status_code == 200, response.text
+    (row,) = response.json()["rows"]
+    assert row["_m2m.post_tags.through"] == "mine"
+    assert row["__m2m.post_tags.through"] == {"note": "hi"}
+
+
 async def test_m2m_table_html(movies_ds):
     response = await movies_ds.client.get("/data/movies")
     assert response.status_code == 200
@@ -1615,6 +1737,73 @@ async def test_m2m_write_add_remove(movies_ds):
             "Invalid keys: nope",
         ),
         (
+            "/data/movies/1/-/m2m/movie_genres",
+            [{"add": [1]}],
+            400,
+            "JSON must be a dictionary",
+        ),
+        # At most M2M_MAX_WRITE_VALUES values in each list
+        (
+            "/data/movies/1/-/m2m/movie_genres",
+            {"add": [1] * 1001},
+            400,
+            "add can have at most 1000 values",
+        ),
+        (
+            "/data/movies/1/-/m2m/movie_genres",
+            {"remove": [1] * 1001},
+            400,
+            "remove can have at most 1000 values",
+        ),
+        (
+            "/data/movies/1/-/m2m/movie_actors",
+            {"update": [{"value": 1, "through": {"role": "x"}}] * 1001},
+            400,
+            "update can have at most 1000 values",
+        ),
+        (
+            "/data/movies/1/-/m2m/movie_genres",
+            {"remove": [1, [2]]},
+            400,
+            "remove must be a list of strings or numbers",
+        ),
+        (
+            "/data/movies/1/-/m2m/movie_genres",
+            {"remove": [True]},
+            400,
+            "remove must be a list of strings or numbers",
+        ),
+        (
+            "/data/movies/1/-/m2m/movie_genres",
+            {"add": [1, None]},
+            400,
+            "add must be a list of strings or numbers",
+        ),
+        (
+            "/data/movies/1/-/m2m/movie_genres",
+            {"add": [False]},
+            400,
+            "add must be a list of strings or numbers",
+        ),
+        (
+            "/data/movies/1/-/m2m/movie_actors",
+            {"add": [{"through": {"role": "lead"}}]},
+            400,
+            "Each add item needs a value that is a string or number",
+        ),
+        (
+            "/data/movies/1/-/m2m/movie_actors",
+            {"add": [{"value": 3, "through": "lead"}]},
+            400,
+            "through must be an object, in add item 3",
+        ),
+        (
+            "/data/movies/1/-/m2m/movie_actors",
+            {"update": [{"value": "1", "through": ["lead"]}]},
+            400,
+            'through must be an object, in update item "1"',
+        ),
+        (
             "/data/movies/1/-/m2m/no_such_table",
             {"add": [1]},
             404,
@@ -1666,6 +1855,36 @@ async def test_m2m_write_permissions(movies_ds):
     assert response.status_code == 403
     response = await _post_m2m(movies_ds, path, {"remove": [1]}, token=token)
     assert response.status_code == 200
+
+
+async def test_m2m_write_immutable(movies_ds):
+    db = movies_ds.get_database("data")
+    db.is_mutable = False
+    try:
+        for body in ({"add": [1]}, {"remove": [1]}):
+            response = await _post_m2m(
+                movies_ds, "/data/movies/1/-/m2m/movie_genres", body
+            )
+            assert response.status_code == 403
+            assert response.json()["errors"] == ["Database is immutable"]
+    finally:
+        db.is_mutable = True
+    assert await _junction_rows(
+        movies_ds, "select genre_id from movie_genres where movie_id = 1"
+    ) == [{"genre_id": 1}]
+
+
+async def test_m2m_write_other_table_actor_cannot_view(movies_ds):
+    # The junction table can be viewed, but not the table it links to: the
+    # relationship is not shown, and its links cannot be edited
+    movies_ds.config = {"databases": {"data": {"tables": {"genres": {"allow": False}}}}}
+    m2m = await _m2m_extra(movies_ds, "/data/movies/1.json?_extra=m2m")
+    assert "movie_genres" not in m2m
+    response = await _post_m2m(
+        movies_ds, "/data/movies/1/-/m2m/movie_genres", {"add": [2]}
+    )
+    assert response.status_code == 404
+    assert response.json()["errors"] == ["Invalid m2m relationship: movie_genres"]
 
 
 async def test_m2m_can_add_can_remove_exposed(movies_ds):
@@ -2614,6 +2833,80 @@ async def test_m2m_create_rule(schema, can_create):
     assert response.json()["m2m"]["post_o"]["can_create"] is can_create
 
 
+@pytest.mark.parametrize(
+    "schema,far_key,label_column,reason",
+    (
+        pytest.param(
+            (
+                "create table o (id integer primary key, a text, "
+                "name text generated always as (upper(a)))"
+            ),
+            "references o(id)",
+            "name",
+            "its label column name is a generated column",
+            marks=pytest.mark.skipif(
+                not supports_generated_columns(),
+                reason="Generated columns need SQLite 3.31.0 or later",
+            ),
+        ),
+        # A rowid table, linked by a unique column
+        (
+            "create table o (code text unique, name text)",
+            "references o(code)",
+            "name",
+            "o does not have a single-column primary key",
+        ),
+        (
+            "create table o (a integer, b integer, name text, primary key (a, b))",
+            "references o(a)",
+            "name",
+            "o does not have a single-column primary key",
+        ),
+        (
+            "create table o (id integer primary key, name text)",
+            "references o(id)",
+            "id",
+            "its label column id is an integer primary key",
+        ),
+    ),
+)
+async def test_m2m_create_rule_reasons(schema, far_key, label_column, reason):
+    ds = Datasette(
+        memory=True,
+        config={
+            "databases": {"data": {"tables": {"o": {"label_column": label_column}}}}
+        },
+    )
+    ds.root_enabled = True
+    db = ds.add_memory_database(
+        f"test_m2m_create_rule_reasons_{uuid.uuid4().hex}", name="data"
+    )
+    await db.execute_write_script(schema + f""";
+        create table posts (id integer primary key);
+        create table post_o (
+            post_id integer references posts(id),
+            o_id {far_key},
+            primary key (post_id, o_id)
+        );
+        insert into posts values (1);
+        """)
+    await ds.invoke_startup()
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    response = await ds.client.get("/data/posts/1.json?_extra=m2m", cookies=cookies)
+    info = response.json()["m2m"]["post_o"]
+    assert (info["can_create"], info["create_label_column"]) == (False, None)
+    # The link API says why
+    response = await _post_m2m(
+        ds,
+        "/data/posts/1/-/m2m/post_o",
+        {"add": [{"create": {label_column: "New"}}]},
+    )
+    assert response.status_code == 400, response.text
+    assert response.json()["errors"] == [
+        f"Cannot create o rows through post_o: {reason}"
+    ]
+
+
 async def test_m2m_create_and_link(create_ds):
     from datasette.events import InsertRowsEvent
 
@@ -3431,6 +3724,31 @@ async def test_referenced_by_extra_permission_to_clear(refs_ds):
     }
     assert reasons["notes.user_id"] is None
     assert reasons["posts.author_id"] == "permission"
+
+
+async def test_referenced_by_extra_immutable_database(refs_ds):
+    db = refs_ds.get_database("data")
+    db.is_mutable = False
+    try:
+        response = await refs_ds.client.get(
+            "/data/users/1.json?_extra=referenced_by",
+            cookies={"ds_actor": refs_ds.client.actor_cookie({"id": "root"})},
+        )
+    finally:
+        db.is_mutable = True
+    assert response.status_code == 200, response.text
+    reasons = {
+        item["reference"]: (item["can_clear"], item["cannot_clear_reason"])
+        for item in response.json()["referenced_by"]
+    }
+    # Columns that could never be cleared keep their own reason
+    assert reasons == {
+        "badges.user_id": (False, "not nullable"),
+        "memberships.user_id": (False, "part of primary key"),
+        "notes.user_id": (False, "immutable"),
+        "posts.author_id": (False, "immutable"),
+        "posts.editor_id": (False, "immutable"),
+    }
 
 
 JUNCTION_REFERENCES_SCHEMA = """
@@ -4254,6 +4572,35 @@ def test_m2m_pill_html_without_junction_url():
         'aria-label="j row: role: &lt;Lead&gt;">'
         '<span class="m2m-item-values">&lt;Lead&gt;</span></span></span></span>'
     )
+
+
+@pytest.mark.parametrize(
+    "through,shown,title",
+    (
+        # Booleans are shown as SQLite stores them
+        ({"flag": True}, [("flag", "1")], "j row: flag: 1"),
+        ({"flag": False}, [("flag", "0")], "j row: flag: 0"),
+        # Objects and lists are not shown in the pill, but are in its title
+        ({"tags": ["a", "b"]}, [], 'j row: tags: ["a", "b"]'),
+        ({"meta": {"a": 1}}, [], 'j row: meta: {"a": 1}'),
+        # Numbers as they are
+        ({"stars": 2.0}, [("stars", "2.0")], "j row: stars: 2.0"),
+        # No extra columns at all
+        ({}, [], "j row"),
+    ),
+)
+def test_m2m_pill_values_and_title(through, shown, title):
+    from datasette.m2m_html import pill_extra_values, pill_title
+
+    link = {"url": "/data/j/1", "through": through}
+    assert pill_extra_values(link, list(through)) == shown
+    assert pill_title(link, "j") == title
+
+
+def test_m2m_pill_title_without_through():
+    from datasette.m2m_html import pill_title
+
+    assert pill_title({"url": "/data/j/1"}, "j") == "j row"
 
 
 def test_m2m_pill_html_more_only():

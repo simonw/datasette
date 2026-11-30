@@ -145,6 +145,26 @@ async def test_link_paths_for_each_kind_of_primary_key():
         await _assert_links_resolve(ds, links)
 
 
+async def test_link_paths_for_real_and_blob_keys():
+    # Junction rows whose primary key has a floating point number or a blob:
+    # their values come back exactly, so the paths find the rows
+    ds = await _ds()
+    db = ds.get_database("data")
+    await db.execute_write_script("""
+        insert into post_votes values (1, 1, 0.1);
+        insert into post_votes values (1, 3, x'00ff');
+    """)
+    votes = _links(await _m2m(ds), "post_votes")
+    paths = {value: [link["path"] for link in links] for value, links in votes.items()}
+    assert paths == {
+        1: ["1,1,f:0x1~2E999999999999ap-4"],
+        2: ["1,2,i:3"],
+        3: ["1,3,b:00ff"],
+    }
+    for links in votes.values():
+        await _assert_links_resolve(ds, links)
+
+
 async def test_relationship_not_shown_without_view_table_on_junction():
     # The relationship, and so every link path and URL, needs view-table on
     # the junction table

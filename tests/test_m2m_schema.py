@@ -4,6 +4,7 @@ Tests for creating and removing many-to-many relationships:
 ``m2m`` key of the create table API.
 """
 
+import json
 import time
 
 import pytest
@@ -358,6 +359,58 @@ async def test_create_relationship_new_table(ds):
                 "view"
             ),
         ),
+        # The shape of the body
+        ([], 400, "JSON must be an object"),
+        ("tags", 400, "JSON must be an object"),
+        ({"other_table": "tags", "name": 5}, 400, "name must be a valid table name"),
+        (
+            {"other_table": "tags", "name": "sqlite_links"},
+            400,
+            "name must be a valid table name",
+        ),
+        (
+            {"other_table": "tags", "name": "a\nb"},
+            400,
+            "name must be a valid table name",
+        ),
+        ({"other_table": 5}, 400, "other_table must be a table name"),
+        ({"other_table": ""}, 400, "other_table must be a table name"),
+        (
+            {"new_table": "awards"},
+            400,
+            'new_table must be an object like {"table": "tags", "label_column": "name"}',
+        ),
+        (
+            {"new_table": ["awards"]},
+            400,
+            'new_table must be an object like {"table": "tags", "label_column": "name"}',
+        ),
+        ({"new_table": {}}, 400, "new_table.table must be a valid table name"),
+        (
+            {"new_table": {"table": 5}},
+            400,
+            "new_table.table must be a valid table name",
+        ),
+        (
+            {"new_table": {"table": "sqlite_awards"}},
+            400,
+            "new_table.table must be a valid table name",
+        ),
+        (
+            {"new_table": {"table": "awards", "label_column": 5}},
+            400,
+            "new_table.label_column must be a column name",
+        ),
+        (
+            {"new_table": {"table": "awards", "label_column": "  "}},
+            400,
+            "new_table.label_column must be a column name",
+        ),
+        (
+            {"new_table": {"table": "awards", "label_column": "a\nb"}},
+            400,
+            "new_table.label_column must be a column name",
+        ),
     ),
 )
 async def test_create_relationship_errors(ds, body, status, error):
@@ -678,6 +731,79 @@ async def test_immutable_database():
     assert data["junctions"][0]["can_remove"] is False
 
 
+async def test_list_relationships_count_capped_and_timed_out(ds, monkeypatch):
+    import datasette.database
+    import datasette.views.m2m_schema
+    from datasette.database import QueryInterrupted
+
+    def links(data):
+        return {
+            j["junction"]: (j["links"], j["links_capped"], j["links_timed_out"])
+            for j in data["junctions"]
+        }
+
+    # movie_people has 2 rows, reviews has 1
+    monkeypatch.setattr(datasette.views.m2m_schema, "M2M_COUNT_CAP", 1)
+    data = (await _get(ds, "/data/movies/-/m2m")).json()
+    assert links(data) == {
+        "movie_people": (1, True, False),
+        "reviews": (1, False, False),
+    }
+
+    original_execute = datasette.database.Database.execute
+
+    async def interrupted(self, sql, *args, **kwargs):
+        if sql.startswith("select count(*) from (select 1 from movie_people "):
+            raise QueryInterrupted(None, sql, {})
+        return await original_execute(self, sql, *args, **kwargs)
+
+    monkeypatch.setattr(datasette.database.Database, "execute", interrupted)
+    response = await _get(ds, "/data/movies/-/m2m")
+    assert response.status_code == 200, response.text
+    assert links(response.json()) == {
+        "movie_people": (None, False, True),
+        "reviews": (1, False, False),
+    }
+
+
+def _invalid_json_error(body):
+    try:
+        json.loads(body)
+    except json.JSONDecodeError as e:
+        return f"Invalid JSON: {e}"
+    raise AssertionError("expected invalid JSON")
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        # The link API
+        "/data/movies/1/-/m2m/movie_people",
+        # Creating and removing relationships
+        "/data/movies/-/m2m/-/create",
+        "/data/movies/-/m2m/-/drop",
+        # The row update API, which takes an m2m key
+        "/data/movies/1/-/update",
+        # The alter table API, which takes add_m2m and drop_m2m operations
+        "/data/movies/-/alter",
+    ),
+)
+async def test_invalid_json_body(ds, path):
+    body = "{not json"
+    before = await _names(ds)
+    response = await ds.client.post(
+        path,
+        content=body.encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {_token(ds)}",
+            "Content-Type": "application/json",
+        },
+    )
+    assert response.status_code == 400, response.text
+    assert response.json()["errors"] == [_invalid_json_error(body)]
+    assert await _names(ds) == before
+
+
 async def test_create_table_with_m2m(ds):
     response = await _post(
         ds,
@@ -762,6 +888,11 @@ async def test_create_table_with_m2m_text_primary_key(ds):
             ),
         ),
         ({"m2m": {"other_table": "tags"}}, 400, "m2m must be a list"),
+        (
+            {"m2m": [{"other_table": "tags"}] * 21},
+            400,
+            "m2m can create at most 20 relationships",
+        ),
         (
             {"pk": None, "m2m": [{"other_table": "tags"}]},
             400,
@@ -992,6 +1123,34 @@ async def test_alter_add_m2m_errors_before_writing(ds):
     ]
     assert await _schema(ds, "movies") == before
     assert "movie_people" in await _names(ds)
+
+
+@pytest.mark.parametrize(
+    "table,operations,error",
+    (
+        (
+            "movies_view",
+            [{"op": "add_m2m", "args": {"other_table": "tags"}}],
+            "Views cannot have many-to-many relationships",
+        ),
+        (
+            "movies_view",
+            [{"op": "drop_m2m", "args": {"junction": "movie_people"}}],
+            "Views cannot have many-to-many relationships",
+        ),
+        (
+            "movies",
+            [{"op": "add_m2m", "args": {"other_table": "tags"}}] * 21,
+            "add_m2m can create at most 20 relationships in one request",
+        ),
+    ),
+)
+async def test_alter_m2m_operation_errors(ds, table, operations, error):
+    before = await _names(ds)
+    response = await _alter(ds, table, operations)
+    assert response.status_code == 400, response.text
+    assert response.json()["errors"] == [error]
+    assert await _names(ds) == before
 
 
 async def test_alter_rename_and_add_m2m(ds):

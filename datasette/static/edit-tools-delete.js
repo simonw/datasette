@@ -618,6 +618,9 @@ function rowDeleteOtherReference(item) {
     reference: item.reference || null,
     canClear: !!(item.can_clear && item.reference),
     cannotClearReason: item.cannot_clear_reason || null,
+    // The server could not work out which tables are junction tables, so
+    // this could be one, whose rows would be left with a null key
+    junctionUnknown: !!item.junction_unknown,
     count: item.count,
     countCapped: !!item.count_capped,
     url: item.link,
@@ -1034,8 +1037,9 @@ function rowDeleteWarningFragment(warning) {
   return fragment;
 }
 
-// A ticked checkbox for rows that reference the row through a column that
-// can be set to null: "Clear user_id in 4 reviews rows"
+// A checkbox for rows that reference the row through a column that can be
+// set to null: "Clear user_id in 4 reviews rows". Ticked, unless the server
+// could not tell whether the table is a junction table
 function appendRowDeleteClearOption(state, item, index, tableName) {
   var option = _E("div", {
     class: "row-delete-links-option row-delete-clear-option",
@@ -1045,7 +1049,7 @@ function appendRowDeleteClearOption(state, item, index, tableName) {
   var checkbox = _E("input", {
     type: "checkbox",
     class: "row-delete-clear-checkbox",
-    checked: true,
+    checked: !item.junctionUnknown,
     value: item.reference,
     attrs: { "aria-describedby": "row-delete-options-intro " + noteId },
   });

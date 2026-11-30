@@ -3509,6 +3509,7 @@ FOREIGN_KEY_DETAILS_KEYS = {
     "m2m_column",
     "junction_kind",
     "can_remove",
+    "junction_unknown",
 }
 
 
@@ -3576,6 +3577,7 @@ async def test_foreign_key_tables_and_details_extras(movies_ds):
         "m2m_column": "actor_id",
         "junction_kind": "extra_columns",
         "can_remove": False,
+        "junction_unknown": False,
     }
     # The m2m extra with _m2m_size=0 has the counts and no items
     actors = data["m2m"]["movie_actors"]
@@ -5736,3 +5738,29 @@ async def test_m2m_facet_config_warnings(caplog):
             '{"table": "junction", "column": "column"}'
         ),
     ]
+
+
+async def test_foreign_key_details_junction_unknown(refs_ds, monkeypatch, caplog):
+    import datasette.views.table_extras
+
+    path = "/data/users/1.json?_extra=foreign_key_details"
+    cookies = {"ds_actor": refs_ds.client.actor_cookie({"id": "root"})}
+    items = (await refs_ds.client.get(path, cookies=cookies)).json()[
+        "foreign_key_details"
+    ]
+    assert items and all(item["junction_unknown"] is False for item in items)
+
+    async def fail(*args, **kwargs):
+        raise sqlite3.OperationalError("schema is broken")
+
+    monkeypatch.setattr(
+        datasette.views.table_extras, "displayed_m2m_relations_for_table", fail
+    )
+    response = await refs_ds.client.get(path, cookies=cookies)
+    assert response.status_code == 200, response.text
+    items = response.json()["foreign_key_details"]
+    assert items
+    assert all(
+        item["junction_unknown"] is True and item["junction"] is False for item in items
+    )
+    assert "Could not find the junction tables that reference users" in caplog.text

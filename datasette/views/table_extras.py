@@ -1357,7 +1357,10 @@ class ForeignKeyDetailsExtra(Extra):
         "foreign key to it as ``m2m_column``, ``junction_kind`` and "
         "``can_remove``, whether the actor can delete the junction table's "
         "rows. For other items ``junction`` is ``false`` and those keys are "
-        "``null``. Used by the row delete dialog, with ``foreign_key_tables``, "
+        "``null``. ``junction_unknown`` is ``true`` for every item if "
+        "working out which tables are junction tables failed, in which case "
+        "the error is logged and every ``junction`` is ``false``, even for a "
+        "junction table, and ``false`` otherwise. Used by the row delete dialog, with ``foreign_key_tables``, "
         "to say what refers to the row."
     )
     example = ExtraExample(
@@ -1381,13 +1384,15 @@ class ForeignKeyDetailsExtra(Extra):
         junctions = await reference_junction_details(
             context.datasette, context.request, context.db, context.table_name
         )
+        junction_unknown = junctions is None
         return [
             {
                 **fk,
                 **details.get((fk["other_table"], fk["other_column"]), {}),
-                **junctions.get(
+                **(junctions or {}).get(
                     (fk["other_table"], fk["other_column"]), NOT_A_JUNCTION
                 ),
+                "junction_unknown": junction_unknown,
             }
             for fk in foreign_keys
         ]
@@ -1413,6 +1418,7 @@ async def reference_junction_details(datasette, request, db, table):
     be removed through them (configured, or a junction table whose links can be
     edited). The
     schema is enough to find them: SQLite's JSON functions are not needed.
+    Returns None, having logged the error, if they could not be worked out.
     """
     try:
         relations = list(
@@ -1422,9 +1428,10 @@ async def reference_junction_details(datasette, request, db, table):
             datasette, request, db.name, table
         )
     except Exception as e:  # noqa: BLE001
-        # Logged; the references are then listed without junction details
+        # Logged; the references are then listed without junction details,
+        # with junction_unknown set
         m2m_failed(e, "find the junction tables that reference " + table)
-        return {}
+        return None
     junctions = {}
     for displayed in relations:
         if not displayed.editable:

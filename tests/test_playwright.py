@@ -7206,6 +7206,59 @@ def test_row_delete_dialog_hidden_junction_is_deleted_not_cleared(
 
 
 @pytest.mark.playwright
+def test_row_delete_dialog_junction_unknown_clears_are_unticked(
+    page, m2m_hidden_junction_server
+):
+    # When the server could not work out which tables are junction tables,
+    # a junction table's foreign key arrives as an ordinary reference.
+    # Clearing it would leave junction rows with a null key, so no Clear
+    # checkbox starts ticked
+    server = m2m_hidden_junction_server
+
+    def degrade(route):
+        response = route.fetch()
+        data = response.json()
+        data["m2m"] = {}
+        data["m2m_error"] = "Could not detect many-to-many relationships"
+        for item in data["foreign_key_details"]:
+            item.update(
+                {
+                    "junction": False,
+                    "m2m": None,
+                    "m2m_table": None,
+                    "m2m_column": None,
+                    "junction_kind": None,
+                    "can_remove": None,
+                    "junction_unknown": True,
+                }
+            )
+        route.fulfill(response=response, json=data)
+
+    page.route(lambda url: "_extra=m2m" in url, degrade)
+    page.goto(f"{server}hidden/posts?id=1")
+    page.locator('tr[data-row="1"] button[data-row-action="delete"]').click()
+    dialog = page.locator("#row-delete-dialog")
+    wait_for_delete_references(page)
+    checkboxes = dialog.locator(".row-delete-clear-checkbox")
+    values = [checkbox.get_attribute("value") for checkbox in checkboxes.all()]
+    assert "post_tags.post_id" in values and "comments.post_id" in values
+    assert not any(checkbox.is_checked() for checkbox in checkboxes.all())
+    # The note is the usual one
+    assert "will no longer say which posts row" in (
+        dialog.locator(".row-delete-clear-option").first.inner_text()
+    )
+    # Only what the user ticks is cleared
+    dialog.locator('.row-delete-clear-checkbox[value="comments.post_id"]').check()
+    with page.expect_request(
+        lambda request: request.method == "POST" and "/-/delete" in request.url
+    ) as request:
+        dialog.locator(".row-delete-confirm").click()
+    body = json.loads(request.value.post_data)
+    assert body["clear_references"] == ["comments.post_id"]
+    dialog.wait_for(state="hidden")
+
+
+@pytest.mark.playwright
 def test_row_delete_dialog_with_nothing_pointing_at_the_row(page, m2m_server):
     response = httpx2.post(
         f"{m2m_server}m2m/movies/-/insert",

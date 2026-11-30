@@ -1300,7 +1300,7 @@ The following extras are available for row JSON responses.
         ]
 
 ``foreign_key_details``
-    Details of each foreign key that references this row, one item for each item in ``foreign_key_tables`` and in the same order, without the counts. Each item has the foreign key fields, the ``reference`` name to pass to the row delete API's ``clear_references``, such as ``reviews.user_id``, which is not tilde-encoded and is matched as a whole string, so pass it back exactly as given, the foreign key's ``on_delete`` action from the schema (``NO ACTION`` unless one is declared), ``can_clear`` and ``cannot_clear_reason``: ``not nullable``, ``part of primary key``, ``permission`` (no ``update-row`` on that table) or ``immutable``, or ``null`` if it can be cleared. ``junction`` is ``true`` if the other table is the junction table of a many-to-many relationship of this table, through that foreign key, whose links the row delete API's ``delete_m2m`` can delete: a junction table whose links can be edited, or a relationship listed in the ``m2m`` configuration. This does not depend on whether the ``m2m`` configuration shows the relationship, or on SQLite's JSON functions. Those items also have the relationship name for ``delete_m2m`` as ``m2m``, the related table as ``m2m_table``, the junction table's foreign key to it as ``m2m_column``, ``junction_kind`` and ``can_remove``, whether the actor can delete the junction table's rows. For other items ``junction`` is ``false`` and those keys are ``null``. Used by the row delete dialog, with ``foreign_key_tables``, to say what refers to the row.
+    Details of each foreign key that references this row, one item for each item in ``foreign_key_tables`` and in the same order, without the counts. Each item has the foreign key fields, the ``reference`` name to pass to the row delete API's ``clear_references``, such as ``reviews.user_id``, which is not tilde-encoded and is matched as a whole string, so pass it back exactly as given, the foreign key's ``on_delete`` action from the schema (``NO ACTION`` unless one is declared), ``can_clear`` and ``cannot_clear_reason``: ``not nullable``, ``part of primary key``, ``permission`` (no ``update-row`` on that table) or ``immutable``, or ``null`` if it can be cleared. ``junction`` is ``true`` if the other table is the junction table of a many-to-many relationship of this table, through that foreign key, whose links the row delete API's ``delete_m2m`` can delete: a junction table whose links can be edited, or a relationship listed in the ``m2m`` configuration. This does not depend on whether the ``m2m`` configuration shows the relationship, or on SQLite's JSON functions. Those items also have the relationship name for ``delete_m2m`` as ``m2m``, the related table as ``m2m_table``, the junction table's foreign key to it as ``m2m_column``, ``junction_kind`` and ``can_remove``, whether the actor can delete the junction table's rows. For other items ``junction`` is ``false`` and those keys are ``null``. ``junction_unknown`` is ``true`` for every item if working out which tables are junction tables failed, in which case the error is logged and every ``junction`` is ``false``, even for a junction table, and ``false`` otherwise. Used by the row delete dialog, with ``foreign_key_tables``, to say what refers to the row.
 
     ``GET /fixtures/simple_primary_key/1.json?_extra=foreign_key_details``
 
@@ -1320,7 +1320,8 @@ The following extras are available for row JSON responses.
             "m2m_table": null,
             "m2m_column": null,
             "junction_kind": null,
-            "can_remove": null
+            "can_remove": null,
+            "junction_unknown": false
           },
           {
             "other_table": "complex_foreign_keys",
@@ -1335,7 +1336,8 @@ The following extras are available for row JSON responses.
             "m2m_table": null,
             "m2m_column": null,
             "junction_kind": null,
-            "can_remove": null
+            "can_remove": null,
+            "junction_unknown": false
           },
           {
             "other_table": "complex_foreign_keys",
@@ -1350,7 +1352,8 @@ The following extras are available for row JSON responses.
             "m2m_table": null,
             "m2m_column": null,
             "junction_kind": null,
-            "can_remove": null
+            "can_remove": null,
+            "junction_unknown": false
           },
           {
             "other_table": "foreign_key_references",
@@ -1365,7 +1368,8 @@ The following extras are available for row JSON responses.
             "m2m_table": null,
             "m2m_column": null,
             "junction_kind": null,
-            "can_remove": null
+            "can_remove": null,
+            "junction_unknown": false
           },
           {
             "other_table": "foreign_key_references",
@@ -1380,7 +1384,8 @@ The following extras are available for row JSON responses.
             "m2m_table": null,
             "m2m_column": null,
             "junction_kind": null,
-            "can_remove": null
+            "can_remove": null,
+            "junction_unknown": false
           }
         ]
 

@@ -1441,7 +1441,7 @@ def m2m_size_from_request(request, default):
 M2M_LINKS_LIMIT = 10
 # Text values of extra columns longer than this many characters are cut to
 # this length on the table and row pages and in the JSON extras, unless
-# ?_m2m_full=1 asks for them in full
+# ?_m2m_truncate=0 asks for them in full
 M2M_VALUE_DISPLAY_LENGTH = 100
 
 
@@ -1460,8 +1460,16 @@ def boolean_arg(request, name):
 
 
 def m2m_full_from_request(request):
-    "True if ?_m2m_full=1 asks for the values of extra columns in full"
-    return boolean_arg(request, "_m2m_full")
+    """
+    True if ?_m2m_truncate=0 asks for the values of extra columns in full.
+    0 is the only value it takes.
+    """
+    value = request.args.get("_m2m_truncate") if request is not None else None
+    if not value:
+        return False
+    if value != "0":
+        raise BadRequest("_m2m_truncate must be 0")
+    return True
 
 
 def _extra_value_sql(alias, column, truncate=True):

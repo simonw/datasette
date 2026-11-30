@@ -457,7 +457,7 @@ If the junction table has :ref:`extra columns <many_to_many_extra_columns>`, not
 - The values shown are those of the first two extra columns, in table order, that hold text or numbers. ``BLOB`` columns are never shown.
 - If the junction table has more extra columns than that, the values end with "+N", where N is the number of extra columns not shown.
 - Empty values, ``null`` or an empty string, are left out.
-- Text values longer than 100 characters are cut to their first 100 characters, unless the URL has ``?_m2m_full=1``.
+- Text values longer than 100 characters are cut to their first 100 characters, unless the URL has ``?_m2m_truncate=0``.
 - The right half's tooltip lists every extra column of the link and its value, including those that are not shown.
 
 For example, with ``movie_actors (movie_id, person_id, role)``, ``movie_crew (movie_id, person_id, job, department, credited)`` and ``reviews (id, movie_id, user_id, stars, body)``:
@@ -681,7 +681,7 @@ Table and row JSON only include many-to-many data when it is asked for, using th
 - ``?_extra=m2m`` describes each relationship, with the related rows of every row on the page and their links. See :ref:`json_api_m2m_extra`.
 - ``?_extra=m2m_through`` returns the extra columns of the links of each row of a table filtered with ``?_m2m.NAME=value``, such as each actor's ``role`` in a movie, keyed by row path. See :ref:`json_api_m2m_through`.
 
-``?_m2m_size=``, ``?_m2m_full=1`` and ``?_nom2m=1`` work for JSON as they do for the HTML pages, see :ref:`json_api_table_arguments`.
+``?_m2m_size=``, ``?_m2m_truncate=0`` and ``?_nom2m=1`` work for JSON as they do for the HTML pages, see :ref:`json_api_table_arguments`.
 
 These APIs change links and relationships:
 
@@ -735,7 +735,7 @@ Limits
    * - Links shown for each related row, when a pair can be linked more than once
      - 10, with a "+ more" link
    * - Characters of each text value of an extra column shown in pills and the ``m2m`` extra
-     - 100, unless ``?_m2m_full=1``
+     - 100, unless ``?_m2m_truncate=0``
    * - ``add``, ``update`` and ``remove`` items in one request
      - 1,000 in each list for the link API, 1,000 in all for the ``m2m`` key of the row update and row insert APIs
    * - Relationships created with one create table request

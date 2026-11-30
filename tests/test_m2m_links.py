@@ -205,8 +205,8 @@ async def test_long_values_are_cut(length, cut):
         assert link["through"]["body"].endswith("é")
     else:
         assert "truncated" not in link
-    # ?_m2m_full=1 returns it in full
-    m2m = await _m2m(ds, "/data/posts/1.json?_extra=m2m&_m2m_full=1")
+    # ?_m2m_truncate=0 returns it in full
+    m2m = await _m2m(ds, "/data/posts/1.json?_extra=m2m&_m2m_truncate=0")
     (link,) = _links(m2m, "post_reviews")[1]
     assert link["through"]["body"] == body
     assert "truncated" not in link
@@ -291,7 +291,7 @@ async def test_editor_gets_full_values():
     # rowJsonUrl() in edit-tools-rows.js
     response = await ds.client.get(
         "/data/posts/1.json?_extra=columns,column_types,column_details,m2m"
-        "&_m2m_size=20&_m2m_full=1",
+        "&_m2m_size=20&_m2m_truncate=0",
         cookies=cookies,
     )
     (link,) = response.json()["m2m"]["post_reviews"]["rows"]["1"]["items"][0]["links"]
@@ -337,23 +337,18 @@ async def test_editor_gets_full_values():
     ]
     # In the JS, the row JSON URL asks for full values
     js = (await ds.client.get("/-/static/edit-tools-rows.js")).text
-    assert 'url.searchParams.set("_m2m_full", "1");' in js
+    assert 'url.searchParams.set("_m2m_truncate", "0");' in js
 
 
 @pytest.mark.parametrize(
     "qs,full",
     (
         ("", False),
-        ("&_m2m_full=1", True),
-        ("&_m2m_full=0", False),
-        ("&_m2m_full=", False),
-        ("&_m2m_full=false", False),
-        ("&_m2m_full=on", True),
-        # Not a boolean, see value_as_boolean()
-        ("&_m2m_full=banana", False),
+        ("&_m2m_truncate=0", True),
+        ("&_m2m_truncate=", False),
     ),
 )
-async def test_m2m_full_same_on_table_and_row_pages(qs, full):
+async def test_m2m_truncate_same_on_table_and_row_pages(qs, full):
     ds = await _ds()
     db = ds.get_database("data")
     body = "word " * 40
@@ -369,6 +364,20 @@ async def test_m2m_full_same_on_table_and_row_pages(qs, full):
     for path in ("/data/posts?", "/data/posts/1?"):
         html = (await ds.client.get(path + qs.lstrip("&"))).text
         assert (body.rstrip() in html) is full, path
+
+
+@pytest.mark.parametrize("value", ("1", "100", "false", "banana"))
+async def test_m2m_truncate_only_takes_0(value):
+    ds = await _ds()
+    for path in (
+        "/data/posts.json?_extra=m2m",
+        "/data/posts/1.json?_extra=m2m",
+        "/data/posts?",
+        "/data/posts/1?",
+    ):
+        response = await ds.client.get(f"{path}&_m2m_truncate={value}")
+        assert response.status_code == 400, path
+        assert "_m2m_truncate must be 0" in response.text
 
 
 async def test_more_than_ten_links_for_one_pair():

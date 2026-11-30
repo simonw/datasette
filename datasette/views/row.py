@@ -581,6 +581,7 @@ class RowView(BaseView):
             m2m = {}
             if is_table and not m2m_disabled(request):
                 size = m2m_size_from_request(request, M2M_ROW_DEFAULT_SIZE)
+                full = m2m_full_from_request(request)
                 try:
                     m2m = await m2m_data_for_rows(
                         self.ds,
@@ -591,7 +592,7 @@ class RowView(BaseView):
                         pks,
                         size,
                         row_paths=[row_path],
-                        full=m2m_full_from_request(request),
+                        full=full,
                     )
                 except Exception as e:  # noqa: BLE001
                     # The page renders without its related tables sections

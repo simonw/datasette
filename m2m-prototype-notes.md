@@ -602,7 +602,7 @@ The row edit and insert dialogs save the row and every relationship's changes wi
 ### Truncation
 
 - `_extra_value_sql()` cuts text longer than `M2M_VALUE_DISPLAY_LENGTH` (100 characters, `substr`/`length` count characters) in SQL; `_value_cut_sql()` gives a flag per column in the same row, turned into `"truncated": ["body"]` on the link. Numbers, blobs (`<Binary: N bytes>`) and labels are not cut.
-- `?_m2m_full=1` (`m2m_full_from_request()`) turns it off for the `m2m` extra, table and row scope, and for the table and row HTML pages (the row page used to ignore it). `0`, `false`, `off`, `no` and an empty value mean not full (`?_m2m_full=0` used to mean full). The editor's `rowJsonUrl()` sets it. Write API responses (link API and the `m2m` key of row update/insert) always use `full=True`, since the dialog keeps them after saving. `m2m_through` never truncated (it selects raw columns).
+- `?_m2m_truncate=0` (`m2m_full_from_request()`) turns it off for the `m2m` extra, table and row scope, and for the table and row HTML pages (the row page used to ignore it). `0`, `false`, `off`, `no` and an empty value mean not full (`?_m2m_full=0` used to mean full). The editor's `rowJsonUrl()` sets it. Write API responses (link API and the `m2m` key of row update/insert) always use `full=True`, since the dialog keeps them after saving. `m2m_through` never truncated (it selects raw columns).
 - Tests: `tests/test_m2m_links.py`; Playwright `test_m2m_edit_dialog_keeps_long_values` (edit the job of a link whose department is >100 characters, save, department unchanged).
 
 ### Split pills (`m2m_html.py`, `app.css`)

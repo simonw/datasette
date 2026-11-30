@@ -292,7 +292,7 @@ async def test_row_edit_dialog_data_has_no_relationships(ds):
     # The row edit dialog builds its relationship fields from this
     response = await ds.client.get(
         "/data/movies/1.json?_extra=columns,column_types,column_details,m2m"
-        "&_m2m_size=20&_m2m_full=1",
+        "&_m2m_size=20&_m2m_truncate=0",
         cookies=_cookies(ds),
     )
     assert response.status_code == 200

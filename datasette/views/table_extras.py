@@ -1499,7 +1499,7 @@ class M2MExtra(Extra):
         "``total`` and up to ``?_m2m_size=`` related ``items``. Each item has "
         "``links``, one for each junction table row, with its ``path``, "
         "``url`` and the values of its extra columns as ``through``, text "
-        "cut to 100 characters unless ``?_m2m_full=1``. See the "
+        "cut to 100 characters unless ``?_m2m_truncate=0``. See the "
         "many-to-many relationships section below."
     )
     example = ExtraExample(

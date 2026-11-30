@@ -233,7 +233,7 @@ function rowJsonUrl(row) {
   url.searchParams.set("_m2m_size", "20");
   // Extra column values in full: the edit forms are filled from them, so a
   // shortened value would be saved over the real one
-  url.searchParams.set("_m2m_full", "1");
+  url.searchParams.set("_m2m_truncate", "0");
   return url.toString();
 }
 

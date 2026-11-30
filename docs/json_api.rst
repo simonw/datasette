@@ -950,7 +950,7 @@ The available table extras are listed below.
         ]
 
 ``m2m``
-    Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to a description of it, such as its ``junction`` table, related ``table``, ``extra_columns`` and the actor's ``can_add`` and ``can_remove`` permissions, plus ``rows`` mapping each row path to its ``total`` and up to ``?_m2m_size=`` related ``items``. Each item has ``links``, one for each junction table row, with its ``path``, ``url`` and the values of its extra columns as ``through``, text cut to 100 characters unless ``?_m2m_full=1``. See the many-to-many relationships section below. (May execute additional queries.)
+    Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to a description of it, such as its ``junction`` table, related ``table``, ``extra_columns`` and the actor's ``can_add`` and ``can_remove`` permissions, plus ``rows`` mapping each row path to its ``total`` and up to ``?_m2m_size=`` related ``items``. Each item has ``links``, one for each junction table row, with its ``path``, ``url`` and the values of its extra columns as ``through``, text cut to 100 characters unless ``?_m2m_truncate=0``. See the many-to-many relationships section below. (May execute additional queries.)
 
     ``GET /fixtures/roadside_attractions.json?_extra=m2m&_size=1``
 
@@ -1385,7 +1385,7 @@ The following extras are available for row JSON responses.
         ]
 
 ``m2m``
-    Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to a description of it, such as its ``junction`` table, related ``table``, ``extra_columns`` and the actor's ``can_add`` and ``can_remove`` permissions, plus ``rows`` mapping each row path to its ``total`` and up to ``?_m2m_size=`` related ``items``. Each item has ``links``, one for each junction table row, with its ``path``, ``url`` and the values of its extra columns as ``through``, text cut to 100 characters unless ``?_m2m_full=1``. See the many-to-many relationships section below. (May execute additional queries.)
+    Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to a description of it, such as its ``junction`` table, related ``table``, ``extra_columns`` and the actor's ``can_add`` and ``can_remove`` permissions, plus ``rows`` mapping each row path to its ``total`` and up to ``?_m2m_size=`` related ``items``. Each item has ``links``, one for each junction table row, with its ``path``, ``url`` and the values of its extra columns as ``through``, text cut to 100 characters unless ``?_m2m_truncate=0``. See the many-to-many relationships section below. (May execute additional queries.)
 
     ``GET /fixtures/roadside_attractions/4.json?_extra=m2m``
 
@@ -1644,7 +1644,7 @@ The :ref:`many-to-many relationships <many_to_many>` that Datasette shows on tab
 These :ref:`special table arguments <json_api_table_arguments>` change what the ``m2m`` extra returns:
 
 - ``?_m2m_size=N`` sets how many related rows are returned for each row, up to 100. The default is 5 for table JSON and 20 for row JSON. It counts related rows, not the links between them.
-- ``?_m2m_full=1`` returns the text values of extra columns in full, rather than cut to 100 characters, see :ref:`json_api_m2m_truncated`.
+- ``?_m2m_truncate=0`` returns the text values of extra columns in full, rather than cut to 100 characters, see :ref:`json_api_m2m_truncated`.
 - ``?_nom2m=1`` makes the ``m2m`` extra return ``{}``. It does not affect the ``m2m_through`` extra.
 
 These extras are ignored by :ref:`CSV and TSV exports <csv_export>`, which only include the table's own columns.
@@ -1877,7 +1877,7 @@ Text values in ``through`` longer than 100 characters are cut to their first 100
       ]
     }
 
-Add ``?_m2m_full=1`` to get every value in full, with no ``truncated`` keys, as the row edit dialog does. ``?_m2m_full=0``, ``false``, ``off``, ``no`` or an empty value mean the values are cut. This applies to the ``m2m`` extra, for tables and rows, and to the pills on the HTML table and row pages. The ``m2m_through`` extra, and the responses of the write APIs, always return values in full.
+Add ``?_m2m_truncate=0`` to get every value in full, with no ``truncated`` keys, as the row edit dialog does. ``0`` is the only value it takes: anything else is a ``400`` error. This applies to the ``m2m`` extra, for tables and rows, and to the pills on the HTML table and row pages. The ``m2m_through`` extra, and the responses of the write APIs, always return values in full.
 
 .. _json_api_m2m_through:
 
@@ -2234,7 +2234,7 @@ Special table arguments
 ``?_m2m_size=N``
     The number of related rows to show for each :ref:`many-to-many relationship <many_to_many>`, up to 100. Defaults to 5 on the table page and 20 on the row page. Also applies to the :ref:`m2m extra <json_api_m2m>` and the responses of the :ref:`link API <M2MWriteView>`. A larger value is treated as 100, and a value that is not an integer, or is negative, returns a ``400`` error. ``?_m2m_size=0`` returns just the counts.
 
-``?_m2m_full=1``
+``?_m2m_truncate=0``
     Return the text values of the extra columns of :ref:`many-to-many <many_to_many>` links in full, rather than cut to 100 characters, in the pills on the HTML table and row pages and in the ``m2m`` extra. See :ref:`json_api_m2m_truncated`.
 
 ``?_nom2m=1``

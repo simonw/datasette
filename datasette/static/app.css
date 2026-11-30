@@ -8358,26 +8358,3 @@ select.m2m-schema-input {
     line-height: 1.4;
     margin: 4px 0 0;
 }
-
-/* Links and link-style buttons around related rows keep one colour whether
-   or not they have been visited, and darken on hover and focus. Datasette's
-   default visited, hover and focus colours for links are green */
-table.rows-and-columns td a.m2m-total:visited,
-a.row-m2m-total:visited,
-.row-m2m a.m2m-total:visited,
-.row-referenced-by a:visited,
-.row-delete-warnings a:visited,
-a.m2m-schema-junction-link:visited,
-a.row-edit-mode-link:visited {
-    color: #276890;
-}
-table.rows-and-columns td a.m2m-total:is(:hover, :focus, :active),
-a.row-m2m-total:is(:hover, :focus, :active),
-.row-m2m a.m2m-total:is(:hover, :focus, :active),
-.row-referenced-by a:is(:hover, :focus, :active),
-.row-delete-warnings a:is(:hover, :focus, :active),
-a.m2m-schema-junction-link:is(:hover, :focus, :active),
-a.row-edit-mode-link:is(:hover, :focus, :active),
-button.button-as-link.m2m-editor-more:is(:hover, :focus, :active) {
-    color: var(--m2m-ink);
-}

@@ -7701,12 +7701,15 @@ table.rows-and-columns td .m2m-item-split > a:is(.m2m-item-label, .m2m-item-extr
     border-radius: 0 999px 999px 0;
 }
 @media (max-width: 576px) {
-    /* Taller pills, so each half of a split pill is an easier tap target */
-    .m2m-items-split a.m2m-item:is(:link, :visited),
-    .m2m-items-split .m2m-item-split > .m2m-item-label,
-    .m2m-items-split .m2m-item-split > .m2m-item-extra {
-        padding-top: 0.4rem;
-        padding-bottom: 0.4rem;
+    /* One size for every pill on a phone, plain or split, in every
+       relationship: a little taller, so each half of a split pill is an
+       easier tap target. A plain pill's border is its own and a split
+       pill's is around both halves, so they come out the same height */
+    .m2m-items a.m2m-item:is(:link, :visited),
+    .m2m-items .m2m-item-split > .m2m-item-label,
+    .m2m-items .m2m-item-split > .m2m-item-extra {
+        padding-top: 0.2rem;
+        padding-bottom: 0.2rem;
     }
 }
 @media (forced-colors: active) {

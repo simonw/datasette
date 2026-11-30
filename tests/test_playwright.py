@@ -7714,6 +7714,15 @@ def m2m_pill_server(tmp_path):
             credited integer not null default 1,
             primary key (movie_id, person_id)
         );
+        -- No extra columns: plain pills only
+        create table genres (id integer primary key, name text);
+        create table movie_genres (
+            movie_id integer not null references movies(id),
+            genre_id integer not null references genres(id),
+            primary key (movie_id, genre_id)
+        );
+        insert into genres values (1, 'Horror'), (2, 'Science fiction');
+        insert into movie_genres values (1, 1), (1, 2);
         insert into movies values (1, 'Alien'), (2, 'Brazil');
         insert into people values (1, 'Ada Lovelace'), (2, 'Grace Hopper'),
             (3, 'Margaret Hamilton-Smythe');
@@ -7739,6 +7748,7 @@ def m2m_pill_server(tmp_path):
                                 "m2m": [
                                     "movie_actors",
                                     {"name": "movie_crew", "pill_columns": ["job"]},
+                                    "movie_genres",
                                 ]
                             }
                         }
@@ -7776,6 +7786,33 @@ def m2m_pill_server(tmp_path):
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
+
+
+def _pill_heights(scope):
+    """
+    Heights of every pill in ``scope``: plain pills, split pills, and the two
+    halves of each split pill
+    """
+    return scope.evaluate("""(scope) => {
+        const height = (el) => el.getBoundingClientRect().height;
+        return {
+            plain: [...scope.querySelectorAll("a.m2m-item")].map(height),
+            split: [...scope.querySelectorAll(".m2m-item-split")].map(height),
+            halves: [...scope.querySelectorAll(
+                ".m2m-item-split > .m2m-item-label, .m2m-item-split > .m2m-item-extra"
+            )].map(height),
+        };
+    }""")
+
+
+def assert_one_phone_pill_size(heights, plain=True):
+    # Every pill the same height, at least 27px, with each half of a split
+    # pill filling it inside its 1px border
+    pills = heights["plain"] + heights["split"]
+    assert heights["split"] and (heights["plain"] or not plain), heights
+    assert max(pills) - min(pills) < 0.5, heights
+    assert min(pills) >= 27, heights
+    assert all(abs(half - (pills[0] - 2)) < 0.5 for half in heights["halves"]), heights
 
 
 def _pill_widths(pill):
@@ -7841,9 +7878,11 @@ def test_m2m_pills_show_extra_column_values(page, m2m_pill_server, width):
     assert widths["label"]["right"] <= widths["extra"]["left"] + 1
     assert widths["radius"] == "999px"
     if width == 390:
-        # Taller tap targets on phones, and nothing wider than the screen
-        assert widths["label"]["height"] >= 32
-        assert widths["extra"]["height"] >= 32
+        # One pill size on phones, plain or split, in every relationship on
+        # the card, and nothing wider than the screen
+        card = page.locator('tr[data-row="1"]')
+        assert card.locator('td[data-m2m="movie_genres"] a.m2m-item').count() == 2
+        assert_one_phone_pill_size(_pill_heights(card))
         assert page.evaluate("document.documentElement.scrollWidth") <= width
         assert widths["pill"]["right"] <= widths["cell"]["right"] + 1
     # The halves link to the related row and to the junction row
@@ -7983,8 +8022,10 @@ def test_m2m_pill_more_for_a_three_column_junction(page, m2m_pill_server, width)
         "movie_crew row: job: (empty), department: null, credited: 1"
     )
     if width == 390:
-        assert widths["extra"]["height"] >= 32
-        assert _more_widths(alien)["extra"]["height"] >= 32
+        # The "+1"-only half is the same height as the other pills
+        assert_one_phone_pill_size(
+            _pill_heights(page.locator('tr[data-row="1"]')), plain=False
+        )
         assert page.evaluate("document.documentElement.scrollWidth") <= width
     # Long values are cut, but "+1" stays visible at the end
     cell = page.locator('td[data-m2m="movie_crew"][data-row-path="3"]')
@@ -8022,8 +8063,11 @@ def test_m2m_pill_more_on_the_row_page(page, m2m_pill_server, width):
     assert widths["pill"]["right"] <= widths["cell"]["right"] + 1
     if width == 390:
         assert widths["values"]["shown"] < widths["values"]["full"]
-        assert widths["extra"]["height"] >= 32
         assert page.evaluate("document.documentElement.scrollWidth") <= width
+        # Related rows: genres (plain pills), actors and crew (split) all
+        # the same size
+        page.goto(f"{m2m_pill_server}pills/movies/1")
+        assert_one_phone_pill_size(_pill_heights(page.locator(".row-m2m")))
 
 
 def _via_link_styles(link):

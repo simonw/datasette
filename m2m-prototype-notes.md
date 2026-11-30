@@ -16,7 +16,7 @@ Code:
 
 A table J is auto-detected as a junction for table T when J has exactly two foreign key constraints, each on a single (different) column, and at least one points at T.
 
-Junction kinds (`junction_kind()` / `_junction_kind_for_shape()` in `m2m.py`, constants `PLAIN_JUNCTION = "plain"`, `EXTRA_COLUMNS_JUNCTION = "extra_columns"`, `JUNCTION_REPEATABLE = "repeatable"`; JSON key `junction_kind`; pair uniqueness from `_pair_is_unique()`, the same function behind `unique_pair`):
+Junction kinds (`junction_kind()` / `_junction_kind_for_shape()` in `m2m.py`, constants `JUNCTION_PLAIN = "plain"`, `JUNCTION_EXTRA_COLUMNS = "extra_columns"`, `JUNCTION_REPEATABLE = "repeatable"`; JSON key `junction_kind`; pair uniqueness from `_pair_is_unique()`, the same function behind `unique_pair`):
 
 - plain junction table: no other (non-hidden; generated columns count) columns apart from an optional single-column `INTEGER` primary key (`movie_genres`, `movie_tags`; also a pk of the two FKs, or of one of them, with nothing else).
 - junction table with extra columns: other columns, and each pair appears once: the primary key, or a non-partial unique index, is exactly the two FK columns, in either order (`movie_actors` with `role`, `movie_crew`, and `memberships(id, user_id, team_id, role, unique(user_id, team_id))`, whose links are found by the pair and addressed by `id`).

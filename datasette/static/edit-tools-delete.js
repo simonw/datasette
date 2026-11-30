@@ -480,7 +480,7 @@ function rowDeleteReferencesFromJson(data) {
     if (!item.junction || !item.m2m || junctionColumns[key]) {
       return;
     }
-    if (!m2mLinksEditableByDefault(item.junction_kind) && !item.can_delete) {
+    if (!m2mLinksEditableByDefault(item.junction_kind) && !item.can_remove) {
       // As above: listed with the other references
       return;
     }
@@ -575,7 +575,7 @@ function rowDeleteReferenceLink(item) {
     table: item.m2m_table,
     column: item.m2m_column,
     junction: item.other_table,
-    canRemove: !!item.can_delete,
+    canRemove: !!item.can_remove,
     editableByDefault: m2mLinksEditableByDefault(item.junction_kind),
     extraColumns: [],
     counted: counted,

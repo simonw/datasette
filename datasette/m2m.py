@@ -579,7 +579,7 @@ class DisplayedM2M:
     junction_untyped: frozenset = frozenset()
     # extra_column_info() for each of extra_columns
     extra_column_infos: list = field(default_factory=list)
-    # PLAIN_JUNCTION, EXTRA_COLUMNS_JUNCTION or JUNCTION_REPEATABLE, see
+    # JUNCTION_PLAIN, JUNCTION_EXTRA_COLUMNS or JUNCTION_REPEATABLE, see
     # junction_kind()
     junction_kind: str = "plain"
     # True if the relationship is listed in the table's m2m configuration
@@ -972,8 +972,8 @@ async def _junction_order(db, relation):
 
 # The three kinds of junction table, see junction_kind(): their
 # "junction_kind" values in JSON
-PLAIN_JUNCTION = "plain"
-EXTRA_COLUMNS_JUNCTION = "extra_columns"
+JUNCTION_PLAIN = "plain"
+JUNCTION_EXTRA_COLUMNS = "extra_columns"
 JUNCTION_REPEATABLE = "repeatable"
 # What messages say about a repeatable junction table, after "it is", such
 # as "Cannot edit links through reviews: it is ..."
@@ -987,7 +987,7 @@ def links_editable_by_default(kind):
     repeatable junction table the relationship has to be listed in the
     ``m2m`` configuration.
     """
-    return kind in (PLAIN_JUNCTION, EXTRA_COLUMNS_JUNCTION)
+    return kind in (JUNCTION_PLAIN, JUNCTION_EXTRA_COLUMNS)
 
 
 def _junction_kind_for_shape(columns, pks, fk_columns, pair_is_unique):
@@ -998,9 +998,9 @@ def _junction_kind_for_shape(columns, pks, fk_columns, pair_is_unique):
     ``_pair_is_unique()``). Hidden columns of virtual tables are not
     counted; generated columns are.
 
-    - ``PLAIN_JUNCTION``: no columns other than the two foreign keys, apart
+    - ``JUNCTION_PLAIN``: no columns other than the two foreign keys, apart
       from an optional single-column ``INTEGER`` primary key
-    - ``EXTRA_COLUMNS_JUNCTION``: other columns, such as a ``role``, and each
+    - ``JUNCTION_EXTRA_COLUMNS``: other columns, such as a ``role``, and each
       pair can appear only once
     - ``JUNCTION_REPEATABLE``: other columns, and the same pair can appear
       more than once, such as a ``reviews`` table
@@ -1010,15 +1010,15 @@ def _junction_kind_for_shape(columns, pks, fk_columns, pair_is_unique):
         return JUNCTION_REPEATABLE
     others = [c for c in columns if c.name not in fk_columns and not c.hidden]
     if not others:
-        return PLAIN_JUNCTION
+        return JUNCTION_PLAIN
     if (
         len(others) == 1
         and pks == [others[0].name]
         and (others[0].type or "").strip().upper() == "INTEGER"
     ):
-        return PLAIN_JUNCTION
+        return JUNCTION_PLAIN
     if pair_is_unique:
-        return EXTRA_COLUMNS_JUNCTION
+        return JUNCTION_EXTRA_COLUMNS
     return JUNCTION_REPEATABLE
 
 
@@ -1040,7 +1040,7 @@ def _two_foreign_keys(fks):
 
 async def junction_kind(db, junction):
     """
-    ``PLAIN_JUNCTION``, ``EXTRA_COLUMNS_JUNCTION`` or ``JUNCTION_REPEATABLE`` for
+    ``JUNCTION_PLAIN``, ``JUNCTION_EXTRA_COLUMNS`` or ``JUNCTION_REPEATABLE`` for
     ``junction``, see ``_junction_kind_for_shape()``. A table that does not
     have exactly two single-column foreign keys, such as one with three
     that is listed in the ``m2m`` configuration, counts as

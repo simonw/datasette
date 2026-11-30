@@ -1327,7 +1327,7 @@ class ReferencedByExtra(Extra):
         "Those items also have the relationship name for ``delete_m2m`` as "
         "``m2m``, the related table as ``m2m_table``, the junction table's "
         "foreign key to it as ``m2m_column``, ``junction_kind`` and "
-        "``can_delete``, whether the actor can delete the junction table's "
+        "``can_remove``, whether the actor can delete the junction table's "
         "rows. For other items ``junction`` is ``false`` and those keys are "
         "``null``. Used by the row delete dialog to say what refers to the "
         "row."
@@ -1373,7 +1373,7 @@ NOT_A_JUNCTION = {
     "m2m_table": None,
     "m2m_column": None,
     "junction_kind": None,
-    "can_delete": None,
+    "can_remove": None,
 }
 
 
@@ -1414,7 +1414,7 @@ async def reference_junction_details(datasette, request, db, table):
             "m2m_table": relation.other_table,
             "m2m_column": relation.far_column,
             "junction_kind": displayed.junction_kind,
-            "can_delete": displayed.can_remove,
+            "can_remove": displayed.can_remove,
         }
     return junctions
 

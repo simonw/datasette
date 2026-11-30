@@ -360,16 +360,19 @@ function m2mNumberText(count) {
   return Number(count).toLocaleString("en-US");
 }
 
-// Ends text with a full stop, unless it ends with one already
-// The junction_kind of a repeatable junction table
+// The junction_kind values of the three kinds of junction table
+var M2M_JUNCTION_PLAIN = "plain";
+var M2M_JUNCTION_EXTRA_COLUMNS = "extra_columns";
 var M2M_JUNCTION_REPEATABLE = "repeatable";
 
 // Links can be added, removed and changed through plain junction tables
-// and junction tables with extra columns without configuration
+// and junction tables with extra columns without configuration. Not
+// through a repeatable junction table, or a kind this code does not know
 function m2mLinksEditableByDefault(kind) {
-  return kind !== M2M_JUNCTION_REPEATABLE;
+  return kind === M2M_JUNCTION_PLAIN || kind === M2M_JUNCTION_EXTRA_COLUMNS;
 }
 
+// Ends text with a full stop, unless it ends with one already
 function m2mSentence(text) {
   return /[.!?…]$/.test(text) ? text : text + ".";
 }

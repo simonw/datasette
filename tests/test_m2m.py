@@ -3474,7 +3474,7 @@ JUNCTION_KEYS = (
     "m2m_table",
     "m2m_column",
     "junction_kind",
-    "can_delete",
+    "can_remove",
 )
 
 

@@ -289,6 +289,20 @@ class M2MUnavailable(dict):
         self.error = error
 
 
+class M2MCapped(dict):
+    """
+    The value of the ``m2m`` extra for a table that has more relationships
+    than ``M2M_DETECTED_DISPLAY_LIMIT`` and no ``m2m`` configuration list,
+    so that only the first ones are included. ``capped`` is the number of
+    relationships detected, see ``m2m_detected_count()``. Responses report
+    it as a top-level ``m2m_capped`` key.
+    """
+
+    def __init__(self, data, capped):
+        super().__init__(data)
+        self.capped = capped
+
+
 def m2m_failed(exc, what="detect many-to-many relationships"):
     """
     Log ``exc``, raised while finding relationships for a page that should
@@ -768,6 +782,9 @@ M2M_ROW_DEFAULT_SIZE = 20
 M2M_MAX_SIZE = 100
 # Related items are counted up to this many, then reported as "10,000+"
 M2M_COUNT_CAP = 10_000
+# Relationships shown for a table without an m2m configuration list: the
+# first this many that are detected, see detected_m2m_relations_for_table()
+M2M_DETECTED_DISPLAY_LIMIT = 10
 
 
 @dataclass
@@ -1482,7 +1499,8 @@ async def _displayed_m2m_relations_for_table(
     row pages for ``table``.
 
     Without configuration these are the tables with exactly two
-    single-column foreign keys, see ``_junction_candidates()``.
+    single-column foreign keys, see ``_junction_candidates()``, up to the
+    first ``M2M_DETECTED_DISPLAY_LIMIT`` of them.
     Repeatable junction tables (``junction_kind()``) are only shown
     if the foreign key column pointing at ``table`` is indexed, and their
     links cannot be changed through them. The ``m2m`` table configuration key
@@ -1567,58 +1585,103 @@ async def _displayed_m2m_relations_for_table(
         return displayed
 
     return await detected_m2m_relations_for_table(
-        datasette, request, database, table, only_name
+        datasette, request, database, table, only_name, limit=M2M_DETECTED_DISPLAY_LIMIT
     )
 
 
+async def _candidate_relationships(db, table):
+    """
+    ``[(junction, far_column, self_referential)]``, one for each relationship
+    that ``_junction_candidates()`` finds for ``table``, in junction table
+    name order: two for a self-referential junction table, one for each
+    direction. Worked out from the cached foreign key index alone.
+    """
+    candidates = []
+    for junction, fks in await _junction_candidates(db, table):
+        self_referential = all(_same_table(fk.other_table, table) for fk in fks)
+        if self_referential:
+            # One relationship for each direction, named junction.far_column
+            for fk in fks:
+                candidates.append((junction, fk.column, True))
+        else:
+            candidates.append((junction, None, False))
+    return candidates
+
+
+async def m2m_detected_count(datasette, database, table):
+    """
+    The number of relationships detected for ``table``, if it has no ``m2m``
+    configuration list and more than ``M2M_DETECTED_DISPLAY_LIMIT`` of them,
+    so that only the first ones are shown. Otherwise None.
+
+    This counts candidates in the cached foreign key index, without
+    permission checks, so it can include relationships that the actor
+    cannot see or that are not shown for another reason, such as an
+    unindexed repeatable junction table.
+    """
+    db = datasette.get_database(database)
+    if not await db.table_exists(table):
+        return None
+    if len(await db.primary_keys(table)) != 1:
+        return None
+    config = (await datasette.table_config(database, table)) or {}
+    m2m_config = config.get("m2m")
+    if m2m_config is False or isinstance(m2m_config, list):
+        return None
+    count = len(await _candidate_relationships(db, table))
+    return count if count > M2M_DETECTED_DISPLAY_LIMIT else None
+
+
 async def detected_m2m_relations_for_table(
-    datasette, request, database, table, only_name=None
+    datasette, request, database, table, only_name=None, limit=None
 ):
     """
     The relationships that ``displayed_m2m_relations_for_table()`` shows for
     ``table`` when it has no ``m2m`` configuration: the heuristic alone.
     With ``only_name``, just those named ``only_name``.
+
+    With ``limit``, only the first ``limit`` relationships that the
+    heuristic finds, in junction table name order, are considered, before
+    any of them is resolved or has its permissions checked, so the rest
+    cost nothing. Fewer than ``limit`` are returned if some of those cannot
+    be shown.
     """
     db = datasette.get_database(database)
     if not await db.table_exists(table):
         return []
     if len(await db.primary_keys(table)) != 1:
         return []
+    candidates = await _candidate_relationships(db, table)
+    if limit is not None:
+        candidates = candidates[:limit]
     displayed = []
-    for junction, fks in await _junction_candidates(db, table):
-        self_referential = all(_same_table(fk.other_table, table) for fk in fks)
-        if self_referential:
-            # One relationship for each direction, named junction.far_column
-            far_columns = [fk.column for fk in fks]
-        else:
-            far_columns = [None]
-        for far_column in far_columns:
-            if (
-                only_name is not None
-                and m2m_relation_name(junction, far_column) != only_name
-            ):
-                continue
-            try:
-                relation = await resolve_m2m_relation(
-                    datasette, request, database, table, junction, far_column
-                )
-            except BadRequest:
-                continue
-            # Repeatable junction tables are often large tables of data with
-            # no index on their foreign keys, where the prefetch query would scan the
-            # table for every row on the page
-            if not links_editable_by_default(
-                await junction_kind(db, junction)
-            ) and not await _column_is_indexed(db, junction, relation.near_column):
-                continue
-            label = None
-            if self_referential:
-                label = f"{relation.other_table} ({relation.far_column})"
-            item = await _displayed_from_relation(
-                datasette, request, db, relation, label=label
+    for junction, far_column, self_referential in candidates:
+        if (
+            only_name is not None
+            and m2m_relation_name(junction, far_column) != only_name
+        ):
+            continue
+        try:
+            relation = await resolve_m2m_relation(
+                datasette, request, database, table, junction, far_column
             )
-            if item is not None:
-                displayed.append(item)
+        except BadRequest:
+            continue
+        # Repeatable junction tables are often large tables of data with
+        # no index on their foreign keys, where the prefetch query would scan the
+        # table for every row on the page
+        if not links_editable_by_default(
+            await junction_kind(db, junction)
+        ) and not await _column_is_indexed(db, junction, relation.near_column):
+            continue
+        label = None
+        if self_referential:
+            label = f"{relation.other_table} ({relation.far_column})"
+        item = await _displayed_from_relation(
+            datasette, request, db, relation, label=label
+        )
+        if item is not None:
+            displayed.append(item)
     return displayed
 
 

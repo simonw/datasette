@@ -162,7 +162,7 @@ See :ref:`many_to_many_creating` for the junction tables that are created and th
 Configuration
 -------------
 
-Relationships are shown without any configuration. The ``m2m`` table configuration key turns them off for a table, with ``false``, or lists exactly which ones to show, in order:
+Relationships are shown without any configuration, up to 10 for each table: the first 10 that are detected, see :ref:`many_to_many_detection_limit`. The ``m2m`` table configuration key turns them off for a table, with ``false``, or lists exactly which ones to show, in order, however many there are:
 
 .. [[[cog
     from metadata_doc import config_example
@@ -299,6 +299,17 @@ Tables that are not junction tables
 
 A table with three or more foreign keys is not treated as a junction table. Nor is a table with a foreign key to itself, such as a ``categories`` table with a ``parent_id``, unless it is a plain junction table or a junction table with extra columns. Relationships through tables like these can still be shown by listing them in the :ref:`m2m table configuration <table_configuration_m2m>`.
 
+.. _many_to_many_detection_limit:
+
+At most 10 relationships for each table
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+A table without an ``m2m`` configuration list shows at most 10 relationships: the first 10 that are detected, in the order of their junction tables' names, counting a :ref:`self-referential junction table <many_to_many_self_referential>` as two, one for each direction. One of those 10 that cannot be shown, for example because the actor cannot view its related table, is not replaced by the next one, so fewer than 10 may be shown.
+
+The others are not shown, just as if a configuration list had left them out. They are not columns on the table page, sections on the row page, entries in the ``m2m`` extra or fields in the row edit and insert dialogs, but ``?_m2m.`` filters, ``?_facet_m2m=``, the filter form's "Related tables", the write APIs and the delete row dialog work with them as before, and ``GET /<database>/<table>/-/m2m`` and the alter table dialog list them as not shown. The table and row pages say how many relationships were detected, and the ``m2m`` extra has an :ref:`m2m_capped <json_api_m2m_extra>` key with that number. The number counts every relationship detected from the database schema, including any that the actor cannot see or that are not shown for another reason.
+
+To show more than 10, or to choose which ones are shown, list them in the :ref:`m2m table configuration <table_configuration_m2m>`.
+
 Relationships are only shown for tables with a single-column primary key. Tables with a compound primary key, tables without a primary key that use ``rowid``, and views do not show them.
 
 .. _many_to_many_repeatable:
@@ -376,7 +387,7 @@ The extra columns of links through a :ref:`repeatable junction table <many_to_ma
 Configuring relationships
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The ``m2m`` table configuration key controls which relationships are shown for a table. Set it to ``false`` to show none, or to a list of relationship names to show exactly those, in that order, with optional labels and :ref:`pill columns <many_to_many_pill_columns>`. Listing a relationship also lets its links be added and removed from the rows they link when it goes through a :ref:`repeatable junction table <many_to_many_repeatable>`. See :ref:`table_configuration_m2m`.
+The ``m2m`` table configuration key controls which relationships are shown for a table. Without it a table shows the first 10 that are detected, see :ref:`many_to_many_detection_limit`. Set it to ``false`` to show none, or to a list of relationship names to show exactly those, in that order, however many there are, with optional labels and :ref:`pill columns <many_to_many_pill_columns>`. Listing a relationship also lets its links be added and removed from the rows they link when it goes through a :ref:`repeatable junction table <many_to_many_repeatable>`. See :ref:`table_configuration_m2m`.
 
 .. _many_to_many_labels:
 
@@ -742,6 +753,8 @@ Limits
      - 1,000 in all, across the three lists of the link API, or across every relationship in the ``m2m`` key of the row update and row insert APIs
    * - Relationships created with one create table request
      - 20
+   * - Relationships shown for a table without an ``m2m`` configuration list
+     - 10, the first detected: list them in the :ref:`configuration <table_configuration_m2m>` to show more, see :ref:`many_to_many_detection_limit`
 
 .. _many_to_many_json:
 

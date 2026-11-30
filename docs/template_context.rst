@@ -393,6 +393,9 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 ``is_view`` - ``bool``
     Whether this resource is a view instead of a table
 
+``m2m_capped`` - ``int | None``
+    The number of many-to-many relationships detected for the table, if it has more than 10 and no ``m2m`` configuration list, so that only the first 10 are shown as columns, or None
+
 ``m2m_columns`` - ``list``
     Many-to-many relationships shown as extra columns at the end of the HTML table. Each display row gets a matching ``m2m_cells`` list.
 
@@ -528,6 +531,9 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 
 ``foreign_key_tables`` - ``list``
     List of tables that link to this row using foreign keys. Each item includes the foreign key fields plus ``count`` for matching rows, ``count_capped`` and ``link`` for the filtered table URL. Each ``count`` stops at 10,000, with ``count_capped`` set to ``true`` if there are more. The counts are subject to the :ref:`setting_facet_time_limit_ms` time limit: if that is exceeded every ``count`` is ``null``.
+
+``m2m_capped`` - ``int | None``
+    The number of many-to-many relationships detected for the table, if it has more than 10 and no ``m2m`` configuration list, so that only the first 10 are shown, or None
 
 ``m2m_sections`` - ``list``
     Many-to-many relationships to show for this row, one dictionary per relationship with keys including ``name``, ``label``, ``junction``, ``table``, ``can_add``, ``can_remove``, ``can_update``, ``write_path_template``, ``row_path``, ``entry`` (the row's entry from the ``m2m`` extra, whose ``junction_rows_url`` the default heading links to from "via junction"), ``total_text`` and the rendered pills as ``html``.

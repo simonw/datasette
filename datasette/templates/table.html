@@ -295,6 +295,8 @@ window._setColumnTypeData = {{ set_column_type_ui|tojson }};
 </nav>
 {% endif %}
 
+{% if m2m_capped %}{% include "_m2m_capped.html" %}{% endif %}
+
 {% include custom_table_templates %}
 
 {# A second set of buttons below the table is only worth it on a longer page #}

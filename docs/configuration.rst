@@ -1049,7 +1049,7 @@ You can also specify :ref:`array <facet_by_json_array>`, :ref:`date <facet_by_da
 ``m2m``
 ^^^^^^^
 
-Datasette automatically shows :ref:`many-to-many relationships <many_to_many>` on the table and row pages for any junction tables it detects, as described in :ref:`many_to_many_detection`. The ``m2m`` key controls which relationships are shown for a table.
+Datasette automatically shows :ref:`many-to-many relationships <many_to_many>` on the table and row pages for any junction tables it detects, as described in :ref:`many_to_many_detection`, up to 10 of them for each table: see :ref:`many_to_many_detection_limit`. The ``m2m`` key controls which relationships are shown for a table.
 
 Set it to ``false`` to show no relationships for that table:
 
@@ -1092,7 +1092,7 @@ Set it to ``false`` to show no relationships for that table:
         }
 .. [[[end]]]
 
-Or set it to a list to show exactly those relationships, in that order. Each item is either a :ref:`relationship name <many_to_many_names>` or an object with a ``name`` key and an optional ``label`` key. The label is shown in place of the name of the related table, in the column heading on the table page and the section heading on the row page:
+Or set it to a list to show exactly those relationships, in that order, however many there are: this is the way to show more than 10, or to choose which ones a table with more than 10 shows. Each item is either a :ref:`relationship name <many_to_many_names>` or an object with a ``name`` key and an optional ``label`` key. The label is shown in place of the name of the related table, in the column heading on the table page and the section heading on the row page:
 
 .. [[[cog
     config_example(cog, textwrap.dedent(

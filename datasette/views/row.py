@@ -19,6 +19,7 @@ from datasette.m2m import (
     displayed_m2m_relations_for_table,
     incoming_foreign_keys_for_table,
     m2m_data_for_rows,
+    m2m_detected_count,
     m2m_failed,
     m2m_full_from_request,
     m2m_size_from_request,
@@ -130,6 +131,11 @@ class RowContext(Context):
     m2m_sections: list = field(
         metadata={
             "help": 'Many-to-many relationships to show for this row, one dictionary per relationship with keys including ``name``, ``label``, ``junction``, ``table``, ``can_add``, ``can_remove``, ``can_update``, ``write_path_template``, ``row_path``, ``entry`` (the row\'s entry from the ``m2m`` extra, whose ``junction_rows_url`` the default heading links to from "via junction"), ``total_text`` and the rendered pills as ``html``.'
+        }
+    )
+    m2m_capped: int | None = field(
+        metadata={
+            "help": "The number of many-to-many relationships detected for the table, if it has more than 10 and no ``m2m`` configuration list, so that only the first 10 are shown, or None"
         }
     )
     row_actions: list = field(
@@ -353,6 +359,7 @@ class RowView(BaseView):
                     database_color=context["database_color"],
                     foreign_key_tables=context["foreign_key_tables"],
                     m2m_sections=context["m2m_sections"],
+                    m2m_capped=context["m2m_capped"],
                     metadata=context["metadata"],
                     primary_keys=context["primary_keys"],
                     private=context["private"],
@@ -580,6 +587,7 @@ class RowView(BaseView):
                     row_actions.extend(extra_links)
 
             m2m = {}
+            m2m_capped = None
             if is_table and not m2m_disabled(request):
                 size = m2m_size_from_request(request, M2M_ROW_DEFAULT_SIZE)
                 full = m2m_full_from_request(request)
@@ -595,6 +603,9 @@ class RowView(BaseView):
                         row_paths=[row_path],
                         full=full,
                     )
+                    if not getattr(m2m, "error", None):
+                        # Only the first relationships are shown
+                        m2m_capped = await m2m_detected_count(self.ds, database, table)
                 except Exception as e:  # noqa: BLE001
                     # The page renders without its related tables sections
                     m2m_failed(e)
@@ -606,6 +617,7 @@ class RowView(BaseView):
                 "m2m_sections": row_m2m_sections(
                     m2m, row_path, str(self.ds.urls.table(database, table))
                 ),
+                "m2m_capped": m2m_capped,
                 "columns": [d[0] for d in display_description],
                 "foreign_key_tables": await self.foreign_key_tables(
                     database, table, pk_values, actor=request.actor

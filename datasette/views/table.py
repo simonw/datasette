@@ -121,6 +121,11 @@ class TableContext(Context):
     is_view: bool = from_extra()
     m2m_columns: list = from_extra()
     m2m_filters: dict = from_extra()
+    m2m_capped: int | None = field(
+        metadata={
+            "help": "The number of many-to-many relationships detected for the table, if it has more than 10 and no ``m2m`` configuration list, so that only the first 10 are shown as columns, or None"
+        },
+    )
     metadata: dict = from_extra()
     primary_keys: list = from_extra()
     private: bool = from_extra()
@@ -2238,6 +2243,7 @@ async def table_view_traced(datasette, request):
             is_view=data["is_view"],
             m2m_columns=data["m2m_columns"],
             m2m_filters=data["m2m_filters"],
+            m2m_capped=data.get("m2m_capped"),
             metadata=data["metadata"],
             next_url=data["next_url"],
             primary_keys=data["primary_keys"],

@@ -343,10 +343,8 @@ async def check_m2m_drop(datasette, request, db, table, junction):
     links can be edited (see ``links_editable_by_default()``),
     and the actor needs ``drop-table`` on it. Returns ``(foreign_keys, names)``,
     the junction's foreign keys and the names of the relationships of
-    ``table`` that go through it.
+    ``table`` that go through it. Callers check that the database is mutable.
     """
-    if not db.is_mutable:
-        raise M2MSchemaError("Database is immutable", 403)
     fks, kind = await _junction_for_table(datasette, request, db, table, junction)
     if not links_editable_by_default(kind):
         raise M2MSchemaError(

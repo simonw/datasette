@@ -30,6 +30,7 @@ from datasette.utils import (
     await_me_maybe,
     call_with_supported_arguments,
     get_incoming_foreign_key_details,
+    row_has_null_primary_key,
     table_xinfo_hidden,
     to_css_class,
     untyped_columns,
@@ -395,7 +396,8 @@ class RowPathsExtra(Extra):
         "its row page URL after the table, such as ``3`` for "
         "``/fixtures/facetable/3``. A path is the row's primary key values, "
         "tilde-encoded and joined with commas, or its ``rowid`` for a table "
-        "with no primary key. ``null`` for views."
+        "with no primary key, and ``null`` for a row with a ``null`` primary "
+        "key, which has no row page. The whole extra is ``null`` for views."
     )
     example = ExtraExample("/fixtures/compound_primary_key.json?_extra=row_paths")
     scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
@@ -406,7 +408,13 @@ class RowPathsExtra(Extra):
         typed_pks = untyped_columns(
             await context.db.table_column_details(context.table_name)
         )
-        return row_paths_for_rows(context.rows, context.pks, typed_pks)
+        return [
+            None if row_has_null_primary_key(row, context.pks) else row_path
+            for row, row_path in zip(
+                context.rows,
+                row_paths_for_rows(context.rows, context.pks, typed_pks),
+            )
+        ]
 
 
 def column_detail_as_json(column):

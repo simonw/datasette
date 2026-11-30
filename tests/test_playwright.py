@@ -7407,6 +7407,17 @@ def test_row_delete_dialog_capped_and_uncounted_references(page, m2m_server, cou
         assert dialog.locator(".row-delete-confirm").inner_text() == (
             "Delete row and 4 linked rows, clear all references"
         )
+        # reviews can link the same pair of rows twice, so the 2 users the
+        # m2m extra counted do not say how many reviews rows there are
+        legend = dialog.locator(".row-delete-data-legend")
+        assert legend.inner_text() == (
+            "All its reviews rows (each has its own stars and body)"
+        )
+        dialog.get_by_role("radio", name="Delete them").check()
+        assert dialog.locator(".row-delete-confirm").inner_text() == (
+            "Delete row and all linked rows, clear all references"
+        )
+        dialog.get_by_role("radio", name="Keep them").check()
     with page.expect_request("**/1/-/delete") as request:
         dialog.locator(".row-delete-confirm").click()
     assert json.loads(request.value.post_data) == {

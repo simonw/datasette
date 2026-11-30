@@ -641,7 +641,7 @@ Creating a relationship between two tables creates a plain junction table for it
     CREATE INDEX idx_movies_tags_tags_id ON movies_tags (tags_id);
 
 - The junction table is named after the two tables, in alphabetical order, as `sqlite-utils <https://sqlite-utils.datasette.io/>`__ names them, or it can be given a name of its own. If that name is taken by a table you can see, ``_2``, ``_3`` and so on are added. If it is taken by a table you cannot see, Datasette says that name is not available rather than choosing ``_2``, which would reveal that the table exists, and the dialogs let you choose another name.
-- Its columns are named ``<table>_id`` and have the same declared type as the primary key they reference, so a link to a table with a ``text`` primary key, such as ``genres (slug text primary key)``, uses a ``TEXT`` column. A declared type that is not a plain type name, such as ``VARCHAR(255)`` or ``DECIMAL(10, 2)``, is left out, so that column has no type.
+- Its columns are named ``<table>_id`` and have the same declared type as the primary key they reference, so a link to a table with a ``text`` primary key, such as ``genres (slug text primary key)``, uses a ``TEXT`` column. Other declared types, such as ``VARCHAR(255)`` or ``DECIMAL(10, 2)``, are copied as they are.
 - Its primary key is made of the two columns, so each pair of rows can only be linked once, and also indexes the first column. The index is for looking up links from the other table.
 - It has no :ref:`extra columns <many_to_many_extra_columns>`. Add them afterwards by altering the junction table, and the row edit dialog will show them on each link.
 - A table can be linked to itself: the junction table for ``movies`` and ``movies`` is ``movies_movies``, with the columns ``movies_id`` and ``related_movies_id``, and gives two :ref:`self-referential relationships <many_to_many_self_referential>`.
@@ -705,7 +705,7 @@ Performance and limits
 
 Showing relationships does not change the SQL query used for the table. Instead, Datasette runs one extra query for each relationship, which fetches the related rows and counts for every row on the current page at once. These queries only run for the HTML table and row pages, and for JSON that asks for the ``m2m`` extra.
 
-Each of these queries is subject to the :ref:`setting_facet_time_limit_ms` time limit. If a query takes longer than that, the cells for that relationship show "timed out", and the rest of the page is shown as normal. The same limit applies to the counts in the delete row dialog and the alter table dialog.
+Each of these queries is subject to the :ref:`setting_facet_time_limit_ms` time limit. If a query takes longer than that, the cells for that relationship show "timed out", and the rest of the page is shown as normal. The same limit applies to the counts in the delete row dialog and to the link counts listed in the alter table dialog. The number of rows the alter table dialog shows before a relationship is removed is an exact count, with no time limit.
 
 The queries look up links using the junction table's foreign key columns, so both of those columns should be indexed. A primary key covering both columns, such as ``primary key (movie_id, person_id)``, acts as an index on its first column, so you only need to add an index for the second one:
 

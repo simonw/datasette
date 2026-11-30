@@ -528,7 +528,7 @@ The available table extras are listed below.
         ]
 
 ``row_paths``
-    The path of each row in ``rows``, in the same order: the part of its row page URL after the table, such as ``3`` for ``/fixtures/facetable/3``. A path is the row's primary key values, tilde-encoded and joined with commas, or its ``rowid`` for a table with no primary key. ``null`` for views.
+    The path of each row in ``rows``, in the same order: the part of its row page URL after the table, such as ``3`` for ``/fixtures/facetable/3``. A path is the row's primary key values, tilde-encoded and joined with commas, or its ``rowid`` for a table with no primary key, and ``null`` for a row with a ``null`` primary key, which has no row page. The whole extra is ``null`` for views.
 
     ``GET /fixtures/compound_primary_key.json?_extra=row_paths``
 
@@ -2856,7 +2856,7 @@ Any errors will use the :ref:`standard error format <json_api_errors>`, with a `
 
 Datasette does not turn on SQLite's foreign key enforcement, so deleting a row does not delete rows in other tables that reference it, even if their foreign keys use ``ON DELETE CASCADE``. Those rows are left pointing at the deleted row's old ID, which SQLite can give to a row inserted later. The optional request body described below can also delete the row's :ref:`many-to-many links <RowDeleteView_delete_m2m>` and :ref:`clear the foreign keys <RowDeleteView_clear_references>` of other rows that reference it, in the same transaction as the row.
 
-The optional JSON body can have two keys, ``delete_m2m`` and ``clear_references``; any other key is a ``400`` error. A request with no body, or with a body that is not sent as JSON, deletes just the row.
+The optional JSON body can have two keys, ``delete_m2m`` and ``clear_references``; any other key is a ``400`` error. A request with no body or a form body deletes just the row. A body sent as ``application/json`` must be valid JSON. A body with any other content type is read as options if it is a JSON object, and otherwise ignored.
 
 Here is a request that deletes a movie, its links to people through ``movie_actors`` and ``movie_crew``, and keeps its reviews and trailers, clearing their ``movie_id``:
 

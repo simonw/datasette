@@ -569,6 +569,9 @@ function rowDeleteM2MLink(name, relation, editableByDefault, foreignKeys) {
     // Junction rows, which is what deleting the links deletes
     rows: reference && reference.count !== null ? reference.count : null,
     rowsCapped: !!(reference && reference.count_capped),
+    // False if a pair of rows can be linked more than once: there can then
+    // be more junction rows than related rows
+    uniquePair: !!relation.unique_pair,
     // /db/junction?near_column=value, the rows that point at this row
     referenceUrl: reference ? reference.link : null,
     nearColumn: relation.near_column,
@@ -712,7 +715,9 @@ function rowDeleteJunctionCounts(links, selfLinks) {
     }
     if (link.rows !== null) {
       entry.count = link.rowsCapped ? null : entry.count + link.rows;
-    } else if (link.counted && !link.totalCapped) {
+    } else if (link.counted && !link.totalCapped && link.uniquePair) {
+      // The junction rows were not counted, but with one junction row for
+      // each related row the count of related rows is the same number
       entry.count += link.total;
     } else {
       entry.count = null;

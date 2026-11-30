@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import urllib
 
 import pytest
@@ -1877,3 +1878,22 @@ async def test_row_paths_extra(ds_client, path, expected):
         table = path.split(".json")[0]
         for row_path in expected:
             assert (await ds_client.get(f"{table}/{row_path}.json")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_row_paths_extra_null_primary_key(tmp_path):
+    # SQLite allows a null primary key in a rowid table with a text key.
+    # Such a row has no row page, so no path, as in the insert API
+    db_path = str(tmp_path / "data.db")
+    conn = sqlite3.connect(db_path)
+    conn.execute("create table t (k text primary key, name text)")
+    conn.execute("insert into t values ('a', 'one'), (null, 'two')")
+    conn.commit()
+    conn.close()
+    ds = Datasette([db_path])
+    try:
+        data = (await ds.client.get("/data/t.json?_extra=row_paths&_sort=name")).json()
+        assert [row["k"] for row in data["rows"]] == ["a", None]
+        assert data["row_paths"] == ["a", None]
+    finally:
+        ds.close()

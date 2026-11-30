@@ -32,7 +32,7 @@ from datasette.m2m_schema import (
     parse_m2m_create_body,
 )
 from datasette.resources import DatabaseResource, TableResource
-from datasette.utils import escape_sqlite
+from datasette.utils import confirm_from_json, escape_sqlite
 from datasette.utils.asgi import BadRequest, NotFound, PayloadTooLarge, Response
 from datasette.utils.sqlite import check_structured_write_table
 
@@ -423,9 +423,13 @@ class M2MDropView(BaseView):
         junction = data.get("junction")
         if not junction:
             raise M2MSchemaError("junction is required")
+        try:
+            confirm = confirm_from_json(data)
+        except ValueError as e:
+            raise M2MSchemaError(str(e))
         pairs, names = await check_m2m_drop(self.ds, request, db, table, junction)
         extra_columns = await _extra_column_names(db, junction, pairs)
-        if not data.get("confirm"):
+        if not confirm:
             return Response.json(
                 {
                     "ok": True,

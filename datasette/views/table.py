@@ -34,6 +34,7 @@ from datasette.utils import (
     await_me_maybe,
     compound_keys_after_sql,
     compound_keys_at_or_before_sql,
+    confirm_from_json,
     decode_key_path,
     decode_key_value,
     decode_write_json_rows,
@@ -1608,12 +1609,13 @@ class TableDropView(BaseView):
             return Response.error(["Database is immutable"], 403)
         confirm = False
         try:
-            data = await request.json()
-            confirm = data.get("confirm")
+            confirm = confirm_from_json(await request.json())
         except json.JSONDecodeError:
             pass
         except PayloadTooLarge as e:
             return Response.error([str(e)], 413)
+        except ValueError as e:
+            return Response.error([str(e)], 400)
 
         if not confirm:
             return Response.json(

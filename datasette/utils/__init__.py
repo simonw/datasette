@@ -296,6 +296,25 @@ async def await_me_maybe(value: typing.Any) -> typing.Any:
     return value
 
 
+CONFIRM_MUST_BE_BOOLEAN = "confirm must be true or false"
+
+
+def confirm_from_json(data):
+    """
+    For the drop APIs: ``True`` if ``data["confirm"]`` is the JSON boolean
+    ``true``, ``False`` if it is ``false`` or missing (or ``data`` is not a
+    dictionary). Any other value raises ``ValueError`` with
+    ``CONFIRM_MUST_BE_BOOLEAN``, so that a value such as ``"false"`` cannot
+    confirm a drop by being truthy.
+    """
+    if not isinstance(data, dict) or "confirm" not in data:
+        return False
+    confirm = data["confirm"]
+    if confirm is True or confirm is False:
+        return confirm
+    raise ValueError(CONFIRM_MUST_BE_BOOLEAN)
+
+
 def urlsafe_components(token):
     """Splits token on commas and tilde-decodes each component"""
     return [tilde_decode(b) for b in token.split(",")]

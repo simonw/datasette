@@ -569,6 +569,30 @@ async def test_remove_relationship(ds):
     assert "movie_people" not in m2m
 
 
+@pytest.mark.parametrize("confirm", ("false", "true", "yes", 1, 0, None, []))
+async def test_remove_relationship_confirm_must_be_boolean(ds, confirm):
+    response = await _post(
+        ds,
+        "/data/movies/-/m2m/-/drop",
+        {"junction": "movie_people", "confirm": confirm},
+    )
+    assert response.status_code == 400, response.text
+    assert response.json()["errors"] == ["confirm must be true or false"]
+    assert "movie_people" in await _names(ds)
+
+
+@pytest.mark.parametrize(
+    "body",
+    ({"junction": "movie_people", "confirm": False}, {"junction": "movie_people"}),
+)
+async def test_remove_relationship_confirm_false_or_missing_previews(ds, body):
+    response = await _post(ds, "/data/movies/-/m2m/-/drop", body)
+    assert response.status_code == 200, response.text
+    assert response.json()["message"] == 'Pass "confirm": true to confirm'
+    assert response.json()["row_count"] == 2
+    assert "movie_people" in await _names(ds)
+
+
 async def test_remove_new_relationship_and_its_index(ds):
     await _post(ds, "/data/movies/-/m2m/-/create", {"other_table": "movies"})
     response = await _post(

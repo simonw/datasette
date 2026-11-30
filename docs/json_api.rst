@@ -3429,7 +3429,7 @@ To remove a :ref:`many-to-many relationship <many_to_many>`, make a ``POST`` to 
 
 Only :ref:`simple junction tables <many_to_many_detection>` can be removed this way, since the rows of other junction tables hold data of their own. Use the :ref:`drop table API <TableDropView>` to drop one of those.
 
-Without ``"confirm": true`` nothing is dropped. The response says what would be deleted:
+``confirm`` must be the JSON boolean ``true`` for the junction table to be dropped. Without it, or with ``"confirm": false``, nothing is dropped and the response says what would be deleted:
 
 .. code-block:: json
 
@@ -3449,6 +3449,7 @@ With it, the junction table is dropped and the response has the same keys apart 
 Any errors will use the :ref:`standard error format <json_api_errors>`:
 
 - ``400`` if the junction table is not a junction table for the table, for example ``tags is not a many-to-many junction table for movies``, or the actor cannot view it.
+- ``400`` ``confirm must be true or false`` if ``confirm`` is any other value, such as ``"true"``, ``1`` or ``null``. Nothing is dropped.
 - ``400`` if it is not a simple junction table, for example ``Cannot remove reviews: it is not a simple junction table, so its rows may hold data of their own. Drop the table itself if you want to delete it``.
 - ``403`` ``Permission denied: need drop-table on movie_actors``, or if the database is immutable.
 
@@ -4061,5 +4062,7 @@ If you pass the following POST body:
     }
 
 Then the table will be dropped and a status ``200`` response of ``{"ok": true}`` will be returned.
+
+``confirm`` must be the JSON boolean ``true``. ``"confirm": false`` returns the same response as no body. Any other value, such as ``"true"``, ``"no"``, ``1`` or ``null``, is a ``400`` error, ``confirm must be true or false``, and the table is not dropped.
 
 Any errors will use the :ref:`standard error format <json_api_errors>`, with a ``400`` status code for a bad input or a ``403`` status code for an authentication or permission error.

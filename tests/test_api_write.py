@@ -2175,6 +2175,40 @@ async def test_drop_table(ds_write, scenario):
         assert (await ds_write.client.get("/data/docs")).status_code == 404
 
 
+NOT_BOOLEAN_CONFIRMS = ("false", "true", "yes", 1, 0, None, [])
+
+
+@pytest.mark.parametrize("confirm", NOT_BOOLEAN_CONFIRMS)
+async def test_drop_table_confirm_must_be_boolean(ds_write, confirm):
+    response = await ds_write.client.post(
+        "/data/docs/-/drop",
+        json={"confirm": confirm},
+        headers=_headers(write_token(ds_write)),
+    )
+    assert response.status_code == 400
+    assert response.json()["ok"] is False
+    assert response.json()["errors"] == ["confirm must be true or false"]
+    assert (await ds_write.client.get("/data/docs")).status_code == 200
+
+
+@pytest.mark.parametrize("body", ({"confirm": False}, {}))
+async def test_drop_table_confirm_false_or_missing_previews(ds_write, body):
+    response = await ds_write.client.post(
+        "/data/docs/-/drop",
+        json=body,
+        headers=_headers(write_token(ds_write)),
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "ok": True,
+        "database": "data",
+        "table": "docs",
+        "row_count": 0,
+        "message": 'Pass "confirm": true to confirm',
+    }
+    assert (await ds_write.client.get("/data/docs")).status_code == 200
+
+
 async def test_drop_table_cleans_up_fts(ds_write):
     db = ds_write.get_database("data")
 

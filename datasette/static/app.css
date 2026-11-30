@@ -286,6 +286,14 @@ em {
     --modal-animation-duration: 0.2s;
 }
 
+/* Many-to-many pills, and the many-to-many UI that matches them: text,
+   background and border */
+:root {
+    --m2m-ink: #1e4f8f;
+    --m2m-paper: #eef5fd;
+    --m2m-rule: #c5d9f2;
+}
+
 /* Database, table and saved query names also become body classes (db-*,
    table-* and query-*). Scope component styles to their elements or containers
    so those names cannot change the page layout. */
@@ -3889,9 +3897,9 @@ dialog.row-delete-dialog {
    relationship */
 .row-delete-message .row-delete-linked-summary {
     padding: 2px 8px;
-    border-left: 3px solid #c5d9f2;
-    background: #eef5fd;
-    color: #1e4f8f;
+    border-left: 3px solid var(--m2m-rule);
+    background: var(--m2m-paper);
+    color: var(--m2m-ink);
     cursor: pointer;
     overflow-wrap: anywhere;
 }
@@ -3921,9 +3929,9 @@ dialog.row-delete-dialog {
 .row-delete-message .row-delete-links li {
     margin: 0 0 2px;
     padding: 1px 8px;
-    border-left: 3px solid #c5d9f2;
-    background: #eef5fd;
-    color: #1e4f8f;
+    border-left: 3px solid var(--m2m-rule);
+    background: var(--m2m-paper);
+    color: var(--m2m-ink);
     overflow-wrap: anywhere;
 }
 
@@ -7522,7 +7530,7 @@ table.rows-and-columns th[data-m2m] a.m2m-via:is(:link, :visited):is(:hover, :fo
 }
 table.rows-and-columns th[data-m2m] a.m2m-via:focus-visible,
 .row-m2m-relationship h3 a.row-m2m-via:focus-visible {
-    outline: 2px solid #1e4f8f;
+    outline: 2px solid var(--m2m-ink);
     outline-offset: 2px;
 }
 @media (forced-colors: active) {
@@ -7563,10 +7571,10 @@ a.m2m-item:is(:link, :visited),
 .m2m-schema-pill {
     display: inline-block;
     padding: 0 0.45rem;
-    border: 1px solid #c5d9f2;
+    border: 1px solid var(--m2m-rule);
     border-radius: 999px;
-    background: #eef5fd;
-    color: #1e4f8f;
+    background: var(--m2m-paper);
+    color: var(--m2m-ink);
     font-size: 0.8125rem;
     line-height: 1.5;
     white-space: nowrap;
@@ -7587,7 +7595,7 @@ table.rows-and-columns td a.m2m-item:is(:link, :visited),
 .m2m-item-split > a.m2m-item-label:is(:link, :visited),
 table.rows-and-columns td .m2m-item-split > a.m2m-item-label:is(:link, :visited),
 .row-m2m .m2m-item-split > a.m2m-item-label:is(:link, :visited) {
-    color: #1e4f8f;
+    color: var(--m2m-ink);
     text-decoration: none;
 }
 a.m2m-item:hover {
@@ -7602,7 +7610,7 @@ a.m2m-item:hover {
     display: inline-flex;
     max-width: min(24rem, 100%);
     min-width: 0;
-    border: 1px solid #c5d9f2;
+    border: 1px solid var(--m2m-rule);
     border-radius: 999px;
     /* Clips the two halves to the rounded outline */
     overflow: hidden;
@@ -7623,13 +7631,13 @@ a.m2m-item:hover {
     flex: 0 1 auto;
     min-width: 2.5em;
     max-width: 16rem;
-    background: #eef5fd;
+    background: var(--m2m-paper);
 }
 .m2m-item-split > .m2m-item-extra {
     /* Shrinks long before the label does */
     flex: 0 1000 auto;
     background: #f8fbff;
-    border-left: 1px solid #c5d9f2;
+    border-left: 1px solid var(--m2m-rule);
     /* The values, then "+N" for the extra columns that are not shown. The
        values column can shrink to an ellipsis, so its minimum does not
        count towards the min-content width, but "+N" never shrinks: that
@@ -7683,7 +7691,7 @@ table.rows-and-columns td .m2m-item-split > a:is(.m2m-item-label, .m2m-item-extr
 }
 /* Inside the half, since the pill clips anything outside its outline */
 .m2m-item-split > a:focus-visible {
-    outline: 2px solid #1e4f8f;
+    outline: 2px solid var(--m2m-ink);
     outline-offset: -2px;
 }
 .m2m-item-split > .m2m-item-label:focus-visible {
@@ -7800,10 +7808,10 @@ a.m2m-total:is(:link, :visited) {
     min-width: 0;
     max-width: 100%;
     padding-left: 0.6rem;
-    border: 1px solid #c5d9f2;
+    border: 1px solid var(--m2m-rule);
     border-radius: 999px;
-    background: #eef5fd;
-    color: #1e4f8f;
+    background: var(--m2m-paper);
+    color: var(--m2m-ink);
     font-size: 0.85rem;
     line-height: 1.4;
 }
@@ -7819,7 +7827,7 @@ a.m2m-total:is(:link, :visited) {
 }
 /* The junction table's extra columns, after the label: "Ada · Lead" */
 .m2m-chip-extra {
-    color: #1e4f8f;
+    color: var(--m2m-ink);
     opacity: 0.8;
 }
 .m2m-chip-removed .m2m-chip-extra {
@@ -7842,17 +7850,17 @@ a.m2m-total:is(:link, :visited) {
 /* Linked, with staged changes to its extra columns */
 .m2m-chip-edited {
     border-style: dashed;
-    border-color: #1e4f8f;
+    border-color: var(--m2m-ink);
 }
 .m2m-chip-edited .m2m-chip-badge {
     padding: 0 0.35rem;
     border-radius: 999px;
-    background: #c5d9f2;
-    color: #1e4f8f;
+    background: var(--m2m-rule);
+    color: var(--m2m-ink);
     opacity: 1;
 }
 .m2m-chip-editing {
-    box-shadow: 0 0 0 2px #c5d9f2;
+    box-shadow: 0 0 0 2px var(--m2m-rule);
 }
 .m2m-chip-button.m2m-chip-edit {
     font-size: 0.85rem;
@@ -7866,9 +7874,9 @@ a.m2m-total:is(:link, :visited) {
     min-width: 0;
     margin: 0 0 4px;
     padding: 10px 12px;
-    border: 1px solid #c5d9f2;
+    border: 1px solid var(--m2m-rule);
     border-radius: 8px;
-    background: #eef5fd;
+    background: var(--m2m-paper);
     color: var(--ink);
 }
 .m2m-chip-form-invalid {
@@ -7876,7 +7884,7 @@ a.m2m-total:is(:link, :visited) {
 }
 .m2m-chip-form-heading {
     margin: 0;
-    color: #1e4f8f;
+    color: var(--m2m-ink);
     font-size: 0.85rem;
     font-weight: 600;
 }
@@ -7894,17 +7902,17 @@ a.m2m-total:is(:link, :visited) {
 .m2m-chip-form-buttons button {
     appearance: none;
     padding: 4px 14px;
-    border: 1px solid #c5d9f2;
+    border: 1px solid var(--m2m-rule);
     border-radius: 5px;
     background: #fff;
-    color: #1e4f8f;
+    color: var(--m2m-ink);
     cursor: pointer;
     font: inherit;
     font-size: 0.85rem;
 }
 .m2m-chip-form-buttons .m2m-chip-form-done {
-    border-color: #1e4f8f;
-    background: #1e4f8f;
+    border-color: var(--m2m-ink);
+    background: var(--m2m-ink);
     color: #fff;
 }
 @media (max-width: 576px) {
@@ -7917,14 +7925,14 @@ a.m2m-total:is(:link, :visited) {
    "new" badge, so they stand apart from the light blue linked chips */
 .m2m-chip-new {
     border-style: dashed;
-    border-color: #1a56db;
+    border-color: var(--accent);
     background: #fff;
     color: #1a3f9e;
 }
 .m2m-chip-new .m2m-chip-badge {
     padding: 0 0.35rem;
     border-radius: 999px;
-    background: #1a56db;
+    background: var(--accent);
     color: #fff;
     opacity: 1;
 }
@@ -7991,7 +7999,7 @@ button.m2m-editor-more {
     font-size: 0.8rem;
 }
 .m2m-editor-note a:is(:link, :visited, :hover, :focus, :active) {
-    color: #1e4f8f;
+    color: var(--m2m-ink);
 }
 .m2m-editor-filter[hidden],
 .m2m-editor-chips[hidden],
@@ -8081,7 +8089,7 @@ button.m2m-editor-more[hidden],
     color: #7f1d1d;
 }
 .m2m-schema-note {
-    border-left: 3px solid #c5d9f2;
+    border-left: 3px solid var(--m2m-rule);
     color: var(--muted);
     font-size: 0.85rem;
     line-height: 1.4;
@@ -8226,7 +8234,7 @@ a.m2m-schema-junction-link:hover .m2m-schema-code {
 .m2m-schema-new {
     display: grid;
     gap: 12px;
-    border-left: 3px solid #c5d9f2;
+    border-left: 3px solid var(--m2m-rule);
     background: #f8fafc;
     padding: 10px 12px;
 }
@@ -8305,11 +8313,11 @@ select.m2m-schema-input {
 }
 .m2m-schema-item-new {
     border-style: dashed;
-    border-color: #1a56db;
+    border-color: var(--accent);
     background: #fff;
 }
 .m2m-schema-item-new .m2m-schema-badge {
-    background: #1a56db;
+    background: var(--accent);
     color: #fff;
 }
 .m2m-schema-item-removed {

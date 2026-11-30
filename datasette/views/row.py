@@ -73,6 +73,9 @@ from .table_extras import (
     table_extra_registry,
 )
 
+# The foreign_key_tables counts stop here
+FOREIGN_KEY_TABLES_COUNT_CAP = 10_000
+
 
 @dataclass
 class RowContext(Context):
@@ -671,6 +674,7 @@ class RowView(BaseView):
             extras=extras,
             extra_registry=table_extra_registry,
             foreign_key_tables=self.foreign_key_tables,
+            incoming_foreign_keys=self.incoming_foreign_keys,
         )
         data.update(await resolve_row_extras(extras, row_extra_context))
 
@@ -683,16 +687,11 @@ class RowView(BaseView):
             ),
         )
 
-    async def foreign_key_tables(
-        self, database, table, pk_values, *, actor, count_cap=None, time_limit_ms=None
-    ):
+    async def incoming_foreign_keys(self, database, table, pk_values, *, actor):
         """
-        Tables with foreign keys that reference this row, with a ``count``
-        of the referencing rows and a ``link`` to them.
-
-        With ``count_cap`` each count stops at that number, and the items
-        gain ``count_capped``. A timeout then gives ``count: None`` for every
-        item, instead of an empty list.
+        The foreign keys that reference this row, from tables ``actor`` can
+        view. Empty unless the table has a single-column primary key. Reads
+        the schema and checks permissions, without querying the tables.
         """
         if len(pk_values) != 1:
             return []
@@ -710,56 +709,57 @@ class RowView(BaseView):
                 )
             if table_permissions[other_table]:
                 foreign_keys.append(fk)
+        return foreign_keys
+
+    async def foreign_key_tables(self, database, table, pk_values, *, actor):
+        """
+        Tables with foreign keys that reference this row, with a ``count``
+        of the referencing rows and a ``link`` to them.
+
+        Each count stops at FOREIGN_KEY_TABLES_COUNT_CAP, with
+        ``count_capped`` set if there are more, and the counts run under the
+        facet_time_limit_ms time limit. A timeout gives ``count: None`` for
+        every item.
+        """
+        foreign_keys = await self.incoming_foreign_keys(
+            database, table, pk_values, actor=actor
+        )
         if len(foreign_keys) == 0:
             return []
-
-        if count_cap is None:
-            count_sql = "(select count(*) from {table} where {column}=:id)"
-        else:
-            count_sql = (
-                "(select count(*) from (select 1 from {table} where {column}=:id "
-                "limit :count_limit))"
-            )
+        db = self.ds.databases[database]
+        count_cap = FOREIGN_KEY_TABLES_COUNT_CAP
         sql = "select " + ", ".join(
             [
-                count_sql.format(
+                "(select count(*) from (select 1 from {table} where {column}=:id "
+                "limit :count_limit))".format(
                     table=escape_sqlite(fk["other_table"]),
                     column=escape_sqlite(fk["other_column"]),
                 )
                 for fk in foreign_keys
             ]
         )
-        params = {"id": pk_values[0]}
-        if count_cap is not None:
-            params["count_limit"] = count_cap + 1
-        timed_out = False
+        params = {"id": pk_values[0], "count_limit": count_cap + 1}
         try:
-            rows = list(await db.execute(sql, params, custom_time_limit=time_limit_ms))
+            counts = list(
+                (
+                    await db.execute(
+                        sql,
+                        params,
+                        custom_time_limit=self.ds.capped_time_limit_ms(
+                            self.ds.setting("facet_time_limit_ms")
+                        ),
+                    )
+                ).rows[0]
+            )
         except QueryInterrupted:
             # Almost certainly hit the timeout
-            if count_cap is None:
-                return []
-            timed_out = True
-            rows = [[None] * len(foreign_keys)]
+            counts = [None] * len(foreign_keys)
 
-        foreign_table_counts = dict(
-            zip(
-                [(fk["other_table"], fk["other_column"]) for fk in foreign_keys],
-                list(rows[0]),
-            )
-        )
         foreign_key_tables = []
-        for fk in foreign_keys:
-            count = (
-                foreign_table_counts.get((fk["other_table"], fk["other_column"])) or 0
-            )
-            extra = {}
-            if count_cap is not None:
-                if timed_out:
-                    count = None
-                extra["count_capped"] = bool(count is not None and count > count_cap)
-                if extra["count_capped"]:
-                    count = count_cap
+        for fk, count in zip(foreign_keys, counts):
+            count_capped = count is not None and count > count_cap
+            if count_capped:
+                count = count_cap
             key = fk["other_column"]
             if key.startswith("_"):
                 key += "__exact"
@@ -768,7 +768,9 @@ class RowView(BaseView):
                 key,
                 ",".join(str(value) for value in pk_values),
             )
-            foreign_key_tables.append({**fk, "count": count, **extra, "link": link})
+            foreign_key_tables.append(
+                {**fk, "count": count, "count_capped": count_capped, "link": link}
+            )
         return foreign_key_tables
 
 
@@ -1145,7 +1147,7 @@ async def _references_to_clear(datasette, request, resolved, clear_references, l
         return []
     if not db.is_mutable:
         raise _BodyError("Database is immutable", 403)
-    # The same references as the referenced_by extra: single-column foreign
+    # The same references as the foreign_key_details extra: single-column foreign
     # keys from tables the actor can view
     details = await reference_clear_details(datasette, db, table, request.actor)
     can_view = {}

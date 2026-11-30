@@ -3490,23 +3490,40 @@ async def test_row_delete_m2m_immutable(movies_ds):
 
 
 # The lookup the delete dialog uses:
-# /db/table/pk.json?_extra=m2m,referenced_by&_m2m_size=0
+# /db/table/pk.json?_extra=m2m,foreign_key_tables,foreign_key_details&_m2m_size=0
+
+FOREIGN_KEY_DETAILS_KEYS = {
+    "other_table",
+    "column",
+    "other_column",
+    "reference",
+    "on_delete",
+    "can_clear",
+    "cannot_clear_reason",
+    "junction",
+    "m2m",
+    "m2m_table",
+    "m2m_column",
+    "junction_kind",
+    "can_remove",
+}
 
 
-async def test_referenced_by_extra(movies_ds):
+async def test_foreign_key_tables_and_details_extras(movies_ds):
     response = await movies_ds.client.get(
-        "/data/movies/1.json?_extra=m2m,referenced_by&_m2m_size=0"
+        "/data/movies/1.json?_extra=m2m,foreign_key_tables,foreign_key_details"
+        "&_m2m_size=0"
     )
     data = response.json()
-    referenced_by = {
+    foreign_key_tables = data["foreign_key_tables"]
+    assert {
         (item["other_table"], item["other_column"]): (
             item["count"],
             item["count_capped"],
             item["link"],
         )
-        for item in data["referenced_by"]
-    }
-    assert referenced_by == {
+        for item in foreign_key_tables
+    } == {
         ("credits", "movie_id"): (1, False, "/data/credits?movie_id=1"),
         ("movie_actors", "movie_id"): (7, False, "/data/movie_actors?movie_id=1"),
         ("movie_awards", "movie_id"): (0, False, "/data/movie_awards?movie_id=1"),
@@ -3520,30 +3537,84 @@ async def test_referenced_by_extra(movies_ds):
         ),
         ("reviews", "movie_id"): (1, False, "/data/reviews?movie_id=1"),
     }
+    # foreign_key_tables items have the foreign key and its counts, and none
+    # of the foreign_key_details keys
+    assert {frozenset(item) for item in foreign_key_tables} == {
+        frozenset(
+            {"other_table", "column", "other_column", "count", "count_capped", "link"}
+        )
+    }
+    # foreign_key_details: the same foreign keys in the same order, with no
+    # counts
+    details = data["foreign_key_details"]
+    assert [
+        (item["other_table"], item["column"], item["other_column"]) for item in details
+    ] == [
+        (item["other_table"], item["column"], item["other_column"])
+        for item in foreign_key_tables
+    ]
+    assert {frozenset(item) for item in details} == {
+        frozenset(FOREIGN_KEY_DETAILS_KEYS)
+    }
+    actors_details = next(
+        item for item in details if item["other_table"] == "movie_actors"
+    )
+    assert actors_details == {
+        "other_table": "movie_actors",
+        "column": "id",
+        "other_column": "movie_id",
+        "reference": "movie_actors.movie_id",
+        "on_delete": "NO ACTION",
+        "can_clear": False,
+        "cannot_clear_reason": "part of primary key",
+        "junction": True,
+        "m2m": "movie_actors",
+        "m2m_table": "actors",
+        "m2m_column": "actor_id",
+        "junction_kind": "extra_columns",
+        "can_remove": False,
+    }
     # The m2m extra with _m2m_size=0 has the counts and no items
     actors = data["m2m"]["movie_actors"]
     assert actors["rows"]["1"]["total"] == 7
     assert actors["rows"]["1"]["items"] == []
     assert actors["near_column"] == "movie_id"
-    # foreign_key_tables is unchanged
+
+
+async def test_foreign_key_tables_count_cap(movies_ds, monkeypatch):
+    import datasette.views.row
+
+    monkeypatch.setattr(datasette.views.row, "FOREIGN_KEY_TABLES_COUNT_CAP", 3)
     response = await movies_ds.client.get(
         "/data/movies/1.json?_extra=foreign_key_tables"
     )
-    assert "count_capped" not in response.json()["foreign_key_tables"][0]
-
-
-async def test_referenced_by_extra_cap_and_timeout(movies_ds, monkeypatch):
-    import datasette.views.table_extras
-
-    monkeypatch.setattr(datasette.views.table_extras, "M2M_COUNT_CAP", 3)
-    response = await movies_ds.client.get("/data/movies/1.json?_extra=referenced_by")
-    actors = next(
-        item
-        for item in response.json()["referenced_by"]
-        if item["other_table"] == "movie_actors"
+    counts = {
+        (item["other_table"], item["other_column"]): (
+            item["count"],
+            item["count_capped"],
+        )
+        for item in response.json()["foreign_key_tables"]
+    }
+    # 7 movie_actors rows: stops at 3
+    assert counts[("movie_actors", "movie_id")] == (3, True)
+    # Exactly the cap is not capped
+    assert counts[("related_movies", "movie_id")] == (2, False)
+    assert counts[("credits", "movie_id")] == (1, False)
+    # The row page says 3+
+    response = await movies_ds.client.get("/data/movies/1")
+    section = Soup(response.text, "html.parser").select_one(".row-referenced-by")
+    links = [li.select_one("a").text for li in section.select("li")]
+    assert "3+ movie_actors rows" in links
+    assert "1 credits row" in links
+    assert "2 related_movies rows" in links
+    actors = next(li for li in section.select("li") if "movie_actors" in li.text)
+    assert str(actors.select_one("a")) == (
+        '<a href="/data/movie_actors?movie_id=1"><strong>3+</strong> '
+        "movie_actors rows</a>"
     )
-    assert (actors["count"], actors["count_capped"]) == (3, True)
 
+
+def _interrupt_foreign_key_counts(monkeypatch):
     original_execute = datasette.database.Database.execute
 
     async def interrupted(self, sql, *args, **kwargs):
@@ -3552,12 +3623,74 @@ async def test_referenced_by_extra_cap_and_timeout(movies_ds, monkeypatch):
         return await original_execute(self, sql, *args, **kwargs)
 
     monkeypatch.setattr(datasette.database.Database, "execute", interrupted)
-    response = await movies_ds.client.get("/data/movies/1.json?_extra=referenced_by")
+
+
+async def test_foreign_key_tables_timeout(movies_ds, monkeypatch):
+    _interrupt_foreign_key_counts(monkeypatch)
+    response = await movies_ds.client.get(
+        "/data/movies/1.json?_extra=foreign_key_tables,foreign_key_details"
+    )
     assert response.status_code == 200
-    items = response.json()["referenced_by"]
-    assert items and all(
+    data = response.json()
+    items = data["foreign_key_tables"]
+    # Every foreign key is still listed, with its link, but no count
+    assert len(items) == 8
+    assert all(
         item["count"] is None and item["count_capped"] is False for item in items
     )
+    assert items[0]["link"] == "/data/credits?movie_id=1"
+    # foreign_key_details does not count, so it is unaffected
+    assert [
+        (item["other_table"], item["other_column"])
+        for item in data["foreign_key_details"]
+    ] == [(item["other_table"], item["other_column"]) for item in items]
+    # The row page lists the tables as links, with no number
+    response = await movies_ds.client.get("/data/movies/1")
+    section = Soup(response.text, "html.parser").select_one(".row-referenced-by")
+    assert len(section.select("li")) == 8
+    actors = next(li for li in section.select("li") if "movie_actors" in li.text)
+    assert str(actors.select_one("a")) == (
+        '<a href="/data/movie_actors?movie_id=1">movie_actors rows</a>'
+    )
+    assert actors.text == "movie_actors rows via movie_id"
+
+
+async def test_foreign_key_details_runs_no_data_queries(movies_ds, monkeypatch):
+    # Schema and permission checks only: no query reads the referencing tables
+    original_execute = datasette.database.Database.execute
+    queries = []
+
+    async def recording(self, sql, *args, **kwargs):
+        queries.append(sql)
+        return await original_execute(self, sql, *args, **kwargs)
+
+    monkeypatch.setattr(datasette.database.Database, "execute", recording)
+    response = await movies_ds.client.get(
+        "/data/movies/1.json?_extra=foreign_key_details"
+    )
+    assert response.status_code == 200
+    assert len(response.json()["foreign_key_details"]) == 8
+    referencing = (
+        "credits",
+        "movie_actors",
+        "movie_awards",
+        "movie_genres",
+        "movie_studios",
+        "related_movies",
+        "reviews",
+    )
+    assert [
+        sql
+        for sql in queries
+        if any(
+            f"from {table}" in sql.lower() or f"from [{table}]" in sql.lower()
+            for table in referencing
+        )
+    ] == []
+    # The same check catches the foreign_key_tables counts
+    queries.clear()
+    await movies_ds.client.get("/data/movies/1.json?_extra=foreign_key_tables")
+    assert any("from movie_actors" in sql for sql in queries)
 
 
 # clear_references: set the foreign key columns that point at a deleted row
@@ -3635,9 +3768,9 @@ USER_REFERENCES = (
 )
 
 
-async def test_referenced_by_extra_says_what_can_be_cleared(refs_ds):
+async def test_foreign_key_details_extra_says_what_can_be_cleared(refs_ds):
     response = await refs_ds.client.get(
-        "/data/users/1.json?_extra=referenced_by",
+        "/data/users/1.json?_extra=foreign_key_details",
         cookies={"ds_actor": refs_ds.client.actor_cookie({"id": "root"})},
     )
     items = {
@@ -3647,20 +3780,18 @@ async def test_referenced_by_extra_says_what_can_be_cleared(refs_ds):
                 "other_table",
                 "other_column",
                 "column",
-                "count",
                 "on_delete",
                 "can_clear",
                 "cannot_clear_reason",
             )
         }
-        for item in response.json()["referenced_by"]
+        for item in response.json()["foreign_key_details"]
     }
     assert items == {
         "badges.user_id": {
             "other_table": "badges",
             "other_column": "user_id",
             "column": "id",
-            "count": 1,
             "on_delete": "NO ACTION",
             "can_clear": False,
             "cannot_clear_reason": "not nullable",
@@ -3669,7 +3800,6 @@ async def test_referenced_by_extra_says_what_can_be_cleared(refs_ds):
             "other_table": "memberships",
             "other_column": "user_id",
             "column": "id",
-            "count": 1,
             "on_delete": "NO ACTION",
             "can_clear": False,
             "cannot_clear_reason": "part of primary key",
@@ -3678,7 +3808,6 @@ async def test_referenced_by_extra_says_what_can_be_cleared(refs_ds):
             "other_table": "notes",
             "other_column": "user_id",
             "column": "id",
-            "count": 1,
             "on_delete": "SET NULL",
             "can_clear": True,
             "cannot_clear_reason": None,
@@ -3687,7 +3816,6 @@ async def test_referenced_by_extra_says_what_can_be_cleared(refs_ds):
             "other_table": "posts",
             "other_column": "author_id",
             "column": "id",
-            "count": 4,
             "on_delete": "NO ACTION",
             "can_clear": True,
             "cannot_clear_reason": None,
@@ -3696,7 +3824,6 @@ async def test_referenced_by_extra_says_what_can_be_cleared(refs_ds):
             "other_table": "posts",
             "other_column": "editor_id",
             "column": "id",
-            "count": 1,
             "on_delete": "NO ACTION",
             "can_clear": True,
             "cannot_clear_reason": None,
@@ -3704,7 +3831,7 @@ async def test_referenced_by_extra_says_what_can_be_cleared(refs_ds):
     }
 
 
-async def test_referenced_by_extra_permission_to_clear(refs_ds):
+async def test_foreign_key_details_extra_permission_to_clear(refs_ds):
     # Without update-row on posts, its references cannot be cleared
     refs_ds.config = {
         "databases": {
@@ -3715,23 +3842,23 @@ async def test_referenced_by_extra_permission_to_clear(refs_ds):
         }
     }
     response = await refs_ds.client.get(
-        "/data/users/1.json?_extra=referenced_by",
+        "/data/users/1.json?_extra=foreign_key_details",
         cookies={"ds_actor": refs_ds.client.actor_cookie({"id": "root"})},
     )
     reasons = {
         item["reference"]: item["cannot_clear_reason"]
-        for item in response.json()["referenced_by"]
+        for item in response.json()["foreign_key_details"]
     }
     assert reasons["notes.user_id"] is None
     assert reasons["posts.author_id"] == "permission"
 
 
-async def test_referenced_by_extra_immutable_database(refs_ds):
+async def test_foreign_key_details_extra_immutable_database(refs_ds):
     db = refs_ds.get_database("data")
     db.is_mutable = False
     try:
         response = await refs_ds.client.get(
-            "/data/users/1.json?_extra=referenced_by",
+            "/data/users/1.json?_extra=foreign_key_details",
             cookies={"ds_actor": refs_ds.client.actor_cookie({"id": "root"})},
         )
     finally:
@@ -3739,7 +3866,7 @@ async def test_referenced_by_extra_immutable_database(refs_ds):
     assert response.status_code == 200, response.text
     reasons = {
         item["reference"]: (item["can_clear"], item["cannot_clear_reason"])
-        for item in response.json()["referenced_by"]
+        for item in response.json()["foreign_key_details"]
     }
     # Columns that could never be cleared keep their own reason
     assert reasons == {
@@ -3825,14 +3952,14 @@ async def _junction_references_ds(tables_config):
 
 async def _junction_details(ds):
     response = await ds.client.get(
-        "/data/posts/1.json?_extra=m2m,referenced_by&_m2m_size=0",
+        "/data/posts/1.json?_extra=m2m,foreign_key_details&_m2m_size=0",
         cookies={"ds_actor": ds.client.actor_cookie({"id": "root"})},
     )
     assert response.status_code == 200, response.text
     data = response.json()
     return set(data["m2m"]), {
         item["other_table"]: tuple(item[key] for key in JUNCTION_KEYS)
-        for item in data["referenced_by"]
+        for item in data["foreign_key_details"]
     }
 
 
@@ -3844,7 +3971,7 @@ async def _junction_details(ds):
         (False, set()),
     ),
 )
-async def test_referenced_by_extra_marks_junction_tables(m2m_config, shown):
+async def test_foreign_key_details_extra_marks_junction_tables(m2m_config, shown):
     # Whether or not the m2m configuration shows a relationship, its
     # junction table's reference says it is one, with the delete_m2m name
     tables = {} if m2m_config is None else {"posts": {"m2m": m2m_config}}
@@ -3875,7 +4002,7 @@ async def test_referenced_by_extra_marks_junction_tables(m2m_config, shown):
     assert details["comments"] == not_a_junction
 
 
-async def test_referenced_by_extra_configured_junction_with_data():
+async def test_foreign_key_details_extra_configured_junction_with_data():
     # A configured relationship through a table with data of its own
     ds = await _junction_references_ds({"posts": {"m2m": ["post_places", "post_cats"]}})
     _, details = await _junction_details(ds)
@@ -3890,7 +4017,7 @@ async def test_referenced_by_extra_configured_junction_with_data():
     assert details["post_tags"][:2] == (True, "post_tags")
 
 
-async def test_referenced_by_extra_junction_permission_denied():
+async def test_foreign_key_details_extra_junction_permission_denied():
     # No delete-row on the junction: still a junction table, which the
     # dialog warns about rather than offering to clear
     ds = await _junction_references_ds(
@@ -4070,18 +4197,18 @@ async def test_row_delete_clear_references_is_one_transaction(refs_ds):
 
 
 async def test_row_delete_clear_references_past_the_count_cap(refs_ds, monkeypatch):
-    import datasette.views.table_extras
+    import datasette.views.row
 
     # Counts stop at the cap; clearing does not
-    monkeypatch.setattr(datasette.views.table_extras, "M2M_COUNT_CAP", 2)
+    monkeypatch.setattr(datasette.views.row, "FOREIGN_KEY_TABLES_COUNT_CAP", 2)
     response = await refs_ds.client.get(
-        "/data/users/1.json?_extra=referenced_by",
+        "/data/users/1.json?_extra=foreign_key_tables",
         cookies={"ds_actor": refs_ds.client.actor_cookie({"id": "root"})},
     )
     author = next(
         item
-        for item in response.json()["referenced_by"]
-        if item["reference"] == "posts.author_id"
+        for item in response.json()["foreign_key_tables"]
+        if (item["other_table"], item["other_column"]) == ("posts", "author_id")
     )
     assert (author["count"], author["count_capped"]) == (2, True)
     response = await _delete(

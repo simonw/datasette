@@ -328,7 +328,7 @@ function rowDeleteReferencesUrl(row) {
     return "";
   }
   url.pathname = url.pathname + ".json";
-  url.searchParams.set("_extra", "m2m,referenced_by");
+  url.searchParams.set("_extra", "m2m,foreign_key_tables,foreign_key_details");
   url.searchParams.set("_m2m_size", "0");
   return url.toString();
 }
@@ -441,11 +441,31 @@ async function rowDeleteSelfLinkCounts(links) {
   return counts;
 }
 
+// The row's incoming foreign keys: each foreign_key_details item with the
+// count, count_capped and link of the foreign_key_tables item for the same
+// foreign key. count is null if it could not be counted.
+function rowDeleteForeignKeys(data) {
+  var counts = {};
+  ((data && data.foreign_key_tables) || []).forEach(function (item) {
+    counts[item.other_table + "\u0000" + item.other_column] = item;
+  });
+  return ((data && data.foreign_key_details) || []).map(function (item) {
+    var counted = counts[item.other_table + "\u0000" + item.other_column];
+    return Object.assign({}, item, {
+      count:
+        counted && typeof counted.count === "number" ? counted.count : null,
+      count_capped: !!(counted && counted.count_capped),
+      link: counted ? counted.link : null,
+    });
+  });
+}
+
 // {links, removable, removableData, leftBehind, clearable, warnings, table}
-// from the row JSON with ?_extra=m2m,referenced_by
+// from the row JSON with
+// ?_extra=m2m,foreign_key_tables,foreign_key_details
 function rowDeleteReferencesFromJson(data) {
   var m2m = (data && data.m2m) || {};
-  var referencedBy = (data && data.referenced_by) || [];
+  var foreignKeys = rowDeleteForeignKeys(data);
   var junctionColumns = {};
   var links = [];
   Object.keys(m2m).forEach(function (name) {
@@ -459,12 +479,7 @@ function rowDeleteReferencesFromJson(data) {
     }
     var key = relation.junction + "\u0000" + relation.near_column;
     junctionColumns[key] = true;
-    var link = rowDeleteM2MLink(
-      name,
-      relation,
-      editableByDefault,
-      referencedBy,
-    );
+    var link = rowDeleteM2MLink(name, relation, editableByDefault, foreignKeys);
     var hasLinks = link.counted
       ? link.total > 0 || link.rows > 0
       : link.rows !== 0;
@@ -474,8 +489,8 @@ function rowDeleteReferencesFromJson(data) {
   });
   // Junction tables that the m2m extra does not list: relationships hidden
   // by the m2m configuration, or all of them when the m2m extra could not
-  // be worked out (m2m_error). referenced_by says which they are.
-  referencedBy.forEach(function (item) {
+  // be worked out (m2m_error). foreign_key_details says which they are.
+  foreignKeys.forEach(function (item) {
     var key = item.other_table + "\u0000" + item.other_column;
     if (!item.junction || !item.m2m || junctionColumns[key]) {
       return;
@@ -489,7 +504,7 @@ function rowDeleteReferencesFromJson(data) {
       links.push(rowDeleteReferenceLink(item));
     }
   });
-  var others = referencedBy
+  var others = foreignKeys
     .filter(function (item) {
       return (
         !junctionColumns[item.other_table + "\u0000" + item.other_column] &&
@@ -526,9 +541,10 @@ function rowDeleteReferencesFromJson(data) {
 }
 
 // One relationship of rowDeleteReferencesFromJson(): the m2m entry, with
-// the referenced_by item for its junction table's foreign key to the row
-function rowDeleteM2MLink(name, relation, editableByDefault, referencedBy) {
-  var reference = referencedBy.find(function (item) {
+// the rowDeleteForeignKeys() item for its junction table's foreign key to
+// the row
+function rowDeleteM2MLink(name, relation, editableByDefault, foreignKeys) {
+  var reference = foreignKeys.find(function (item) {
     return (
       item.other_table === relation.junction &&
       item.other_column === relation.near_column
@@ -565,7 +581,7 @@ function rowDeleteM2MLink(name, relation, editableByDefault, referencedBy) {
 }
 
 // A relationship of rowDeleteReferencesFromJson() known only from its
-// referenced_by item, which counts its junction rows rather than the
+// rowDeleteForeignKeys() item, which counts its junction rows rather than the
 // related rows
 function rowDeleteReferenceLink(item) {
   var counted = item.count !== null && item.count !== undefined;
@@ -591,7 +607,7 @@ function rowDeleteReferenceLink(item) {
   };
 }
 
-// A referenced_by item that is not one of the junction tables
+// A rowDeleteForeignKeys() item that is not one of the junction tables
 function rowDeleteOtherReference(item) {
   return {
     table: item.other_table,

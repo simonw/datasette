@@ -61,7 +61,7 @@
     <h2>Referenced by</h2>
     <ul>
         {% for other in foreign_key_tables %}
-            <li><a href="{{ other.link }}"><strong>{{ "{:,}".format(other.count) }}</strong> {{ other.other_table }} row{% if other.count != 1 %}s{% endif %}</a> <span class="row-referenced-by-via">via {{ other.other_column }}</span></li>
+            <li><a href="{{ other.link }}">{% if other.count is none %}{{ other.other_table }} rows{% else %}<strong>{{ "{:,}".format(other.count) }}{% if other.count_capped %}+{% endif %}</strong> {{ other.other_table }} row{% if other.count != 1 or other.count_capped %}s{% endif %}{% endif %}</a> <span class="row-referenced-by-via">via {{ other.other_column }}</span></li>
         {% endfor %}
     </ul>
 </section>

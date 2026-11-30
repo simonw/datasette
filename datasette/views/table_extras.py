@@ -7,7 +7,6 @@ from datasette.database import QueryInterrupted
 from datasette.extras import Extra, ExtraExample, ExtraRegistry, ExtraScope, Provider
 from datasette.facets import M2MFacet, start_suggest_deadline
 from datasette.m2m import (
-    M2M_COUNT_CAP,
     M2M_PREFIX,
     M2M_ROW_DEFAULT_SIZE,
     M2M_TABLE_DEFAULT_SIZE,
@@ -99,6 +98,7 @@ class RowExtraContext:
     extras: set
     extra_registry: ExtraRegistry
     foreign_key_tables: object
+    incoming_foreign_keys: object
     is_view: bool = False
     scope: ExtraScope = ExtraScope.ROW
 
@@ -1286,7 +1286,7 @@ class ExpandedColumnsExtra(Extra):
 
 
 class ForeignKeyTablesExtra(Extra):
-    description = "List of tables that link to this row using foreign keys. Each item includes the foreign key fields plus ``count`` for matching rows and ``link`` for the filtered table URL."
+    description = "List of tables that link to this row using foreign keys. Each item includes the foreign key fields plus ``count`` for matching rows, ``count_capped`` and ``link`` for the filtered table URL. Each ``count`` stops at 10,000, with ``count_capped`` set to ``true`` if there are more. The counts are subject to the :ref:`setting_facet_time_limit_ms` time limit: if that is exceeded every ``count`` is ``null``."
     example = ExtraExample(
         "/fixtures/simple_primary_key/1.json?_extra=foreign_key_tables",
         note=(
@@ -1306,14 +1306,12 @@ class ForeignKeyTablesExtra(Extra):
         )
 
 
-class ReferencedByExtra(Extra):
-    name = "referenced_by"
+class ForeignKeyDetailsExtra(Extra):
     description = (
-        "Like ``foreign_key_tables``, but each ``count`` stops at 10,000, "
-        "with ``count_capped`` set to ``true`` if there are more, and the "
-        "counts are subject to the ``facet_time_limit_ms`` time limit. If "
-        "that is exceeded every ``count`` is ``null``. Each item also has "
-        "the ``reference`` name to pass to the row delete API's "
+        "Details of each foreign key that references this row, one item for "
+        "each item in ``foreign_key_tables`` and in the same order, without "
+        "the counts. Each item has the foreign key fields, the "
+        "``reference`` name to pass to the row delete API's "
         "``clear_references``, such as ``reviews.user_id``, the foreign "
         "key's ``on_delete`` action from the schema (``NO ACTION`` unless "
         "one is declared), ``can_clear`` and ``cannot_clear_reason``: "
@@ -1330,26 +1328,24 @@ class ReferencedByExtra(Extra):
         "foreign key to it as ``m2m_column``, ``junction_kind`` and "
         "``can_remove``, whether the actor can delete the junction table's "
         "rows. For other items ``junction`` is ``false`` and those keys are "
-        "``null``. Used by the row delete dialog to say what refers to the "
-        "row."
+        "``null``. Used by the row delete dialog, with ``foreign_key_tables``, "
+        "to say what refers to the row."
     )
     example = ExtraExample(
-        "/fixtures/simple_primary_key/1.json?_extra=referenced_by",
+        "/fixtures/simple_primary_key/1.json?_extra=foreign_key_details",
     )
     scopes: ClassVar[set[ExtraScope]] = {ExtraScope.ROW}
-    expensive = True
 
     async def resolve(self, context):
-        references = await context.foreign_key_tables(
+        # Schema and permission checks only: no queries against the tables
+        foreign_keys = await context.incoming_foreign_keys(
             context.database_name,
             context.table_name,
             context.pk_values,
             actor=context.request.actor,
-            count_cap=M2M_COUNT_CAP,
-            time_limit_ms=context.datasette.setting("facet_time_limit_ms"),
         )
-        if not references:
-            return references
+        if not foreign_keys:
+            return []
         details = await reference_clear_details(
             context.datasette, context.db, context.table_name, context.request.actor
         )
@@ -1358,13 +1354,13 @@ class ReferencedByExtra(Extra):
         )
         return [
             {
-                **item,
-                **details.get((item["other_table"], item["other_column"]), {}),
+                **fk,
+                **details.get((fk["other_table"], fk["other_column"]), {}),
                 **junctions.get(
-                    (item["other_table"], item["other_column"]), NOT_A_JUNCTION
+                    (fk["other_table"], fk["other_column"]), NOT_A_JUNCTION
                 ),
             }
-            for item in references
+            for fk in foreign_keys
         ]
 
 
@@ -1797,7 +1793,7 @@ TABLE_EXTRA_CLASSES = [
     ExpandableColumnsExtra,
     ExpandedColumnsExtra,
     ForeignKeyTablesExtra,
-    ReferencedByExtra,
+    ForeignKeyDetailsExtra,
     FormHiddenArgsExtra,
     M2MExtra,
     M2MRowsExtra,

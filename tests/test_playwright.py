@@ -7236,6 +7236,115 @@ def test_row_delete_dialog_cannot_confirm_before_lookup(page, m2m_server, lookup
     assert len(deletes) == 1
 
 
+@pytest.mark.playwright
+@pytest.mark.parametrize("counts", ("capped", "timed_out"))
+def test_row_delete_dialog_capped_and_uncounted_references(page, m2m_server, counts):
+    # foreign_key_tables counts stop at 10,000, and are all null if counting
+    # times out. The dialog joins them to foreign_key_details.
+    def rewrite(route):
+        response = route.fetch()
+        data = response.json()
+        assert "foreign_key_details" in data
+        for item in data["foreign_key_tables"]:
+            if counts == "capped":
+                if item["count"]:
+                    item["count"] = 10000
+                    item["count_capped"] = True
+            else:
+                item["count"] = None
+                item["count_capped"] = False
+        route.fulfill(response=response, json=data)
+
+    page.route(
+        lambda url: "/m2m/movies/1.json" in url and "foreign_key_tables" in url,
+        rewrite,
+    )
+    dialog = open_m2m_delete_dialog(page, m2m_server, 1)
+    wait_for_delete_references(page)
+    linked = dialog.locator("details.row-delete-linked")
+    assert linked.locator("summary").inner_text() == "Linked to 6 rows via 4 tables"
+    linked.locator("summary").click()
+    links = dialog.locator(".row-delete-links li").all_inner_texts()
+    warnings = dialog.locator(".row-delete-warnings li").all_inner_texts()
+    clear = dialog.locator(".row-delete-clear-checkbox")
+    assert clear.count() == 1
+    assert clear.get_attribute("value") == "trailers.movie_id"
+    assert clear.is_checked()
+    assert dialog.get_by_role(
+        "checkbox", name="Clear movie_id in all trailers rows that reference it"
+    ).is_checked()
+    if counts == "capped":
+        assert links == [
+            "1 genres row via movie_genres (10,000+ movie_genres rows)",
+            (
+                "2 people rows via movie_actors (10,000+ movie_actors rows), "
+                "including role"
+            ),
+            (
+                "1 people row via movie_crew (10,000+ movie_crew rows), including "
+                "job, department and credited"
+            ),
+            (
+                "2 users rows via reviews (10,000+ reviews rows), including stars "
+                "and body"
+            ),
+        ]
+        assert warnings == [
+            (
+                "10,000+ posters rows reference this row through movie_id, which "
+                "you don't have permission to change, and will be left pointing "
+                "at this deleted row's old ID."
+            ),
+            (
+                "10,000+ screenings rows reference this row through movie_id, "
+                "which can't be blank, and will be left pointing at this deleted "
+                "row's old ID."
+            ),
+        ]
+        assert dialog.locator(".row-delete-links-checkbox-label").inner_text() == (
+            "Also delete all linked rows"
+        )
+        assert dialog.locator("#row-delete-links-note").inner_text() == (
+            "All its movie_genres rows, all its movie_actors rows and all its "
+            "movie_crew rows."
+        )
+        assert dialog.locator(".row-delete-confirm").inner_text() == (
+            "Delete row and all linked rows, clear all references"
+        )
+    else:
+        # The m2m extra still counts the related rows
+        assert links == [
+            "1 genres row via movie_genres",
+            "2 people rows via movie_actors, including role",
+            "1 people row via movie_crew, including job, department and credited",
+            "2 users rows via reviews, including stars and body",
+        ]
+        assert warnings == [
+            (
+                "posters rows may reference this row through movie_id, which you "
+                "don't have permission to change, and would be left pointing at "
+                "this deleted row's old ID. They could not be counted."
+            ),
+            (
+                "screenings rows may reference this row through movie_id, which "
+                "can't be blank, and would be left pointing at this deleted row's "
+                "old ID. They could not be counted."
+            ),
+        ]
+        assert dialog.locator(".row-delete-links-checkbox-label").inner_text() == (
+            "Also delete 4 linked rows"
+        )
+        assert dialog.locator(".row-delete-confirm").inner_text() == (
+            "Delete row and 4 linked rows, clear all references"
+        )
+    with page.expect_request("**/1/-/delete") as request:
+        dialog.locator(".row-delete-confirm").click()
+    assert json.loads(request.value.post_data) == {
+        "delete_m2m": ["movie_genres", "movie_actors", "movie_crew"],
+        "clear_references": ["reviews.movie_id", "trailers.movie_id"],
+    }
+
+
 @pytest.fixture
 def m2m_schema_server(tmp_path):
     # For the Relationships sections of the create and alter table dialogs

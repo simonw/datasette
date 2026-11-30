@@ -232,17 +232,19 @@ async def test_row_delete_with_links_still_works(ds):
 
 
 @needs_json_for_permissions
-async def test_referenced_by_still_marks_junction_tables(ds):
-    # The delete dialog's lookup: with no m2m extra, referenced_by still
+async def test_foreign_key_details_still_marks_junction_tables(ds):
+    # The delete dialog's lookup: with no m2m extra, foreign_key_details still
     # says which references are junction table rows to delete with delete_m2m
     response = await ds.client.get(
-        "/data/movies/1.json?_extra=m2m,referenced_by&_m2m_size=0",
+        "/data/movies/1.json?_extra=m2m,foreign_key_tables,foreign_key_details&_m2m_size=0",
         cookies=_cookies(ds),
     )
     data = response.json()
     assert data["m2m"] == {}
     assert data["m2m_error"] == M2M_NEEDS_JSON
-    [item] = data["referenced_by"]
+    [item] = data["foreign_key_details"]
+    [counted] = data["foreign_key_tables"]
+    assert (counted["other_table"], counted["count"]) == ("movie_actors", 2)
     assert {
         key: item[key]
         for key in (

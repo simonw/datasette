@@ -634,7 +634,7 @@ Links through a junction table that the :ref:`m2m table configuration <table_con
 
 If the dialog cannot find out what points at the row, it says so, and the row can then be deleted without deleting links or clearing references.
 
-The dialog uses the ``delete_m2m`` and ``clear_references`` keys of the :ref:`row delete API <RowDeleteView_delete_m2m>`, and the ``m2m`` and ``referenced_by`` row extras to find out what points at the row.
+The dialog uses the ``delete_m2m`` and ``clear_references`` keys of the :ref:`row delete API <RowDeleteView_delete_m2m>`, and the ``m2m``, ``foreign_key_tables`` and ``foreign_key_details`` row extras to find out what points at the row.
 
 .. _many_to_many_creating:
 

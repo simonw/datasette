@@ -7765,8 +7765,9 @@ def test_m2m_pill_more_for_a_three_column_junction(page, m2m_pill_server, width)
     widths = _more_widths(alien)
     # "+N" in a lighter weight, after the values, inside the right half
     assert widths["more"]["weight"] == "300"
-    assert widths["values"]["right"] <= widths["more"]["left"]
-    assert widths["more"]["right"] <= widths["extra"]["right"]
+    # Half a pixel of slack: browsers report these edges as floats
+    assert widths["values"]["right"] <= widths["more"]["left"] + 0.5
+    assert widths["more"]["right"] <= widths["extra"]["right"] + 0.5
     # A link with no values to show: just "+1", a comfortable target
     brazil = pills.nth(0)
     widths = _more_widths(brazil)

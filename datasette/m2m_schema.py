@@ -49,6 +49,8 @@ class M2MCreateRequest:
     other_table: str
     # True to create other_table, with an id and a label column
     create_other_table: bool = False
+    # The name of that label column: the new table's one text column, used
+    # as the label for its rows. Only set with create_other_table
     label_column: str | None = None
     # The junction table name, or None for the default
     name: str | None = None

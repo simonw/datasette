@@ -1145,7 +1145,9 @@ Or set it to a list to show exactly those relationships, in that order. Each ite
         }
 .. [[[end]]]
 
-A list can include relationships through tables that are not detected as junction tables, such as a table with three foreign keys: use ``junction.column`` to name the foreign key column that points at the related table. Names that do not match a relationship are ignored.
+A list can include relationships through tables that are not detected as junction tables, such as a table with three foreign keys: use ``junction.column`` to name the foreign key column that points at the related table.
+
+Mistakes in this configuration are logged as warnings, once for each mistake, and are otherwise ignored: an ``m2m`` value that is neither ``false`` nor a list (relationships are then detected as if there were no ``m2m`` key), a list item that is not a name or an object with a ``name``, and a name whose junction table does not exist or that is not a relationship of the table. The same goes for a configured ``m2m`` :ref:`facet <facet_by_m2m>` that names no relationship of the table. A relationship whose junction table the actor cannot view is left out for that actor, without a warning.
 
 Listing a relationship through a :ref:`repeatable junction table <many_to_many_repeatable>`, such as ``reviews``, also lets its links be added and removed from the rows they link, and shows it whether or not its foreign key is indexed.
 

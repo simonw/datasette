@@ -12,6 +12,8 @@ from datasette.m2m import (
     parse_m2m_key,
     parse_m2m_name,
     resolve_m2m_relation,
+    warn_m2m_config_once,
+    warn_unresolved_m2m_name,
 )
 from datasette.utils import (
     detect_json1,
@@ -677,6 +679,25 @@ class M2MFacet(Facet):
                 continue
         return enabled
 
+    async def _warn_unresolved(self, config):
+        "Log a warning for a configured facet that does not resolve"
+        try:
+            name = self._config_name(config)
+        except BadRequest:
+            warn_m2m_config_once(
+                self.database,
+                self.table,
+                ("facets", "item", repr(config)),
+                f"Ignoring m2m facet {config!r} in the facets configuration "
+                f"of table {self.table} in database {self.database}: expected "
+                'a relationship name or {"table": "junction", "column": '
+                '"column"}',
+            )
+            return
+        await warn_unresolved_m2m_name(
+            self.ds, self.request, self.database, self.table, name, "facets"
+        )
+
     async def _relation(self, name):
         junction, far_column = parse_m2m_name(name)
         return await resolve_m2m_relation(
@@ -770,7 +791,9 @@ class M2MFacet(Facet):
                     # A facet from the configuration that this actor cannot
                     # use, most often because they cannot view its junction
                     # table, is left out rather than failing the page. It
-                    # must not reveal whether the table exists.
+                    # must not reveal whether the table exists. Any other
+                    # reason is a mistake in the configuration, logged once
+                    await self._warn_unresolved(config)
                     continue
                 # One asked for in the query string gives the same error as
                 # a ?_m2m. filter, the same for a missing table and one the

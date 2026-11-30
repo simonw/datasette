@@ -5550,3 +5550,166 @@ async def test_primary_key_extra_column_writes():
     # Removed by the pair, whatever the rest of the key
     response = await _post_m2m(ds, "/data/films/1/-/m2m/film_credits", {"remove": [1]})
     assert response.json()["removed"] == 2
+
+
+# Mistakes in the m2m configuration are logged as warnings, once each
+
+WARNINGS_SCHEMA = """
+    create table films (id integer primary key, title text);
+    create table people (id integer primary key, name text);
+    create table film_actors (
+        film_id integer references films(id),
+        person_id integer references people(id),
+        primary key (film_id, person_id)
+    );
+    create table film_secrets (
+        film_id integer references films(id),
+        person_id integer references people(id),
+        primary key (film_id, person_id)
+    );
+    insert into films values (1, 'Alpha');
+    insert into people values (1, 'Ann');
+    insert into film_actors values (1, 1);
+    insert into film_secrets values (1, 1);
+"""
+
+
+async def _warnings_ds(films_config):
+    datasette.m2m.reset_m2m_config_warnings()
+    ds = Datasette(
+        memory=True,
+        config={
+            "databases": {
+                "data": {
+                    "tables": {
+                        "films": films_config,
+                        # Only root can view it
+                        "film_secrets": {"allow": {"id": "root"}},
+                    }
+                }
+            }
+        },
+    )
+    ds.root_enabled = True
+    db = ds.add_memory_database("test_m2m_warnings_" + uuid.uuid4().hex, name="data")
+    await db.execute_write_script(WARNINGS_SCHEMA)
+    await ds.invoke_startup()
+    return ds
+
+
+async def _m2m_extra_as(ds, path, actor_id):
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": actor_id})}
+    response = await ds.client.get(path, cookies=cookies)
+    assert response.status_code == 200, response.text
+    return response.json()["m2m"]
+
+
+def _m2m_warnings(caplog):
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "datasette.m2m" and r.levelname == "WARNING"
+    ]
+
+
+async def test_m2m_config_warning_for_a_value_that_is_not_a_list(caplog):
+    ds = await _warnings_ds({"m2m": "film_actors"})
+    for _ in range(3):
+        m2m = await _m2m_extra(ds, "/data/films.json?_extra=m2m")
+    # Ignored: relationships are detected as without configuration
+    assert list(m2m) == ["film_actors"]
+    assert _m2m_warnings(caplog) == [
+        (
+            "Ignoring the m2m configuration of table films in database data: "
+            "expected false or a list of relationship names, got 'film_actors'"
+        )
+    ]
+
+
+async def test_m2m_config_warnings_for_items_and_names(caplog):
+    ds = await _warnings_ds(
+        {
+            "m2m": [
+                5,
+                {"label": "No name"},
+                {"name": 3},
+                "nope",
+                "people",
+                "a.b.c",
+                "film_actors",
+                "film_secrets",
+            ]
+        }
+    )
+    for _ in range(2):
+        m2m = await _m2m_extra(ds, "/data/films.json?_extra=m2m")
+    assert list(m2m) == ["film_actors"]
+    assert _m2m_warnings(caplog) == [
+        (
+            "Ignoring 5 in the m2m configuration of table films in database data: "
+            'expected a relationship name or an object with a "name"'
+        ),
+        (
+            "Ignoring {'label': 'No name'} in the m2m configuration of table films "
+            'in database data: expected a relationship name or an object with a "name"'
+        ),
+        (
+            "Ignoring {'name': 3} in the m2m configuration of table films in "
+            'database data: expected a relationship name or an object with a "name"'
+        ),
+        (
+            "Ignoring 'nope' in the m2m configuration of table films in database "
+            "data: expected the name of a many-to-many relationship of films, but "
+            "there is no table nope in database data"
+        ),
+        (
+            "Ignoring 'people' in the m2m configuration of table films in database "
+            "data: expected the name of a many-to-many relationship of films, but "
+            "people is not a many-to-many table for films"
+        ),
+        (
+            "Ignoring 'a.b.c' in the m2m configuration of table films in database "
+            "data: expected the name of a many-to-many relationship of films, but "
+            "it is not a valid relationship name: use <table> or <table>.<column>, "
+            "with any full stops in names tilde-encoded as ~2E"
+        ),
+    ]
+    # A junction table the actor cannot view is normal, not a mistake: it is
+    # shown for root
+    m2m = await _m2m_extra_as(ds, "/data/films.json?_extra=m2m", "root")
+    assert list(m2m) == ["film_actors", "film_secrets"]
+    assert len(_m2m_warnings(caplog)) == 6
+    # Logged again only after a reset
+    datasette.m2m.reset_m2m_config_warnings()
+    caplog.clear()
+    await _m2m_extra(ds, "/data/films.json?_extra=m2m")
+    assert len(_m2m_warnings(caplog)) == 6
+
+
+async def test_m2m_facet_config_warnings(caplog):
+    ds = await _warnings_ds(
+        {
+            "facets": [
+                {"m2m": "film_actors"},
+                {"m2m": "nope"},
+                {"m2m": {"column": "x"}},
+                {"m2m": "film_secrets"},
+            ]
+        }
+    )
+    for _ in range(2):
+        response = await ds.client.get("/data/films.json?_extra=facet_results")
+        assert response.status_code == 200, response.text
+    assert list(response.json()["facet_results"]["results"]) == ["film_actors"]
+    assert _m2m_warnings(caplog) == [
+        (
+            "Ignoring 'nope' in the facets configuration of table films in "
+            "database data: expected the name of a many-to-many relationship of "
+            "films, but there is no table nope in database data"
+        ),
+        (
+            "Ignoring m2m facet {'column': 'x'} in the facets configuration of "
+            "table films in database data: expected a relationship name or "
+            '{"table": "junction", "column": "column"}'
+        ),
+    ]

@@ -287,6 +287,76 @@ def m2m_failed(exc, what="detect many-to-many relationships"):
     return f"Could not {what}: {exc}" if str(exc) else f"Could not {what}"
 
 
+# (database, table, problem) for each many-to-many configuration mistake
+# that has been logged. The configuration is read on every request, so each
+# mistake is logged once for the life of the process.
+_config_warnings = set()
+
+
+def reset_m2m_config_warnings():
+    "Forget which configuration mistakes have been logged, for tests"
+    _config_warnings.clear()
+
+
+def warn_m2m_config_once(database, table, problem, message):
+    """
+    Log ``message`` as a warning, unless a warning for ``problem`` in the
+    configuration of ``table`` in ``database`` has already been logged.
+    """
+    key = (database, table, problem)
+    if key in _config_warnings:
+        return
+    _config_warnings.add(key)
+    logger.warning("%s", message)
+
+
+async def warn_unresolved_m2m_name(datasette, request, database, table, name, where):
+    """
+    Log a warning, once, that the relationship ``name`` from the ``where``
+    configuration of ``table``, such as ``"m2m"``, does not resolve: it is
+    not a valid name, its junction table does not exist, or it is not a
+    relationship of ``table``. Nothing is logged if the actor cannot view
+    the junction table, which is normal and depends on the request.
+    """
+    problem = (where, name)
+    if (database, table, problem) in _config_warnings:
+        return
+    try:
+        junction, far_column = parse_m2m_name(name)
+    except BadRequest:
+        reason = (
+            "it is not a valid relationship name: use <table> or "
+            "<table>.<column>, with any full stops in names tilde-encoded as ~2E"
+        )
+    else:
+        db = datasette.get_database(database)
+        if not await db.table_exists(junction):
+            reason = f"there is no table {junction} in database {database}"
+        else:
+            if not await datasette.allowed(
+                action="view-table",
+                resource=TableResource(database=database, table=junction),
+                actor=request.actor if request is not None else None,
+            ):
+                return
+            try:
+                await resolve_m2m_relation(
+                    datasette, request, database, table, junction, far_column
+                )
+            except BadRequest as e:
+                reason = str(e).removeprefix("Invalid _m2m: ")
+            else:
+                return
+    warn_m2m_config_once(
+        database,
+        table,
+        problem,
+        f"Ignoring {name!r} in the {where} configuration of table {table} in "
+        f"database {database}: expected the name of a many-to-many "
+        f"relationship of {table}, but {reason}",
+    )
+
+
 def _same_table(a, b):
     # SQLite table names are case-insensitive, and foreign key declarations
     # can spell the target with different casing
@@ -1272,7 +1342,8 @@ async def _displayed_m2m_relations_for_table(datasette, request, database, table
     links cannot be changed through them. The ``m2m`` table configuration key
     can be ``false`` to show none, or a list of relationship names
     (``"junction"`` or ``"junction.far_column"``), or dictionaries with
-    ``name`` and an optional ``label``, to show exactly those.
+    ``name`` and an optional ``label``, to show exactly those. Mistakes in
+    it are logged once, see ``warn_m2m_config_once()``.
 
     The actor must be able to view the junction table and the other table.
     Only tables with a single-column primary key are supported.
@@ -1287,6 +1358,15 @@ async def _displayed_m2m_relations_for_table(datasette, request, database, table
     m2m_config = config.get("m2m")
     if m2m_config is False:
         return []
+    if m2m_config is not None and not isinstance(m2m_config, list):
+        warn_m2m_config_once(
+            database,
+            table,
+            ("m2m", "value"),
+            f"Ignoring the m2m configuration of table {table} in database "
+            f"{database}: expected false or a list of relationship names, "
+            f"got {m2m_config!r}",
+        )
     displayed = []
     if isinstance(m2m_config, list):
         for entry in m2m_config:
@@ -1298,7 +1378,15 @@ async def _displayed_m2m_relations_for_table(datasette, request, database, table
                 pill_config = entry.get("pill_columns", _NOT_CONFIGURED)
             else:
                 name = entry
-            if not name:
+            if not isinstance(name, str) or not name:
+                warn_m2m_config_once(
+                    database,
+                    table,
+                    ("m2m", "item", repr(entry)),
+                    f"Ignoring {entry!r} in the m2m configuration of table "
+                    f"{table} in database {database}: expected a relationship "
+                    'name or an object with a "name"',
+                )
                 continue
             try:
                 junction, far_column = parse_m2m_name(name)
@@ -1306,6 +1394,9 @@ async def _displayed_m2m_relations_for_table(datasette, request, database, table
                     datasette, request, database, table, junction, far_column
                 )
             except BadRequest:
+                await warn_unresolved_m2m_name(
+                    datasette, request, database, table, name, "m2m"
+                )
                 continue
             item = await _displayed_from_relation(
                 datasette,

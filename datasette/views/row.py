@@ -1092,9 +1092,9 @@ async def _m2m_to_delete(datasette, request, resolved, delete_m2m):
         )
     if not_editable:
         raise _BodyError(
-            "Cannot delete links through {}: it is {}. List the relationship in "
-            "the m2m configuration for {} to delete its links with the row, "
-            "or delete those rows on the junction table".format(
+            "Cannot delete links through {}: it is {}. Delete those rows on the "
+            "junction table, or list the relationship in the m2m configuration "
+            "for {}".format(
                 ", ".join(not_editable), JUNCTION_REPEATABLE_DESCRIPTION, table
             )
         )

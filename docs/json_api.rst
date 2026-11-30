@@ -3016,7 +3016,7 @@ Each named relationship needs the :ref:`actions_delete_row` permission on its ju
 
 - ``delete_m2m must be a list of relationship names``, ``400``, for anything that is not a list of strings, including ``true``, ``false`` and ``null``.
 - ``Not a many-to-many relationship of movies: nope. Use one of: movie_actors, ...``, ``400``, for an unknown name.
-- ``Cannot delete links through reviews: it is a repeatable junction table, where the same rows can be linked more than once. ...``, ``400``, for a relationship through a :ref:`repeatable junction table <many_to_many_repeatable>` that is not configured, since its links cannot be changed through the relationship. Delete those rows with the junction table's own row delete API, or clear their foreign key with ``clear_references``.
+- ``Cannot delete links through reviews: it is a repeatable junction table. ...``, ``400``, for a relationship through a :ref:`repeatable junction table <many_to_many_repeatable>` that is not configured, since its links cannot be changed through the relationship. Delete those rows with the junction table's own row delete API, or clear their foreign key with ``clear_references``.
 - ``Permission denied: need delete-row on movie_genres``, ``403``.
 - ``Database is immutable``, ``403``.
 
@@ -3150,7 +3150,7 @@ Any errors will use the :ref:`standard error format <json_api_errors>`, and noth
 - ``400`` when adding, if a ``NOT NULL`` extra column without a default value is not given a value, for example ``Cannot add 7 through movie_crew: column job must be set, for example {"value": 7, "through": {"job": ...}}``.
 - ``400`` when updating a value that is not linked, for example ``Cannot update 3: it is not linked to this row``, or when updating through a junction table that can link the same pair more than once.
 - ``400`` if the column the relationship links with, usually the primary key but possibly another unique column such as a ``slug``, is ``null`` in the row: ``Row has no value in slug to link from``. The row edit dialog shows no link editor for such a row, since the :ref:`m2m extra <json_api_m2m_extra>` has no entry for it in ``rows``.
-- ``400`` if the junction table is a :ref:`repeatable junction table <many_to_many_repeatable>` and the relationship is not configured, for example ``Cannot edit links through reviews: it is a repeatable junction table, where the same rows can be linked more than once. ...``. The ``junction_kind`` key of the :ref:`m2m extra <json_api_m2m_extra>` says which relationships these are (``repeatable``).
+- ``400`` if the junction table is a :ref:`repeatable junction table <many_to_many_repeatable>` and the relationship is not configured, for example ``Cannot edit links through reviews: it is a repeatable junction table. ...``. The ``junction_kind`` key of the :ref:`m2m extra <json_api_m2m_extra>` says which relationships these are (``repeatable``).
 - ``400`` if SQLite rejects the change, for example setting a ``NOT NULL`` column to ``null``. Insert rows into the junction table directly using the :ref:`insert API <TableInsertView>` instead.
 - ``403`` if the actor does not have permission to add, remove or update links, for example ``Permission denied: need update-row on movie_tags``, or if the database is immutable.
 - ``404`` if the database, table or row does not exist, or if there is no relationship with that name that the actor can see.
@@ -3239,7 +3239,6 @@ Listing a table's many-to-many relationships
                 "extra_columns": [],
                 "displayed": true,
                 "can_remove": true,
-                "read_only_reason": null,
                 "relationships": [
                     {
                         "name": "movie_tags",
@@ -3284,7 +3283,7 @@ Each junction table is listed once, with the relationships through it in ``relat
 - ``links`` is the number of rows in the junction table, counted up to 10,000. ``links_capped`` is ``true`` if there are more than that. If counting takes longer than :ref:`setting_facet_time_limit_ms`, ``links`` is ``null`` and ``links_timed_out`` is ``true``.
 - ``extra_columns`` lists the names of the junction table's :ref:`extra columns <many_to_many_extra_columns>`.
 - ``displayed`` is ``false`` for relationships that the table's pages do not show, because the :ref:`m2m table configuration <table_configuration_m2m>` lists the table's relationships and does not include them. ``m2m_config`` is ``"list"`` for a table with a list like that, ``"off"`` for ``m2m: false`` and ``null`` otherwise.
-- ``can_remove`` is ``true`` if the actor can :ref:`remove the relationship <M2MDropView>`: the junction table must be a plain junction table or a junction table with extra columns (:ref:`many_to_many_detection`), and the actor needs :ref:`actions_drop_table` on it. ``junction_kind`` is ``plain``, ``extra_columns`` or ``repeatable``, and ``read_only_reason`` explains why a :ref:`repeatable junction table <many_to_many_repeatable>` cannot be removed this way.
+- ``can_remove`` is ``true`` if the actor can :ref:`remove the relationship <M2MDropView>`: the junction table must be a plain junction table or a junction table with extra columns (:ref:`many_to_many_detection`), and the actor needs :ref:`actions_drop_table` on it. ``junction_kind`` is ``plain``, ``extra_columns`` or ``repeatable``; a :ref:`repeatable junction table <many_to_many_repeatable>` cannot be removed this way.
 - ``can_create`` is ``true`` if the actor can :ref:`create relationships <M2MCreateView>`, which needs :ref:`actions_create_table`. Only then is ``names_in_use`` included: the names of the tables and views in the database that the actor can view, and of the indexes and triggers on those tables, so a client can suggest a junction table name that is free. Names of tables the actor cannot view are left out, so a suggested name can still be taken: the create API then says that name is not available.
 
 This requires the :ref:`actions_view_table` permission on the table, and only lists junction tables and related tables the actor can view.
@@ -3450,7 +3449,7 @@ Any errors will use the :ref:`standard error format <json_api_errors>`:
 
 - ``400`` if the junction table is not a junction table for the table, for example ``tags is not a many-to-many junction table for movies``, or the actor cannot view it.
 - ``400`` ``confirm must be true or false`` if ``confirm`` is any other value, such as ``"true"``, ``1`` or ``null``. Nothing is dropped.
-- ``400`` for a :ref:`repeatable junction table <many_to_many_repeatable>`, for example ``Cannot remove reviews: it is a repeatable junction table, where the same rows can be linked more than once, so its rows may hold data of their own. Drop the table itself if you want to delete it``.
+- ``400`` for a :ref:`repeatable junction table <many_to_many_repeatable>`, for example ``Cannot remove reviews: it is a repeatable junction table. Drop the reviews table instead``.
 - ``403`` ``Permission denied: need drop-table on movie_actors``, or if the database is immutable.
 
 This requires the :ref:`actions_drop_table` permission on the junction table, and :ref:`actions_view_table` on the table and the junction table.

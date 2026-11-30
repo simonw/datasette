@@ -3047,10 +3047,8 @@ async def test_row_delete_m2m_permission_denied(movies_ds):
             {"delete_m2m": ["reviews"]},
             (
                 "Cannot delete links through reviews: it is a repeatable junction "
-                "table, where the same rows can be linked more than once. List "
-                "the relationship in the m2m "
-                "configuration for movies to delete its links with the row, or "
-                "delete those rows on the junction table"
+                "table. Delete those rows on the junction table, or list the "
+                "relationship in the m2m configuration for movies"
             ),
         ),
         (
@@ -4972,7 +4970,6 @@ async def test_unique_pair_junction_can_be_removed():
     [junction] = data["junctions"]
     assert junction["junction_kind"] == "extra_columns"
     assert junction["can_remove"] is True
-    assert junction["read_only_reason"] is None
     response = await ds.client.post(
         "/data/users/-/m2m/-/drop",
         json={"junction": "memberships"},

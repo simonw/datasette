@@ -977,9 +977,7 @@ EXTRA_COLUMNS_JUNCTION = "extra_columns"
 JUNCTION_REPEATABLE = "repeatable"
 # What messages say about a repeatable junction table, after "it is", such
 # as "Cannot edit links through reviews: it is ..."
-JUNCTION_REPEATABLE_DESCRIPTION = (
-    "a repeatable junction table, where the same rows can be linked more " "than once"
-)
+JUNCTION_REPEATABLE_DESCRIPTION = "a repeatable junction table"
 
 
 def links_editable_by_default(kind):

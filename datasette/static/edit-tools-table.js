@@ -4342,9 +4342,15 @@ function createM2MSchemaItem(options) {
   }
   item.appendChild(main);
   if (options.details && options.details.length) {
-    var detail = _E("p", {
-      class: "m2m-schema-item-detail",
-      text: options.details.join(" "),
+    // Strings, and the odd link
+    var detail = _E("p", { class: "m2m-schema-item-detail" });
+    options.details.forEach(function (part, index) {
+      if (index && typeof part === "string" && part.charAt(0) !== " ") {
+        detail.appendChild(document.createTextNode(" "));
+      }
+      detail.appendChild(
+        typeof part === "string" ? document.createTextNode(part) : part,
+      );
     });
     item.appendChild(detail);
   }
@@ -4703,11 +4709,12 @@ function tableAlterM2MJunctionItem(state, junction) {
   if (!junction.displayed) {
     details.push("Not shown on this table's pages.");
   }
-  if (junction.read_only_reason) {
+  if (!m2mLinksEditableByDefault(junction.junction_kind)) {
+    // A repeatable junction table: no Remove button
     details.push(
-      "Can't be removed here. " +
-        m2mSentence(junction.read_only_reason) +
-        " Edit its rows, or drop it, on its own table page.",
+      "Edit or remove this on the ",
+      _E("a", { href: junction.junction_url, text: junction.junction }),
+      " table.",
     );
   }
   var action = null;

@@ -517,14 +517,10 @@ async def test_list_relationships(ds):
     assert movie_people["extra_columns"] == ["role"]
     assert movie_people["junction_kind"] == "extra_columns"
     assert movie_people["can_remove"] is True
-    assert movie_people["read_only_reason"] is None
     assert [r["name"] for r in movie_people["relationships"]] == ["movie_people"]
     reviews = junctions["reviews"]
     assert reviews["junction_kind"] == "repeatable"
     assert reviews["can_remove"] is False
-    assert reviews["read_only_reason"].startswith(
-        "It is a repeatable junction table, where the same rows can be linked"
-    )
     # Without create-table
     data = (await _get(ds, "/data/movies/-/m2m", _token(ds, ["vt", "dt"]))).json()
     assert data["can_create"] is False
@@ -619,9 +615,8 @@ async def test_remove_new_relationship_and_its_index(ds):
             {"junction": "reviews", "confirm": True},
             400,
             (
-                "Cannot remove reviews: it is a repeatable junction table, where "
-                "the same rows can be linked more than once, so its rows may hold "
-                "data of their own. Drop the table itself if you want to delete it"
+                "Cannot remove reviews: it is a repeatable junction table. "
+                "Drop the reviews table instead"
             ),
         ),
         (

@@ -40,9 +40,6 @@ from datasette.utils.sqlite import check_structured_write_table
 
 from .base import BaseView
 
-# Why the alter dialog cannot remove a repeatable junction table
-JUNCTION_REPEATABLE_REASON = "It is " + JUNCTION_REPEATABLE_DESCRIPTION
-
 
 async def _json_body(request):
     try:
@@ -354,9 +351,8 @@ async def check_m2m_drop(datasette, request, db, table, junction):
     pairs, kind = await _junction_for_table(datasette, request, db, table, junction)
     if not links_editable_by_default(kind):
         raise M2MSchemaError(
-            f"Cannot remove {junction}: it is {JUNCTION_REPEATABLE_DESCRIPTION}, "
-            "so its rows may hold data of their own. Drop the table itself if "
-            "you want to delete it"
+            f"Cannot remove {junction}: it is {JUNCTION_REPEATABLE_DESCRIPTION}. "
+            f"Drop the {junction} table instead"
         )
     if not await datasette.allowed(
         action="drop-table",
@@ -532,9 +528,6 @@ class M2MRelationshipsView(BaseView):
                     "extra_columns": [c.name for c in first.extra_columns],
                     "displayed": any(d.name in displayed_names for d in items),
                     "can_remove": bool(can_drop),
-                    "read_only_reason": (
-                        None if editable else JUNCTION_REPEATABLE_REASON
-                    ),
                     "relationships": [
                         dict(
                             m2m_relation_metadata(self.ds, db, d),

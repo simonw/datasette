@@ -191,9 +191,7 @@ def _not_editable_message(displayed, table):
     return (
         f"Cannot edit links through {junction}: it is "
         f"{JUNCTION_REPEATABLE_DESCRIPTION}. Edit its rows on the {junction} "
-        "table, or list "
-        f"{displayed.name} in the m2m configuration for {table} to edit links "
-        "here"
+        f"table, or list {displayed.name} in the m2m configuration for {table}"
     )
 
 

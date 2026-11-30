@@ -7421,11 +7421,12 @@ def test_m2m_alter_dialog_stages_added_relationship(page, m2m_schema_server):
     assert "3 links" in actors.inner_text()
     assert "Extra columns: role." in actors.inner_text()
     reviews = section.locator('.m2m-schema-item[data-junction="reviews"]')
+    assert "Edit or remove this on the reviews table." in reviews.inner_text()
     assert (
-        "Can't be removed here. It is a repeatable junction table"
-        in reviews.inner_text()
+        reviews.locator("a", has_text="reviews")
+        .last.get_attribute("href")
+        .endswith("/m2m/reviews")
     )
-    assert "Edit its rows, or drop it, on its own table page." in reviews.inner_text()
     assert reviews.locator("button").count() == 0
     save = dialog.locator(".table-alter-save")
     assert save.is_disabled()

@@ -4089,6 +4089,52 @@ async def test_row_delete_clear_references_every_clearable(refs_ds):
     }
 
 
+async def test_row_delete_clear_references_names_with_dots(refs_ds):
+    # A reference is matched as a whole string, never split on its dots
+    db = refs_ds.get_database("data")
+    await db.execute_write_script("""
+        create table [old.posts] (
+            id integer primary key,
+            user_id integer references users(id)
+        );
+        create table logs (
+            id integer primary key,
+            [by.user] integer references users(id)
+        );
+        insert into [old.posts] values (1, 1), (2, 2);
+        insert into logs values (1, 1), (2, 1), (3, 2);
+        """)
+    response = await refs_ds.client.get(
+        "/data/users/1.json?_extra=foreign_key_details",
+        cookies={"ds_actor": refs_ds.client.actor_cookie({"id": "root"})},
+    )
+    references = {
+        item["reference"]: item["can_clear"]
+        for item in response.json()["foreign_key_details"]
+    }
+    assert references["old.posts.user_id"] is True
+    assert references["logs.by.user"] is True
+    response = await _delete(
+        refs_ds,
+        "/data/users/1/-/delete",
+        {"clear_references": ["old.posts.user_id", "logs.by.user"]},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "ok": True,
+        "references_cleared": {"old.posts.user_id": 1, "logs.by.user": 2},
+    }
+    assert [tuple(r) for r in await db.execute("select * from [old.posts]")] == [
+        (1, None),
+        (2, 2),
+    ]
+    assert [tuple(r) for r in await db.execute("select * from logs")] == [
+        (1, None),
+        (2, None),
+        (3, 2),
+    ]
+
+
 async def test_row_delete_clear_references_empty_and_no_key(refs_ds):
     response = await _delete(
         refs_ds, "/data/users/2/-/delete", {"clear_references": []}

@@ -269,6 +269,121 @@ function rowFragmentUrlById(rowId) {
   return url.toString();
 }
 
+// Everything the insert and edit row dialogs, and the link editor inside
+// them, know about the page they were opened from. openRowInsertDialog()
+// and openRowEditDialog() build one when they open the dialog and keep it
+// as rowEditDialogState.context; the dialogs reach the page only through
+// it. This one reads a table or row page: button is the button that opened
+// the dialog, inside the row to edit for the edit dialog. Most of it is
+// read when asked for, as it was before there was a context, rather than
+// copied when the dialog opens.
+function rowDialogContextFromPage(button, manager) {
+  var row;
+  function rowElement() {
+    if (typeof row === "undefined") {
+      row = rowElementForActionButton(button);
+    }
+    return row;
+  }
+  return {
+    manager: manager,
+    // The element focus returns to when the dialog closes
+    returnFocusTo: button,
+    // window._datasetteTableData, or {}
+    pageData: function () {
+      return tablePageData();
+    },
+    // The insertRow part of it: columns, primary keys, the table name and
+    // insert URLs. Undefined if rows cannot be inserted.
+    insertData: function () {
+      return tableInsertData();
+    },
+    // The database, table and table URL that column field plugins are told
+    tableIdentity: function () {
+      var pageData = tablePageData();
+      return {
+        database: pageData.database || null,
+        table:
+          pageData.table ||
+          (tableInsertData() && tableInsertData().tableName) ||
+          null,
+        tableUrl: pageData.tableUrl || null,
+      };
+    },
+    foreignKeyAutocompleteUrl: function (column) {
+      return foreignKeyAutocompleteUrl(column);
+    },
+    // The many-to-many relationships a new row can be linked with
+    m2mColumns: function () {
+      return tableM2MColumns();
+    },
+    // A URL from the server, which may be relative, as a URL object
+    resolveUrl: function (url) {
+      return new URL(url, location.href);
+    },
+    // The table's own URL, with no query string
+    tableUrl: function () {
+      return tableBaseUrl().toString();
+    },
+    insertUrl: function () {
+      return tableInsertUrl();
+    },
+    upsertUrl: function () {
+      return tableUpsertUrl();
+    },
+    // The edit dialog's row: its element in the page, its row path, the
+    // primary key and label shown for it, and the URLs to load, save and
+    // re-render it
+    rowElement: rowElement,
+    rowId: function () {
+      return rowElement().getAttribute("data-row") || "";
+    },
+    rowLabel: function () {
+      return rowDisplayLabel(rowElement());
+    },
+    rowTitle: function () {
+      return rowTitleLabel(rowElement());
+    },
+    rowJsonUrl: function () {
+      return rowJsonUrl(rowElement());
+    },
+    rowUpdateUrl: function () {
+      return rowUpdateUrl(rowElement());
+    },
+    rowFragmentUrl: function () {
+      return rowFragmentUrl(rowElement());
+    },
+    // The status line above the table
+    statusElement: function () {
+      return ensureRowMutationStatus(manager);
+    },
+    showStatus: function (message, isError) {
+      return showRowMutationStatus(manager, message, isError);
+    },
+    hideStatus: function () {
+      hideRowMutationStatus();
+    },
+    // After saving: insertedRowId is the new row's path, or null if it has
+    // none; linkSummary is the text about saved links for the status line.
+    // Each closes the dialog.
+    rowInserted: function (state, insertedRowId) {
+      return showInsertedRowOnPage(state, insertedRowId);
+    },
+    rowUpdated: function (state, linkSummary) {
+      return showUpdatedRowOnPage(state, linkSummary);
+    },
+    // After the dialog closes, when rows were inserted in bulk: go to url,
+    // or reload the page if there is none
+    reloadAfterClose: function (url) {
+      if (url) {
+        location.href = url;
+      } else {
+        location.reload();
+      }
+    },
+  };
+}
+
 function isBase64JsonValue(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return false;
@@ -749,18 +864,18 @@ function defaultExpressionForContext(expression) {
 }
 
 function columnFormControlContext(column, isPk, columnType, options) {
-  var pageData = tablePageData();
+  // options.context is the dialog's context, see rowDialogContextFromPage()
+  var identity = (
+    options.context || rowDialogContextFromPage(null, options.manager)
+  ).tableIdentity();
   var defaultExpression = defaultExpressionForContext(
     options.defaultExpression,
   );
   return {
     mode: options.mode || "edit",
-    database: pageData.database || null,
-    table:
-      pageData.table ||
-      (tableInsertData() && tableInsertData().tableName) ||
-      null,
-    tableUrl: pageData.tableUrl || null,
+    database: identity.database,
+    table: identity.table,
+    tableUrl: identity.tableUrl,
     column: column,
     columnType: columnTypeForContext(columnType),
     sqliteType: options.sqliteType || null,
@@ -1606,7 +1721,7 @@ function confirmDiscardRowEditChanges(state) {
 }
 
 function setRowInsertDialogTitle(state) {
-  var insertData = tableInsertData() || {};
+  var insertData = state.context.insertData() || {};
   var title = rowEditIsMultipleInsert(state)
     ? "Insert multiple rows"
     : "Insert row";
@@ -1656,7 +1771,7 @@ function syncBulkInsertConflictUi(state) {
   if (!state || !state.bulkInsertConflictField) {
     return;
   }
-  var insertData = tableInsertData() || {};
+  var insertData = state.context.insertData() || {};
   var primaryKeys = insertData.primaryKeys || [];
   var hasPrimaryKeys = primaryKeys.length > 0;
   var hasPrimaryKeyColumns =
@@ -2221,7 +2336,7 @@ function validateBulkInsertConflictRows(state, rows) {
   if (bulkInsertConflictMode(state) !== "upsert") {
     return null;
   }
-  var insertData = tableInsertData() || {};
+  var insertData = state.context.insertData() || {};
   var primaryKeys = insertData.primaryKeys || [];
   for (var index = 0; index < rows.length; index += 1) {
     var row = rows[index];
@@ -2316,7 +2431,7 @@ async function insertBulkPreviewRows(state) {
     }
     state.bulkInsertInserted = true;
     state.shouldReloadOnClose = true;
-    state.redirectOnCloseUrl = tableBaseUrl().toString();
+    state.redirectOnCloseUrl = state.context.tableUrl();
     updateBulkInsertProgress(state, inserted, total);
   } catch (error) {
     showRowEditDialogError(state, error.message || "Could not insert rows.");
@@ -2437,7 +2552,7 @@ async function saveRowEditDialog(state) {
     var m2mChanges = rowEditM2MChanges(state);
     var hasRowChanges = Object.keys(formValues).length > 0;
     if (state.mode === "edit" && !hasRowChanges && !m2mChanges.length) {
-      hideRowMutationStatus();
+      state.context.hideStatus();
       state.modal.close();
       return;
     }
@@ -2516,7 +2631,7 @@ function buildRowEditSaveRequest(
   }
   if (state.mode === "edit" && !hasRowChanges) {
     // Only links changed, so the row page does not say "Updated row"
-    var linksOnlyUrl = new URL(url, location.href);
+    var linksOnlyUrl = state.context.resolveUrl(url);
     linksOnlyUrl.searchParams.delete("_message");
     url = linksOnlyUrl.toString();
   }
@@ -2546,10 +2661,9 @@ async function sendRowEditSaveRequest(url, payload, m2mChanges) {
   return data;
 }
 
-// After a row was inserted: show it in the table, or say why it is not
-// shown, and close the dialog
+// After a row was inserted: the context shows it, and closes the dialog
 async function handleRowInsertSaved(state, data) {
-  var insertData = tableInsertData() || {};
+  var insertData = state.context.insertData() || {};
   var insertedRowData =
     data && data.rows && data.rows.length ? data.rows[0] : null;
   var insertedRowId = rowPathFromRowData(
@@ -2557,10 +2671,15 @@ async function handleRowInsertSaved(state, data) {
     insertData.primaryKeys || [],
     insertData.columns || [],
   );
+  await state.context.rowInserted(state, insertedRowId);
+}
+
+// rowInserted() for a table page: show the new row in the table, or say
+// why it is not shown, and close the dialog
+async function showInsertedRowOnPage(state, insertedRowId) {
   if (!insertedRowId) {
     state.modal.close({ restoreFocus: false });
-    var missingIdStatus = showRowMutationStatus(
-      state.manager,
+    var missingIdStatus = state.context.showStatus(
       "Inserted row. Refresh the page to see it.",
       false,
     );
@@ -2575,8 +2694,7 @@ async function handleRowInsertSaved(state, data) {
     insertedRow = await fetchUpdatedRowElement(state);
   } catch (_error) {
     state.modal.close({ restoreFocus: false });
-    var refreshFailedStatus = showRowMutationStatus(
-      state.manager,
+    var refreshFailedStatus = state.context.showStatus(
       "Inserted row, but could not refresh the table row. Refresh the page to see it.",
       true,
     );
@@ -2590,7 +2708,7 @@ async function handleRowInsertSaved(state, data) {
     );
     var addedRow = addInsertedRowToPage(insertedRow);
     state.modal.close({ restoreFocus: false });
-    showRowMutationStatus(state.manager, insertedStatusMessage, false);
+    state.context.showStatus(insertedStatusMessage, false);
     if (addedRow) {
       var insertedFocusTarget =
         addedRow.querySelector('button[data-row-action="edit"]') || addedRow;
@@ -2598,8 +2716,7 @@ async function handleRowInsertSaved(state, data) {
     }
   } else {
     state.modal.close({ restoreFocus: false });
-    var filteredStatus = showRowMutationStatus(
-      state.manager,
+    var filteredStatus = state.context.showStatus(
       "Inserted row. It does not match the current filters.",
       false,
     );
@@ -2607,14 +2724,19 @@ async function handleRowInsertSaved(state, data) {
   }
 }
 
-// After a row was edited: show the updated row in the table (or reload the
-// row page), say what was saved, and close the dialog
+// After a row was edited: the context shows the updated row, says what was
+// saved, and closes the dialog
 async function handleRowUpdateSaved(state, linkResults) {
   markRowEditFieldsSaved(state);
   var linkSummary = linkResults.length
     ? " " + linkResults.join(". ") + "."
     : "";
+  await state.context.rowUpdated(state, linkSummary);
+}
 
+// rowUpdated() for a table or row page: show the updated row in the table
+// (or reload the row page), say what was saved, and close the dialog
+async function showUpdatedRowOnPage(state, linkSummary) {
   if (isRowPage()) {
     state.modal.close({ restoreFocus: false });
     location.reload();
@@ -2626,8 +2748,7 @@ async function handleRowUpdateSaved(state, linkResults) {
   if (updatedRow && state.currentRow && document.contains(state.currentRow)) {
     var importedRow = document.importNode(updatedRow, true);
     state.currentRow.replaceWith(importedRow);
-    showRowMutationStatus(
-      state.manager,
+    state.context.showStatus(
       (state.currentPkPath
         ? "Updated row " + state.currentPkPath + "."
         : "Updated row.") + linkSummary,
@@ -2639,10 +2760,9 @@ async function handleRowUpdateSaved(state, linkResults) {
   } else if (state.currentRow && document.contains(state.currentRow)) {
     focusTarget =
       nextRowActionFocusTarget(state.currentRow, "edit") ||
-      ensureRowMutationStatus(state.manager);
+      state.context.statusElement();
     state.currentRow.remove();
-    showRowMutationStatus(
-      state.manager,
+    state.context.showStatus(
       state.currentPkPath
         ? "Updated row " +
             state.currentPkPath +
@@ -2677,7 +2797,8 @@ function renderRowEditFields(state, data) {
         columnTypes[column],
         index,
         {
-          autocompleteUrl: foreignKeyAutocompleteUrl(column),
+          autocompleteUrl: state.context.foreignKeyAutocompleteUrl(column),
+          context: state.context,
           dialog: state.dialog,
           form: state.form,
           manager: state.manager,
@@ -2727,7 +2848,8 @@ function renderRowInsertFields(state, data) {
         column.column_type,
         index,
         {
-          autocompleteUrl: foreignKeyAutocompleteUrl(column.name),
+          autocompleteUrl: state.context.foreignKeyAutocompleteUrl(column.name),
+          context: state.context,
           dialog: state.dialog,
           form: state.form,
           defaultExpression: column.default,
@@ -2914,6 +3036,8 @@ function createRowEditDialogState(modal, dialog, manager) {
     copyTemplateResetTimer: null,
     m2mEditors: [],
     loadId: 0,
+    // Set when the dialog opens, see rowDialogContextFromPage()
+    context: null,
     manager: manager,
     isLoading: false,
     isSaving: false,
@@ -3095,17 +3219,14 @@ function bindRowEditDialogCloseEvents(modal, dialog) {
     setRowEditDialogLoading(state, false);
     setRowEditDialogSaving(state, false);
     if (shouldReloadOnClose) {
-      if (redirectOnCloseUrl) {
-        location.href = redirectOnCloseUrl;
-      } else {
-        location.reload();
-      }
+      state.context.reloadAfterClose(redirectOnCloseUrl);
     }
   });
 }
 
 async function openRowEditDialog(button, manager) {
-  var row = rowElementForActionButton(button);
+  var context = rowDialogContextFromPage(button, manager);
+  var row = context.rowElement();
   if (!row || !row.getAttribute("data-row")) {
     return;
   }
@@ -3114,21 +3235,19 @@ async function openRowEditDialog(button, manager) {
     return;
   }
 
-  state.manager = manager;
+  state.context = context;
+  state.manager = context.manager;
   state.mode = "edit";
   state.currentRow = row;
-  state.currentRowId = row.getAttribute("data-row") || "";
-  state.currentPkPath = rowDisplayLabel(row);
+  state.currentRowId = context.rowId();
+  state.currentPkPath = context.rowLabel();
   state.currentInsertUrl = null;
   state.currentUpsertUrl = null;
-  state.currentUpdateUrl = rowUpdateUrl(row);
-  state.currentFragmentUrl = rowFragmentUrl(row);
+  state.currentUpdateUrl = context.rowUpdateUrl();
+  state.currentFragmentUrl = context.rowFragmentUrl();
   state.insertMode = "single";
   if (state.currentUpdateUrl) {
-    state.form.action = new URL(
-      state.currentUpdateUrl,
-      location.href,
-    ).toString();
+    state.form.action = context.resolveUrl(state.currentUpdateUrl).toString();
   } else {
     state.form.removeAttribute("action");
   }
@@ -3145,17 +3264,17 @@ async function openRowEditDialog(button, manager) {
     state.title,
     "Edit row",
     state.currentPkPath || "this row",
-    rowTitleLabel(row),
+    context.rowTitle(),
   );
   state.summary.hidden = true;
   state.summary.textContent = "";
   syncRowEditInsertModeUi(state);
 
-  state.modal.show({ returnFocusTo: button });
+  state.modal.show({ returnFocusTo: context.returnFocusTo });
   state.cancelButton.focus();
 
   try {
-    var response = await fetch(rowJsonUrl(row), {
+    var response = await fetch(context.rowJsonUrl(), {
       headers: {
         Accept: "application/json",
       },
@@ -3180,7 +3299,8 @@ async function openRowEditDialog(button, manager) {
 }
 
 function openRowInsertDialog(button, manager) {
-  var insertData = tableInsertData();
+  var context = rowDialogContextFromPage(button, manager);
+  var insertData = context.insertData();
   if (!insertData) {
     return;
   }
@@ -3189,13 +3309,14 @@ function openRowInsertDialog(button, manager) {
     return;
   }
 
-  state.manager = manager;
+  state.context = context;
+  state.manager = context.manager;
   state.mode = "insert";
   state.currentRow = null;
   state.currentRowId = null;
   state.currentPkPath = null;
-  state.currentInsertUrl = tableInsertUrl();
-  state.currentUpsertUrl = tableUpsertUrl();
+  state.currentInsertUrl = context.insertUrl();
+  state.currentUpsertUrl = context.upsertUrl();
   state.currentUpdateUrl = null;
   state.currentFragmentUrl = null;
   state.insertMode = "single";
@@ -3210,10 +3331,7 @@ function openRowInsertDialog(button, manager) {
   state.loadId += 1;
 
   if (state.currentInsertUrl) {
-    state.form.action = new URL(
-      state.currentInsertUrl,
-      location.href,
-    ).toString();
+    state.form.action = context.resolveUrl(state.currentInsertUrl).toString();
   } else {
     state.form.removeAttribute("action");
   }
@@ -3227,7 +3345,7 @@ function openRowInsertDialog(button, manager) {
   state.summary.textContent = "";
   syncRowEditInsertModeUi(state);
 
-  state.modal.show({ returnFocusTo: button });
+  state.modal.show({ returnFocusTo: context.returnFocusTo });
   renderRowInsertFields(state, insertData);
 }
 

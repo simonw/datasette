@@ -268,7 +268,7 @@ function m2mJunctionTableUrl(editor) {
 // /db/other.json?_m2m.junction=key&... for the rows linked to this row
 function m2mLinkedRowsUrl(editor, options) {
   options = options || {};
-  var url = new URL(editor.entryUrl, location.href);
+  var url = m2mEditorContext(editor).resolveUrl(editor.entryUrl);
   url.pathname = url.pathname.replace(/\/$/, "") + ".json";
   var relation = editor.relation;
   var otherColumn = relation.other_column;
@@ -1063,7 +1063,9 @@ async function m2mEditorLeftoverError(editor) {
   }
   var matches = null;
   try {
-    var url = new URL(editor.relation.autocomplete_url, location.href);
+    var url = m2mEditorContext(editor).resolveUrl(
+      editor.relation.autocomplete_url,
+    );
     url.searchParams.set("q", text);
     var data = await m2mFetchJson(url.toString());
     matches = ((data && data.rows) || []).length;
@@ -1243,6 +1245,7 @@ function m2mEditorCreateFormField(editor, column, isNew, original, staged, id) {
     id,
     {
       autocompleteUrl: column.autocomplete_url || null,
+      context: editor.context,
       dialog: editor.dialog,
       form: null,
       manager: editor.manager,
@@ -1747,6 +1750,12 @@ function createM2MLinkEditor(relation, entry, options) {
   return editor;
 }
 
+// The context of the dialog the editor is in, see
+// rowDialogContextFromPage() in edit-tools-rows.js
+function m2mEditorContext(editor) {
+  return editor.context || rowDialogContextFromPage(null, editor.manager);
+}
+
 // The editor object before its elements are created
 function m2mEditorCreateState(relation, entry, options) {
   return {
@@ -1772,6 +1781,8 @@ function m2mEditorCreateState(relation, entry, options) {
     canRemove: !!relation.can_remove,
     canUpdate: !!relation.can_update,
     manager: options.manager || null,
+    // The row dialog's context, see rowDialogContextFromPage()
+    context: options.context || null,
     dialog: options.dialog || null,
     otherTableUrl: m2mOtherTableUrl(relation, entry),
     onChange: options.onChange || null,
@@ -2113,6 +2124,7 @@ function createRowEditM2MField(state, relation, entry, options) {
   var editor = createM2MLinkEditor(relation, entry, {
     insertMode: options.insertMode,
     manager: state.manager,
+    context: state.context,
     dialog: state.dialog,
     labelSuffix: " via " + relation.junction,
   });
@@ -2161,7 +2173,8 @@ function renderRowEditM2MFields(state, m2m, rowPath) {
 }
 
 // For the insert dialog: relationships come from the
-// datasette-m2m-columns data on the table page
+// datasette-m2m-columns data on the table page, which the dialog's context
+// reads with this
 function tableM2MColumns() {
   var script = document.querySelector("script.datasette-m2m-columns");
   if (!script) {
@@ -2176,7 +2189,7 @@ function tableM2MColumns() {
 
 function renderRowInsertM2MFields(state) {
   var shown = 0;
-  tableM2MColumns().forEach(function (relation) {
+  state.context.m2mColumns().forEach(function (relation) {
     if (!relation.can_add || !relation.autocomplete_url) {
       return;
     }

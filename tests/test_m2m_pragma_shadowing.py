@@ -141,10 +141,12 @@ async def test_single_primary_key_ignores_fake_table_info(ds):
     from datasette.m2m_schema import single_primary_key
 
     db = ds.get_database("shadow")
-    assert await db.execute_fn(lambda conn: single_primary_key(conn, "posts")) == (
-        "id",
-        "INTEGER",
+    # The type as it was declared, which SQLite before 3.37 reports in the
+    # case it was written in
+    column, declared_type = await db.execute_fn(
+        lambda conn: single_primary_key(conn, "posts")
     )
+    assert (column, declared_type.upper()) == ("id", "INTEGER")
 
 
 @pytest.mark.asyncio

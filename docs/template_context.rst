@@ -530,7 +530,7 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
     List of tables that link to this row using foreign keys. Each item includes the foreign key fields plus ``count`` for matching rows, ``count_capped`` and ``link`` for the filtered table URL. Each ``count`` stops at 10,000, with ``count_capped`` set to ``true`` if there are more. The counts are subject to the :ref:`setting_facet_time_limit_ms` time limit: if that is exceeded every ``count`` is ``null``.
 
 ``m2m_sections`` - ``list``
-    Many-to-many relationships to show for this row, one dictionary per relationship with keys including ``name``, ``label``, ``junction``, ``table``, ``can_add``, ``can_remove``, ``can_update``, ``write_path_template``, ``row_path``, ``entry`` (the row's entry from the ``m2m`` extra, whose ``links_url`` the default heading links to from "via junction"), ``total_text`` and the rendered pills as ``html``.
+    Many-to-many relationships to show for this row, one dictionary per relationship with keys including ``name``, ``label``, ``junction``, ``table``, ``can_add``, ``can_remove``, ``can_update``, ``write_path_template``, ``row_path``, ``entry`` (the row's entry from the ``m2m`` extra, whose ``junction_rows_url`` the default heading links to from "via junction"), ``total_text`` and the rendered pills as ``html``.
 
 ``metadata`` - ``dict``
     Metadata dictionary for the table, database or stored query. Table and row metadata include a ``columns`` dictionary mapping column names to descriptions; stored query metadata returns the stored query configuration.

@@ -1970,7 +1970,7 @@ async def m2m_data_for_rows(
                 }
                 entry["url"] = m2m_see_all_url(datasette, db, displayed, key)
                 # The junction table rows that link this row
-                entry["links_url"] = m2m_junction_rows_url(
+                entry["junction_rows_url"] = m2m_junction_rows_url(
                     datasette, db, displayed, key
                 )
                 info["rows"][row_path] = entry

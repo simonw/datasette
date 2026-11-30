@@ -1001,7 +1001,7 @@ The available table extras are listed below.
                   }
                 ],
                 "url": "/fixtures/attraction_characteristic?_m2m.roadside_attraction_characteristics=1",
-                "links_url": "/fixtures/roadside_attraction_characteristics?attraction_id=1"
+                "junction_rows_url": "/fixtures/roadside_attraction_characteristics?attraction_id=1"
               }
             }
           }
@@ -1452,7 +1452,7 @@ The following extras are available for row JSON responses.
                   }
                 ],
                 "url": "/fixtures/attraction_characteristic?_m2m.roadside_attraction_characteristics=4",
-                "links_url": "/fixtures/roadside_attraction_characteristics?attraction_id=4"
+                "junction_rows_url": "/fixtures/roadside_attraction_characteristics?attraction_id=4"
               }
             }
           }
@@ -1731,7 +1731,7 @@ The m2m extra
                 }
               ],
               "url": "/m2m/tags?_m2m.movie_tags=2",
-              "links_url": "/m2m/movie_tags?movie_id=2"
+              "junction_rows_url": "/m2m/movie_tags?movie_id=2"
             }
           }
         }
@@ -1789,7 +1789,7 @@ Each value in ``rows`` has these keys:
     Up to ``?_m2m_size=`` related rows, in descending order of ``value``. Each has the ``value`` stored in the junction table, a ``label``, the ``url`` of the related row and its ``links``, described below. If the related table has no label column the label is the value as a string.
 ``url``
     The URL of the related table filtered to just the rows related to this row, using a ``?_m2m.`` filter.
-``links_url``
+``junction_rows_url``
     The URL of the junction table filtered to the links of this row: the rows whose ``near_column`` holds this row's value, such as ``/m2m/movie_tags?movie_id=2``. The value is the one in this row's linking column, which is the primary key unless the junction table's foreign key points at another column. The "via movie_tags" part of the row page's heading for the relationship links to it.
 
 If the relationships themselves cannot be worked out, for example because reading the database schema failed, the ``m2m`` extra is an empty object and the response has a top-level ``m2m_error`` key with the message, such as ``"Could not detect many-to-many relationships: ..."``. The error is logged, and the table and row pages are shown without relationship columns or "Related tables" filters. The write APIs fail with an error in this case. Responses without that problem have no ``m2m_error`` key.

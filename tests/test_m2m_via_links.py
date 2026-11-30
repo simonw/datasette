@@ -2,7 +2,7 @@
 The "via <junction>" text in a relationship's heading links to the junction
 table: on the row page filtered to that row's links, on the table page the
 whole table. The m2m extra has the same URLs, as ``junction_url`` and each
-row's ``links_url``.
+row's ``junction_rows_url``.
 """
 
 import urllib.parse
@@ -210,10 +210,10 @@ async def test_m2m_extra_urls(ds):
     data = (await ds.client.get("/data/movies.json?_extra=m2m")).json()
     m2m = data["m2m"]
     assert m2m["movie_actors"]["junction_url"] == "/data/movie_actors"
-    assert m2m["movie_actors"]["rows"]["1"]["links_url"] == (
+    assert m2m["movie_actors"]["rows"]["1"]["junction_rows_url"] == (
         "/data/movie_actors?movie_id=1"
     )
-    assert m2m["related_movies.movie_id"]["rows"]["2"]["links_url"] == (
+    assert m2m["related_movies.movie_id"]["rows"]["2"]["junction_rows_url"] == (
         "/data/related_movies?related_id=2"
     )
     # Every URL in the m2m extra is a path
@@ -221,7 +221,7 @@ async def test_m2m_extra_urls(ds):
         "/data/people?_m2m.movie_actors=1"
     )
     data = (await ds.client.get("/data/posts/10.json?_extra=m2m")).json()
-    assert data["m2m"]["slug_tags"]["rows"]["10"]["links_url"] == (
+    assert data["m2m"]["slug_tags"]["rows"]["10"]["junction_rows_url"] == (
         "/data/slug_tags?post_slug=hello+world"
     )
     assert data["m2m"]["slug_tags"]["junction_url"] == "/data/slug_tags"
@@ -234,7 +234,9 @@ async def test_urls_use_base_url():
     data = (await ds.client.get("/data/movies/1.json?_extra=m2m")).json()
     info = data["m2m"]["movie_actors"]
     assert info["junction_url"] == "/prefix/data/movie_actors"
-    assert info["rows"]["1"]["links_url"] == "/prefix/data/movie_actors?movie_id=1"
+    assert (
+        info["rows"]["1"]["junction_rows_url"] == "/prefix/data/movie_actors?movie_id=1"
+    )
 
 
 @pytest.mark.asyncio

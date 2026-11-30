@@ -1384,7 +1384,7 @@ async def test_m2m_extra_table_json(movies_ds):
             for i, label in ((7, "Gus"), (6, "Flo"), (5, "Ed"), (4, "Di"), (3, "Cy"))
         ],
         "url": "/data/actors?_m2m.movie_actors=1",
-        "links_url": "/data/movie_actors?movie_id=1",
+        "junction_rows_url": "/data/movie_actors?movie_id=1",
     }
     assert actors["rows"]["2"]["items"] == [
         {
@@ -1417,7 +1417,7 @@ async def test_m2m_extra_table_json(movies_ds):
         "truncated": False,
         "items": [],
         "url": "/data/actors?_m2m.movie_actors=3",
-        "links_url": "/data/movie_actors?movie_id=3",
+        "junction_rows_url": "/data/movie_actors?movie_id=3",
     }
     # The "see all" link lists exactly those rows
     response = await movies_ds.client.get("/data/actors.json?_m2m.movie_actors=1")

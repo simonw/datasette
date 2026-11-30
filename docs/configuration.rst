@@ -1145,71 +1145,11 @@ Or set it to a list to show exactly those relationships, in that order. Each ite
         }
 .. [[[end]]]
 
-A list can include relationships through tables that are not detected as junction tables, such as a table with three foreign keys. Use ``junction.column`` to name the foreign key column that points at the related table when the junction table has more than one foreign key to other tables. Names that do not match a many-to-many relationship are ignored.
+A list can include relationships through tables that are not detected as junction tables, such as a table with three foreign keys: use ``junction.column`` to name the foreign key column that points at the related table. Names that do not match a relationship are ignored.
 
-Listing a relationship also lets its links be added, removed and changed from the rows they link, in the row edit and insert dialogs and with the link write API, when it goes through a :ref:`repeatable junction table <many_to_many_repeatable>`, such as a ``reviews`` table with a foreign key to ``movies``, a foreign key to ``users`` and columns of its own. Unless relationships like that are listed here, their links can only be changed by editing the junction table's own rows, on its table and row pages, and they are only shown without configuration if their foreign key is indexed.
+Listing a relationship through a :ref:`repeatable junction table <many_to_many_repeatable>`, such as ``reviews``, also lets its links be added and removed from the rows they link, and shows it whether or not its foreign key is indexed.
 
-An object item can also have a ``pill_columns`` key, a list of up to three of the junction table's :ref:`extra columns <many_to_many_extra_columns>` whose values are shown in each related row's pill, such as ``The Electric Carnival | Editor · +2``, where "+2" counts the extra columns that are not shown, or ``false`` (or an empty list) to show no values and no right half to the pills at all. Without it, the pills show the first two extra columns that hold text or numbers, followed by "+N" if the junction table has more. See :ref:`many_to_many_pill_columns`:
-
-.. [[[cog
-    config_example(cog, textwrap.dedent(
-      """
-        databases:
-          mydatabase:
-            tables:
-              movies:
-                m2m:
-                - name: movie_crew
-                  pill_columns:
-                  - job
-                - name: movie_actors
-                  pill_columns: false
-      """).strip()
-    )
-.. ]]]
-
-.. tab:: datasette.yaml
-
-    .. code-block:: yaml
-
-        databases:
-          mydatabase:
-            tables:
-              movies:
-                m2m:
-                - name: movie_crew
-                  pill_columns:
-                  - job
-                - name: movie_actors
-                  pill_columns: false
-
-.. tab:: datasette.json
-
-    .. code-block:: json
-
-        {
-          "databases": {
-            "mydatabase": {
-              "tables": {
-                "movies": {
-                  "m2m": [
-                    {
-                      "name": "movie_crew",
-                      "pill_columns": [
-                        "job"
-                      ]
-                    },
-                    {
-                      "name": "movie_actors",
-                      "pill_columns": false
-                    }
-                  ]
-                }
-              }
-            }
-          }
-        }
-.. [[[end]]]
+An object item can also have a ``pill_columns`` key: a list of up to three of the junction table's :ref:`extra columns <many_to_many_extra_columns>` to show in each related row's pill, or ``false`` to show none. See :ref:`many_to_many_pill_columns` for an example.
 
 .. _table_configuration_fts:
 

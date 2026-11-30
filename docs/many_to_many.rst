@@ -277,27 +277,15 @@ Some examples, for a table with foreign keys ``a`` and ``b``:
      - Plain
    * - ``id INTEGER PRIMARY KEY``, ``a``, ``b``
      - Plain
-   * - ``a INTEGER PRIMARY KEY``, ``b``: one foreign key is the primary key, and there are no other columns
-     - Plain
    * - ``a``, ``b``, ``role``, primary key ``(a, b)`` or ``(b, a)``
      - Extra columns
    * - ``id INTEGER PRIMARY KEY``, ``a``, ``b``, ``role``, with a unique index or ``UNIQUE`` constraint on ``(a, b)``
      - Extra columns
-   * - ``a``, ``b``, ``role``, no primary key, with a unique index on ``(a, b)``
-     - Extra columns
-   * - ``id INTEGER PRIMARY KEY``, ``a``, ``b``, ``note``, with no unique index on the pair
+   * - ``id INTEGER PRIMARY KEY``, ``a``, ``b``, ``note``, with no unique index on the pair, or only a partial one with a ``where`` clause
      - Repeatable
-   * - The same with a unique index on ``(a, b, note)``, or a partial unique index on ``(a, b)`` with a ``where`` clause
+   * - ``a``, ``b``, ``n``, primary key ``(a, b, n)``: only a key on exactly the two foreign key columns counts
      - Repeatable
-   * - ``id INT PRIMARY KEY`` or ``id TEXT PRIMARY KEY``, ``a``, ``b``: the ``id`` is a column of its own, not the rowid
-     - Repeatable
-   * - ``a``, ``b``, ``note``, no primary key
-     - Repeatable
-   * - ``a``, ``b``, ``n``, primary key ``(a, b, n)``
-     - Repeatable
-   * - ``a INTEGER PRIMARY KEY``, ``b``, ``note``: one foreign key is the primary key and there are other columns. Only a key on exactly the two foreign key columns counts, so this is repeatable, although each ``a`` can only appear once
-     - Repeatable
-   * - ``a``, ``b`` and a generated column, no primary key
+   * - ``id TEXT PRIMARY KEY``, ``a``, ``b``: the ``id`` is a column of its own, not the rowid
      - Repeatable
 
 To make a repeatable junction table's links editable from the related rows, add a unique index on its two foreign key columns, if each pair should only appear once, or list the relationship in the :ref:`m2m table configuration <table_configuration_m2m>`.
@@ -758,24 +746,11 @@ Limits
 SQLite's JSON functions
 ^^^^^^^^^^^^^^^^^^^^^^^
 
-The queries that fetch related rows for display use SQLite's `JSON functions <https://www.sqlite.org/json1.html>`__, such as ``json_each()`` and ``json_group_array()``. These are built into SQLite 3.38.0 and later, unless it was compiled with ``-DSQLITE_OMIT_JSON``. Earlier versions only have them if they were compiled with ``-DSQLITE_ENABLE_JSON1``, as most builds of those versions were.
+The queries that fetch related rows for display use SQLite's `JSON functions <https://www.sqlite.org/json1.html>`__. These are built into SQLite 3.38.0 and later, and into most builds of earlier versions.
 
-On a build of SQLite without them, relationships are not displayed, and nothing fails:
+On a build of SQLite without them, relationships are not displayed and nothing fails: the table and row pages, the filter form and the row dialogs have no relationship columns or fields, and ``?_extra=m2m`` returns ``{}`` with an ``m2m_error`` key that says why. Everything that does not display related rows still works, including ``?_m2m.`` filters, ``?_facet_m2m=``, the write APIs and deleting a row along with its links.
 
-- The table and row pages have no relationship columns or "Related rows" section, the filter form has no "Related tables" group (``?_m2m.`` filters in the URL are kept when the form is submitted), and ``?_facet_m2m=`` facets are not suggested.
-- The row edit and insert row dialogs have no fields for relationships, and the delete row dialog does not offer to delete links.
-- ``?_extra=m2m`` returns ``{}`` with an ``m2m_error`` key that says why, and ``?_extra=m2m_through`` on a table filtered with ``?_m2m.NAME=value`` returns ``{}`` with an ``m2m_through_error`` key.
-
-Everything else works, because it does not use the JSON functions:
-
-- ``?_m2m.`` filters and ``?_facet_m2m=``
-- the :ref:`link API <M2MWriteView>`
-- the ``m2m`` key of the row update and row insert APIs (their responses have the counts but not the related rows, and an ``m2m_error`` key)
-- deleting a row with its links and clearing references
-- listing relationships with the :ref:`relationships API <M2MRelationshipsView>`
-- creating and removing relationships
-
-Datasette's own permission checks also use the JSON functions, so a build without them is not supported by Datasette as a whole. This only describes what the many-to-many features do on one.
+Datasette's own permission checks also use the JSON functions, so a build without them is not supported by Datasette as a whole.
 
 .. _many_to_many_permissions:
 

@@ -7,6 +7,8 @@ A many-to-many relationship connects rows in one table to any number of rows in 
 
 SQLite models this with a **junction table**, which has a foreign key to each of the two tables it connects. Each row in a junction table is a **link** between one row of each table. Datasette detects junction tables and shows each row's **related rows** - the rows it is linked to - on the table and row pages. The way two tables are connected through one junction table is called a **relationship**, and each relationship has a :ref:`name <many_to_many_names>`.
 
+.. The screenshots on this page are of the example database in https://github.com/simonw/misc-datasette-notes/tree/main/many-to-many/docs-screenshot - take_screenshots.py in that folder regenerates the row page, link editor, delete dialog and Relationships images with Playwright, and its README describes the first one, which was taken by hand from an earlier version of that database.
+
 .. image:: many-to-many-table.webp
    :width: 1064px
    :alt: A movies table in Datasette. A column headed "people via movie_actors" shows each movie's actors as pills split in two, such as "Sigourney Weaver | Ripley", and a column headed "genres via movie_genres" shows plain pills such as "Science fiction".

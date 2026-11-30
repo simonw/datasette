@@ -1768,7 +1768,8 @@ class TableSchemaView(SchemaBaseView):
 
     async def get(self, request):
         database_name = request.url_vars["database"]
-        table_name = request.url_vars["table"]
+        # Table names are tilde-encoded in URLs, as on the table page
+        table_name = tilde_decode(request.url_vars["table"])
         format_ = request.url_vars.get("format") or "html"
 
         # Check view-table permission

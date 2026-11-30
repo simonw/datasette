@@ -238,4 +238,4 @@ Use ``/database-name/-/schema`` to see the complete schema for a specific databa
 Table schema
 ------------
 
-Use ``/database-name/table-name/-/schema`` to see the schema for a specific table. The ``.md`` and ``.json`` extensions work here too. The JSON returns an object with ``"ok"``, ``"database"``, ``"table"``, and ``"schema"`` keys.
+Use ``/database-name/table-name/-/schema`` to see the schema for a specific table. The ``.md`` and ``.json`` extensions work here too. The JSON returns an object with ``"ok"``, ``"database"``, ``"table"``, and ``"schema"`` keys. The table name is :ref:`tilde encoded <internals_tilde_encoding>` in the URL. It returns a ``404`` error if there is no table or view with that name, and a ``403`` error if the actor does not have the :ref:`actions_view_table` permission on it.

@@ -7992,6 +7992,22 @@ button.m2m-editor-more {
     justify-self: start;
     font-size: 0.85rem;
 }
+/* The button-as-link hover and focus colour is meant for the dark header and
+   footer; on the white dialog it would be near-white */
+button.m2m-editor-more.button-as-link:is(:hover, :focus, :active) {
+    color: var(--m2m-ink);
+    text-decoration: underline;
+}
+button.m2m-editor-more.button-as-link:focus-visible {
+    outline: 2px solid var(--m2m-ink);
+    outline-offset: 2px;
+    border-radius: 2px;
+}
+@media (forced-colors: active) {
+    button.m2m-editor-more.button-as-link:focus-visible {
+        outline-color: Highlight;
+    }
+}
 .m2m-editor-message,
 .m2m-editor-note {
     margin: 0;

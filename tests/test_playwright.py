@@ -5404,6 +5404,66 @@ def test_m2m_editor_shows_m2m_through_error(page, m2m_server):
     expect(message).to_contain_text("Could not filter links: Could not read")
 
 
+CONTRAST_JS = """
+(element) => {
+    function rgb(value) {
+        const parts = value.match(/[\\d.]+/g).map(Number);
+        return {rgb: parts.slice(0, 3), alpha: parts.length > 3 ? parts[3] : 1};
+    }
+    function luminance([r, g, b]) {
+        const [R, G, B] = [r, g, b].map((c) => {
+            c = c / 255;
+            return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * R + 0.7152 * G + 0.0722 * B;
+    }
+    let node = element;
+    let background = null;
+    while (node) {
+        const color = rgb(getComputedStyle(node).backgroundColor);
+        if (color.alpha > 0) {
+            background = color.rgb;
+            break;
+        }
+        node = node.parentElement;
+    }
+    const style = getComputedStyle(element);
+    const foreground = rgb(style.color).rgb;
+    const [a, b] = [luminance(foreground), luminance(background || [255, 255, 255])];
+    return {
+        color: style.color,
+        outline: `${style.outlineStyle} ${style.outlineWidth}`,
+        contrast: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+    };
+}
+"""
+
+
+@pytest.mark.playwright
+def test_m2m_editor_show_more_readable_on_hover_and_focus(page, m2m_server):
+    # The link-style "Show 50 more" button stays readable on the white dialog
+    page.goto(f"{m2m_server}m2m/movies")
+    page.locator('tr[data-row="2"] button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    actors.locator(".m2m-chip").first.wait_for()
+    more = actors.locator(".m2m-editor-more")
+    more.hover()
+    hovered = more.evaluate(CONTRAST_JS)
+    assert hovered["contrast"] >= 4.5, hovered
+    page.mouse.move(0, 0)
+    # Focus from the keyboard, so the focus ring shows
+    more.focus()
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Tab")
+    assert more.evaluate(
+        "e => e === document.activeElement && e.matches(':focus-visible')"
+    )
+    focused = more.evaluate(CONTRAST_JS)
+    assert focused["contrast"] >= 4.5, focused
+    assert focused["outline"] == "solid 2px"
+
+
 @pytest.mark.playwright
 @pytest.mark.parametrize("outcome", ("success", "failure"))
 def test_m2m_editor_disabled_while_saving(page, m2m_server, outcome):

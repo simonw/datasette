@@ -2966,7 +2966,7 @@ Removals are applied first, then updates, then additions, in a single write tran
 
 - Removing a value deletes every link between the two rows. Removing a value that is not linked does nothing.
 - Updating a value that is not linked is an error. ``update`` cannot be used if the junction table can link the same pair of rows more than once.
-- Adding a value that is already linked does nothing: use ``update`` to change its extra columns. Each added value must exist in the related table. Extra columns left out of ``through`` get their default value, or ``null``, and a ``NOT NULL`` extra column with no default must be given a value.
+- Adding a value that is already linked does nothing: use ``update`` to change its extra columns. If the junction table can link the same pair of rows more than once, a link is only skipped if one exists with the same values for the extra columns given in ``through``: adding a second ``role`` for an actor adds a link, and adding the same ``role`` again does not. Each added value must exist in the related table. Extra columns left out of ``through`` get their default value, or ``null``, and a ``NOT NULL`` extra column with no default must be given a value.
 
 If successful, this returns a ``200`` status code with the number of links ``added``, ``removed`` and ``updated``, the related rows that were ``created``, and the row's related rows after the change, in the same format as a value in the ``rows`` of the :ref:`m2m extra <json_api_m2m_extra>`. Up to 20 related rows are returned: add ``?_m2m_size=N`` to the URL for a different number, up to 100.
 

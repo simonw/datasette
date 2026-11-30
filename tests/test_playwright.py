@@ -5754,6 +5754,70 @@ def test_m2m_edit_dialog_extra_columns(page, m2m_server):
 
 
 @pytest.mark.playwright
+def test_m2m_edit_dialog_adds_another_link_to_a_linked_row(page, m2m_server):
+    # reviews can link the same movie and user more than once. A user who
+    # has reviewed the movie can be chosen again, to add another review
+    # with values of its own.
+    page.goto(f"{m2m_server}m2m/movies/1")
+    page.locator(".row-page-actions summary").first.click()
+    page.locator('button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    reviews = dialog.locator('.row-edit-m2m-field[data-m2m="reviews"]')
+    reviews.locator(".m2m-chip").first.wait_for()
+    assert reviews.locator(".m2m-chip[data-key='1'] .m2m-chip-label").inner_text() == (
+        "ursula · 2 rows"
+    )
+    reviews.locator(".m2m-editor-input").click()
+    page.keyboard.type("ursula")
+    option = reviews.locator(".datasette-autocomplete-option").first
+    option.wait_for()
+    assert "linked, choose to add another link" in option.inner_text()
+    page.keyboard.press("Enter")
+    new = reviews.locator(".m2m-chip-new")
+    new.wait_for()
+    assert reviews.locator(".m2m-editor-message").inner_text() == (
+        "Another link to ursula will be added when you save."
+    )
+    # The existing chip is still there, and the new link has a form
+    assert reviews.locator(".m2m-chip[data-key='1']").count() == 1
+    form = reviews.locator(".m2m-chip-form")
+    form.locator("[name=stars]").fill("3")
+    form.locator("[name=body]").fill("Third time lucky")
+    form.locator(".m2m-chip-form-done").click()
+    assert "Third time lucky" in new.locator(".m2m-chip-label").inner_text()
+    # And again, in the same dialog
+    reviews.locator(".m2m-editor-input").click()
+    page.keyboard.type("ursula")
+    option = reviews.locator(".datasette-autocomplete-option").first
+    option.wait_for()
+    assert "choose to add another link" in option.inner_text()
+    page.keyboard.press("Enter")
+    reviews.locator(".m2m-chip-form [name=stars]").fill("1")
+    reviews.locator(".m2m-chip-form .m2m-chip-form-done").click()
+    assert reviews.locator(".m2m-chip-new").count() == 2
+    with (
+        page.expect_request(
+            lambda request: request.method == "POST" and "/-/update" in request.url
+        ) as request,
+        page.expect_navigation(),
+    ):
+        dialog.locator(".row-edit-save").click()
+    assert json.loads(request.value.post_data)["m2m"] == {
+        "reviews": {
+            "add": [
+                {"value": 1, "through": {"stars": 3, "body": "Third time lucky"}},
+                {"value": 1, "through": {"stars": 1}},
+            ]
+        }
+    }
+    data = httpx2.get(f"{m2m_server}m2m/movies/1.json?_extra=m2m").json()["m2m"]
+    (ursula,) = [
+        item for item in data["reviews"]["rows"]["1"]["items"] if item["value"] == 1
+    ]
+    assert sorted(link["through"]["stars"] for link in ursula["links"]) == [1, 2, 3, 5]
+
+
+@pytest.mark.playwright
 def test_m2m_edit_dialog_cannot_stage_a_hidden_link(page, m2m_server):
     # movie_crew.job is required. Picking another row while a new link's
     # form is open and invalid must not stage a link that is not shown,

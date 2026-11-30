@@ -25,10 +25,15 @@ function m2mValueKey(value) {
 }
 
 // The key of a chip: its value, or {"create": label} for a new row of the
-// other table, which has no value yet
+// other table, which has no value yet. Another link to a row that is linked
+// already, where a pair of rows can be linked more than once, has a key of
+// its own: {"another": n, "value": value}
 function m2mItemKey(item) {
-  return item.create !== undefined
-    ? m2mValueKey({ create: item.create })
+  if (item.create !== undefined) {
+    return m2mValueKey({ create: item.create });
+  }
+  return item.another
+    ? m2mValueKey({ another: item.another, value: item.value })
     : m2mValueKey(item.value);
 }
 
@@ -671,7 +676,7 @@ function m2mChipStateNote(editor, item, kind) {
     if (detail) {
       return "\n\n" + m2mSentence("Will be removed when you save" + detail);
     }
-  } else if (kind === "new" && !m2mExtraEditable(editor)) {
+  } else if (kind === "new" && !m2mNewLinkEditable(editor)) {
     return "\n" + m2mNewLinksNote(editor);
   } else if (kind === "edited") {
     return "\n\nChanged, will be saved when you save.";
@@ -1028,41 +1033,57 @@ function m2mEditorAddRow(editor, row) {
   var value = pks[otherColumn];
   var key = m2mValueKey(value);
   var label = m2mDisplayLabel(row.label, value);
+  var taken = !!m2mStagedGet(editor, "add", key) || editor.linkedKeys.has(key);
   if (m2mStagedGet(editor, "remove", key)) {
     m2mStagedDelete(editor, "remove", key);
     m2mEditorSetMessage(editor, label + " will stay linked.");
-  } else if (m2mStagedGet(editor, "add", key)) {
-    m2mEditorSetMessage(editor, label + " is already going to be added.");
-    m2mEditorFlashChip(editor, key);
-    return;
-  } else if (editor.linkedKeys.has(key)) {
-    m2mEditorSetMessage(editor, label + " is already linked.");
+  } else if (taken && !m2mCanLinkAgain(editor)) {
+    m2mEditorSetMessage(
+      editor,
+      label +
+        (m2mStagedGet(editor, "add", key)
+          ? " is already going to be added."
+          : " is already linked."),
+    );
     m2mEditorFlashChip(editor, key);
     return;
   } else {
     if (!m2mEditorFinishOpenForm(editor, label)) {
       return false;
     }
+    var item = {
+      value: value,
+      label: label,
+      url: m2mOtherRowUrl(editor, value),
+      throughRows: [],
+      junctionRows: 1,
+    };
+    if (taken) {
+      // Another link to a row that is linked already, with its own chip
+      editor.anotherCount = (editor.anotherCount || 0) + 1;
+      item.another = editor.anotherCount;
+    }
+    key = m2mItemKey(item);
     m2mStageAdd(
       editor,
-      {
-        value: value,
-        label: label,
-        url: m2mOtherRowUrl(editor, value),
-        throughRows: [],
-        junctionRows: 1,
-      },
+      item,
       // Until its form is first confirmed, cancelling it means "don't add"
-      m2mExtraEditable(editor),
+      m2mNewLinkEditable(editor),
     );
     m2mEditorSetMessage(
       editor,
-      label +
-        (editor.insertMode
-          ? " will be linked to the new row."
-          : " will be added when you save."),
+      taken
+        ? "Another link to " +
+            label +
+            (editor.insertMode
+              ? " will be added to the new row."
+              : " will be added when you save.")
+        : label +
+            (editor.insertMode
+              ? " will be linked to the new row."
+              : " will be added when you save."),
     );
-    if (m2mExtraEditable(editor)) {
+    if (m2mNewLinkEditable(editor)) {
       m2mEditorChanged(editor);
       m2mEditorOpenForm(editor, key);
       return;
@@ -1110,7 +1131,7 @@ function m2mEditorAddCreate(editor, label) {
       throughRows: [],
       junctionRows: 1,
     },
-    m2mExtraEditable(editor),
+    m2mNewLinkEditable(editor),
   );
   m2mEditorSetMessage(
     editor,
@@ -1121,7 +1142,7 @@ function m2mEditorAddCreate(editor, label) {
       " will be created and linked " +
       (editor.insertMode ? "to the new row." : "when you save."),
   );
-  if (m2mExtraEditable(editor)) {
+  if (m2mNewLinkEditable(editor)) {
     m2mEditorChanged(editor);
     m2mEditorOpenForm(editor, key);
     return;
@@ -1212,16 +1233,28 @@ function m2mEditorSetInputError(editor, message) {
 
 // Extra columns can be set on new links, and edited on existing links
 // with can_update, when each pair of rows can only be linked once
+// The extra columns of an existing link can be changed: not when a pair of
+// rows can be linked more than once, as a row does not identify one link
 function m2mExtraEditable(editor) {
   return editor.extraColumns.length > 0 && editor.uniquePair;
 }
 
+// The extra columns of a new link can always be filled in
+function m2mNewLinkEditable(editor) {
+  return editor.extraColumns.length > 0;
+}
+
+// A row that is linked already can be linked again, with other values
+function m2mCanLinkAgain(editor) {
+  return !editor.uniquePair && m2mNewLinkEditable(editor);
+}
+
 function m2mChipEditable(editor, kind) {
+  if (kind === "new") {
+    return m2mNewLinkEditable(editor);
+  }
   if (!m2mExtraEditable(editor)) {
     return false;
-  }
-  if (kind === "new") {
-    return true;
   }
   return (kind === "linked" || kind === "edited") && editor.canUpdate;
 }
@@ -1640,14 +1673,17 @@ async function m2mEditorAnnotateSuggestions(editor, rows) {
       return;
     }
     var key = m2mValueKey(pks[otherColumn]);
+    // Where a pair of rows can be linked more than once, a row that is
+    // linked or added already can be chosen again
+    var again = m2mCanLinkAgain(editor);
     if (m2mStagedGet(editor, "add", key)) {
-      row._disabled = true;
-      row._note = "added";
+      row._disabled = !again;
+      row._note = again ? "added, choose to add another link" : "added";
     } else if (m2mStagedGet(editor, "remove", key)) {
       row._note = "removed, choose to keep";
     } else if (editor.linkedKeys.has(key)) {
-      row._disabled = true;
-      row._note = "linked";
+      row._disabled = !again;
+      row._note = again ? "linked, choose to add another link" : "linked";
     } else if (!editor.allLinkedLoaded && editor.entryUrl) {
       unknown.push(pks[otherColumn]);
     }
@@ -1667,8 +1703,10 @@ async function m2mEditorAnnotateSuggestions(editor, rows) {
     var pks = row.pks || {};
     if (linked.has(m2mValueKey(pks[otherColumn]))) {
       editor.linkedKeys.add(m2mValueKey(pks[otherColumn]));
-      row._disabled = true;
-      row._note = "linked";
+      row._disabled = !m2mCanLinkAgain(editor);
+      row._note = m2mCanLinkAgain(editor)
+        ? "linked, choose to add another link"
+        : "linked";
     }
   });
   return rows;
@@ -1832,7 +1870,7 @@ function createM2MLinkEditor(relation, entry, options) {
   var idPrefix = "m2m-editor-" + m2mEditorCount;
   var editor = m2mEditorCreateState(relation, entry, options);
   // Required extra columns can only be filled in when the form is offered
-  if (editor.requiredExtraColumns.length && !m2mExtraEditable(editor)) {
+  if (editor.requiredExtraColumns.length && !m2mNewLinkEditable(editor)) {
     editor.canAdd = false;
   }
 
@@ -1945,7 +1983,7 @@ function m2mEditorBuildAddBox(editor, idPrefix, options) {
   element.appendChild(inputError);
   editor.input = input;
   editor.autocomplete = autocomplete;
-  var newLinksNote = m2mExtraEditable(editor) ? "" : m2mNewLinksNote(editor);
+  var newLinksNote = m2mNewLinkEditable(editor) ? "" : m2mNewLinksNote(editor);
   if (newLinksNote) {
     var addNote = _E("p", {
       class: "m2m-editor-note m2m-editor-new-links-note",
@@ -2036,19 +2074,22 @@ function m2mEditorBuildNotes(editor) {
   var relation = editor.relation;
   var element = editor.element;
   if (editor.extraColumns.length && !editor.uniquePair) {
-    // Values cannot be edited when a pair can be linked more than once
+    // The values of existing links cannot be edited when a pair can be
+    // linked more than once. A linked row can be chosen again to add
+    // another link to it, with values of its own.
     var pairNote = _E(
       "p",
       { class: "m2m-editor-note m2m-editor-pair-note" },
       document.createTextNode(
-        m2mJoinNames(
-          editor.extraColumns.map(function (column) {
-            return column.name;
-          }),
-        ) +
-          " cannot be edited here, because " +
-          relation.junction +
-          " can link the same rows more than once. Edit them in ",
+        relation.junction +
+          " can link the same rows more than once. Choose a linked row again " +
+          "to add another link. To change the " +
+          m2mJoinNames(
+            editor.extraColumns.map(function (column) {
+              return column.name;
+            }),
+          ) +
+          " of a link, edit it in ",
       ),
       m2mJunctionTableLink(editor),
       document.createTextNode("."),
@@ -2319,7 +2360,7 @@ function renderRowInsertM2MFields(state) {
 // never confirmed in its form, or lack a value for a required column, or
 // null. Only possible for relationships whose new links have a form.
 function m2mEditorIncompleteAdd(editor) {
-  if (!m2mExtraEditable(editor)) {
+  if (!m2mNewLinkEditable(editor)) {
     return null;
   }
   var required = editor.requiredExtraColumns;

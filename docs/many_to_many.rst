@@ -321,6 +321,7 @@ Relationships through these tables are shown with one pill for each link, and ca
 Listing the relationship in the :ref:`m2m table configuration <table_configuration_m2m>` changes all three: its links can then be added and removed from the rows they link, given the :ref:`permissions <many_to_many_permissions>`, they can be deleted along with a row, and the relationship is shown whether or not it is indexed. For a configured relationship like that:
 
 - the related row is counted once. It has one pill, or a split pill for each link when :ref:`its extra column values are shown <many_to_many_pill_columns>`.
+- a related row that is linked already can be linked again, with other values for the extra columns: a second review by the same user. Adding a link with the same values as one that exists does nothing.
 - removing the related row removes every link between the two rows - every one of that user's reviews of that movie.
 - the extra columns of its links cannot be changed through the relationship, since a related row does not identify a single link. Edit them in the junction table itself.
 
@@ -585,7 +586,7 @@ Editing links in the row dialogs
 
 The row edit dialog has a field for each relationship the actor can edit, under a "Related rows" heading after the row's columns. The insert row dialog has the same fields, for choosing rows to link the new row to.
 
-- Relationships through :ref:`repeatable junction tables <many_to_many_repeatable>` have no field, unless they are :ref:`configured <table_configuration_m2m>`. When they are, links can be added and removed, but their extra columns are shown without being editable, and new links are saved with them empty.
+- Relationships through :ref:`repeatable junction tables <many_to_many_repeatable>` have no field, unless they are :ref:`configured <table_configuration_m2m>`. When they are, links can be added and removed. A row that is linked already can be chosen again to add another link to it, with extra column values of its own. The extra columns of existing links are shown without being editable.
 - Searching for rows to link is only available when the junction table's foreign key points at the related table's primary key.
 
 When a link is added through a junction table with :ref:`extra columns <many_to_many_extra_columns>`, a form opens for their values. Columns left blank are saved empty, or with their default value. A ``NOT NULL`` column with no default, such as ``job``, must be filled in.

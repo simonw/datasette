@@ -462,9 +462,17 @@ class M2MWritePlan:
                         _LinkToAdd(None, through, create[displayed.create_label_column])
                     )
                     continue
-                if json.dumps(value) in seen:
+                # The same link given twice is added once. If a pair of rows
+                # can be linked more than once, a link is the pair and its
+                # values, so two links to one row can be added together
+                same = json.dumps(
+                    value if displayed.unique_pair else [value, through],
+                    sort_keys=True,
+                    default=repr,
+                )
+                if same in seen:
                     continue
-                seen.add(json.dumps(value))
+                seen.add(same)
                 # Checked against the other table inside the write, see
                 # resolve_add_values()
                 plan.to_add.append(_LinkToAdd(value, through, None))
@@ -645,9 +653,21 @@ class M2MWritePlan:
             params = {"near": near_value, "far": value}
             for i, column in enumerate(columns):
                 params[f"a{i}"] = through[column]
+            # A link that exists already is not added again. Where a pair of
+            # rows can be linked more than once, that is a link with the
+            # same values for the extra columns that were given: adding a
+            # second role for an actor inserts a row, adding the same role
+            # twice does not
+            same_link = ""
+            if not self.displayed.unique_pair:
+                same_link = "".join(
+                    f" and {escape_sqlite(column)} is :a{i}"
+                    for i, column in enumerate(columns)
+                )
             cursor = conn.execute(
                 "insert into {j} ({cols}) select {values} where not exists ("
-                "select 1 from {j} where {near} = :near and {far} = :far)".format(
+                "select 1 from {j} where {near} = :near and {far} = :far{same})".format(
+                    same=same_link,
                     j=junction_sql,
                     cols=", ".join(
                         [near_sql, far_sql] + [escape_sqlite(c) for c in columns]

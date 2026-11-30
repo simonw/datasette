@@ -495,3 +495,70 @@ async def test_m2m_through_timeout_or_error(monkeypatch, exception, message):
     # The HTML page is fine too
     response = await ds.client.get("/data/posts?_m2m.post_reviews=2&_extra=m2m_through")
     assert response.status_code == 200
+
+
+async def test_add_another_link_where_a_pair_can_be_linked_twice():
+    # post_reviews can link a post and a person more than once. A link that
+    # exists already is one with the same values for the extra columns
+    # given, so a second review is added and the same review twice is not.
+    ds = await _ds()
+    db = ds.get_database("data")
+    await db.execute_write(
+        "insert into post_reviews (post_id, person_id, stars, body) "
+        "values (1, 1, 4, 'good')"
+    )
+    headers = {
+        "Authorization": f"Bearer {_token(ds)}",
+        "Content-Type": "application/json",
+    }
+
+    async def add(*items):
+        response = await ds.client.post(
+            "/data/posts/1/-/m2m/post_reviews",
+            json={"add": list(items)},
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["added"]
+
+    async def reviews():
+        rows = await db.execute(
+            "select person_id, stars, body from post_reviews order by id"
+        )
+        return [tuple(row) for row in rows.rows]
+
+    # Another link for the same pair, with other values
+    assert await add({"value": 1, "through": {"stars": 5, "body": "better"}}) == 1
+    # The same values again: nothing is added, however many times
+    assert await add({"value": 1, "through": {"stars": 5, "body": "better"}}) == 0
+    # Only the columns given are compared, and null matches null
+    assert await add({"value": 1, "through": {"stars": 5}}) == 0
+    assert await add({"value": 2, "through": {"stars": None}}) == 1
+    assert await add({"value": 2, "through": {"stars": None}}) == 0
+    # With no values, a pair that is linked at all is left alone
+    assert await add(1, 2) == 0
+    assert await add(3) == 1
+    # Two links to one row in a single request, and a repeat among them
+    assert (
+        await add(
+            {"value": 3, "through": {"stars": 1}},
+            {"value": 3, "through": {"stars": 2}},
+            {"value": 3, "through": {"stars": 1}},
+        )
+        == 2
+    )
+    assert await reviews() == [
+        (1, 4, "good"),
+        (1, 5, "better"),
+        (2, None, None),
+        (3, None, None),
+        (3, 1, None),
+        (3, 2, None),
+    ]
+    # A junction table that links each pair once is unchanged: a row that
+    # is linked already is not linked again
+    response = await ds.client.post(
+        "/data/posts/1/-/m2m/post_tags", json={"add": ["plain"]}, headers=headers
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["added"] == 0

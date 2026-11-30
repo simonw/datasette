@@ -286,9 +286,11 @@ function m2mLinkedRowsUrl(editor, options) {
     url.searchParams.set(key, "1");
   });
   if (editor.extraColumns.length && !options.values) {
-    // Each row gets the junction row's extra columns as
-    // "_m2m.NAME.through": an object, or a list if the pair is not unique
-    url.searchParams.set("_extra", "m2m_through");
+    // The junction rows with their extra column values, keyed by row path,
+    // and what is needed to work out the path of each row
+    ["m2m_through", "primary_keys", "column_details"].forEach(function (name) {
+      url.searchParams.append("_extra", name);
+    });
   }
   if (options.filter) {
     url.searchParams.set(
@@ -310,24 +312,46 @@ function m2mLinkedRowsUrl(editor, options) {
   return url.toString();
 }
 
-// A page of linked rows. If the junction rows with their extra column
-// values could not be read (m2m_through_error) the rows have no through
+// A page of linked rows, as items. If the junction rows with their extra
+// column values could not be read (m2m_through_error) there are no through
 // values, so the page is an error rather than chips without them
 async function m2mFetchLinkedRows(editor, options) {
   var data = await m2mFetchJson(m2mLinkedRowsUrl(editor, options));
   if (data && data.m2m_through_error) {
     throw new Error(data.m2m_through_error);
   }
-  return data;
+  var details = data.column_details || {};
+  var columns = Object.keys(details).map(function (name) {
+    return { name: name, sqlite_type: details[name].sqlite_type };
+  });
+  var through = data.m2m_through;
+  return {
+    next: data.next || null,
+    items: (data.rows || []).map(function (row) {
+      // The same row path as the server's, see edit-tools-rows.js
+      var path =
+        through && through.rows
+          ? rowPathFromRowData(row, data.primary_keys, columns)
+          : null;
+      return m2mItemFromTableRow(
+        editor,
+        row,
+        path === null ? null : through.rows[path],
+      );
+    }),
+  };
 }
 
-function m2mItemFromTableRow(editor, row) {
+// A row of the other table, with its entry in the m2m_through extra: the
+// links to the junction rows, each with its extra column values as through
+function m2mItemFromTableRow(editor, row, entry) {
   var relation = editor.relation;
   var value = row[relation.other_column];
-  var throughKey = Object.keys(row).find(function (key) {
-    return /^_*_m2m\..+\.through$/.test(key);
-  });
-  var through = m2mNormalizeThrough(throughKey ? row[throughKey] : null);
+  var through = m2mNormalizeThrough(
+    ((entry && entry.links) || []).map(function (link) {
+      return link.through;
+    }),
+  );
   return {
     value: value,
     label: m2mDisplayLabel(
@@ -338,7 +362,7 @@ function m2mItemFromTableRow(editor, row) {
     throughRows: through.throughRows,
     junctionRows: through.junctionRows,
     // Only the first 10 junction rows of a pair are read
-    junctionRowsMore: !!(throughKey && row[throughKey + "_truncated"]),
+    junctionRowsMore: !!(entry && entry.links_truncated),
   };
 }
 
@@ -1688,9 +1712,7 @@ async function m2mEditorLoadMore(editor) {
     if (loadId !== editor.loadId) {
       return;
     }
-    var items = (data.rows || []).map(function (row) {
-      return m2mItemFromTableRow(editor, row);
-    });
+    var items = data.items;
     m2mEditorRememberLinked(editor, items);
     if (filtering) {
       editor.filterItems = (editor.filterItems || []).concat(items);
@@ -1761,9 +1783,7 @@ async function m2mEditorApplyFilter(editor) {
     if (loadId !== editor.loadId) {
       return;
     }
-    editor.filterItems = (data.rows || []).map(function (row) {
-      return m2mItemFromTableRow(editor, row);
-    });
+    editor.filterItems = data.items;
     m2mEditorRememberLinked(editor, editor.filterItems);
     editor.filterNext = data.next || null;
     editor.filterHasMore = !!data.next;

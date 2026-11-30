@@ -22,9 +22,9 @@ from bs4 import BeautifulSoup as Soup
 from datasette.app import Datasette
 from datasette.m2m import (
     M2M_NEEDS_JSON,
-    inline_m2m_through,
     m2m_data_for_rows,
     m2m_display_available,
+    m2m_through_for_rows,
 )
 from datasette.utils import sqlite as datasette_sqlite
 
@@ -130,7 +130,7 @@ async def test_row_page_has_no_related_rows(ds):
 @pytest.mark.parametrize("path", ("/data/movies.json", "/data/movies/1.json"))
 @needs_json_for_permissions
 async def test_m2m_extras_are_empty(ds, path):
-    response = await ds.client.get(path + "?_extra=m2m,m2m_rows")
+    response = await ds.client.get(path + "?_extra=m2m")
     assert response.status_code == 200
     data = response.json()
     assert data["m2m"] == {}
@@ -148,7 +148,9 @@ async def test_m2m_through_reports_its_error(ds):
     data = response.json()
     assert [row["id"] for row in data["rows"]] == [1, 2]
     assert "needs SQLite's JSON functions" in data["m2m_through_error"]
-    assert all("_m2m.movie_actors.through" not in row for row in data["rows"])
+    # {} like the m2m extra, and the rows have only their own columns
+    assert data["m2m_through"] == {}
+    assert all(set(row) == {"id", "name"} for row in data["rows"])
 
 
 @needs_json_for_permissions
@@ -315,7 +317,7 @@ async def test_m2m_through_is_unavailable(ds):
     from datasette.utils.asgi import Request
 
     request = Request.fake("/data/people?_m2m.movie_actors=1")
-    through = await inline_m2m_through(
+    through = await m2m_through_for_rows(
         ds, request, ds.get_database("data"), "people", [{"id": 1}], ["id"]
     )
     assert through == {}

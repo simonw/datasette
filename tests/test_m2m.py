@@ -1550,7 +1550,7 @@ async def test_m2m_underscore_column_names():
     ds = Datasette(memory=True)
     db = ds.add_memory_database(f"test_m2m_underscore_{uuid.uuid4().hex}", name="data")
     await db.execute_write_script("""
-        -- A column with the name the m2m_through extra would use
+        -- A column whose name starts with _m2m. is an ordinary column
         create table posts (
             id integer primary key,
             title text,
@@ -1577,15 +1577,27 @@ async def test_m2m_underscore_column_names():
     assert (item["value"], item["url"]) == ("red", "/data/tags?_slug__exact=red")
     data = (await ds.client.get(item["url"].replace("?", ".json?"))).json()
     assert [row["name"] for row in data["rows"]] == ["Red"]
-    # The m2m_through extra's column gets another _ so the table's own
-    # column of that name is kept
     response = await ds.client.get(
         "/data/posts.json?_m2m.post_tags=red&_extra=m2m_through&_nom2m=1"
     )
     assert response.status_code == 200, response.text
-    (row,) = response.json()["rows"]
-    assert row["_m2m.post_tags.through"] == "mine"
-    assert row["__m2m.post_tags.through"] == {"note": "hi"}
+    data = response.json()
+    assert data["rows"] == [{"id": 1, "title": "One", "_m2m.post_tags.through": "mine"}]
+    assert data["m2m_through"] == {
+        "relationship": "post_tags",
+        "rows": {
+            "1": {
+                "links": [
+                    {
+                        "path": "1,red",
+                        "url": "/data/post_tags/1,red",
+                        "through": {"note": "hi"},
+                    }
+                ],
+                "links_truncated": False,
+            }
+        },
+    }
 
 
 async def test_m2m_table_html(movies_ds):
@@ -1622,11 +1634,12 @@ async def test_m2m_table_html(movies_ds):
     (
         "/data/movies.csv",
         "/data/movies.tsv",
-        "/data/movies.csv?_extra=m2m,m2m_rows",
-        "/data/movies.csv?_extra=m2m_rows&_stream=on",
-        "/data/movies.tsv?_extra=m2m_rows&_stream=on",
-        "/data/movies.csv?_m2m.movie_actors=1&_extra=m2m_through,m2m_rows",
-        "/data/movies.csv?_labels=on&_extra=m2m_rows",
+        "/data/movies.csv?_extra=m2m",
+        "/data/movies.csv?_extra=m2m&_stream=on",
+        "/data/movies.tsv?_extra=m2m&_stream=on",
+        "/data/movies.csv?_m2m.movie_actors=1&_extra=m2m_through",
+        "/data/movies.csv?_m2m.movie_actors=1&_extra=m2m_through&_stream=on",
+        "/data/movies.csv?_labels=on&_extra=m2m",
     ),
 )
 async def test_m2m_never_in_csv_or_tsv(movies_ds, path):
@@ -1899,121 +1912,103 @@ async def test_m2m_can_add_can_remove_exposed(movies_ds):
     assert 'data-m2m-can-add="1" data-m2m-can-remove="1"' in response.text
 
 
-async def test_m2m_rows_extra_shapes(movies_ds):
-    base = "/data/movies.json?_extra=m2m_rows&_m2m_size=1&_sort=id"
-    response = await movies_ds.client.get(base)
-    data = response.json()
-    assert "m2m_rows" not in data
-    first = data["rows"][0]
-    assert list(first)[:2] == ["id", "title"]
-    assert first["movie_actors"] == {
-        "junction": "movie_actors",
-        "table": "actors",
-        "total": 7,
-        "truncated": True,
-        # role is shown in pills, so it is in through
-        "items": [
-            {
-                "value": 7,
-                "label": "Gus",
-                "links": [
-                    {
-                        "path": "1,7",
-                        "url": "/data/movie_actors/1,7",
-                        "through": {"role": None},
-                    }
-                ],
-            }
-        ],
-    }
-    # A row with nothing related
-    assert data["rows"][2]["movie_actors"] == {
-        "junction": "movie_actors",
-        "table": "actors",
-        "total": 0,
-        "truncated": False,
-        "items": [],
-    }
-    assert "related_movies.related_id" in first
-    # Combined with the sidecar block
-    response = await movies_ds.client.get(base + "&_extra=m2m")
-    assert set(response.json()["m2m"]) == set(first) - {"id", "title"}
-    # _shape=array and _nl=on
-    response = await movies_ds.client.get(base + "&_shape=array")
-    assert response.json()[0] == first
-    response = await movies_ds.client.get(base + "&_shape=array&_nl=on")
-    assert json.loads(response.text.splitlines()[0]) == first
-    # _shape=object
-    response = await movies_ds.client.get(base + "&_shape=object")
-    assert response.json()["1"] == first
-    # _shape=arrays, with the columns extra
-    response = await movies_ds.client.get(base + "&_shape=arrays&_extra=columns")
-    data = response.json()
-    assert data["columns"] == list(first)
-    assert data["rows"][0] == list(first.values())
-    # CSV ignores it
-    response = await movies_ds.client.get(
-        "/data/movies.csv?_extra=m2m_rows&_size=1&_sort=id"
-    )
-    assert response.text.splitlines() == ["id,title", "1,Alien"]
-
-
-async def test_m2m_rows_extra_row_page_and_cap(movies_ds, monkeypatch):
+async def test_m2m_extra_total_capped(movies_ds, monkeypatch):
     monkeypatch.setattr(datasette.m2m, "M2M_COUNT_CAP", 3)
-    response = await movies_ds.client.get("/data/movies/1.json?_extra=m2m_rows")
-    row = response.json()["row"]
-    assert row["movie_actors"]["total"] == 3
-    assert row["movie_actors"]["total_capped"] is True
-    assert "total_capped" not in row["movie_genres"]
+    m2m = await _m2m_extra(movies_ds, "/data/movies/1.json?_extra=m2m")
+    actors = m2m["movie_actors"]["rows"]["1"]
+    assert (actors["total"], actors["total_capped"]) == (3, True)
+    assert m2m["movie_genres"]["rows"]["1"]["total_capped"] is False
 
 
-async def test_m2m_rows_extra_name_collision():
+async def test_m2m_extra_rowid_junction_link_path():
     ds = Datasette(memory=True)
-    db = ds.add_memory_database("test_m2m_collision", name="data")
+    db = ds.add_memory_database("test_m2m_rowid_junction", name="data")
     await db.execute_write_script("""
-        create table posts (id integer primary key, post_tags text);
+        create table posts (id integer primary key, title text);
         create table tags (id integer primary key, name text);
         create table post_tags (
             post_id integer references posts(id),
             tag_id integer references tags(id)
         );
-        insert into posts values (1, 'real column');
+        insert into posts values (1, 'One');
         insert into tags values (1, 'red');
         insert into post_tags values (1, 1);
     """)
     await ds.invoke_startup()
-    response = await ds.client.get("/data/posts.json?_extra=m2m_rows")
-    row = response.json()["rows"][0]
-    assert row["post_tags"] == "real column"
+    m2m = await _m2m_extra(ds, "/data/posts.json?_extra=m2m")
     # A rowid junction table: the path is the rowid
-    assert row["_m2m.post_tags"]["items"] == [
-        {
-            "value": 1,
-            "label": "red",
-            "links": [{"path": "1", "url": "/data/post_tags/1"}],
-        }
-    ]
+    (item,) = m2m["post_tags"]["rows"]["1"]["items"]
+    assert item["links"] == [{"path": "1", "url": "/data/post_tags/1"}]
 
 
 async def test_m2m_through_extra(movies_ds):
     response = await movies_ds.client.get(
         "/data/actors.json?_m2m.movie_actors=1&_extra=m2m_through&_sort=id&_size=2"
     )
-    rows = response.json()["rows"]
-    assert rows == [
-        {"id": 1, "name": "Ann", "_m2m.movie_actors.through": {"role": "lead"}},
-        {"id": 2, "name": "Bo", "_m2m.movie_actors.through": {"role": None}},
-    ]
-    # No effect without exactly one exact _m2m. filter
-    response = await movies_ds.client.get(
-        "/data/actors.json?_extra=m2m_through&_size=1"
-    )
-    assert list(response.json()["rows"][0]) == ["id", "name"]
+    data = response.json()
+    # The rows have the table's own columns only
+    assert data["rows"] == [{"id": 1, "name": "Ann"}, {"id": 2, "name": "Bo"}]
+    assert data["m2m_through"] == {
+        "relationship": "movie_actors",
+        "rows": {
+            "1": {
+                "links": [
+                    {
+                        "path": "1,1",
+                        "url": "/data/movie_actors/1,1",
+                        "through": {"role": "lead"},
+                    }
+                ],
+                "links_truncated": False,
+            },
+            "2": {
+                "links": [
+                    {
+                        "path": "1,2",
+                        "url": "/data/movie_actors/1,2",
+                        "through": {"role": None},
+                    }
+                ],
+                "links_truncated": False,
+            },
+        },
+    }
+    assert "m2m_through_error" not in data
+    # null without exactly one exact _m2m. filter
+    for qs in (
+        "",
+        "&_m2m.movie_actors__not=1",
+        "&_m2m.movie_actors=1&_m2m.movie_actors=2",
+    ):
+        response = await movies_ds.client.get(
+            "/data/actors.json?_extra=m2m_through&_size=1" + qs
+        )
+        assert response.status_code == 200, (qs, response.text)
+        data = response.json()
+        assert data["m2m_through"] is None, qs
+        assert all(list(row) == ["id", "name"] for row in data["rows"])
     # Or for a junction with no payload columns
     response = await movies_ds.client.get(
         "/data/genres.json?_m2m.movie_genres=1&_extra=m2m_through&_size=1"
     )
-    assert list(response.json()["rows"][0]) == ["id", "name"]
+    data = response.json()
+    assert data["m2m_through"] is None
+    assert list(data["rows"][0]) == ["id", "name"]
+
+
+@pytest.mark.parametrize("shape", ("array", "objects", "object", "arrays"))
+async def test_m2m_through_extra_shapes(movies_ds, shape):
+    # The rows are the same with or without ?_extra=m2m_through
+    base = f"/data/actors.json?_m2m.movie_actors=1&_sort=id&_shape={shape}"
+    without = (await movies_ds.client.get(base)).json()
+    response = await movies_ds.client.get(base + "&_extra=m2m_through")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    if shape in ("array", "object"):
+        assert data == without
+    else:
+        assert data["rows"] == without["rows"]
+        assert data["m2m_through"]["relationship"] == "movie_actors"
 
 
 async def test_m2m_editing_scripts_only_for_editors(movies_ds):
@@ -2287,55 +2282,19 @@ async def test_m2m_extra_columns_items(extra_ds):
     reviews = m2m["reviews"]["rows"]["1"]
     assert [len(i["links"]) for i in reviews["items"]] == [1, 2]
     assert reviews["truncated"] is False
-    # Table page JSON has the same items. m2m_rows inline values have
-    # through for the pill columns only: film_actors shows role
-    response = await extra_ds.client.get(
-        "/data/films.json?_extra=m2m,m2m_rows&_shape=objects"
-    )
+    # Table page JSON has the same items
+    response = await extra_ds.client.get("/data/films.json?_extra=m2m&_shape=objects")
     data = response.json()
     assert data["m2m"]["film_actors"]["rows"]["1"]["items"] == actors
-    assert data["rows"][0]["film_actors"] == {
-        "junction": "film_actors",
-        "table": "people",
-        "total": 2,
-        "truncated": False,
-        "items": [
-            {
-                "value": 2,
-                "label": "Grace",
-                "links": [
-                    {
-                        "path": "1,2",
-                        "url": "/data/film_actors/1,2",
-                        "through": {"role": None},
-                    }
-                ],
-            },
-            {
-                "value": 1,
-                "label": "Ada",
-                "links": [
-                    {
-                        "path": "1,1",
-                        "url": "/data/film_actors/1,1",
-                        "through": {"role": "Lead"},
-                    }
-                ],
-            },
-        ],
-    }
 
 
 async def test_m2m_extra_columns_links_limit(extra_ds, monkeypatch):
     monkeypatch.setattr(datasette.m2m, "M2M_LINKS_LIMIT", 1)
-    data = (await extra_ds.client.get("/data/films/1.json?_extra=m2m,m2m_rows")).json()
+    data = (await extra_ds.client.get("/data/films/1.json?_extra=m2m")).json()
     u2, u1 = data["m2m"]["reviews"]["rows"]["1"]["items"]
     assert "links_truncated" not in u2
     assert u1["links_truncated"] is True
     assert _throughs(u1) == [{"stars": 2, "body": "First impression"}]
-    # m2m_rows says so too
-    inline = data["row"]["reviews"]["items"]
-    assert [i.get("links_truncated") for i in inline] == [None, True]
     # The related row is still counted once
     assert data["m2m"]["reviews"]["rows"]["1"]["total"] == 2
 
@@ -2348,35 +2307,54 @@ async def test_m2m_extra_columns_editor_paging(extra_ds):
         "&_sort_desc=id&_col=id&_col=name&_nom2m=1&_nocount=1&_size=1"
     )
     data = response.json()
-    assert data["rows"] == [
-        {
-            "id": 3,
-            "name": "Hedy",
-            "_m2m.film_crew.through": {
-                "job": "Gaffer",
-                "department": None,
-                "credited": 0,
-            },
-        }
-    ]
+    assert data["rows"] == [{"id": 3, "name": "Hedy"}]
+    assert data["m2m_through"] == {
+        "relationship": "film_crew",
+        "rows": {
+            "3": {
+                "links": [
+                    {
+                        "path": "1,3",
+                        "url": "/data/film_crew/1,3",
+                        "through": {
+                            "job": "Gaffer",
+                            "department": None,
+                            "credited": 0,
+                        },
+                    }
+                ],
+                "links_truncated": False,
+            }
+        },
+    }
     response = await extra_ds.client.get(_path(data["next_url"]))
-    assert response.json()["rows"][0]["_m2m.film_crew.through"]["job"] == "Editor"
-    # Not unique: a list with one object per junction row
+    (entry,) = response.json()["m2m_through"]["rows"].values()
+    assert entry["links"][0]["through"]["job"] == "Editor"
+    # Not unique: a link for each junction row
     response = await extra_ds.client.get(
         "/data/users.json?_m2m.reviews=1&_extra=m2m_through&_shape=objects"
         "&_sort_desc=id&_col=id&_nom2m=1&_nocount=1&name__contains=u1"
     )
-    assert response.json()["rows"] == [
-        {
-            "id": 1,
-            "_m2m.reviews.through": [
-                {"stars": 2, "body": "First impression"},
-                {"stars": 5, "body": "Second viewing"},
+    data = response.json()
+    assert data["rows"] == [{"id": 1}]
+    assert data["m2m_through"]["rows"] == {
+        "1": {
+            "links": [
+                {
+                    "path": "1",
+                    "url": "/data/reviews/1",
+                    "through": {"stars": 2, "body": "First impression"},
+                },
+                {
+                    "path": "2",
+                    "url": "/data/reviews/2",
+                    "through": {"stars": 5, "body": "Second viewing"},
+                },
             ],
             # Up to 10 junction rows per row: true if there were more
-            "_m2m.reviews.through_truncated": False,
+            "links_truncated": False,
         }
-    ]
+    }
 
 
 async def test_m2m_extra_columns_write_api(extra_ds):
@@ -4910,10 +4888,8 @@ async def test_m2m_pill_through_in_table_json():
     ds = await _pill_ds(
         [{"name": "film_crew", "pill_columns": ["job"]}, "film_credits", "film_fans"]
     )
-    data = (
-        await ds.client.get("/data/films.json?_extra=m2m,m2m_rows&_shape=objects")
-    ).json()
-    # The m2m extra: through has every extra column
+    data = (await ds.client.get("/data/films.json?_extra=m2m&_shape=objects")).json()
+    # The m2m extra: through has every extra column, not just pill_columns
     assert data["m2m"]["film_crew"]["rows"]["1"]["items"][0]["links"] == [
         {
             "path": "1,1",
@@ -4922,59 +4898,6 @@ async def test_m2m_pill_through_in_table_json():
         }
     ]
     assert data["m2m"]["film_crew"]["pill_columns"] == ["job"]
-    row = data["rows"][0]
-    # m2m_rows: through has the pill columns only
-    assert row["film_crew"] == {
-        "junction": "film_crew",
-        "table": "people",
-        "total": 1,
-        "truncated": False,
-        "items": [
-            {
-                "value": 1,
-                "label": "Ann",
-                "links": [
-                    {
-                        "path": "1,1",
-                        "url": "/data/film_crew/1,1",
-                        "through": {"job": "Editor"},
-                    }
-                ],
-            }
-        ],
-    }
-    # A pair that can be linked more than once: a link for each junction
-    # row, in primary key order. total counts related rows, not links
-    assert row["film_credits"]["total"] == 2
-    assert row["film_credits"]["items"] == [
-        {
-            "value": 2,
-            "label": "Bo",
-            "links": [
-                {"path": "5", "url": "/data/film_credits/5", "through": {"job": None}}
-            ],
-        },
-        {
-            "value": 1,
-            "label": "Ann",
-            "links": [
-                {
-                    "path": str(i),
-                    "url": f"/data/film_credits/{i}",
-                    "through": {"job": job},
-                }
-                for i, job in ((1, "Editor"), (2, "Producer"), (3, "Editor"), (4, ""))
-            ],
-        },
-    ]
-    # No pill columns: links have no through
-    assert row["film_fans"]["items"] == [
-        {
-            "value": 1,
-            "label": "Ann",
-            "links": [{"path": "1,1", "url": "/data/film_fans/1,1"}],
-        }
-    ]
 
 
 async def test_m2m_pill_row_page_json_unchanged():
@@ -5032,7 +4955,7 @@ async def test_nom2m_scope(movies_ds, monkeypatch):
     original = db.execute
 
     async def execute(sql, *args, **kwargs):
-        # The prefetch for m2m and m2m_rows
+        # The prefetch for the m2m extra
         if ":m2m_count_cap" in sql:
             prefetches.append(sql)
         return await original(sql, *args, **kwargs)
@@ -5046,10 +4969,10 @@ async def test_nom2m_scope(movies_ds, monkeypatch):
         rows = [data["row"]] if "row" in data else data["rows"]
         assert not any("movie_actors" in row for row in rows)
     assert prefetches == []
-    # ?_nom2m=1 empties the m2m extra and m2m_rows adds nothing
+    # ?_nom2m=1 empties the m2m extra
     data = (
         await movies_ds.client.get(
-            "/data/movies.json?_extra=m2m,m2m_rows&_nom2m=1&_shape=objects"
+            "/data/movies.json?_extra=m2m&_nom2m=1&_shape=objects"
         )
     ).json()
     assert data["m2m"] == {}
@@ -5062,9 +4985,8 @@ async def test_nom2m_scope(movies_ds, monkeypatch):
             "&_nom2m=1&_sort=id&_size=1"
         )
     ).json()
-    assert data["rows"] == [
-        {"id": 1, "name": "Ann", "_m2m.movie_actors.through": {"role": "lead"}}
-    ]
+    assert data["rows"] == [{"id": 1, "name": "Ann"}]
+    assert data["m2m_through"]["rows"]["1"]["links"][0]["through"] == {"role": "lead"}
     # Nor are ?_m2m. filters and ?_facet_m2m=
     with_nom2m = (
         await movies_ds.client.get(
@@ -5157,7 +5079,6 @@ async def test_html_pages_render_when_detection_fails(
     "path",
     (
         "/fixtures/roadside_attractions.json?_extra=m2m",
-        "/fixtures/roadside_attractions.json?_extra=m2m,m2m_rows",
         "/fixtures/roadside_attractions/1.json?_extra=m2m",
     ),
 )

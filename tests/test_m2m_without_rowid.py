@@ -128,10 +128,18 @@ async def test_m2m_through_extra(ds):
         "/data/people.json?_m2m.movie_actors=1&_extra=m2m_through"
     )
     assert response.status_code == 200, response.text
-    rows = response.json()["rows"]
-    assert [r["_m2m.movie_actors.through"] for r in rows] == [
-        {"role": "Lead"},
-        {"role": None},
+    data = response.json()
+    rows = data["m2m_through"]["rows"]
+    assert [row["id"] for row in data["rows"]] == [1, 2]
+    assert [rows[str(row["id"])]["links"] for row in data["rows"]] == [
+        [
+            {
+                "path": "1,1",
+                "url": "/data/movie_actors/1,1",
+                "through": {"role": "Lead"},
+            }
+        ],
+        [{"path": "1,2", "url": "/data/movie_actors/1,2", "through": {"role": None}}],
     ]
 
 

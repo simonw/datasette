@@ -60,12 +60,24 @@ async def test_m2m_extra_with_hidden_linking_column(ds, qs):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("qs", QUERIES)
-async def test_m2m_rows_with_hidden_linking_column(ds, qs):
-    response = await ds.client.get("/data/posts.json?_extra=m2m_rows" + qs)
+async def test_m2m_through_with_hidden_linking_column(ds, qs):
+    await ds.get_database("data").execute_write_script("""
+        alter table slug_tags add column note text;
+        update slug_tags set note = post_slug || '-' || tag_id;
+    """)
+    response = await ds.client.get(
+        "/data/posts.json?_m2m.slug_tags=2&_extra=m2m_through" + qs
+    )
+    assert response.status_code == 200, response.text
     data = response.json()
-    by_id = {row["id"]: row for row in data["rows"]}
-    assert by_id[1]["slug_tags"]["total"] == 2
-    assert by_id[2]["slug_tags"]["total"] == 1
+    assert sorted(row["id"] for row in data["rows"]) == [1, 2]
+    rows = data["m2m_through"]["rows"]
+    assert {
+        path: [link["through"] for link in rows[path]["links"]] for path in rows
+    } == {
+        "1": [{"note": "one-2"}],
+        "2": [{"note": "two-2"}],
+    }
 
 
 @pytest.mark.asyncio

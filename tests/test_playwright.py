@@ -5377,8 +5377,7 @@ def test_m2m_editor_shows_m2m_through_error(page, m2m_server):
     def degrade(route):
         response = route.fetch()
         data = response.json()
-        for row in data["rows"]:
-            row.pop("_m2m.movie_actors.through", None)
+        data["m2m_through"] = {}
         data["m2m_through_error"] = (
             "Could not read the junction rows for m2m_through: it took too long"
         )
@@ -5981,6 +5980,77 @@ def test_m2m_edit_dialog_edits_paged_in_link(page, m2m_server):
         dialog.locator(".row-edit-save").click()
     # The 100 highest keys include 231
     assert m2m_through(m2m_server, 2, "movie_actors")[231] == {"role": "Extra"}
+
+
+@pytest.mark.playwright
+def test_m2m_editor_paged_in_links_show_extra_columns(page, m2m_server, tmp_path):
+    # Links loaded by "Show 50 more" and "Filter linked" come from the
+    # m2m_through extra, with the same chips as the links shown at first
+    conn = sqlite3.connect(tmp_path / "m2m.db")
+    with conn:
+        conn.executescript("""
+            update movie_actors set role = 'Stunt double'
+                where movie_id = 2 and person_id = 240;
+            with recursive n(i) as (select 3 union all select i + 1 from n where i < 62)
+            insert into users select i, 'user ' || i from n;
+            insert into reviews (movie_id, user_id, stars, body)
+                select 2, id, 3, 'Fine' from users where id >= 3;
+            -- More junction rows than are read for one pair, and two
+            with recursive n(i) as (select 1 union all select i + 1 from n where i < 11)
+            insert into reviews (movie_id, user_id, stars, body)
+                select 2, 40, i, 'Again' from n;
+            insert into reviews (movie_id, user_id, stars, body)
+                values (2, 41, 1, 'Twice');
+        """)
+    conn.close()
+    requested = []
+    page.on(
+        "request",
+        lambda request: "_extra=m2m_through" in request.url
+        and requested.append(request.url),
+    )
+    dialog = m2m_dialog(page, f"{m2m_server}m2m/movies/2")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    actors.locator(".m2m-editor-more").click()
+    chip = actors.locator(".m2m-chip[data-key='240'] .m2m-chip-label")
+    chip.wait_for()
+    assert chip.inner_text() == "Person 240 · Stunt double"
+    assert chip.get_attribute("title") == "Person 240\nrole: Stunt double"
+    assert (
+        actors.locator(".m2m-chip[data-key='239'] .m2m-chip-label").inner_text()
+        == "Person 239"
+    )
+    reviews = dialog.locator('.row-edit-m2m-field[data-m2m="reviews"]')
+    reviews.locator(".m2m-editor-more").click()
+    many = reviews.locator(".m2m-chip[data-key='40'] .m2m-chip-label")
+    many.wait_for()
+    assert many.inner_text() == "user 40 · 10+ rows"
+    title = many.get_attribute("title").split("\n")
+    assert title[:3] == [
+        "user 40",
+        "10+ reviews rows:",
+        "1. stars: 3, body: Fine",
+    ]
+    assert title[-1] == "and more"
+    two = reviews.locator(".m2m-chip[data-key='41'] .m2m-chip-label")
+    assert two.inner_text() == "user 41 · 2 rows"
+    assert (
+        reviews.locator(".m2m-chip[data-key='42'] .m2m-chip-label").inner_text()
+        == "user 42 · stars: 3 · Fine"
+    )
+    # Filtering asks the server, as not every actor is loaded
+    filter_input = actors.locator(".m2m-editor-filter-input")
+    filter_input.fill("Person 24")
+    filter_input.press("Enter")
+    actors.locator(".m2m-chip[data-key='24']").wait_for()
+    expect(actors.locator(".m2m-chip[data-key='300']")).to_have_count(0)
+    assert actors.locator(".m2m-chip-label").all_inner_texts()[:3] == [
+        "Person 249",
+        "Person 248",
+        "Person 247",
+    ]
+    assert chip.inner_text() == "Person 240 · Stunt double"
+    assert len(requested) == 3
 
 
 @pytest.mark.playwright

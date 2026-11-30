@@ -205,11 +205,6 @@ async def test_long_values_are_cut(length, cut):
         assert link["through"]["body"].endswith("é")
     else:
         assert "truncated" not in link
-    # m2m_rows, with the pill columns
-    data = (await ds.client.get("/data/posts/1.json?_extra=m2m_rows")).json()
-    (item,) = data["row"]["post_reviews"]["items"]
-    assert item["links"][0]["through"]["body"] == expected
-    assert item["links"][0].get("truncated") == (["body"] if cut else None)
     # ?_m2m_full=1 returns it in full
     m2m = await _m2m(ds, "/data/posts/1.json?_extra=m2m&_m2m_full=1")
     (link,) = _links(m2m, "post_reviews")[1]
@@ -307,9 +302,8 @@ async def test_editor_gets_full_values():
         "/data/people.json?_m2m.post_reviews=1&_extra=m2m_through&_nom2m=1",
         cookies=cookies,
     )
-    assert response.json()["rows"][0]["_m2m.post_reviews.through"] == [
-        {"stars": 4, "body": body}
-    ]
+    (entry,) = response.json()["m2m_through"]["rows"].values()
+    assert [link["through"] for link in entry["links"]] == [{"stars": 4, "body": body}]
     # The write API response, which the dialog shows after saving
     headers = {
         "Authorization": f"Bearer {_token(ds)}",
@@ -372,9 +366,6 @@ async def test_m2m_full_same_on_table_and_row_pages(qs, full):
         (link,) = _links(m2m, "post_reviews")[1]
         assert (link["through"]["body"] == body) is full, path
         assert ("truncated" in link) is not full
-    data = (await ds.client.get("/data/posts.json?_extra=m2m_rows" + qs)).json()
-    (item,) = data["rows"][0]["post_reviews"]["items"]
-    assert (item["links"][0]["through"]["body"] == body) is full
     for path in ("/data/posts?", "/data/posts/1?"):
         html = (await ds.client.get(path + qs.lstrip("&"))).text
         assert (body.rstrip() in html) is full, path
@@ -435,16 +426,22 @@ async def test_m2m_through_caps_junction_rows_per_row():
     await _reviews(ds, 12)
     data = (await ds.client.get(THROUGH)).json()
     (row,) = data["rows"]
-    through = row["_m2m.post_reviews.through"]
-    assert [t["stars"] for t in through] == list(range(10))
-    assert row["_m2m.post_reviews.through_truncated"] is True
+    assert "_m2m.post_reviews.through" not in row
+    assert data["m2m_through"]["relationship"] == "post_reviews"
+    entry = data["m2m_through"]["rows"][str(row["id"])]
+    # The first 10 junction rows, in primary key order
+    assert [link["through"]["stars"] for link in entry["links"]] == list(range(10))
+    assert entry["links"][0]["path"] == "1"
+    assert entry["links"][0]["url"] == "/data/post_reviews/1"
+    assert entry["links_truncated"] is True
     assert "m2m_through_error" not in data
     # Fewer than the cap
     ds = await _ds()
     await _reviews(ds, 3)
-    (row,) = (await ds.client.get(THROUGH)).json()["rows"]
-    assert len(row["_m2m.post_reviews.through"]) == 3
-    assert row["_m2m.post_reviews.through_truncated"] is False
+    data = (await ds.client.get(THROUGH)).json()
+    (entry,) = data["m2m_through"]["rows"].values()
+    assert len(entry["links"]) == 3
+    assert entry["links_truncated"] is False
 
 
 @pytest.mark.parametrize(
@@ -481,6 +478,8 @@ async def test_m2m_through_timeout_or_error(monkeypatch, exception, message):
     assert response.status_code == 200, response.text
     data = response.json()
     assert data["m2m_through_error"] == message
+    # {}, as the m2m extra is when it fails
+    assert data["m2m_through"] == {}
     (row,) = data["rows"]
     assert not any(key.startswith("_m2m.") for key in row)
     assert limits == [ds.setting("facet_time_limit_ms")]

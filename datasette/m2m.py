@@ -1762,7 +1762,7 @@ def m2m_relation_info(datasette, db, displayed):
         "unique_pair": displayed.unique_pair,
         "junction_kind": displayed.junction_kind,
         # The extra columns whose values are shown in each related row's
-        # pill, and in the through of the m2m_rows extra
+        # pill
         "pill_columns": displayed.pill_columns,
         # How many other extra columns there are, shown as "+N" in pills
         "pill_columns_more": displayed.pill_columns_more,
@@ -1816,10 +1816,7 @@ async def m2m_data_for_rows(
         return {}
     if row_paths is None:
         typed_pks = untyped_columns(await db.table_column_details(table))
-        row_paths = [
-            path_from_row_pks(row, pks, not pks, typed_columns=typed_pks)
-            for row in rows
-        ]
+        row_paths = row_paths_for_rows(rows, pks, typed_pks)
     data = {}
     # Linking columns that the rows do not include, such as a slug hidden
     # by ?_nocol=, read by primary key: {column: [value for each row]}
@@ -1888,79 +1885,6 @@ def row_paths_for_rows(rows, pks, typed_pks):
     ]
 
 
-def pill_link(link, pill_columns):
-    """
-    ``link`` with its ``through`` limited to ``pill_columns``, and its
-    ``truncated`` to those of them that were cut. Without pill columns the
-    link has neither.
-    """
-    pill = {"path": link["path"], "url": link["url"]}
-    if pill_columns:
-        through = link.get("through") or {}
-        pill["through"] = {name: through.get(name) for name in pill_columns}
-        truncated = [
-            name for name in link.get("truncated") or [] if name in pill_columns
-        ]
-        if truncated:
-            pill["truncated"] = truncated
-    return pill
-
-
-def m2m_inline_value(entry, info=None):
-    """
-    The value of a many-to-many virtual column in a row of the JSON API.
-    ``info`` is the relationship's entry in the ``m2m`` extra: if it has
-    ``pill_columns``, each link has their values as ``through``.
-    """
-    info = info or {}
-    value = {"junction": info.get("junction"), "table": info.get("table")}
-    if entry is None:
-        value.update({"total": 0, "truncated": False, "items": []})
-        return value
-    pill_columns = info.get("pill_columns") or []
-    items = []
-    for item in entry["items"]:
-        inline = {
-            "value": item["value"],
-            "label": item["label"],
-            "links": [pill_link(link, pill_columns) for link in item["links"]],
-        }
-        if item.get("links_truncated"):
-            inline["links_truncated"] = True
-        items.append(inline)
-    value["total"] = entry["total"]
-    value["truncated"] = entry["truncated"]
-    value["items"] = items
-    if entry["total_capped"]:
-        value["total_capped"] = True
-    return value
-
-
-def inline_m2m_rows(m2m, row_paths, table_columns):
-    """
-    The ``m2m_rows`` extra: ``{"columns": [...], "rows": [{column: value}]}``
-    with one dictionary per row, in the same order as ``row_paths``. A
-    relationship whose name is also a real column is called ``_m2m.NAME``.
-    """
-    table_columns = set(table_columns)
-    keys = {
-        name: (f"{M2M_PREFIX}{name}" if name in table_columns else name) for name in m2m
-    }
-    rows = []
-    for row_path in row_paths:
-        rows.append(
-            {
-                keys[name]: (
-                    None
-                    if info["timed_out"] or info["error"]
-                    else m2m_inline_value(info["rows"].get(row_path), info)
-                )
-                for name, info in m2m.items()
-            }
-        )
-    return {"columns": list(keys.values()), "rows": rows}
-
-
 def _single_exact_m2m_filter(request):
     "``(name, value)`` if the request has exactly one ``_m2m.NAME=value`` filter"
     found = []
@@ -1978,14 +1902,17 @@ def _single_exact_m2m_filter(request):
     return junction, far_column, values[0]
 
 
-async def inline_m2m_through(datasette, request, db, table, rows, table_columns):
+async def m2m_through_for_rows(datasette, request, db, table, rows, pks):
     """
     The ``m2m_through`` extra. When the table is filtered by exactly one
-    ``?_m2m.J=value`` filter each row matches junction rows with that value,
-    and this returns their payload columns - the junction's columns other
-    than its two foreign keys and an integer primary key - as
-    ``{"columns": ["_m2m.J.through"], "rows": [{"_m2m.J.through": {...}}]}``.
-    Returns None if there is no such filter or no payload columns.
+    ``?_m2m.J=value`` filter each row matches junction rows with that value.
+    Returns ``{"relationship": J, "rows": {row_path: {"links": [...],
+    "links_truncated": bool}}}``, with one link for each of those junction
+    rows - at most ``M2M_LINKS_LIMIT`` of them - holding its ``path``,
+    ``url`` and payload columns as ``through``: the junction's columns other
+    than its two foreign keys and an integer primary key. ``rows`` has the
+    same row paths as the ``m2m`` extra. Returns None if there is no such
+    filter or no payload columns.
     """
     found = _single_exact_m2m_filter(request)
     if found is None:
@@ -2003,10 +1930,32 @@ async def inline_m2m_through(datasette, request, db, table, rows, table_columns)
     if not payload:
         return None
     unique_pair = await junction_pair_is_unique(db, relation)
-    keys = [_row_key_value(row, relation.table_column) for row in rows]
-    json_keys = [
-        key for key in dict.fromkeys(keys) if key is not None and _json_key(key)
+    junction_pks = await db.primary_keys(junction)
+    junction_untyped = untyped_columns(await db.table_column_details(junction))
+    key_columns = junction_pks or ["rowid"]
+    # The linking column is read by primary key if ?_col= or ?_nocol= left
+    # it out of the rows, as for the m2m extra
+    hidden = await _linking_values_for_rows(
+        db,
+        table,
+        rows,
+        pks,
+        (
+            {relation.table_column}
+            if rows and not _row_has_column(rows[0], relation.table_column)
+            else set()
+        ),
+    )
+    keys = hidden.get(relation.table_column) or [
+        _row_key_value(row, relation.table_column) for row in rows
     ]
+    typed_pks = untyped_columns(await db.table_column_details(table))
+    keys_by_path = {
+        row_path: key
+        for row_path, key in zip(row_paths_for_rows(rows, pks, typed_pks), keys)
+        if key is not None and _json_key(key)
+    }
+    json_keys = list(dict.fromkeys(keys_by_path.values()))
     far_sql = " or ".join(
         f"{escape_sqlite(relation.far_column)} = {placeholder}"
         for placeholder in relation.value_placeholders("m2m_value", value)
@@ -2017,22 +1966,25 @@ async def inline_m2m_through(datasette, request, db, table, rows, table_columns)
     # junction rows per row (plus one, to tell that there are more), as
     # for the links of the m2m extra
     sql = (
-        "select * from (select {near} as m2m_near, {payload}, row_number() "
-        "over (partition by {near} order by {order}) as m2m_n from {junction} "
-        "where {near} in (select value from json_each(:m2m_ids)) and ({far_sql})) "
+        "select * from (select {near} as m2m_near, {key_columns}, {payload}, "
+        "row_number() over (partition by {near} order by {order}) as m2m_n "
+        "from {junction} where {near} in (select value from "
+        "json_each(:m2m_ids)) and ({far_sql})) "
         "where m2m_n <= :m2m_limit order by m2m_near, m2m_n"
     ).format(
         order=order,
         near=near,
-        payload=", ".join(escape_sqlite(c) for c in payload),
+        key_columns=", ".join(
+            f"{escape_sqlite(c)} as m2m_key_{i}" for i, c in enumerate(key_columns)
+        ),
+        # Aliased, so no column of the junction can clash with the others
+        payload=", ".join(
+            f"{escape_sqlite(c)} as m2m_payload_{i}" for i, c in enumerate(payload)
+        ),
         junction=escape_sqlite(junction),
         far_sql=far_sql,
     )
-    column_name = f"{M2M_PREFIX}{relation.name}.through"
-    if column_name in set(table_columns):
-        column_name = "_" + column_name
-    truncated_name = column_name + "_truncated"
-    by_key = {}
+    links_by_key = {}
     truncated = set()
     if json_keys:
         try:
@@ -2054,33 +2006,42 @@ async def inline_m2m_through(datasette, request, db, table, rows, table_columns)
                 f"Could not read the junction rows for m2m_through: {e}"
             )
         for row in results.rows:
-            values = {c: row[c] for c in payload}
-            if unique_pair:
-                by_key.setdefault(row["m2m_near"], values)
-            elif row["m2m_n"] > M2M_LINKS_LIMIT:
+            if row["m2m_n"] > M2M_LINKS_LIMIT:
                 truncated.add(row["m2m_near"])
-            else:
-                # Every junction row for the pair, in primary key order
-                by_key.setdefault(row["m2m_near"], []).append(values)
-    if unique_pair:
-        return {
-            "columns": [column_name],
-            "rows": [{column_name: by_key.get(key)} for key in keys],
-        }
+                continue
+            path = path_from_row_pks(
+                {c: row[f"m2m_key_{i}"] for i, c in enumerate(key_columns)},
+                junction_pks,
+                not junction_pks,
+                typed_columns=junction_untyped,
+            )
+            # Every junction row for the pair, in primary key order
+            links_by_key.setdefault(row["m2m_near"], []).append(
+                {
+                    "path": path,
+                    "url": str(datasette.urls.row(db.name, junction, path)),
+                    "through": {
+                        c: row[f"m2m_payload_{i}"] for i, c in enumerate(payload)
+                    },
+                }
+            )
     return {
-        "columns": [column_name, truncated_name],
-        "rows": [
-            {column_name: by_key.get(key), truncated_name: key in truncated}
-            for key in keys
-        ],
+        "relationship": relation.name,
+        "rows": {
+            row_path: {
+                "links": links_by_key.get(key, []),
+                "links_truncated": key in truncated,
+            }
+            for row_path, key in keys_by_path.items()
+        },
     }
 
 
 class M2MThroughUnavailable(dict):
     """
     The value of the ``m2m_through`` extra when reading the junction rows
-    timed out or failed: rows get no ``through`` key, and responses report
-    ``error`` as a top-level ``m2m_through_error`` key.
+    timed out or failed: ``{}``, like the ``m2m`` extra when it fails, with
+    ``error`` reported as a top-level ``m2m_through_error`` key.
     """
 
     def __init__(self, error):

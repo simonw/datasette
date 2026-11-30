@@ -14,15 +14,13 @@ from datasette.m2m import (
     boolean_arg,
     detected_m2m_relations_for_table,
     displayed_m2m_relations_for_table,
-    inline_m2m_rows,
-    inline_m2m_through,
     m2m_data_for_rows,
     m2m_display_available,
     m2m_failed,
     m2m_filter_ui,
     m2m_full_from_request,
     m2m_size_from_request,
-    row_paths_for_rows,
+    m2m_through_for_rows,
 )
 from datasette.m2m_html import attach_m2m_cells
 from datasette.plugins import pm
@@ -33,7 +31,6 @@ from datasette.utils import (
     get_incoming_foreign_key_details,
     table_xinfo_hidden,
     to_css_class,
-    untyped_columns,
 )
 from datasette.utils.asgi import BadRequest
 
@@ -1522,106 +1519,44 @@ class M2MExtra(Extra):
             return M2MUnavailable(m2m_failed(e))
 
 
-class M2MRowsExtra(Extra):
-    name = "m2m_rows"
-    description = (
-        "Adds the data from the ``m2m`` extra to each row as virtual columns, "
-        "one per many-to-many relationship, at the end of the row. Each value "
-        'is an object like ``{"junction": "movie_actors", "table": "people", '
-        '"total": 315, "truncated": true, "items": [{"value": 7, "label": '
-        '"Ada", "links": [{"path": "1,7", "url": "/db/movie_actors/1,7"}]}]}``, '
-        'with ``"total_capped": true`` if the count stopped at 10,000. If the '
-        "relationship has ``pill_columns``, each link has their values as "
-        "``through``. A "
-        "relationship with the same name as a column is called "
-        "``_m2m.NAME``. Works with every ``?_shape=``."
-    )
-    example = ExtraExample(
-        value={
-            "rows": [
-                {
-                    "pk": 4,
-                    "name": "Bigfoot Discovery Museum",
-                    "roadside_attraction_characteristics": {
-                        "junction": "roadside_attraction_characteristics",
-                        "table": "attraction_characteristic",
-                        "total": 2,
-                        "truncated": False,
-                        "items": [
-                            {
-                                "value": 2,
-                                "label": "Paranormal",
-                                "links": [
-                                    {
-                                        "path": "3",
-                                        "url": "/fixtures/roadside_attraction_characteristics/3",
-                                    }
-                                ],
-                            },
-                            {
-                                "value": 1,
-                                "label": "Museum",
-                                "links": [
-                                    {
-                                        "path": "5",
-                                        "url": "/fixtures/roadside_attraction_characteristics/5",
-                                    }
-                                ],
-                            },
-                        ],
-                    },
-                }
-            ]
-        },
-        note=(
-            "Shape abbreviated from "
-            "/fixtures/roadside_attractions.json?_extra=m2m_rows - this "
-            "extra adds keys to the rows rather than a key of its own."
-        ),
-    )
-    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE, ExtraScope.ROW}
-    expensive = True
-
-    async def resolve(self, context, m2m):
-        if not m2m:
-            return None
-        typed_pks = untyped_columns(
-            await context.db.table_column_details(context.table_name)
-        )
-        return inline_m2m_rows(
-            m2m,
-            row_paths_for_rows(context.rows, context.pks, typed_pks),
-            getattr(context, "table_columns", None) or context.columns,
-        )
-
-
 class M2MThroughExtra(Extra):
     name = "m2m_through"
     description = (
         "When the table is filtered by exactly one ``?_m2m.J=value`` filter, "
-        "adds a ``_m2m.J.through`` virtual column to each row holding the "
-        "junction table's extra columns, such as a ``role``, for the junction "
-        "table row that links it to that value. If the junction table can "
-        "link the same pair of rows more than once the value is a list, with "
-        "one object for each link, up to 10 of them, and a "
-        "``_m2m.J.through_truncated`` column is ``true`` for rows with more. "
-        "If reading the links takes longer than "
-        "``facet_time_limit_ms`` or fails, the rows get no ``through`` "
-        "column and the response has an ``m2m_through_error`` message."
+        "the junction table rows that link each row to that value, with the "
+        "values of the junction table's extra columns, such as a ``role``. "
+        "``relationship`` is the name of the relationship, ``J``, and "
+        "``rows`` maps the path of each row on the page to its ``links``, "
+        "using the same row paths as the ``m2m`` extra. ``links`` is a list "
+        "with one entry for each junction table row, with its ``path``, "
+        "``url`` and extra column values as ``through``. A junction table "
+        "that can link the same pair of rows more than once lists up to 10 "
+        "of them, with ``links_truncated`` set to ``true`` if there are more. "
+        "This extra is ``null`` without exactly one ``?_m2m.J=value`` filter, "
+        "or if the junction table has no extra columns. If reading the links "
+        "takes longer than ``facet_time_limit_ms`` or fails, or SQLite lacks "
+        "its JSON functions, it is ``{}`` and the response has an "
+        "``m2m_through_error`` message."
     )
     example = ExtraExample(
         value={
-            "rows": [
-                {
-                    "id": 27,
-                    "name": "Anita Thompson",
-                    "_m2m.movie_actors.through": {"role": "Cameo"},
+            "relationship": "movie_actors",
+            "rows": {
+                "177": {
+                    "links": [
+                        {
+                            "path": "1,177",
+                            "url": "/m2m/movie_actors/1,177",
+                            "through": {"role": "Narrator"},
+                        }
+                    ],
+                    "links_truncated": False,
                 }
-            ]
+            },
         },
         note=(
-            "From a table filtered with ``?_m2m.movie_actors=8``. This extra "
-            "adds a key to the rows rather than a key of its own."
+            "Shape abbreviated from "
+            "/m2m/people.json?_m2m.movie_actors=1&_extra=m2m_through."
         ),
     )
     scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
@@ -1630,13 +1565,13 @@ class M2MThroughExtra(Extra):
     async def resolve(self, context):
         if context.is_view:
             return None
-        return await inline_m2m_through(
+        return await m2m_through_for_rows(
             context.datasette,
             context.request,
             context.db,
             context.table_name,
             context.rows,
-            context.table_columns,
+            context.pks,
         )
 
 
@@ -1796,7 +1731,6 @@ TABLE_EXTRA_CLASSES = [
     ForeignKeyDetailsExtra,
     FormHiddenArgsExtra,
     M2MExtra,
-    M2MRowsExtra,
     M2MThroughExtra,
     M2MColumnsExtra,
     M2MFiltersExtra,

@@ -691,8 +691,7 @@ The JSON API
 Table and row JSON only include many-to-many data when it is asked for, using these :ref:`extras <json_api_extra>`, described in :ref:`json_api_m2m`:
 
 - ``?_extra=m2m`` describes each relationship, with the related rows of every row on the page and their links. See :ref:`json_api_m2m_extra`.
-- ``?_extra=m2m_rows`` adds the related rows to each row, as an extra key. See :ref:`json_api_m2m_rows`.
-- ``?_extra=m2m_through`` adds the extra columns of the link to each row of a table filtered with ``?_m2m.NAME=value``, such as each actor's ``role`` in a movie. See :ref:`json_api_m2m_through`.
+- ``?_extra=m2m_through`` returns the extra columns of the links of each row of a table filtered with ``?_m2m.NAME=value``, such as each actor's ``role`` in a movie, keyed by row path. See :ref:`json_api_m2m_through`.
 
 ``?_m2m_size=``, ``?_m2m_full=1`` and ``?_nom2m=1`` work for JSON as they do for the HTML pages, see :ref:`json_api_table_arguments`.
 
@@ -710,14 +709,14 @@ These APIs change links and relationships:
 CSV and TSV export
 ^^^^^^^^^^^^^^^^^^
 
-Relationships are never included in :ref:`CSV and TSV exports <csv_export>`. An export has the table's own columns only, with or without ``?_extra=m2m``, ``?_extra=m2m_rows`` or ``?_extra=m2m_through`` in the URL, and whether or not it streams every row. Use the JSON API to export related rows, or export the junction table itself.
+Relationships are never included in :ref:`CSV and TSV exports <csv_export>`. An export has the table's own columns only, with or without ``?_extra=m2m`` or ``?_extra=m2m_through`` in the URL, and whether or not it streams every row. Use the JSON API to export related rows, or export the junction table itself.
 
 .. _many_to_many_performance:
 
 Performance and limits
 ~~~~~~~~~~~~~~~~~~~~~~
 
-Showing relationships does not change the SQL query used for the table. Instead, Datasette runs one extra query for each relationship, which fetches the related rows and counts for every row on the current page at once. These queries only run for the HTML table and row pages, and for JSON that asks for the ``m2m`` or ``m2m_rows`` extras.
+Showing relationships does not change the SQL query used for the table. Instead, Datasette runs one extra query for each relationship, which fetches the related rows and counts for every row on the current page at once. These queries only run for the HTML table and row pages, and for JSON that asks for the ``m2m`` extra.
 
 Each of these queries is subject to the :ref:`setting_facet_time_limit_ms` time limit. If a query takes longer than that, the cells for that relationship show "timed out", and the rest of the page is shown as normal. The same limit applies to the counts in the delete row dialog and the alter table dialog.
 
@@ -747,7 +746,7 @@ Limits
      - 10,000, shown as "10,000+"
    * - Links shown for each related row, when a pair can be linked more than once
      - 10, with a "+ more" link
-   * - Characters of each text value of an extra column shown in pills and the ``m2m`` and ``m2m_rows`` extras
+   * - Characters of each text value of an extra column shown in pills and the ``m2m`` extra
      - 100, unless ``?_m2m_full=1``
    * - ``add``, ``update`` and ``remove`` items in one request
      - 1,000 in each list for the link API, 1,000 in all for the ``m2m`` key of the row update and row insert APIs
@@ -765,7 +764,7 @@ On a build of SQLite without them, relationships are not displayed, and nothing 
 
 - The table and row pages have no relationship columns or "Related rows" section, the filter form has no "Related tables" group (``?_m2m.`` filters in the URL are kept when the form is submitted), and ``?_facet_m2m=`` facets are not suggested.
 - The row edit and insert row dialogs have no fields for relationships, and the delete row dialog does not offer to delete links.
-- ``?_extra=m2m`` returns ``{}`` with an ``m2m_error`` key that says why, ``?_extra=m2m_rows`` adds nothing to the rows, and ``?_extra=m2m_through`` adds no ``through`` column and reports ``m2m_through_error``.
+- ``?_extra=m2m`` returns ``{}`` with an ``m2m_error`` key that says why, and ``?_extra=m2m_through`` on a table filtered with ``?_m2m.NAME=value`` returns ``{}`` with an ``m2m_through_error`` key.
 
 Everything else works, because it does not use the JSON functions:
 

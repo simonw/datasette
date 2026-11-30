@@ -377,6 +377,8 @@ Requesting an ``_extra`` name that does not exist returns a ``400`` error in the
     table_extras(cog)
 .. ]]]
 
+.. _json_api_extras_table:
+
 Table JSON responses
 ~~~~~~~~~~~~~~~~~~~~
 
@@ -992,68 +994,32 @@ The available table extras are listed below.
           }
         }
 
-``m2m_rows``
-    Adds the data from the ``m2m`` extra to each row as virtual columns, one per many-to-many relationship, at the end of the row. Each value is an object like ``{"junction": "movie_actors", "table": "people", "total": 315, "truncated": true, "items": [{"value": 7, "label": "Ada", "links": [{"path": "1,7", "url": "/db/movie_actors/1,7"}]}]}``, with ``"total_capped": true`` if the count stopped at 10,000. If the relationship has ``pill_columns``, each link has their values as ``through``. A relationship with the same name as a column is called ``_m2m.NAME``. Works with every ``?_shape=``. (May execute additional queries.)
-
-    Shape abbreviated from /fixtures/roadside_attractions.json?_extra=m2m_rows - this extra adds keys to the rows rather than a key of its own.
-
-    .. code-block:: json
-
-        {
-          "rows": [
-            {
-              "pk": 4,
-              "name": "Bigfoot Discovery Museum",
-              "roadside_attraction_characteristics": {
-                "junction": "roadside_attraction_characteristics",
-                "table": "attraction_characteristic",
-                "total": 2,
-                "truncated": false,
-                "items": [
-                  {
-                    "value": 2,
-                    "label": "Paranormal",
-                    "links": [
-                      {
-                        "path": "3",
-                        "url": "/fixtures/roadside_attraction_characteristics/3"
-                      }
-                    ]
-                  },
-                  {
-                    "value": 1,
-                    "label": "Museum",
-                    "links": [
-                      {
-                        "path": "5",
-                        "url": "/fixtures/roadside_attraction_characteristics/5"
-                      }
-                    ]
-                  }
-                ]
-              }
-            }
-          ]
-        }
-
 ``m2m_through``
-    When the table is filtered by exactly one ``?_m2m.J=value`` filter, adds a ``_m2m.J.through`` virtual column to each row holding the junction table's extra columns, such as a ``role``, for the junction table row that links it to that value. If the junction table can link the same pair of rows more than once the value is a list, with one object for each link, up to 10 of them, and a ``_m2m.J.through_truncated`` column is ``true`` for rows with more. If reading the links takes longer than ``facet_time_limit_ms`` or fails, the rows get no ``through`` column and the response has an ``m2m_through_error`` message. (May execute additional queries.)
+    When the table is filtered by exactly one ``?_m2m.J=value`` filter, the junction table rows that link each row to that value, with the values of the junction table's extra columns, such as a ``role``. ``relationship`` is the name of the relationship, ``J``, and ``rows`` maps the path of each row on the page to its ``links``, using the same row paths as the ``m2m`` extra. ``links`` is a list with one entry for each junction table row, with its ``path``, ``url`` and extra column values as ``through``. A junction table that can link the same pair of rows more than once lists up to 10 of them, with ``links_truncated`` set to ``true`` if there are more. This extra is ``null`` without exactly one ``?_m2m.J=value`` filter, or if the junction table has no extra columns. If reading the links takes longer than ``facet_time_limit_ms`` or fails, or SQLite lacks its JSON functions, it is ``{}`` and the response has an ``m2m_through_error`` message. (May execute additional queries.)
 
-    From a table filtered with ``?_m2m.movie_actors=8``. This extra adds a key to the rows rather than a key of its own.
+    Shape abbreviated from /m2m/people.json?_m2m.movie_actors=1&_extra=m2m_through.
 
     .. code-block:: json
 
         {
-          "rows": [
-            {
-              "id": 27,
-              "name": "Anita Thompson",
-              "_m2m.movie_actors.through": {
-                "role": "Cameo"
-              }
+          "relationship": "movie_actors",
+          "rows": {
+            "177": {
+              "links": [
+                {
+                  "path": "1,177",
+                  "url": "/m2m/movie_actors/1,177",
+                  "through": {
+                    "role": "Narrator"
+                  }
+                }
+              ],
+              "links_truncated": false
             }
-          ]
+          }
         }
+
+.. _json_api_extras_row:
 
 Row JSON responses
 ~~~~~~~~~~~~~~~~~~
@@ -1474,49 +1440,7 @@ The following extras are available for row JSON responses.
           }
         }
 
-``m2m_rows``
-    Adds the data from the ``m2m`` extra to each row as virtual columns, one per many-to-many relationship, at the end of the row. Each value is an object like ``{"junction": "movie_actors", "table": "people", "total": 315, "truncated": true, "items": [{"value": 7, "label": "Ada", "links": [{"path": "1,7", "url": "/db/movie_actors/1,7"}]}]}``, with ``"total_capped": true`` if the count stopped at 10,000. If the relationship has ``pill_columns``, each link has their values as ``through``. A relationship with the same name as a column is called ``_m2m.NAME``. Works with every ``?_shape=``. (May execute additional queries.)
-
-    Shape abbreviated from /fixtures/roadside_attractions.json?_extra=m2m_rows - this extra adds keys to the rows rather than a key of its own.
-
-    .. code-block:: json
-
-        {
-          "rows": [
-            {
-              "pk": 4,
-              "name": "Bigfoot Discovery Museum",
-              "roadside_attraction_characteristics": {
-                "junction": "roadside_attraction_characteristics",
-                "table": "attraction_characteristic",
-                "total": 2,
-                "truncated": false,
-                "items": [
-                  {
-                    "value": 2,
-                    "label": "Paranormal",
-                    "links": [
-                      {
-                        "path": "3",
-                        "url": "/fixtures/roadside_attraction_characteristics/3"
-                      }
-                    ]
-                  },
-                  {
-                    "value": 1,
-                    "label": "Museum",
-                    "links": [
-                      {
-                        "path": "5",
-                        "url": "/fixtures/roadside_attraction_characteristics/5"
-                      }
-                    ]
-                  }
-                ]
-              }
-            }
-          ]
-        }
+.. _json_api_extras_query:
 
 Query JSON responses
 ~~~~~~~~~~~~~~~~~~~~
@@ -1699,17 +1623,16 @@ The following extras are available for arbitrary SQL query responses and stored,
 Many-to-many relationships
 --------------------------
 
-The :ref:`many-to-many relationships <many_to_many>` that Datasette shows on table and row pages are available in table and row JSON using three extras. All three run extra queries, so table and row JSON only include many-to-many data when one of them is requested.
+The :ref:`many-to-many relationships <many_to_many>` that Datasette shows on table and row pages are available in table and row JSON using two extras. Both run extra queries, so table and row JSON only include many-to-many data when one of them is requested. Neither changes the ``rows`` of the response.
 
 - ``?_extra=m2m`` adds an ``"m2m"`` key describing each relationship, with the related rows of every row on the page. See :ref:`json_api_m2m_extra`.
-- ``?_extra=m2m_rows`` adds the related rows to the rows themselves. See :ref:`json_api_m2m_rows`.
-- ``?_extra=m2m_through`` adds the :ref:`extra columns <many_to_many_extra_columns>` of the matching link to each row of a table filtered by a relationship. See :ref:`json_api_m2m_through`.
+- ``?_extra=m2m_through`` adds an ``"m2m_through"`` key with the :ref:`extra columns <many_to_many_extra_columns>` of the matching links of each row of a table filtered by a relationship. See :ref:`json_api_m2m_through`.
 
-These :ref:`special table arguments <json_api_table_arguments>` change what the ``m2m`` and ``m2m_rows`` extras return:
+These :ref:`special table arguments <json_api_table_arguments>` change what the ``m2m`` extra returns:
 
 - ``?_m2m_size=N`` sets how many related rows are returned for each row, up to 100. The default is 5 for table JSON and 20 for row JSON. It counts related rows, not the links between them.
 - ``?_m2m_full=1`` returns the text values of extra columns in full, rather than cut to 100 characters, see :ref:`json_api_m2m_truncated`.
-- ``?_nom2m=1`` makes the ``m2m`` extra return ``{}`` and the ``m2m_rows`` extra add nothing to the rows. It does not affect the ``m2m_through`` extra.
+- ``?_nom2m=1`` makes the ``m2m`` extra return ``{}``. It does not affect the ``m2m_through`` extra.
 
 These extras are ignored by :ref:`CSV and TSV exports <csv_export>`, which only include the table's own columns.
 
@@ -1830,7 +1753,7 @@ Each relationship is keyed by its :ref:`name <many_to_many_names>` and has the f
 ``unique_pair``
     ``true`` if the junction table can link a pair of rows only once: its primary key, or a unique index without a ``where`` clause, is exactly the two foreign key columns, in either order. If it is ``false`` the same pair can be linked more than once, and removing the related row with the link API removes every link between them.
 ``pill_columns``, ``pill_columns_more`` and ``pill_columns_error``
-    ``pill_columns`` lists the extra columns whose values are shown in each related row's pill on the table and row pages, as described in :ref:`many_to_many_pill_columns`, or is an empty list if none are shown. These are also the columns included in ``through`` by the :ref:`m2m_rows extra <json_api_m2m_rows>`. ``pill_columns_more`` is the number of the junction table's other extra columns, not counting its primary key columns, which the pills show as "+N" after the values: ``2`` for ``movie_crew (movie_id, person_id, job, department, credited)`` configured to show just ``job``. It is ``0`` when ``pill_columns`` is configured as ``false`` or ``[]``, or could not be used. A link gets a right half in its pill if it has a non-empty value in one of the ``pill_columns``, or if ``pill_columns_more`` is not ``0``. The tooltip of that right half lists every value in the link's ``through``. ``pill_columns_error`` is a message saying why the ``pill_columns`` :ref:`configuration <table_configuration_m2m>` of the relationship could not be used, such as an unknown column name, in which case ``pill_columns`` is empty, otherwise ``null``.
+    ``pill_columns`` lists the extra columns whose values are shown in each related row's pill on the table and row pages, as described in :ref:`many_to_many_pill_columns`, or is an empty list if none are shown. ``pill_columns_more`` is the number of the junction table's other extra columns, not counting its primary key columns, which the pills show as "+N" after the values: ``2`` for ``movie_crew (movie_id, person_id, job, department, credited)`` configured to show just ``job``. It is ``0`` when ``pill_columns`` is configured as ``false`` or ``[]``, or could not be used. A link gets a right half in its pill if it has a non-empty value in one of the ``pill_columns``, or if ``pill_columns_more`` is not ``0``. The tooltip of that right half lists every value in the link's ``through``. ``pill_columns_error`` is a message saying why the ``pill_columns`` :ref:`configuration <table_configuration_m2m>` of the relationship could not be used, such as an unknown column name, in which case ``pill_columns`` is empty, otherwise ``null``.
 ``timed_out`` and ``error``
     ``timed_out`` is ``true`` if the query for this relationship took longer than :ref:`setting_facet_time_limit_ms`, and ``error`` is an error message if the query failed. In both cases ``rows`` is an empty object.
 ``rows``
@@ -1941,95 +1864,97 @@ Text values in ``through`` longer than 100 characters are cut to their first 100
       ]
     }
 
-Add ``?_m2m_full=1`` to get every value in full, with no ``truncated`` keys, as the row edit dialog does. ``?_m2m_full=0``, ``false``, ``off``, ``no`` or an empty value mean the values are cut. This applies to the ``m2m`` and ``m2m_rows`` extras, for tables and rows, and to the pills on the HTML table and row pages. The ``m2m_through`` extra, and the responses of the write APIs, always return values in full.
-
-.. _json_api_m2m_rows:
-
-The m2m_rows extra
-~~~~~~~~~~~~~~~~~~
-
-``?_extra=m2m_rows`` adds the same data to the rows themselves, as a key at the end of each row for every relationship. Abbreviated from ``/m2m/movies.json?_extra=m2m_rows&_col=title&_m2m_size=1&_size=1``, showing two of that table's relationships:
-
-.. code-block:: json
-
-    {
-      "rows": [
-        {
-          "id": 1,
-          "title": "The Iron Orchard",
-          "movie_actors": {
-            "junction": "movie_actors",
-            "table": "people",
-            "total": 3,
-            "truncated": true,
-            "items": [
-              {
-                "value": 181,
-                "label": "Ada Perlman 181",
-                "links": [
-                  {
-                    "path": "1,181",
-                    "url": "/m2m/movie_actors/1,181",
-                    "through": {
-                      "role": "Supporting"
-                    }
-                  }
-                ]
-              }
-            ]
-          },
-          "movie_tags": {
-            "junction": "movie_tags",
-            "table": "tags",
-            "total": 0,
-            "truncated": false,
-            "items": []
-          }
-        }
-      ]
-    }
-
-The value is always an object with ``junction`` (the junction table), ``table`` (the related table), ``total``, ``truncated`` and ``items`` keys, even for a row with no related rows. ``"total_capped": true`` is added if the count stopped at 10,000. The value is ``null`` for every row if the query for that relationship timed out or failed.
-
-The items do not include a ``url``, but each has the same :ref:`links <json_api_m2m_links>` as in the ``m2m`` extra, with ``links_truncated`` if there were more than 10. Each link's ``through`` has the values of the relationship's ``pill_columns`` (see the :ref:`m2m extra <json_api_m2m_extra>`), and only those, and ``truncated`` lists those of them that were cut to 100 characters. Above, ``movie_actors`` shows its one extra column, ``role``. Links of relationships with no ``pill_columns`` have no ``through``. The ``m2m`` extra's links have the values of every extra column, which the table and row pages use for the tooltips of the pills, while ``m2m_rows`` keeps to the values the pills show.
-
-If a relationship has the same name as a column in the table, its key is ``_m2m.NAME`` instead.
-
-This works with every :ref:`?_shape= <json_api_shapes>`, including ``?_shape=array&_nl=on``. With ``?_shape=arrays`` the values are appended to each row's list, and ``?_extra=columns`` includes the relationship names at the end of the list of columns. On a row page the keys are added to ``"row"``. ``m2m_rows`` can be combined with the ``m2m`` extra.
+Add ``?_m2m_full=1`` to get every value in full, with no ``truncated`` keys, as the row edit dialog does. ``?_m2m_full=0``, ``false``, ``off``, ``no`` or an empty value mean the values are cut. This applies to the ``m2m`` extra, for tables and rows, and to the pills on the HTML table and row pages. The ``m2m_through`` extra, and the responses of the write APIs, always return values in full.
 
 .. _json_api_m2m_through:
 
 The m2m_through extra
 ~~~~~~~~~~~~~~~~~~~~~
 
-When a table is filtered using exactly one :ref:`?_m2m.NAME=value <json_api_table_m2m>` filter, ``?_extra=m2m_through`` adds the :ref:`extra columns <many_to_many_extra_columns>` of the link between each row and that value, as a ``_m2m.NAME.through`` key. ``/m2m/people.json?_m2m.movie_actors=1&_extra=m2m_through`` returns the actors in movie 1, with their roles in that movie (abbreviated):
+When a table is filtered using exactly one :ref:`?_m2m.NAME=value <json_api_table_m2m>` filter, ``?_extra=m2m_through`` adds an ``"m2m_through"`` key with the :ref:`extra columns <many_to_many_extra_columns>` of the links between each row and that value. ``/m2m/people.json?_m2m.movie_actors=1&_extra=m2m_through&_size=2`` returns the first two actors in movie 1, with their roles in that movie (abbreviated):
 
 .. code-block:: json
 
     {
+      "m2m_through": {
+        "relationship": "movie_actors",
+        "rows": {
+          "37": {
+            "links": [
+              {
+                "path": "1,37",
+                "url": "/m2m/movie_actors/1,37",
+                "through": {
+                  "role": null
+                }
+              }
+            ],
+            "links_truncated": false
+          },
+          "177": {
+            "links": [
+              {
+                "path": "1,177",
+                "url": "/m2m/movie_actors/1,177",
+                "through": {
+                  "role": "Narrator"
+                }
+              }
+            ],
+            "links_truncated": false
+          }
+        }
+      },
       "rows": [
         {
           "id": 37,
-          "name": "Barbara Clarke 37",
-          "_m2m.movie_actors.through": {
-            "role": null
-          }
+          "name": "Barbara Clarke 37"
         },
         {
           "id": 177,
-          "name": "Barbara Hamilton 177",
-          "_m2m.movie_actors.through": {
-            "role": "Narrator"
-          }
+          "name": "Barbara Hamilton 177"
         }
       ]
     }
 
-The columns included are the ``extra_columns`` of the :ref:`m2m extra <json_api_m2m_extra>`, and their values are never cut short. If the junction table can link the same pair of rows more than once (``unique_pair`` is ``false``) the value is a list with an object for each link, in primary key order, even if there is only one, up to 10 of them, and each row also gets a ``_m2m.NAME.through_truncated`` key that is ``true`` if there were more.
+``relationship`` is the name of the relationship used by the filter. ``rows`` maps the path of each row on the page to its links, using the same row paths as the ``rows`` of the :ref:`m2m extra <json_api_m2m_extra>`. Every row on the page is included, apart from rows whose linking column is ``null``. The linking column is read for every row even if it is left out of the page with ``?_col=`` or ``?_nocol=``.
 
-If reading the links takes longer than :ref:`setting_facet_time_limit_ms` or fails, or SQLite does not have its :ref:`JSON functions <many_to_many_json>`, the rows get no ``through`` key and the response has a top-level ``m2m_through_error`` key with the message, the same way the ``m2m`` extra reports ``m2m_error``. The row edit dialog shows that message in the relationship's field when it pages through links.
+``links`` is always a list, with one entry for each junction table row that links the row to the filter's value, like the :ref:`links <json_api_m2m_links>` of the ``m2m`` extra: ``path`` and ``url`` are the junction table row's path and the URL of its row page, and ``through`` has the values of the ``extra_columns`` of the relationship, never cut short. A junction table that links each pair of rows at most once (``unique_pair`` is ``true``) gives one link. One that can link the same pair more than once gives a link for each junction table row, in primary key order, up to 10 of them, and ``links_truncated`` is ``true`` if there were more. ``/m2m/users.json?_m2m.reviews=40&_extra=m2m_through`` returns the users who reviewed movie 40, one of whom reviewed it twice (abbreviated):
 
-The extra has no effect on table JSON without a single ``?_m2m.NAME=value`` filter, or if the junction table has no extra columns. ``?_nom2m=1`` does not affect it. It is only available for table JSON, not for row JSON.
+.. code-block:: json
+
+    {
+      "m2m_through": {
+        "relationship": "reviews",
+        "rows": {
+          "1": {
+            "links": [
+              {
+                "path": "83",
+                "url": "/m2m/reviews/83",
+                "through": {
+                  "stars": 2,
+                  "body": "First impression: not for me."
+                }
+              },
+              {
+                "path": "84",
+                "url": "/m2m/reviews/84",
+                "through": {
+                  "stars": 5,
+                  "body": "Second viewing: I was wrong."
+                }
+              }
+            ],
+            "links_truncated": false
+          }
+        }
+      }
+    }
+
+If reading the links takes longer than :ref:`setting_facet_time_limit_ms` or fails, or SQLite does not have its :ref:`JSON functions <many_to_many_json>`, ``m2m_through`` is ``{}`` and the response has a top-level ``m2m_through_error`` key with the message, the same way the ``m2m`` extra reports ``m2m_error``. The row edit dialog shows that message in the relationship's field when it pages through links.
+
+``m2m_through`` is ``null`` for table JSON without exactly one ``?_m2m.NAME=value`` filter, or if the junction table has no extra columns. ``?_nom2m=1`` does not affect it. It is only available for table JSON, not for row JSON. The rows of the response are the same with or without it, whatever the :ref:`?_shape= <json_api_shapes>`: shapes that return only the rows, such as ``?_shape=array``, leave it out.
 
 .. _TableCountView:
 
@@ -2296,13 +2221,13 @@ Special table arguments
     Disable the ``select count(*)`` query used on this page - a count of ``None`` will be returned instead.
 
 ``?_m2m_size=N``
-    The number of related rows to show for each :ref:`many-to-many relationship <many_to_many>`, up to 100. Defaults to 5 on the table page and 20 on the row page. Also applies to the :ref:`m2m and m2m_rows extras <json_api_m2m>` and the responses of the :ref:`link API <M2MWriteView>`. A larger value is treated as 100, and a value that is not an integer, or is negative, returns a ``400`` error. ``?_m2m_size=0`` returns just the counts.
+    The number of related rows to show for each :ref:`many-to-many relationship <many_to_many>`, up to 100. Defaults to 5 on the table page and 20 on the row page. Also applies to the :ref:`m2m extra <json_api_m2m>` and the responses of the :ref:`link API <M2MWriteView>`. A larger value is treated as 100, and a value that is not an integer, or is negative, returns a ``400`` error. ``?_m2m_size=0`` returns just the counts.
 
 ``?_m2m_full=1``
-    Return the text values of the extra columns of :ref:`many-to-many <many_to_many>` links in full, rather than cut to 100 characters, in the pills on the HTML table and row pages and in the ``m2m`` and ``m2m_rows`` extras. See :ref:`json_api_m2m_truncated`.
+    Return the text values of the extra columns of :ref:`many-to-many <many_to_many>` links in full, rather than cut to 100 characters, in the pills on the HTML table and row pages and in the ``m2m`` extra. See :ref:`json_api_m2m_truncated`.
 
 ``?_nom2m=1``
-    Remove the :ref:`many-to-many relationship <many_to_many>` columns from the HTML table page and the "Related rows" section from the row page, skipping the queries used to fetch them. In JSON, the ``m2m`` extra returns ``{}`` and the ``m2m_rows`` extra adds nothing. ``?_extra=m2m_through``, ``?_m2m.`` filters and ``?_facet_m2m=`` are not affected.
+    Remove the :ref:`many-to-many relationship <many_to_many>` columns from the HTML table page and the "Related rows" section from the row page, skipping the queries used to fetch them. In JSON, the ``m2m`` extra returns ``{}``. ``?_extra=m2m_through``, ``?_m2m.`` filters and ``?_facet_m2m=`` are not affected.
 
 .. _expand_foreign_keys:
 
@@ -2991,7 +2916,7 @@ The response says how many junction table rows were deleted for each relationshi
 
 Everything happens in one transaction: the links are deleted and the references cleared first, then the row is deleted. If any part of it fails, such as a trigger that stops the row being deleted, nothing is changed, and the response is a ``400`` error. Every check described below is made before anything is written: if one fails, nothing is changed and the row is not deleted.
 
-To see what points at a row before deleting it, request the row JSON with ``?_extra=m2m,foreign_key_tables,foreign_key_details&_m2m_size=0``. The ``m2m`` extra gives each relationship's name, its count and whether the actor can delete its links (``can_remove``). The ``foreign_key_tables`` extra counts the rows in each table that reference the row through a foreign key, up to 10,000, and the ``foreign_key_details`` extra has an item for each of those foreign keys, in the same order, that says whether it can be cleared (``can_clear``, with a ``cannot_clear_reason``), its name for ``clear_references`` (``reference``) and its ``ON DELETE`` action (``on_delete``). Match the items of the two extras on ``other_table`` and ``other_column``. For a reference from a junction table whose links ``delete_m2m`` can delete, ``foreign_key_details`` also gives the relationship name (``m2m``) and whether the actor can delete them (``can_remove``), whether or not the ``m2m`` extra lists the relationship: it does not list relationships that the :ref:`m2m table configuration <table_configuration_m2m>` hides, and lists none without SQLite's JSON functions. This is what the row delete dialog uses.
+To see what points at a row before deleting it, request the row JSON with ``?_extra=m2m,foreign_key_tables,foreign_key_details&_m2m_size=0``, as the row delete dialog does. ``m2m`` lists the row's relationships and their counts, ``foreign_key_tables`` counts the rows in each table that reference it, and ``foreign_key_details`` says, for each of those foreign keys, whether it can be cleared and the ``reference`` name to pass to ``clear_references``. Match the items of the last two on ``other_table`` and ``other_column``. Each extra is described in full under :ref:`json_api_extras_row`.
 
 .. _RowDeleteView_delete_m2m:
 

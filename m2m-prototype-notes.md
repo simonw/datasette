@@ -4,11 +4,10 @@ Branch `m2m-prototype`. This builds on the existing `?_m2m.JUNCTION=value` filte
 
 Code:
 
-- `datasette/m2m.py`: detection (`displayed_m2m_relations_for_table`, `DisplayedM2M`), prefetch (`fetch_m2m_items`, `m2m_data_for_rows`), and inline rows (`inline_m2m_rows`, `inline_m2m_through`)
+- `datasette/m2m.py`: detection (`displayed_m2m_relations_for_table`, `DisplayedM2M`), prefetch (`fetch_m2m_items`, `m2m_data_for_rows`), and the `m2m_through` data (`m2m_through_for_rows`)
 - `datasette/m2m_html.py`: HTML cells and the row page sections
-- `datasette/views/table_extras.py`: the `m2m`, `m2m_rows`, `m2m_through` extras (public) and `m2m_columns` (internal, HTML only)
+- `datasette/views/table_extras.py`: the `m2m` and `m2m_through` extras (public) and `m2m_columns` (internal, HTML only)
 - `datasette/views/m2m_write.py`: `M2MWriteView`
-- `datasette/renderer.py`: `INLINE_ROW_EXTRAS` merges `m2m_rows` and `m2m_through` into the rows
 - Templates: `_table.html`, `table.html` (mobile card labels), `row.html`. CSS is at the end of `app.css`.
 - Tests: `tests/test_m2m.py`. Demo database: `demos/m2m/build_demo.py`
 
@@ -80,7 +79,7 @@ from page
 - Items are ordered by the far key, descending. The label comes from `db.label_column_for_table(other)`, falling back to `str(value)`.
 - The query runs with `facet_time_limit_ms`. A `QueryInterrupted` sets `timed_out: true` and a `sqlite3.Error` sets `error`. Either way the page still renders, with the cell showing "timed out".
 - Integer and text keys go through JSON with their own types, and SQLite affinity handles the comparisons. A text primary key `'1'` works (tested). Blob keys are skipped.
-- `?_nom2m=1` turns this off: the HTML columns and row page section go, the `m2m` extra returns `{}` and `m2m_rows` adds nothing. Plain JSON never runs these queries anyway (only with `?_extra=m2m`/`m2m_rows`). Documented behaviour: `?_nom2m=1` does not affect `?_extra=m2m_through` (only computed when requested, from the `?_m2m.` filter's junction rows; the link editor uses it together with `_nom2m=1`), `?_m2m.` filters or `?_facet_m2m=` (`m2m_disabled()` is only checked by the `m2m` extra and the row page). Pinned by `test_nom2m_scope`.
+- `?_nom2m=1` turns this off: the HTML columns and row page section go, the `m2m` extra returns `{}`. Plain JSON never runs these queries anyway (only with `?_extra=m2m`). Documented behaviour: `?_nom2m=1` does not affect `?_extra=m2m_through` (only computed when requested, from the `?_m2m.` filter's junction rows; the link editor uses it together with `_nom2m=1`), `?_m2m.` filters or `?_facet_m2m=` (`m2m_disabled()` is only checked by the `m2m` extra and the row page). Pinned by `test_nom2m_scope`.
 - Performance depends on an index on the junction's near column. A compound primary key `(a, b)` covers `a`. In the demo, movie 41 has 10,000 actors and the row page renders in a few ms.
 
 ## JSON
@@ -113,31 +112,23 @@ from page
 
 The "see all" `url` is `/db/OTHER?_m2m.<reverse_name>=<key>`. `reverse_name` is `junction`, or `junction.near_column` for self-referential junctions or when the plain junction name would be ambiguous from the other table's side.
 
-### `?_extra=m2m_rows` (table and row JSON): the same data inline in each row
-
-Each auto-displayed relationship becomes a virtual column at the end of every row:
-
-```json
-{"id": 1, "title": "...", "movie_actors": {"total": 3, "truncated": true,
-  "items": [{"value": 181, "label": "Ada Perlman 181"}]}}
-```
-
-- The value is always this object, never a bare list. `total_capped: true` is only included when the count was capped. Items have no `url`.
-- A row with nothing related gets `{"total": 0, "truncated": false, "items": []}`. A relationship that timed out gets `null`.
-- If the relationship name is also a real column of the table, the key is `_m2m.NAME`.
-- This works with `_shape=objects`, `array`, `arrays`, `object` and `_nl=on`. `arrays` appends the values to each row, and `?_extra=columns` lists the virtual columns too. On a row page they appear in `"row"`.
-- It can be combined with `?_extra=m2m`. `?_m2m_size=` applies to both.
-- How it works: the extra resolves to `{"columns": [...], "rows": [{...} per row]}`, and `json_renderer` pops it out of the page and merges it into the rows (`INLINE_ROW_EXTRAS`), so the key never shows up at the top level.
-
 ### `?_extra=m2m_through` (table JSON): junction payload
 
-When the request has exactly one `?_m2m.J=value` exact filter and J has payload columns (anything apart from the two foreign keys and an integer primary key), each row gets:
+When the request has exactly one `?_m2m.J=value` exact filter and J has payload columns (anything apart from the two foreign keys and an integer primary key), the response gets a top-level `m2m_through` key, keyed by the same row paths as the `m2m` extra's `rows` (`row_paths_for_rows()`):
 
 ```json
-"_m2m.movie_actors.through": {"role": "Cameo"}
+"m2m_through": {
+  "relationship": "movie_actors",
+  "rows": {
+    "177": {
+      "links": [{"path": "1,177", "url": "/m2m/movie_actors/1,177", "through": {"role": "Narrator"}}],
+      "links_truncated": false
+    }
+  }
+}
 ```
 
-This is prefetched with one query keyed on the page's keys. If there is more than one matching junction row, the first one wins. With no such filter, or no payload columns, it has no effect.
+`links` is always a list, one entry per junction row linking that row to the filter value, shaped like the links of the `m2m` extra (`path`, `url` and `through`, from the same query). This is prefetched with one query keyed on the page's keys, at most `M2M_LINKS_LIMIT` links per row. Every row with a non-null linking value is in `rows` (`links: []` if none matched). With no such filter, or no payload columns, the value is `null`. No extra changes `rows`: they always have the table's own columns only.
 
 ## HTML hooks
 
@@ -211,7 +202,7 @@ Permission flags: `can_add` and `can_remove` appear in the `m2m` extra, in the `
 
 ## CSV and TSV
 
-Decision: m2m data is never included in CSV or TSV export, streaming or not, whatever `?_extra=` says (`m2m_rows` and `m2m_through` are ignored by those renderers). Documented in `docs/many_to_many.rst` ("CSV and TSV export") and `docs/csv_export.rst`. Tested by `test_m2m_never_in_csv_or_tsv`.
+Decision: m2m data is never included in CSV or TSV export, streaming or not, whatever `?_extra=` says (`m2m` and `m2m_through` are ignored by those renderers). Documented in `docs/many_to_many.rst` ("CSV and TSV export") and `docs/csv_export.rst`. Tested by `test_m2m_never_in_csv_or_tsv`.
 
 ## Decisions taken where the brief left latitude
 
@@ -223,7 +214,7 @@ Decision: m2m data is never included in CSV or TSV export, streaming or not, wha
 - The m2m extras are flagged `expensive`.
 - Inline values are `null` for a relationship that timed out, not a fake zero.
 - Detection fails soft: any exception (not only a timeout) while finding the relationships or setting up the prefetch is logged (`datasette.m2m` logger), the table and row pages render with no relationship columns, the filter form leaves out "Related tables", facet suggestions leave out `m2m`, and the `m2m` extra is `{}` with a top-level `m2m_error` message (a new key, so existing consumers that iterate `m2m` are unaffected). `BadRequest` from a bad `?_m2m_size=` still propagates. Explicit `?_m2m.` filters and `?_facet_m2m=` and the write APIs still raise, as a 500 with the message.
-- Without SQLite's JSON functions (`supports_json()` false, e.g. 3.25 built without `-DSQLITE_ENABLE_JSON1`): `m2m_data_for_rows()` returns `M2MUnavailable(M2M_NEEDS_JSON)` before any query, so pages/extras/dialogs show nothing and `m2m_error` explains; `inline_m2m_through()` returns its unavailable value; facet suggestions skip m2m; `m2m_filters` is empty and `form_hidden_args` keeps `?_m2m.` keys as hidden fields. Filters, `?_facet_m2m=`, write APIs (response gets `m2m_error` instead of items), delete, `/-/m2m`, create/drop do not use JSON functions. Create/alter only compute `visible_schema_names()` (bulk `allowed_resources`) when relationships are being created. Caveat: main's own permission SQL uses `json_each`/`json_group_array`, so on such a build Datasette itself 500s on table pages; ~1,560 of main's tests fail there.
+- Without SQLite's JSON functions (`supports_json()` false, e.g. 3.25 built without `-DSQLITE_ENABLE_JSON1`): `m2m_data_for_rows()` returns `M2MUnavailable(M2M_NEEDS_JSON)` before any query, so pages/extras/dialogs show nothing and `m2m_error` explains; `m2m_through_for_rows()` returns its unavailable value; facet suggestions skip m2m; `m2m_filters` is empty and `form_hidden_args` keeps `?_m2m.` keys as hidden fields. Filters, `?_facet_m2m=`, write APIs (response gets `m2m_error` instead of items), delete, `/-/m2m`, create/drop do not use JSON functions. Create/alter only compute `visible_schema_names()` (bulk `allowed_resources`) when relationships are being created. Caveat: main's own permission SQL uses `json_each`/`json_group_array`, so on such a build Datasette itself 500s on table pages; ~1,560 of main's tests fail there.
 
 ## Known gaps
 
@@ -285,9 +276,9 @@ Code: the "Many-to-many link editor" section near the end of `datasette/static/e
 
 ## Extra columns (step 1: visible, and removal says what it deletes)
 
-"Extra columns" is the user-facing name (UI text and docs) for a junction table's columns other than its two foreign keys, an `INTEGER` primary key (rowid) and generated columns. Code that predates this keeps `through` (`m2m_through`, `_m2m.J.through`); internal helpers in `datasette/m2m.py`:
+"Extra columns" is the user-facing name (UI text and docs) for a junction table's columns other than its two foreign keys, an `INTEGER` primary key (rowid) and generated columns. Code that predates this keeps `through` (`m2m_through`, the `through` of links); internal helpers in `datasette/m2m.py`:
 
-- `junction_extra_columns(db, relation)` returns the `Column` objects; shared by `_displayed_from_relation`, `inline_m2m_through` and the write view's "required column" check (`extra_column_required()`). Generated columns are now excluded from `m2m_through` too.
+- `junction_extra_columns(db, relation)` returns the `Column` objects; shared by `_displayed_from_relation`, `m2m_through_for_rows` and the write view's "required column" check (`extra_column_required()`). Generated columns are now excluded from `m2m_through` too.
 - `junction_pair_is_unique(db, relation)`: the junction's primary key is exactly the two foreign key columns, or a non-partial unique index is exactly those two, in either order. The index lookup runs the `PRAGMA index_list` / `PRAGMA index_info` statements, cached with `_cached_schema_lookup(("m2m_unique_indexes", junction))`.
 - `DisplayedM2M` gained `extra_columns`, `unique_pair` and `junction_order` (the junction's pks, or `rowid`, used to order a non-unique pair's rows).
 
@@ -305,13 +296,13 @@ Always present (`[]` for plain junctions). (Superseded by "Links, truncation and
 - unique pair: `"through": {"role": "Lead"}` (the object, values can be null)
 - non-unique pair: `"through": [{...}, {...}]` (one object per junction row, primary key order, at most `M2M_THROUGH_ROWS_LIMIT` = 10) plus `"junction_rows": 2` (the uncapped count)
 
-The shape is decided per relationship by `unique_pair`, so a client branches once. Plain junctions are unchanged. The values come from the same single prefetch query: the `items` subquery now selects the shown far keys first (`limit :m2m_size`), then for each one a correlated `json_group_array(json_object(...))` over the junction rows for (near, far), plus `count(*)` for non-unique pairs. That is one indexed lookup per shown item, no extra queries. Blob values become `'<Binary: N bytes>'` strings (JSON cannot hold blobs). (Since "Extra column values in pills" below, pills and `m2m_rows` show the `pill_columns` subset.) The write API response includes it (it reuses `m2m_data_for_rows`).
+The shape is decided per relationship by `unique_pair`, so a client branches once. Plain junctions are unchanged. The values come from the same single prefetch query: the `items` subquery now selects the shown far keys first (`limit :m2m_size`), then for each one a correlated `json_group_array(json_object(...))` over the junction rows for (near, far), plus `count(*)` for non-unique pairs. That is one indexed lookup per shown item, no extra queries. Blob values become `'<Binary: N bytes>'` strings (JSON cannot hold blobs). (Since "Extra column values in pills" below, pills show the `pill_columns` subset.) The write API response includes it (it reuses `m2m_data_for_rows`).
 
-`?_extra=m2m_through` follows the same rule: an object for unique pairs, a list of objects (all junction rows, primary key order) for non-unique pairs. Previously "first one wins". It is not affected by `?_nom2m=1` (documented), which the editor relies on.
+`?_extra=m2m_through` gives every junction row of a pair, in primary key order, as its `links`. It is not affected by `?_nom2m=1` (documented), which the editor relies on.
 
 ### Editor
 
-- "Show more" / "Filter linked" add `_extra=m2m_through` to the `/db/OTHER.json?_m2m.REVERSE=KEY` URL when the relationship has extra columns, and read the `_m2m.*.through` key from each row (`m2mItemFromTableRow`). Items from either source are normalised to `{value, label, url, throughRows: [...], junctionRows}` (`m2mItemFromEntry`, `m2mNormalizeThrough`).
+- "Show more" / "Filter linked" add `_extra=m2m_through`, `_extra=primary_keys` and `_extra=column_details` to the `/db/OTHER.json?_m2m.REVERSE=KEY` URL when the relationship has extra columns, work out each row's path with `rowPathFromRowData()` from `edit-tools-rows.js` and read `m2m_through.rows[path]` (`m2mFetchLinkedRows`, `m2mItemFromTableRow`). Items from either source are normalised to `{value, label, url, throughRows: [...], junctionRows}` (`m2mItemFromEntry`, `m2mNormalizeThrough`).
 - Chips: `Ada Lovelace · Lead`, `Grace Hopper · Editor · Editorial · credited: 1` (numbers get their column name, `stars: 4`; text values alone), null/empty values skipped, each value truncated to 28 characters with `…`, and the whole label still ellipsised by CSS at phone width. `title` has the name and every `column: value` in full; a visually hidden span with the same text is the `aria-describedby` of the chip link and its button. All-null extras: just the name.
 - Non-unique pairs (decision): one chip per related row, `user1 · 2 rows`, with every junction row listed in the title (`1. stars: 2, body: ...`). One chip because the write API's `remove` takes the far value and deletes every matching junction row, so separate chips could not be removed separately.
 - Removal: `Ada Lovelace will be removed when you save, deleting role: Lead.`; for a non-unique pair `user1 will be removed when you save, deleting 2 rows from reviews: (1) stars: 2, body: ... (2) stars: 5, body: ...` (values up to 80 characters; `including` when more rows than were fetched). The message gets a muted red left border (`.m2m-editor-message-deletes`) when it describes deleted data. The struck-through chip keeps its extra values (struck) and its title adds the same sentence, so the information survives a later message. Undo unchanged.
@@ -332,7 +323,7 @@ The shape is decided per relationship by `unique_pair`, so a client branches onc
  "remove": [9]}
 ```
 
-- Key name `through`, matching the read side (`m2m` items, `_m2m.J.through`). Items have only `value` and `through` (400 `Invalid keys in add item: ...`). `through` may only name extra columns (400 `Unknown column for movie_actors: rol. Its extra columns are: role`, or `X has no extra columns to set`). Values: string, number, null, `{"$base64": true, "encoded": ...}` (via `decode_write_json_row`, as the insert/update APIs); booleans become 1/0; other types 400. Column types on the junction are checked with `_validate_column_types` (shared with the row update API). Parsing is `_parse_item()` in `m2m_write.py`.
+- Key name `through`, matching the read side (the links of `m2m` items and of `m2m_through`). Items have only `value` and `through` (400 `Invalid keys in add item: ...`). `through` may only name extra columns (400 `Unknown column for movie_actors: rol. Its extra columns are: role`, or `X has no extra columns to set`). Values: string, number, null, `{"$base64": true, "encoded": ...}` (via `decode_write_json_row`, as the insert/update APIs); booleans become 1/0; other types 400. Column types on the junction are checked with `_validate_column_types` (shared with the row update API). Parsing is `_parse_item()` in `m2m_write.py`.
 - Add: a required extra column (notnull, no default) missing or null is 400 `Cannot add 7 through movie_crew: column job must be set, for example {"value": 7, "through": {"job": ...}}`. This replaced the step-1 blanket refusal. Columns left out of `through` are left out of the insert, so database defaults apply. Adding an already-linked value is still a no-op (decision: its `through` values are ignored and it is not counted in `added`; use `update`). For non-unique pairs the same rule holds, so no duplicates are created.
 - Update: needs `update-row` on the junction (403 `Permission denied: need update-row on J`), `through` must be non-empty, refused for `unique_pair: false` (400 `Cannot update links through reviews: it can link the same pair of rows more than once, ...`), and a value that is not linked is 400 `Cannot update 3: it is not linked to this row`. SQLite errors (NOT NULL) are 400.
 - Order remove → update → add in one `execute_write_fn` (transaction): any failure, including "not linked" (raised as `_NotLinked` inside the write), rolls everything back. Tested by removing and updating the same value in one request.
@@ -559,7 +550,6 @@ CSS (end of the m2m block in `app.css`): `inline-flex` pill up to `min(24rem, 10
 ### JSON
 
 - `pill_columns` and `pill_columns_error` added to relationship metadata (`m2m` extra, `datasette-m2m-columns`, `/-/m2m`).
-- `m2m_rows` items gain `through` limited to `pill_columns` (object, or list + `junction_rows` for non-unique pairs), on table and row pages; no `through` when `pill_columns` is empty.
 - The `m2m` extra is unchanged: it already returned `through` with every extra column on table and row pages (since "Extra columns step 1"), so it was not shrunk to pill columns.
 
 ### Cost
@@ -604,16 +594,15 @@ The row edit and insert dialogs save the row and every relationship's changes wi
 
 ### `links` (replaces `through` and `junction_rows` on items)
 
-- Every item of the `m2m` extra, `m2m_rows` and the write API responses has `links`: always a list, one entry per junction row for that related row, `{"path", "url", "through"?, "truncated"?}`. `path` is `path_from_row_pks()` over the junction's primary key (rowid when it has none; `untyped_columns()` give `i:` typed encoding), `url` is `datasette.urls.row()`. `through` is omitted for junctions with no extra columns; in `m2m_rows` it is limited to `pill_columns` and omitted when there are none (`pill_link()`).
-- Same single prefetch query: per shown item a correlated `json_group_array` over the junction rows for (near, far) selecting `json_array(key_values, through_object, cut_flags)`. Key values travel as `typeof` + value pairs (blobs as hex, reals via `printf('%!.17g')`) so the path is exact. Limit `M2M_LINKS_LIMIT + 1` (10 + 1): the extra row sets `"links_truncated": true` with no count query, plus `links_url` (the junction table filtered with `NEAR__exact=..&FAR__exact=..`), which the table and row pages show as a muted "+ more" link (`a.m2m-total.m2m-links-more`) after that item's pills. Only relationships with pill columns show one pill per link, so only they show it. Not added to `m2m_rows` items, which have no URLs. `junction_rows` (the uncapped count) is gone.
+- Every item of the `m2m` extra and the write API responses has `links`: always a list, one entry per junction row for that related row, `{"path", "url", "through"?, "truncated"?}`. `path` is `path_from_row_pks()` over the junction's primary key (rowid when it has none; `untyped_columns()` give `i:` typed encoding), `url` is `datasette.urls.row()`. `through` is omitted for junctions with no extra columns.
+- Same single prefetch query: per shown item a correlated `json_group_array` over the junction rows for (near, far) selecting `json_array(key_values, through_object, cut_flags)`. Key values travel as `typeof` + value pairs (blobs as hex, reals via `printf('%!.17g')`) so the path is exact. Limit `M2M_LINKS_LIMIT + 1` (10 + 1): the extra row sets `"links_truncated": true` with no count query, plus `links_url` (the junction table filtered with `NEAR__exact=..&FAR__exact=..`), which the table and row pages show as a muted "+ more" link (`a.m2m-total.m2m-links-more`) after that item's pills. Only relationships with pill columns show one pill per link, so only they show it. `junction_rows` (the uncapped count) is gone.
 - `total`, `truncated`, `?_m2m_size=` and "N total" count related rows, not links.
-- `m2m_rows` values gained `junction` and `table`.
 - No view-table on the junction: `resolve_m2m_relation()` already hides the whole relationship, so `path`/`url` are always present. The HTML renderer still renders a right half without a URL as plain text (unit-tested), in case.
 
 ### Truncation
 
 - `_extra_value_sql()` cuts text longer than `M2M_VALUE_DISPLAY_LENGTH` (100 characters, `substr`/`length` count characters) in SQL; `_value_cut_sql()` gives a flag per column in the same row, turned into `"truncated": ["body"]` on the link. Numbers, blobs (`<Binary: N bytes>`) and labels are not cut.
-- `?_m2m_full=1` (`m2m_full_from_request()`) turns it off for the `m2m`/`m2m_rows` extras, table and row scope, and for the table and row HTML pages (the row page used to ignore it). `0`, `false`, `off`, `no` and an empty value mean not full (`?_m2m_full=0` used to mean full). The editor's `rowJsonUrl()` sets it. Write API responses (link API and the `m2m` key of row update/insert) always use `full=True`, since the dialog keeps them after saving. `m2m_through` never truncated (it selects raw columns).
+- `?_m2m_full=1` (`m2m_full_from_request()`) turns it off for the `m2m` extra, table and row scope, and for the table and row HTML pages (the row page used to ignore it). `0`, `false`, `off`, `no` and an empty value mean not full (`?_m2m_full=0` used to mean full). The editor's `rowJsonUrl()` sets it. Write API responses (link API and the `m2m` key of row update/insert) always use `full=True`, since the dialog keeps them after saving. `m2m_through` never truncated (it selects raw columns).
 - Tests: `tests/test_m2m_links.py`; Playwright `test_m2m_edit_dialog_keeps_long_values` (edit the job of a link whose department is >100 characters, save, department unchanged).
 
 ### Split pills (`m2m_html.py`, `app.css`)
@@ -646,7 +635,7 @@ Fixes for R1 to R6 of the independent code review, plus the `?_through=` redirec
 
 ## m2m_through limits (guide 7.2 item 3)
 
-- `inline_m2m_through()` runs with `custom_time_limit=facet_time_limit_ms`, like the prefetch. On `QueryInterrupted` or `sqlite3.Error` it returns `M2MThroughUnavailable` (an empty dict with `.error`): rows get no through column and `_with_m2m_error()` adds a top-level `m2m_through_error`. Non-unique pairs read at most `M2M_LINKS_LIMIT + 1` junction rows per row (a `row_number() over (partition by near ...)` window, SQLite 3.25+), return 10 and add a `_m2m.J.through_truncated` boolean column (only for non-unique relationships, so unique ones keep their shape). The editor's paging and server filter (`m2mFetchLinkedRows()`) treat `m2m_through_error` as an error shown in the field, and `through_truncated` sets the chip's "10+ rows". Tests: `test_m2m_through_caps_junction_rows_per_row`, `test_m2m_through_timeout_or_error`, `test_m2m_editor_shows_m2m_through_error`.
+- `m2m_through_for_rows()` runs with `custom_time_limit=facet_time_limit_ms`, like the prefetch. On `QueryInterrupted` or `sqlite3.Error` it returns `M2MThroughUnavailable` (an empty dict with `.error`, like `M2MUnavailable` for the `m2m` extra): `m2m_through` is `{}` and `_with_m2m_error()` adds a top-level `m2m_through_error`. Non-unique pairs read at most `M2M_LINKS_LIMIT + 1` junction rows per row (a `row_number() over (partition by near ...)` window, SQLite 3.25+), return 10 links and set `links_truncated`. The editor's paging and server filter (`m2mFetchLinkedRows()`) treat `m2m_through_error` as an error shown in the field, and `links_truncated` sets the chip's "10+ rows". Tests: `test_m2m_through_caps_junction_rows_per_row`, `test_m2m_through_timeout_or_error`, `test_m2m_editor_shows_m2m_through_error`.
 
 ## Declared types in junction DDL (review R8)
 
@@ -677,8 +666,8 @@ Fixes for R1 to R6 of the independent code review, plus the `?_through=` redirec
 - Rule (`pill_columns_for()`, returns `(names, more, error)`): candidates are the junction's extra columns minus its primary key columns, in table order. Default: the first `M2M_DEFAULT_PILL_COLUMNS` (2) candidates that `_can_show_in_pill()` (text/integer/real/numeric affinity or no declared type, never `BLOB`); `more` = candidates not shown, blobs included. A configured list shows exactly those columns (up to 3, validated as before) and `more` counts the other candidates. `false`, `[]` and any configuration error: `([], 0)`, so plain pills with no right half, the documented way to turn it off.
 - Rendering (`m2m_html.py`): a link gets a split pill when it has a non-empty shown value or `more > 0`. The right half is `<a class="m2m-item-extra">` holding `span.m2m-item-values` (values joined with ` · `) and `span.m2m-item-more` (`+N`); with no values it is `a.m2m-item-extra.m2m-item-extra-more` holding just `+N`. Links with neither still share one plain pill. The list is `m2m-items-split` when `pill_columns` or `pill_columns_more`.
 - Examples on the demo: `movie_actors` → `Guido Lee 175 | Lead` (`[role]`, 0); `movie_crew` on people (default) → `The Iron Orchard | Editor · Editorial · +1`; on movies (`pill_columns: [job]`) → `Edsger Hamilton 351 | Editor · +2`; `reviews` → `user1 | 2 · First impression: not for me.` (`[stars, body]`, 0); `movie_tags` (only an integer id besides the keys) → plain `space`; a `movie_actors` link with a null role → plain pill (nothing else to count); a `movie_crew` link with empty job and department → `The Velvet Garden | +1`; an all-blob junction → `| +2`.
-- Title and accessible name of the right half (`pill_title()`): `JUNCTION row: col: value, ...` for every key of the link's `through`, which the `m2m` extra already fills with every extra column from the single prefetch query (with the 100-character cut, `truncated`, and blobs as `<Binary: N bytes>`), so there is no extra query and no change to the JSON payload. `null` → `null`, blank → `(empty)`, cut values end with `…`. `m2m_rows` keeps `through` limited to `pill_columns`.
-- Page size, measured with the test client on a copy of the demo (`demos/m2m/m2m.db`, the demo config) before and after: `/m2m/movies` 323,373 → 344,471 bytes (+6.5%, the `+2` spans, the `movie_crew` split pills and their longer titles), `/m2m/movies/40` 25,508 → 26,162 (+2.6%), `/m2m/people` 303,867 → 309,841 (+2.0%), `/m2m/movies.json?_extra=m2m` 179,637 → 179,829 (the `pill_columns_more` keys), `?_extra=m2m_rows` unchanged at 132,693. Small enough to list every value rather than only the hidden columns' names.
+- Title and accessible name of the right half (`pill_title()`): `JUNCTION row: col: value, ...` for every key of the link's `through`, which the `m2m` extra already fills with every extra column from the single prefetch query (with the 100-character cut, `truncated`, and blobs as `<Binary: N bytes>`), so there is no extra query and no change to the JSON payload. `null` → `null`, blank → `(empty)`, cut values end with `…`.
+- Page size, measured with the test client on a copy of the demo (`demos/m2m/m2m.db`, the demo config) before and after: `/m2m/movies` 323,373 → 344,471 bytes (+6.5%, the `+2` spans, the `movie_crew` split pills and their longer titles), `/m2m/movies/40` 25,508 → 26,162 (+2.6%), `/m2m/people` 303,867 → 309,841 (+2.0%), `/m2m/movies.json?_extra=m2m` 179,637 → 179,829 (the `pill_columns_more` keys). Small enough to list every value rather than only the hidden columns' names.
 - JSON: `pill_columns_more` after `pill_columns` in every relationship's metadata (`m2m` extra, `/-/m2m`, write API responses, `datasette-m2m-columns`).
 - CSS: the right half is a grid, `grid-template-columns: minmax(1.2em, max-content)` for the values then `max-content` columns, with `min-width: min-content`. Under a min-content constraint the values track stays at 1.2em while `+N` keeps its width, so the half's minimum is padding + 1.2em + `+N`: the values are cut to an ellipsis and `+N` is never clipped. `+N` is `font-weight: 300`; its separator is generated (`.m2m-item-values + .m2m-item-more::before`, "·"), so copying gives `Editor · Editing+1`. A `+N`-only half has `min-width: 2.75em`, centred. Phone padding (0.4rem) is unchanged, so halves stay 32px or more tall.
 - Demo: `movie_crew` stays configured as `[job]` on movies (overridden case, `/m2m/movies`, `/m2m/movies/40`) and uses the default on people (3-column default case, `/m2m/people/351`, `/m2m/people?id__gte=333`). The live demo has no `+N`-only link (`movie_crew.job` is `NOT NULL` and always filled); `screenshots/pill-more-only-*` were taken from a copy with person 342's first credit given an empty job and a null department.

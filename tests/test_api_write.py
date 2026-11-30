@@ -6,7 +6,11 @@ import sqlite_utils
 from datasette.app import Datasette
 from datasette.events import RenameTableEvent
 from datasette.utils import error_body, escape_sqlite, sqlite3
-from datasette.utils.sqlite import sqlite_version
+from datasette.utils.sqlite import (
+    sqlite_version,
+    supports_generated_columns,
+    supports_json,
+)
 
 from .utils import last_event
 
@@ -483,6 +487,65 @@ async def test_insert_rows(ds_write, return_rows):
     assert response.json()["ok"] is True
     if return_rows:
         assert response.json()["rows"] == actual_rows
+        assert response.json()["row_paths"] == [str(i + 1) for i in range(20)]
+    else:
+        assert "row_paths" not in response.json()
+
+
+@pytest.mark.parametrize(
+    "create_sql,rows,expected",
+    (
+        # A compound primary key, tilde-encoded
+        (
+            "create table t (a text, b text, primary key (a, b))",
+            [{"a": "x/y", "b": "z"}, {"a": "", "b": "q"}],
+            ["x~2Fy,z", "$empty,q"],
+        ),
+        # No primary key: the rowid
+        ("create table t (name text)", [{"name": "one"}, {"name": "two"}], ["1", "2"]),
+        # A key column with no declared type needs its numbers typed, and a
+        # binary key is hex
+        (
+            "create table t (k primary key, name text) without rowid",
+            [
+                {"k": 5, "name": "int"},
+                {"k": {"$base64": True, "encoded": "AP8="}, "name": "blob"},
+            ],
+            ["i:5", "b:00ff"],
+        ),
+    ),
+)
+@pytest.mark.parametrize("upsert", (False, True))
+async def test_insert_and_upsert_return_row_paths(
+    tmp_path, create_sql, rows, expected, upsert
+):
+    if upsert and "primary key" not in create_sql:
+        pytest.skip("upsert needs a primary key")
+    db_path = str(tmp_path / "data.db")
+    conn = sqlite3.connect(db_path)
+    conn.execute(create_sql)
+    conn.close()
+    ds = Datasette([db_path])
+    ds.root_enabled = True
+    try:
+        response = await ds.client.post(
+            "/data/t/-/{}".format("upsert" if upsert else "insert"),
+            json={"rows": rows, "return": True},
+            headers=_headers(write_token(ds)),
+        )
+        assert response.status_code == (200 if upsert else 201), response.text
+        data = response.json()
+        assert sorted(data["row_paths"]) == sorted(expected)
+        assert len(data["row_paths"]) == len(data["rows"])
+        # Each one is the path of that row's page, in the order of rows
+        for row, row_path in zip(data["rows"], data["row_paths"]):
+            fetched = await ds.client.get(
+                f"/data/t/{row_path}.json", headers=_headers(write_token(ds))
+            )
+            assert fetched.status_code == 200, row_path
+            assert fetched.json()["row"] == row
+    finally:
+        ds.close()
 
 
 async def test_insert_rows_post_body_too_large(tmp_path_factory):
@@ -1871,6 +1934,114 @@ async def test_foreign_key_targets(ds_write):
     )
 
 
+@pytest.mark.skipif(
+    not supports_json(),
+    reason="The foreign key targets permission check needs SQLite's JSON functions",
+)
+@pytest.mark.parametrize("kind", ("table", "view"))
+async def test_foreign_key_targets_not_shadowed_by_pragma_table_info(tmp_path, kind):
+    # A table or view called pragma_table_info shadows the pragma_table_info()
+    # table-valued function: it made this endpoint a 500, or could spoof
+    # the reported primary keys
+    path = str(tmp_path / "data.db")
+    conn = sqlite3.connect(path)
+    conn.execute("create table owners (id integer primary key, name text)")
+    conn.execute("create table no_pk (name text)")
+    select = (
+        "select 0 as cid, 'name' as name, 'TEXT' as type, 0 as \"notnull\", "
+        "null as dflt_value, 1 as pk"
+    )
+    if kind == "view":
+        conn.execute(f"create view pragma_table_info as {select}")
+    else:
+        conn.execute(
+            "create table pragma_table_info "
+            '(cid, name, type, "notnull", dflt_value, pk)'
+        )
+        conn.execute(f"insert into pragma_table_info {select}")
+    conn.commit()
+    conn.close()
+    ds = Datasette([path])
+    ds.root_enabled = True
+    try:
+        response = await ds.client.get(
+            "/data/-/foreign-key-targets",
+            headers=_headers(
+                write_token(ds, permissions=["create-table", "view-table"])
+            ),
+        )
+        assert response.status_code == 200, response.text
+        targets = [
+            (t["fk_table"], t["fk_column"], t["type"])
+            for t in response.json()["targets"]
+        ]
+        assert targets == [("owners", "id", "integer")]
+    finally:
+        ds.close()
+
+
+FOREIGN_KEY_TARGETS_SCHEMA = """
+create table owners (id integer primary key, name text);
+create table "Text Keys" (code TEXT primary key, name text);
+create table compound (a int, b int, primary key (a, b));
+create table no_pk (name text);
+create table untyped (k primary key);
+create table numeric_key (k decimal(10, 2) primary key) without rowid;
+create table real_key (k double precision primary key);
+create table blob_key (k blob primary key, v);
+create table rowid_alias (id INTEGER PRIMARY KEY autoincrement);
+create table _underscored (id integer primary key);
+create table mixedCase (Id varchar(20) primary key);
+create view a_view as select * from owners;
+"""
+
+
+@pytest.mark.parametrize(
+    "shadow",
+    (
+        None,
+        "create view pragma_table_info as select 1 as pk",
+        "create table PRAGMA_TABLE_INFO (cid, name, type, pk)",
+        "create temp view pragma_table_info as select 1 as pk",
+        "attach",
+    ),
+)
+def test_foreign_key_targets_query_matches_pragma_per_table(tmp_path, shadow):
+    # The single query over pragma_table_info() gives what a PRAGMA
+    # table_info statement for each table gives, and that is used instead
+    # whenever a relation named pragma_table_info could shadow the function
+    from datasette.views import table_create_alter
+
+    conn = sqlite3.connect(str(tmp_path / "data.db"))
+    conn.executescript(FOREIGN_KEY_TARGETS_SCHEMA)
+    if supports_generated_columns():
+        conn.execute(
+            "create table generated (id integer primary key, "
+            "doubled int generated always as (id * 2) virtual)"
+        )
+    if shadow == "attach":
+        other = sqlite3.connect(str(tmp_path / "other.db"))
+        other.execute("create view pragma_table_info as select 1 as pk")
+        other.close()
+        conn.execute("attach database ? as other", [str(tmp_path / "other.db")])
+    elif shadow:
+        conn.execute(shadow)
+    expected = table_create_alter._foreign_key_targets_one_table_at_a_time(conn)
+    assert table_create_alter._pragma_table_info_is_shadowed(conn) == bool(shadow)
+    assert table_create_alter._foreign_key_targets(conn) == expected
+    targets = {t["fk_table"]: (t["fk_column"], t["type"]) for t in expected}
+    assert targets["owners"] == ("id", "integer")
+    assert targets["Text Keys"] == ("code", "text")
+    assert targets["untyped"] == ("k", "blob")
+    assert targets["numeric_key"] == ("k", "numeric")
+    assert targets["real_key"] == ("k", "real")
+    assert targets["mixedCase"] == ("Id", "text")
+    assert "compound" not in targets
+    assert "no_pk" not in targets
+    assert "a_view" not in targets
+    conn.close()
+
+
 async def test_foreign_key_targets_permission_denied(ds_write):
     token = write_token(ds_write, permissions=["ir"])
     response = await ds_write.client.get(
@@ -2127,6 +2298,40 @@ async def test_drop_table(ds_write, scenario):
         assert event.database == "data"
         # Table should 404
         assert (await ds_write.client.get("/data/docs")).status_code == 404
+
+
+NOT_BOOLEAN_CONFIRMS = ("false", "true", "yes", 1, 0, None, [])
+
+
+@pytest.mark.parametrize("confirm", NOT_BOOLEAN_CONFIRMS)
+async def test_drop_table_confirm_must_be_boolean(ds_write, confirm):
+    response = await ds_write.client.post(
+        "/data/docs/-/drop",
+        json={"confirm": confirm},
+        headers=_headers(write_token(ds_write)),
+    )
+    assert response.status_code == 400
+    assert response.json()["ok"] is False
+    assert response.json()["errors"] == ["confirm must be true or false"]
+    assert (await ds_write.client.get("/data/docs")).status_code == 200
+
+
+@pytest.mark.parametrize("body", ({"confirm": False}, {}))
+async def test_drop_table_confirm_false_or_missing_previews(ds_write, body):
+    response = await ds_write.client.post(
+        "/data/docs/-/drop",
+        json=body,
+        headers=_headers(write_token(ds_write)),
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "ok": True,
+        "database": "data",
+        "table": "docs",
+        "row_count": 0,
+        "message": 'Pass "confirm": true to confirm',
+    }
+    assert (await ds_write.client.get("/data/docs")).status_code == 200
 
 
 async def test_drop_table_cleans_up_fts(ds_write):
@@ -3513,3 +3718,267 @@ async def test_create_table_respects_predeclared_table_level_denial():
     assert response.status_code == 403, response.json()
     assert response.json()["errors"] == ["Permission denied: need insert-row"]
     assert not await db.table_exists("planned_table")
+
+
+@pytest.mark.parametrize(
+    "content_type,body,status",
+    (
+        # Bodies that are not JSON are ignored, as they were before the
+        # delete API took options
+        (None, b"x=1", 200),
+        (None, b"", 200),
+        ("text/plain", b"not json", 200),
+        ("application/x-www-form-urlencoded", b"x=1", 200),
+        ("multipart/form-data; boundary=x", b"--x--", 200),
+        # Without a content type, a JSON object is still read
+        (None, b'{"nope": 1}', 400),
+        # A body that says it is JSON must be
+        ("application/json", b"x=1", 400),
+        ("application/json; charset=utf-8", b"{", 400),
+        ("application/vnd.api+json", b"{", 400),
+        ("application/json", b"", 200),
+    ),
+)
+async def test_delete_row_body_that_is_not_json(ds_write, content_type, body, status):
+    db = ds_write.get_database("data")
+    await db.execute_write(
+        "create table if not exists delete_bodies (id integer primary key)"
+    )
+    await db.execute_write("insert or replace into delete_bodies (id) values (1)")
+    headers = _headers(write_token(ds_write))
+    headers.pop("Content-Type", None)
+    if content_type:
+        headers["Content-Type"] = content_type
+    response = await ds_write.client.post(
+        "/data/delete_bodies/1/-/delete", content=body, headers=headers
+    )
+    assert response.status_code == status, response.text
+    remaining = (await db.execute("select count(*) from delete_bodies")).first()[0]
+    assert remaining == (0 if status == 200 else 1)
+
+
+@pytest.mark.parametrize(
+    "args,rebuilds",
+    (
+        ({"name": "a"}, False),
+        ({"name": "a", "type": "integer"}, False),
+        ({"name": "a", "not_null": True, "default": 5}, False),
+        # SQLite's ALTER TABLE ADD COLUMN cannot be used for these
+        ({"name": "a", "default": 5}, True),
+        ({"name": "a", "default_expr": "current_timestamp"}, True),
+    ),
+)
+async def test_alter_add_column_rebuilds_only_for_defaults(tmp_path, args, rebuilds):
+    # As described in docs/json_api.rst: add_column alters the table in
+    # place unless it needs a rebuild to set a default
+    from datasette.utils.sqlite import sqlite_version
+
+    path = str(tmp_path / "data.db")
+    conn = sqlite3.connect(path)
+    conn.execute("create table t (id integer primary key, x text)")
+    conn.execute("insert into t values (1, 'one')")
+    conn.execute("create view v as select * from t")
+    conn.commit()
+    conn.close()
+    ds = Datasette([path])
+    ds.root_enabled = True
+    db = ds.get_database("data")
+    statements = []
+    await db.execute_write_fn(lambda conn: conn.set_trace_callback(statements.append))
+    response = await ds.client.post(
+        "/data/t/-/alter",
+        json={"operations": [{"op": "add_column", "args": args}]},
+        headers=_headers(write_token(ds)),
+    )
+    rebuilt = any(
+        statement.lower().startswith("create table") for statement in statements
+    )
+    if rebuilds and sqlite_version() < (3, 26, 0):
+        # A table that a view refers to cannot be rebuilt
+        assert response.status_code == 400, response.text
+        assert "error in view v" in response.json()["errors"][0]
+    else:
+        assert response.status_code == 200, response.text
+        assert rebuilt is rebuilds
+    ds.close()
+
+
+# The next four tests are for behaviour that needs sqlite-utils 4.2 or
+# 4.2.2, which is why Datasette depends on sqlite-utils>=4.2.2
+
+
+def _scratch_ds(tmp_path, *statements):
+    db_path = str(tmp_path / "data.db")
+    conn = sqlite3.connect(db_path)
+    for statement in statements:
+        conn.execute(statement)
+    conn.commit()
+    conn.close()
+    ds = Datasette([db_path])
+    ds.root_enabled = True
+    return ds
+
+
+async def _notnull_by_column(ds, table):
+    return await ds.get_database("data").execute_fn(
+        lambda conn: {
+            row[1]: bool(row[3])
+            for row in conn.execute(f'PRAGMA table_info("{table}")')
+        }
+    )
+
+
+async def test_alter_column_not_null_false_leaves_a_nullable_column_nullable(tmp_path):
+    ds = _scratch_ds(
+        tmp_path, "create table t (id integer primary key, a text, b text not null)"
+    )
+    try:
+        response = await ds.client.post(
+            "/data/t/-/alter",
+            json={
+                "operations": [
+                    # Already nullable: it stays that way
+                    {"op": "alter_column", "args": {"name": "a", "not_null": False}},
+                    # NOT NULL: this removes it
+                    {"op": "alter_column", "args": {"name": "b", "not_null": False}},
+                ]
+            },
+            headers=_headers(write_token(ds)),
+        )
+        assert response.status_code == 200, response.text
+        assert await _notnull_by_column(ds, "t") == {
+            "id": False,
+            "a": False,
+            "b": False,
+        }
+    finally:
+        ds.close()
+
+
+async def test_alter_table_keeps_unique_constraints_collations_and_checks(tmp_path):
+    # A UNIQUE constraint on its two foreign keys is what makes a junction
+    # table one whose links can be edited, so an alter must not lose it
+    ds = _scratch_ds(
+        tmp_path,
+        "create table movies (id integer primary key, title text)",
+        "create table people (id integer primary key, name text collate nocase)",
+        """
+        create table movie_actors (
+            id integer primary key,
+            movie_id integer references movies(id),
+            person_id integer references people(id),
+            role text check (role != ''),
+            unique (movie_id, person_id)
+        )
+        """,
+    )
+    try:
+        for table, operation in (
+            ("movie_actors", {"op": "add_column", "args": {"name": "billing"}}),
+            (
+                "movie_actors",
+                {"op": "rename_column", "args": {"name": "role", "to": "part"}},
+            ),
+            (
+                "people",
+                {"op": "alter_column", "args": {"name": "name", "not_null": True}},
+            ),
+        ):
+            response = await ds.client.post(
+                f"/data/{table}/-/alter",
+                json={"operations": [operation]},
+                headers=_headers(write_token(ds)),
+            )
+            assert response.status_code == 200, response.text
+        db = ds.get_database("data")
+
+        def checks(conn):
+            results = {}
+            results["unique"] = [
+                [r[2] for r in conn.execute(f'PRAGMA index_info("{index[1]}")')]
+                for index in conn.execute('PRAGMA index_list("movie_actors")')
+                if index[2]
+            ]
+            conn.execute("insert into movies (id, title) values (1, 'Alien')")
+            conn.execute("insert into people (id, name) values (1, 'Ripley')")
+            results["nocase"] = conn.execute(
+                "select count(*) from people where name = 'RIPLEY'"
+            ).fetchone()[0]
+            try:
+                conn.execute(
+                    "insert into movie_actors (movie_id, person_id, part) "
+                    "values (1, 1, '')"
+                )
+                results["check"] = "not enforced"
+            except sqlite3.IntegrityError:
+                results["check"] = "enforced"
+            return results
+
+        results = await db.execute_write_fn(checks)
+        assert results == {
+            "unique": [["movie_id", "person_id"]],
+            "nocase": 1,
+            "check": "enforced",
+        }
+        # So the junction table is still one with extra columns
+        junctions = (
+            await ds.client.get("/data/movies/-/m2m", headers=_headers(write_token(ds)))
+        ).json()["junctions"]
+        assert [(j["junction"], j["junction_kind"]) for j in junctions] == [
+            ("movie_actors", "extra_columns")
+        ]
+    finally:
+        ds.close()
+
+
+async def test_upsert_rows_with_different_keys_keep_existing_values(tmp_path):
+    ds = _scratch_ds(
+        tmp_path,
+        "create table t (id integer primary key, a text, b text)",
+        "insert into t values (1, 'a1', 'b1'), (2, 'a2', 'b2')",
+    )
+    try:
+        response = await ds.client.post(
+            "/data/t/-/upsert",
+            json={"rows": [{"id": 1, "a": "A1"}, {"id": 2, "b": "B2"}], "return": True},
+            headers=_headers(write_token(ds)),
+        )
+        assert response.status_code == 200, response.text
+        # Each row only changes the columns it gives
+        assert response.json()["rows"] == [
+            {"id": 1, "a": "A1", "b": "b1"},
+            {"id": 2, "a": "a2", "b": "B2"},
+        ]
+    finally:
+        ds.close()
+
+
+async def test_upsert_can_update_a_row_without_its_not_null_columns(tmp_path):
+    ds = _scratch_ds(
+        tmp_path,
+        "create table t (id integer primary key, name text not null, note text)",
+        "insert into t values (1, 'one', null)",
+    )
+    try:
+        headers = _headers(write_token(ds))
+        response = await ds.client.post(
+            "/data/t/-/upsert",
+            json={"rows": [{"id": 1, "note": "updated"}], "return": True},
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["rows"] == [{"id": 1, "name": "one", "note": "updated"}]
+        # A new row still needs the column. Before SQLite 3.35 sqlite-utils
+        # inserts with INSERT OR IGNORE, which skips the row without an error
+        response = await ds.client.post(
+            "/data/t/-/upsert",
+            json={"rows": [{"id": 2, "note": "no name"}]},
+            headers=headers,
+        )
+        if response.status_code != 200:
+            assert response.status_code == 400
+            assert "NOT NULL" in response.json()["errors"][0]
+        rows = await ds.get_database("data").execute("select id from t order by id")
+        assert [tuple(row) for row in rows.rows] == [(1,)]
+    finally:
+        ds.close()

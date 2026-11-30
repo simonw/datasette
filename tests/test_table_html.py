@@ -1101,7 +1101,8 @@ async def test_table_html_filter_form_column_options(
     form = Soup(response.text, "html.parser").find("form")
     column_options = [
         o.attrs.get("value") or o.string
-        for o in form.select("select[name=_filter_column] option")
+        # Many-to-many relationships are in an optgroup after the columns
+        for o in form.select("select[name=_filter_column] > option")
     ]
     assert column_options == expected_column_options
 
@@ -1302,6 +1303,7 @@ async def test_database_create_table_action_button_and_data():
             "createTable": {
                 "path": "/data/-/create",
                 "foreignKeyTargetsPath": "/data/-/foreign-key-targets",
+                "m2mTableSearchPath": "/-/jump.json?type=table&database=data",
                 "databaseName": "data",
                 "columnTypes": ["text", "integer", "float", "blob"],
                 "defaultExpressions": DEFAULT_EXPRESSION_OPTIONS,
@@ -1481,6 +1483,14 @@ async def test_table_alter_action_button_and_data():
         assert alter_data["columnTypes"] == ["text", "integer", "float", "blob"]
         assert alter_data["foreignKeyTargetsPath"] == (
             "/data/-/foreign-key-targets?table=items"
+        )
+        # The Relationships section searches the database's tables
+        assert alter_data["m2mTableSearchPath"] == (
+            "/-/jump.json?type=table&database=data"
+        )
+        assert any(
+            "autocomplete.js" in script.get("src", "")
+            for script in soup.find_all("script")
         )
         assert alter_data["defaultExpressions"] == DEFAULT_EXPRESSION_OPTIONS
         assert [option["name"] for option in alter_data["customColumnTypes"]] == [
@@ -2774,9 +2784,13 @@ async def test_metadata_sort(
     assert response.status_code == 200
     table = Soup(response.text, "html.parser").find("table")
     assert table["class"] == ["rows-and-columns"]
-    ths = table.find_all("th")
+    # Many-to-many columns are not real columns and have no sort link
+    ths = [th for th in table.find_all("th") if not th.has_attr("data-m2m")]
     assert [th.find("a").string.strip() for th in ths] == expected_headers
-    rows = [[str(td) for td in tr.select("td")] for tr in table.select("tbody tr")]
+    rows = [
+        [str(td) for td in tr.select("td:not([data-m2m])")]
+        for tr in table.select("tbody tr")
+    ]
     expected = [
         [
             f'<td class="col-{pk_col} type-pk"><a href="/fixtures/{table_name}/{pk}">{pk}</a></td>',
@@ -2789,7 +2803,10 @@ async def test_metadata_sort(
     response = await ds_client.get(f"/fixtures/{table_name}{reverse_querystring}")
     assert response.status_code == 200
     table = Soup(response.text, "html.parser").find("table")
-    rows = [[str(td) for td in tr.select("td")] for tr in table.select("tbody tr")]
+    rows = [
+        [str(td) for td in tr.select("td:not([data-m2m])")]
+        for tr in table.select("tbody tr")
+    ]
     assert list(reversed(expected)) == rows
 
 
@@ -3221,3 +3238,17 @@ async def test_rows_with_null_primary_key_have_no_row_page():
         assert (await db.execute("select name from items")).first()[0] == "Null"
     finally:
         ds.close()
+
+
+async def test_m2m_table_search_path_uses_base_url():
+    from datasette.views.table_create_alter import m2m_table_search_path
+
+    ds = Datasette([], settings={"base_url": "/prefix/"})
+    db = ds.add_memory_database("test_m2m_table_search_path", name="my data")
+    await db.execute_write("create table if not exists t (id integer primary key)")
+    await ds.invoke_startup()
+    await ds._refresh_schemas()
+    path = m2m_table_search_path(ds, "my data")
+    assert path == "/prefix/-/jump.json?type=table&database=my+data"
+    response = await ds.client.get(path.removeprefix("/prefix"))
+    assert [match["name"] for match in response.json()["matches"]] == ["my data: t"]

@@ -348,6 +348,23 @@ Here is an example of a custom ``_table.html`` template:
         </div>
     {% endfor %}
 
+The :ref:`many-to-many relationships <many_to_many>` that the default template shows as columns at the end of the table are available as ``m2m_columns``, a list with one dictionary per relationship including ``name``, ``label``, ``junction``, ``junction_url`` (the junction table's page, which the default heading links to from "via junction") and ``table`` keys. Each row in ``display_rows`` has a matching ``row.m2m_cells`` list, in the same order, where each cell has the rendered pills for the related rows as ``value`` and the number of related rows as ``total``. The default template gives relationship headers and cells the classes ``m2m-col`` and ``m2m-col-NAME`` and a ``data-m2m="NAME"`` attribute. Ordinary columns use ``col-NAME``, so a real column called ``m2m`` is never mistaken for one:
+
+.. code-block:: jinja
+
+    {% for row in display_rows %}
+        <div data-row="{{ row.row_path }}">
+            <h2>{{ row["title"] }}</h2>
+            {% for m2m_cell in row.m2m_cells %}
+                <p>{{ m2m_columns[loop.index0].label }}: {{ m2m_cell.value }}</p>
+            {% endfor %}
+        </div>
+    {% endfor %}
+
+On the row page, the relationships are available as ``m2m_sections`` - see :ref:`template_context`.
+
+The stable hooks for styling or scripting this markup are the ``m2m-col`` and ``m2m-col-NAME`` classes, the ``data-m2m="NAME"`` attribute and the ``junction_url`` of each relationship. The rest of the markup and CSS for relationships is internal and may change in any release: the pill elements and their classes, the ``--m2m-*`` CSS custom properties, the functions on ``window.datasetteEditTools`` and the attributes and properties that relationship editing adds to ``<datasette-autocomplete>``.
+
 If your custom table template should support Datasette's row editing UI, include
 ``data-row="{{ row.row_path }}"`` on the outer element that represents each row.
 This does not need to be a ``<tr>``: it can be a ``<div>``, ``<li>`` or any other

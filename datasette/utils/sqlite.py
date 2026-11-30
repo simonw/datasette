@@ -14,6 +14,7 @@ if hasattr(sqlite3, "enable_callback_tracebacks"):
 
 _cached_sqlite_version = None
 _cached_supports_returning = None
+_cached_supports_json = None
 SQLiteTableType = Literal["table", "view", "virtual", "shadow"]
 _SQLITE_IDENTIFIER_RE = (
     r"""(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[^\s.()'"`\[\]]+)"""
@@ -69,6 +70,26 @@ def supports_generated_columns():
     return sqlite_version() >= (3, 31, 0)
 
 
+# The type names that STRICT tables allow. Since SQLite 3.37.0, PRAGMA
+# table_info() reports a column declared with one of these names, in any
+# case, in upper case: "text" comes back as "TEXT". Older versions report the
+# declared type as it was written.
+_STRICT_TYPE_NAMES = {"INT", "INTEGER", "REAL", "TEXT", "BLOB", "ANY"}
+
+
+def normalize_declared_type(declared_type):
+    """
+    A column's declared type as SQLite 3.37.0 and later report it, whatever
+    the version: one of the STRICT type names in upper case, otherwise the
+    type as it was declared. ``None`` stays ``None``.
+    """
+    if declared_type is None:
+        return None
+    if declared_type.strip().upper() in _STRICT_TYPE_NAMES:
+        return declared_type.strip().upper()
+    return declared_type
+
+
 def supports_returning():
     global _cached_supports_returning
     if _cached_supports_returning is None:
@@ -82,6 +103,29 @@ def supports_returning():
         finally:
             conn.close()
     return _cached_supports_returning
+
+
+def supports_json():
+    """
+    True if SQLite has its JSON functions. They are built in from 3.38.0,
+    unless compiled out with ``-DSQLITE_OMIT_JSON``, and before that only
+    when compiled with ``-DSQLITE_ENABLE_JSON1``. Many-to-many display uses
+    ``json_each()``, ``json_group_array()``, ``json_object()`` and others.
+    """
+    global _cached_supports_json
+    if _cached_supports_json is None:
+        conn = sqlite3.connect(":memory:")
+        try:
+            conn.execute(
+                "select json_group_array(json(1)), json_object('a', 1), "
+                "json_array(1) from json_each('[1]')"
+            ).fetchall()
+            _cached_supports_json = True
+        except sqlite3.DatabaseError:
+            _cached_supports_json = False
+        finally:
+            conn.close()
+    return _cached_supports_json
 
 
 def sqlite_table_type(

@@ -5,6 +5,7 @@ import pytest_asyncio
 from bs4 import BeautifulSoup as Soup
 
 from datasette.app import Datasette
+from datasette.utils import tilde_encode
 
 
 @pytest_asyncio.fixture(scope="module", loop_scope="module")
@@ -372,3 +373,75 @@ async def test_table_schema_does_not_serve_objects_of_denied_table(
     assert response.status_code in (403, 404)
     assert "employee_salaries" not in response.text
     assert "ssn" not in response.text
+
+
+@pytest.mark.parametrize(
+    "name,encoded",
+    [
+        ("dogs/cats", "dogs~2Fcats"),
+        ("release.v2", "release~2Ev2"),
+        ("my.table/v2 x", "my~2Etable~2Fv2+x"),
+    ],
+)
+async def test_table_schema_tilde_encoded_name(name, encoded):
+    """Table names are tilde-decoded, as on the table page."""
+    ds = Datasette(
+        config={
+            "databases": {
+                "schema_tilde_db": {"tables": {"hidden.v1/x": {"allow": False}}}
+            }
+        }
+    )
+    db = ds.add_memory_database(
+        "test_table_schema_tilde_" + encoded, name="schema_tilde_db"
+    )
+    create = f'CREATE TABLE "{name}" (id INTEGER PRIMARY KEY)'
+    await db.execute_write(create)
+    await db.execute_write('CREATE TABLE "hidden.v1/x" (id INTEGER PRIMARY KEY)')
+    assert tilde_encode(name) == encoded
+    path = f"/schema_tilde_db/{encoded}/-/schema"
+
+    response = await ds.client.get(path + ".json")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["table"] == name
+    assert data["schema"] == create
+
+    response = await ds.client.get(path + ".md")
+    assert response.status_code == 200
+    assert f"# Schema for schema_tilde_db.{name}" in response.text
+    assert create in response.text
+
+    response = await ds.client.get(path)
+    assert response.status_code == 200
+    assert f"<h1>Schema for {name}</h1>" in response.text
+    assert create.replace('"', "&#34;") in response.text
+
+    # The permission check uses the decoded name too
+    hidden = "/schema_tilde_db/" + tilde_encode("hidden.v1/x") + "/-/schema.json"
+    assert (await ds.client.get(hidden)).status_code == 403
+    # A name with no table is still a 404
+    missing = "/schema_tilde_db/" + tilde_encode("no.such/table") + "/-/schema.json"
+    assert (await ds.client.get(missing)).status_code == 404
+
+
+@pytest.mark.parametrize("extension", ["", ".json", ".md"])
+async def test_schema_tilde_encoded_database_name(extension):
+    """Database names are tilde-decoded, as on the database page."""
+    ds = Datasette()
+    db = ds.add_memory_database("test_schema_tilde_database", name="release.v2")
+    create = "CREATE TABLE dogs (id INTEGER PRIMARY KEY)"
+    await db.execute_write(create)
+    encoded = tilde_encode("release.v2")
+    assert encoded == "release~2Ev2"
+
+    for path in (f"/{encoded}/-/schema", f"/{encoded}/dogs/-/schema"):
+        response = await ds.client.get(path + extension)
+        assert response.status_code == 200, path
+        assert create in response.text
+        if extension == ".json":
+            assert response.json()["database"] == "release.v2"
+
+    # A database that does not exist is still a 404
+    missing = "/" + tilde_encode("no.such") + "/-/schema" + extension
+    assert (await ds.client.get(missing)).status_code == 404

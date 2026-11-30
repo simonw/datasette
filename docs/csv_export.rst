@@ -78,6 +78,8 @@ alongside TSV and CSV, and these options apply to them as well:
 
 You can try that out on https://latest.datasette.io/fixtures/facetable?_size=4
 
+Exports contain the table's own columns. The :ref:`many-to-many relationship <many_to_many>` columns shown on the table page are never included - see :ref:`many_to_many_csv`.
+
 .. _csv_export_url_parameters:
 
 URL parameters

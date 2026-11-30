@@ -637,7 +637,9 @@ const initDatasetteTable = function (manager) {
     document.querySelectorAll(manager.selectors.tableHeaders),
   );
   ths.forEach((th) => {
-    if (!th.querySelector("a")) return;
+    // Relationship headings are not columns of the table: their only link
+    // is "via <junction>", to the junction table
+    if (th.hasAttribute("data-m2m") || !th.querySelector("a")) return;
     const trigger = document.createElement("button");
     trigger.type = "button";
     trigger.className = "column-menu-trigger";
@@ -684,13 +686,26 @@ function nextFilterRowNumber(manager) {
   );
 }
 
+// The input submitted as the row's value: the hidden key input of a
+// many-to-many row with autocomplete, otherwise the visible input
+function filterValueInput(row) {
+  return (
+    row.querySelector("input.filter-value-key") ||
+    row.querySelector("input.filter-value")
+  );
+}
+
 function setFilterRowNumber(row, number) {
   row.querySelector("select").name = `_filter_column_${number}`;
   row.querySelector(".filter-op select").name = `_filter_op_${number}`;
-  row.querySelector("input.filter-value").name = `_filter_value_${number}`;
+  filterValueInput(row).name = `_filter_value_${number}`;
 }
 
 function resetFilterRow(row) {
+  downgradeM2MFilterValue(row, "");
+  setFilterRowOperators(row, "column");
+  row.dataset.m2mRelation = "";
+  clearFilterRowError(row);
   row.querySelector("select").value = "";
   row.querySelector(".filter-op select").value = "exact";
   row.querySelector("input.filter-value").value = "";
@@ -703,7 +718,8 @@ function updateFilterRowButtons(manager) {
     var addButton = row.querySelector(".filter-row-add");
     var column = row.querySelector("select");
     if (removeButton) {
-      removeButton.hidden = index === 0;
+      // Every row can be removed, apart from a lone blank row
+      removeButton.hidden = rows.length === 1 && !column.value;
     }
     if (addButton) {
       addButton.hidden = index !== rows.length - 1 || !column.value;
@@ -730,10 +746,11 @@ function updateFilterRowButtons(manager) {
 
 function cloneFilterRow(row) {
   var clone = row.cloneNode(true);
+  // Turns a many-to-many row back into a plain column row first
+  resetFilterRow(clone);
   clone.querySelector("select").name = "_filter_column";
   clone.querySelector(".filter-op select").name = "_filter_op";
   clone.querySelector("input.filter-value").name = "_filter_value";
-  resetFilterRow(clone);
   clone
     .querySelectorAll(".filter-row-icon")
     .forEach((button) => button.remove());
@@ -766,7 +783,13 @@ function addFilterRowButtons(row, manager) {
     var rows = filterRowsWithControls(manager);
     var rowIndex = rows.indexOf(row);
     var focusRow = rows[rowIndex + 1] || rows[rowIndex - 1] || null;
-    row.remove();
+    if (rows.length === 1) {
+      // The form always keeps one row: blank it instead of removing it
+      resetFilterRow(row);
+      focusRow = row;
+    } else {
+      row.remove();
+    }
     updateFilterRowButtons(manager);
     if (focusRow) {
       var focusTarget =
@@ -844,10 +867,374 @@ function initAutocompleteForFilterValues(manager) {
   // When any filter column select changes, update the datalist
   document.body.addEventListener("change", function (event) {
     if (event.target.name && event.target.name.startsWith("_filter_column")) {
-      event.target
+      var valueInput = event.target
         .closest(filterRowSelector(manager))
-        .querySelector(".filter-value")
-        .setAttribute("list", "datalist-" + event.target.value);
+        .querySelector(".filter-value");
+      if (event.target.value.startsWith(M2M_FILTER_PREFIX)) {
+        // Related tables search the other table instead, see below
+        valueInput.removeAttribute("list");
+      } else {
+        valueInput.setAttribute("list", "datalist-" + event.target.value);
+      }
+    }
+  });
+}
+
+/* Many-to-many filter rows.
+
+   A column select value of "_m2m.NAME" filters by a related table, and the
+   redirect in filters_should_redirect() turns it into ?_m2m.NAME=value.
+   Choosing one switches the operator select to the many-to-many operators
+   (from the <template class="filter-op-options"> elements in the form).
+   For "has" and "does not have" the value becomes a search of the other
+   table: the visible input inside <datasette-autocomplete> shows the label
+   of the chosen row and has no name, and a hidden input.filter-value-key
+   submits its key. Without JavaScript the visible input holds the key.
+
+   Text typed without choosing a suggestion is looked up when the form is
+   submitted: an exact match for a label (ignoring case) or a key is used,
+   otherwise the form is not submitted and the row says nothing matched. */
+var M2M_FILTER_PREFIX = "_m2m.";
+var M2M_AUTOCOMPLETE_LOOKUPS = ["exact", "not"];
+
+function filterOpTemplate(kind) {
+  return document.querySelector(
+    'form.filters template.filter-op-options[data-kind="' + kind + '"]',
+  );
+}
+
+function filterRowColumnOption(row) {
+  var select = row.querySelector("select");
+  return select.options[select.selectedIndex] || null;
+}
+
+function isM2MFilterOption(option) {
+  return !!option && option.value.indexOf(M2M_FILTER_PREFIX) === 0;
+}
+
+// Switch the operator select between column and many-to-many operators,
+// keeping the selected one if it exists in both (=/has, !=/does not have,
+// in/has any of, not in/has none of)
+function setFilterRowOperators(row, kind) {
+  if ((row.dataset.filterKind || "column") === kind) {
+    return;
+  }
+  var template = filterOpTemplate(kind);
+  if (!template) {
+    return;
+  }
+  var opSelect = row.querySelector(".filter-op select");
+  var previous = opSelect.value;
+  opSelect.textContent = "";
+  opSelect.appendChild(template.content.cloneNode(true));
+  opSelect.value = previous;
+  if (opSelect.selectedIndex < 0 || opSelect.value !== previous) {
+    opSelect.value = "exact";
+  }
+  row.dataset.filterKind = kind;
+  row.classList.toggle("filter-row-m2m", kind === "m2m");
+}
+
+function clearFilterRowError(row) {
+  var error = row.querySelector(".filter-value-error");
+  if (error) {
+    error.remove();
+  }
+  var input = row.querySelector("input.filter-value");
+  if (input) {
+    input.removeAttribute("aria-invalid");
+  }
+}
+
+function showFilterRowError(row, message) {
+  clearFilterRowError(row);
+  var input = row.querySelector("input.filter-value");
+  var error = document.createElement("p");
+  error.className = "filter-value-error";
+  error.id = (input.id || "filter-value") + "-error";
+  error.setAttribute("role", "alert");
+  error.textContent = message;
+  row.appendChild(error);
+  input.setAttribute("aria-invalid", "true");
+}
+
+// Wrap the row's value input in <datasette-autocomplete>, moving its name
+// to a hidden input that holds the key
+function upgradeM2MFilterValue(row, option, keyValue, label) {
+  var input = row.querySelector("input.filter-value");
+  var key = document.createElement("input");
+  key.type = "hidden";
+  key.className = "filter-value-key";
+  key.name = input.name;
+  key.value = keyValue;
+  input.removeAttribute("name");
+  input.removeAttribute("title");
+  input.removeAttribute("list");
+  input.value = label || keyValue;
+  input.setAttribute(
+    "aria-label",
+    "Filter value: search " + option.dataset.m2mTable,
+  );
+  // The text that stands for the current key, see the submit handler
+  key.dataset.text = input.value;
+
+  var wrapper = document.createElement("datasette-autocomplete");
+  wrapper.className = "filter-value-autocomplete";
+  wrapper.setAttribute("src", option.dataset.m2mAutocomplete);
+  var parent = input.parentNode;
+  var next = input.nextSibling;
+  // Put the input inside before the element is connected, so its
+  // connectedCallback finds it
+  wrapper.appendChild(input);
+  parent.insertBefore(wrapper, next);
+  parent.insertBefore(key, wrapper.nextSibling);
+}
+
+// Back to a plain named input holding value
+function downgradeM2MFilterValue(row, value) {
+  var wrapper = row.querySelector(
+    "datasette-autocomplete.filter-value-autocomplete",
+  );
+  var key = row.querySelector("input.filter-value-key");
+  if (!wrapper || !key) {
+    return;
+  }
+  var input = wrapper.querySelector("input.filter-value");
+  [
+    "role",
+    "aria-autocomplete",
+    "aria-expanded",
+    "aria-controls",
+    "aria-activedescendant",
+    "aria-describedby",
+    "autocomplete",
+  ].forEach((attribute) => input.removeAttribute(attribute));
+  if (input.id && input.id.indexOf("datasette-autocomplete-") === 0) {
+    input.removeAttribute("id");
+  }
+  input.name = key.name;
+  input.value = value;
+  input.setAttribute("aria-label", "Filter value");
+  wrapper.parentNode.insertBefore(input, wrapper);
+  wrapper.remove();
+  key.remove();
+}
+
+// The label to show for key, remembered on the input. It is only used for
+// the key it was recorded for, so a row can never show one row's label
+// while submitting another row's key.
+function m2mFilterLabel(input, key) {
+  if (input.dataset.m2mLabelFor !== String(key)) {
+    return "";
+  }
+  return input.dataset.m2mLabel || "";
+}
+
+function setM2MFilterLabel(input, key, label) {
+  if (label && label !== String(key)) {
+    input.dataset.m2mLabel = label;
+    input.dataset.m2mLabelFor = String(key);
+  } else {
+    delete input.dataset.m2mLabel;
+    delete input.dataset.m2mLabelFor;
+  }
+}
+
+// Bring the operator and value controls in line with the column select.
+// columnChanged is true when the user picked a different column or
+// relationship, which clears the value if it moved to, from or between
+// related tables: a key from one table means nothing in another.
+function updateFilterRowForColumn(row, columnChanged) {
+  var option = filterRowColumnOption(row);
+  var isM2M = isM2MFilterOption(option);
+  var relation = isM2M ? option.value : "";
+  var previousRelation = row.dataset.m2mRelation || "";
+  var valueInput = row.querySelector("input.filter-value");
+  setFilterRowOperators(row, isM2M ? "m2m" : "column");
+  var keyValue = filterValueInput(row).value;
+  var label = m2mFilterLabel(valueInput, keyValue);
+  if (columnChanged && relation !== previousRelation) {
+    clearFilterRowError(row);
+    if (relation || previousRelation) {
+      keyValue = "";
+      label = "";
+      setM2MFilterLabel(valueInput, "", "");
+    }
+  }
+  row.dataset.m2mRelation = relation;
+
+  var op = row.querySelector(".filter-op select").value;
+  var useAutocomplete =
+    isM2M &&
+    !!option.dataset.m2mAutocomplete &&
+    !!window.customElements &&
+    M2M_AUTOCOMPLETE_LOOKUPS.indexOf(op) !== -1;
+  var wrapper = row.querySelector(
+    "datasette-autocomplete.filter-value-autocomplete",
+  );
+  if (useAutocomplete && wrapper && relation === previousRelation) {
+    return;
+  }
+  if (wrapper) {
+    // The key, which is also what the in/not in operators expect
+    downgradeM2MFilterValue(row, keyValue);
+    label = "";
+  } else {
+    filterValueInput(row).value = keyValue;
+  }
+  if (useAutocomplete) {
+    upgradeM2MFilterValue(row, option, keyValue, label);
+  }
+}
+
+function m2mAutocompleteKey(result) {
+  var pks = (result && result.pks) || {};
+  var keys = Object.keys(pks);
+  return keys.length === 1 ? String(pks[keys[0]]) : null;
+}
+
+// Look up typed text that was not chosen from the suggestions
+async function findM2MFilterMatch(src, text) {
+  var url = new URL(src, location.href);
+  url.searchParams.set("q", text);
+  var response = await fetch(url.toString(), {
+    headers: { Accept: "application/json" },
+  });
+  if (!response.ok) {
+    throw new Error("HTTP " + response.status);
+  }
+  var data = await response.json();
+  var results = (data && data.rows) || [];
+  var wanted = text.trim().toLowerCase();
+  var match =
+    results.find(
+      (result) =>
+        result.label !== null &&
+        result.label !== undefined &&
+        String(result.label).trim().toLowerCase() === wanted,
+    ) || results.find((result) => m2mAutocompleteKey(result) === text.trim());
+  if (!match || m2mAutocompleteKey(match) === null) {
+    return null;
+  }
+  var key = m2mAutocompleteKey(match);
+  return {
+    value: key,
+    label:
+      match.label !== null && match.label !== undefined && match.label !== ""
+        ? String(match.label)
+        : key,
+  };
+}
+
+function initM2MFilterRows(manager) {
+  var form = document.querySelector("form.filters");
+  if (!form || !filterOpTemplate("m2m")) {
+    return;
+  }
+  filterRowsWithControls(manager).forEach((row) => {
+    row.dataset.filterKind = row.classList.contains("filter-row-m2m")
+      ? "m2m"
+      : "column";
+    var option = filterRowColumnOption(row);
+    row.dataset.m2mRelation = isM2MFilterOption(option) ? option.value : "";
+    updateFilterRowForColumn(row, false);
+  });
+
+  form.addEventListener("change", (ev) => {
+    var name = ev.target.name || "";
+    var row = ev.target.closest(filterRowSelector(manager));
+    if (!row) {
+      return;
+    }
+    if (name.indexOf("_filter_column") === 0) {
+      updateFilterRowForColumn(row, true);
+    } else if (name.indexOf("_filter_op") === 0) {
+      updateFilterRowForColumn(row, false);
+    }
+  });
+
+  form.addEventListener("datasette-autocomplete-select", (ev) => {
+    var wrapper = ev.target.closest(
+      "datasette-autocomplete.filter-value-autocomplete",
+    );
+    if (!wrapper) {
+      return;
+    }
+    var row = wrapper.closest(filterRowSelector(manager));
+    var key = row.querySelector("input.filter-value-key");
+    var input = wrapper.querySelector("input.filter-value");
+    var result = ev.detail.row || {};
+    key.value = ev.detail.value;
+    input.value =
+      result.label !== null && result.label !== undefined && result.label !== ""
+        ? String(result.label)
+        : ev.detail.value;
+    key.dataset.text = input.value;
+    setM2MFilterLabel(input, key.value, input.value);
+    clearFilterRowError(row);
+  });
+
+  form.addEventListener("input", (ev) => {
+    if (ev.target.closest("datasette-autocomplete.filter-value-autocomplete")) {
+      clearFilterRowError(ev.target.closest(filterRowSelector(manager)));
+    }
+  });
+
+  form.addEventListener("submit", async (ev) => {
+    var pending = Array.from(
+      form.querySelectorAll("input.filter-value-key"),
+    ).filter((key) => {
+      var row = key.closest(filterRowSelector(manager));
+      var input = row && row.querySelector("input.filter-value");
+      return input && input.value.trim() !== (key.dataset.text || "").trim();
+    });
+    if (!pending.length) {
+      return;
+    }
+    ev.preventDefault();
+    var firstProblem = null;
+    for (var key of pending) {
+      var row = key.closest(filterRowSelector(manager));
+      var input = row.querySelector("input.filter-value");
+      var wrapper = input.closest("datasette-autocomplete");
+      var option = filterRowColumnOption(row);
+      var table = (option && option.dataset.m2mTable) || "row";
+      var text = input.value.trim();
+      if (!text) {
+        key.value = "";
+        key.dataset.text = "";
+        continue;
+      }
+      var match = null;
+      var message = null;
+      try {
+        match = await findM2MFilterMatch(wrapper.getAttribute("src"), text);
+      } catch (_error) {
+        message = "Could not search " + table + ", try again.";
+      }
+      if (match) {
+        key.value = match.value;
+        input.value = match.label;
+        key.dataset.text = match.label;
+        setM2MFilterLabel(input, key.value, match.label);
+        clearFilterRowError(row);
+      } else {
+        showFilterRowError(
+          row,
+          message ||
+            "No " +
+              table +
+              " matches “" +
+              text +
+              "”. Choose one of the suggestions.",
+        );
+        firstProblem = firstProblem || input;
+      }
+    }
+    if (firstProblem) {
+      firstProblem.focus();
+    } else {
+      form.submit();
     }
   });
 }
@@ -1009,6 +1396,7 @@ document.addEventListener("datasette_init", function (evt) {
   initDatasetteTable(manager);
 
   // Other UI functions with interactive JS needs
+  initM2MFilterRows(manager);
   addButtonsToFilterRows(manager);
   initAutocompleteForFilterValues(manager);
 });

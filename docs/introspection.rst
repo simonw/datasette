@@ -175,6 +175,8 @@ The endpoint supports a ``?q=`` query parameter for filtering items by name.
 
 Use ``?type=`` to return only items of a specific type, for example ``?type=table``. This parameter can be repeated to include multiple types, for example ``?type=table&type=database``. The default item types are ``database``, ``table``, ``view`` and ``query`` - plugins may add their own.
 
+Use ``?database=`` to return only items that belong to a database: the database itself and its tables, views and stored queries, for example ``?database=fixtures&type=table&q=facet`` to search the tables of the ``fixtures`` database. An item belongs to a database if it has a ``database`` key, so items that :ref:`plugins <plugin_hook_jump_items_sql>` add are included if their URL is built with a ``database`` argument, and left out if it is not. Items are then searched and ranked without the database name that their text and ``name`` start with, so ``?q=fix&database=fixtures&type=table`` only returns tables with ``fix`` in their name, and an exact match for a table name comes first, followed by names that start with ``?q=``. This parameter can be repeated to include the items of several databases. The filter is applied before results are limited, so a database's items are found however many items in other databases match ``?q=``. A database that does not exist, or that the actor cannot view, returns an empty ``matches`` list.
+
 `Jump example <https://latest.datasette.io/-/jump>`_:
 
 .. code-block:: json
@@ -229,6 +231,27 @@ Search example with ``?q=facet`` returns only items matching ``.*facet.*``:
     }
 
 When multiple search terms are provided (e.g., ``?q=user+profile``), items must match the pattern ``.*user.*profile.*``. Results are ordered by relevance, then by item type and shortest display name.
+
+Search example with ``?q=facet&type=table&database=fixtures`` returns only tables in the ``fixtures`` database:
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "matches": [
+            {
+                "name": "fixtures: facetable",
+                "url": "/fixtures/facetable",
+                "type": "table",
+                "description": null,
+                "database": "fixtures",
+                "table": "facetable"
+            }
+        ],
+        "truncated": false
+    }
+
+At most 100 items are returned. ``truncated`` is ``true`` if more items matched.
 
 .. _AutocompleteDebugView:
 

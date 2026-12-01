@@ -7,6 +7,9 @@
 // - edit-tools-rows.js: the insert row and edit row dialogs
 // - edit-tools-links.js: the many-to-many link editor in those dialogs
 // - edit-tools-delete.js: the delete row dialog
+// - edit-tools-import.js: importing CSV, TSV and JSON, for the create
+//   table and insert row dialogs. Neither loads it when it opens: they
+//   call loadImportTools() once they are being used to import data.
 //
 // They are classic scripts sharing the page's global scope, so each can
 // call the functions defined here, and each adds the functions that open
@@ -47,6 +50,30 @@ function _E(tag, props) {
   }
   return node;
 }
+
+function importToolsLoaded() {
+  return typeof runRowImport === "function";
+}
+
+// Resolves once edit-tools-import.js has loaded. A dialog calls this as
+// soon as it is switched to importing data, so that the file has usually
+// arrived by the time there is something to import.
+function loadImportTools() {
+  if (importToolsLoaded()) {
+    return Promise.resolve();
+  }
+  if (!window.datasetteLoadEditTools) {
+    return Promise.reject(new Error("edit-tools-import.js is not available"));
+  }
+  return window.datasetteLoadEditTools("import").then(function () {
+    if (!importToolsLoaded()) {
+      throw new Error("edit-tools-import.js did not initialize");
+    }
+  });
+}
+
+var IMPORT_TOOLS_LOAD_ERROR =
+  "Could not load the import tools. Check your connection and try again.";
 
 function ensureRowMutationStatus(manager) {
   var status = document.querySelector(".row-mutation-status");

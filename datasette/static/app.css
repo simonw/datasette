@@ -8401,3 +8401,134 @@ select.m2m-schema-input {
     font-size: 0.875rem;
     margin: 0.5em 0;
 }
+
+/* The file that a table is being created from, in place of the textarea */
+:where(dialog.table-create-dialog) .table-create-data-file {
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    background: var(--paper);
+    color: var(--ink);
+    font-size: 0.9rem;
+    margin: 0;
+    overflow-wrap: anywhere;
+    padding: 12px;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-file[hidden],
+:where(dialog.table-create-dialog) .table-create-data-textarea[hidden],
+:where(dialog.table-create-dialog) .table-create-data-import[hidden] {
+    display: none;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-file .button-as-link {
+    font: inherit;
+    margin-left: 0.5em;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-column-name {
+    display: block;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-type {
+    display: block;
+    font-family: inherit;
+    font-size: 0.72rem;
+    font-weight: normal;
+    margin-top: 4px;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-import {
+    display: grid;
+    gap: 12px;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-import-summary {
+    color: var(--ink);
+    font-size: 0.9rem;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-import-summary p {
+    margin: 0 0 8px;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-import-result {
+    font-weight: 600;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-import-mismatches {
+    margin: 0 0 8px;
+    padding-left: 1.2em;
+}
+
+/* The progress of an import of CSV or TSV, see edit-tools-import.js */
+.import-progress {
+    display: grid;
+    gap: 6px;
+}
+
+.import-progress[hidden],
+.import-progress-question[hidden],
+.import-progress-detail[hidden] {
+    display: none;
+}
+
+.import-progress-bar {
+    width: 100%;
+}
+
+.import-progress-status {
+    color: var(--ink);
+    font-size: 0.9rem;
+    font-variant-numeric: tabular-nums;
+    margin: 0;
+}
+
+.import-progress-question {
+    border: 1px solid var(--rule);
+    border-left: 4px solid #b45309;
+    border-radius: 5px;
+    display: grid;
+    gap: 8px;
+    margin-top: 6px;
+    padding: 10px 12px;
+}
+
+.import-progress-message,
+.import-progress-detail {
+    color: var(--ink);
+    font-size: 0.9rem;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.import-progress-detail {
+    color: var(--muted);
+}
+
+.import-progress-choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+/* The file that rows are being inserted from, in place of the textarea */
+.row-edit-bulk-file {
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    background: var(--paper);
+    color: var(--ink);
+    font-size: 0.9rem;
+    margin: 0;
+    overflow-wrap: anywhere;
+    padding: 12px;
+}
+
+.row-edit-bulk-file[hidden],
+.row-edit-bulk-textarea[hidden] {
+    display: none;
+}
+
+.row-edit-bulk-file .button-as-link {
+    font: inherit;
+    margin-left: 0.5em;
+}

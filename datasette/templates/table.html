@@ -26,8 +26,10 @@
 <script>DATASETTE_ALLOW_FACET = {{ settings.default_allow_facet|tojson }};</script>
 <style>
 @media only screen and (max-width: 576px) {
-{% for column in display_columns -%}
-    .rows-and-columns td:nth-of-type({{ loop.index }}):before { content: "{{ column.name|escape_css_string }}"; }
+{% for item in ordered_columns or [] -%}
+{% if item.kind == "col" %}
+    .rows-and-columns td:nth-of-type({{ loop.index }}):before { content: "{{ item.column.name|escape_css_string }}"; }
+{% endif %}
 {% endfor %}
 {%- for m2m_column in m2m_columns or [] %}
     .rows-and-columns td[data-m2m="{{ m2m_column.name|escape_css_string }}"]:before { content: "{{ m2m_column.label|escape_css_string }} (via {{ m2m_column.junction|escape_css_string }})"; }

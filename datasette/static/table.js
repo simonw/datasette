@@ -1259,49 +1259,56 @@ function openColumnChooser() {
 
   var relationships = data.relationships || { choices: [], default: [] };
 
+  // One list, the table's own columns and its relationship columns mixed,
+  // in the order the table shows them, then the hidden ones
+  var shown = [];
+  document
+    .querySelectorAll("table.rows-and-columns thead th")
+    .forEach(function (th) {
+      if (th.dataset.isPk === "1" || th.dataset.isLinkColumn === "1") return;
+      if (th.dataset.column) shown.push(th.dataset.column);
+      else if (th.dataset.m2m) shown.push("m2m:" + th.dataset.m2m);
+      else if (th.dataset.incoming) shown.push("ref:" + th.dataset.incoming);
+    });
+  var items = shown.slice();
+  nonPkColumns.forEach(function (col) {
+    if (items.indexOf(col) === -1) items.push(col);
+  });
+  relationships.choices.forEach(function (choice) {
+    if (items.indexOf(choice.value) === -1) items.push(choice.value);
+  });
+  var isRelationship = function (value) {
+    return relationships.choices.some(function (choice) {
+      return choice.value === value;
+    });
+  };
+  var defaultOrder = nonPkColumns.concat(relationships.default);
+
   chooser.open({
-    columns: nonPkColumns,
-    selected: selected,
-    related: relationships.choices,
-    onApply: function (cols, related) {
+    columns: items,
+    selected: shown,
+    relationships: relationships.choices,
+    onApply: function (cols) {
       var params = new URLSearchParams(location.search);
-      params.delete("_col");
-      params.delete("_nocol");
-      params.delete("_rel");
-      params.delete("_norel");
-      params.delete("_next");
-
-      // Relationship columns: no ?_rel= for the default ones, in their
-      // default order, and a single empty ?_rel= for none
-      var relatedIsDefault =
-        related.length === relationships.default.length &&
-        related.every(function (value, i) {
-          return value === relationships.default[i];
+      ["_col", "_nocol", "_next"].forEach(function (key) {
+        params.delete(key);
+      });
+      var isDefault =
+        cols.length === defaultOrder.length &&
+        cols.every(function (col, i) {
+          return col === defaultOrder[i];
         });
-      if (!relatedIsDefault) {
-        if (related.length) {
-          related.forEach(function (value) {
-            params.append("_rel", value);
-          });
-        } else {
-          params.append("_rel", "");
-        }
-      }
-
-      if (cols.length === nonPkColumns.length) {
-        // Check if order matches original - if so, no params needed
-        var orderMatches = cols.every(function (col, i) {
-          return col === nonPkColumns[i];
-        });
-        if (!orderMatches) {
-          cols.forEach(function (col) {
-            params.append("_col", col);
-          });
-        }
-      } else {
+      if (!isDefault) {
         cols.forEach(function (col) {
           params.append("_col", col);
         });
+        // ?_col= without relationship columns shows the default ones, so
+        // hide those
+        if (!cols.some(isRelationship)) {
+          relationships.default.forEach(function (value) {
+            params.append("_nocol", value);
+          });
+        }
       }
       var qs = params.toString();
       location.href = qs ? "?" + qs : location.pathname;

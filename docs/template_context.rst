@@ -414,6 +414,9 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 ``next_url`` - ``str``
     Full URL for the next page of results, or None if there are no more pages. See :ref:`json_api_pagination`.
 
+``ordered_columns`` - ``list``
+    Every column of the table page in display order, the table's own columns and its relationship columns mixed as ``?_col=`` lists them. Each display row gets a matching ``ordered_cells`` list.
+
 ``page_position`` - ``dict``
     On pages after the first (``?_next=`` is set) a dictionary with ``first_url`` (this page without ``?_next=``), ``count_before_url`` (POST to count the rows before this page), ``after_column`` and ``after_value`` (a description of the pagination cursor). ``None`` on the first page.
 
@@ -430,10 +433,7 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
     Time taken by the SQL queries for this page, in milliseconds
 
 ``relationship_column_choices`` - ``dict | None``
-    For the "Choose columns" dialog: ``choices``, every relationship column that can be shown with ``?_rel=``, the shown ones first, each with its ``value``, ``label``, ``via`` and whether it is ``checked``, and ``default``, the values of the columns shown without ``?_rel=``.
-
-``relationship_columns`` - ``list``
-    The ``m2m_columns`` and ``incoming_columns`` as one list, in the order that ``?_rel=`` gives, each as ``kind`` (``m2m`` or ``ref``), its ``?_rel=`` ``value`` and its ``header``. Each display row gets a matching ``relationship_cells`` list.
+    For the "Choose columns" dialog: ``choices``, every relationship column that can be shown with ``?_col=``, the shown ones first, each with its ``value``, ``label``, ``via`` and whether it is ``checked``, and ``default``, the values of the columns shown without ``?_col=``.
 
 ``renderer_options`` - ``dict``
     Dictionary mapping output format names to the ``label``, ``description``, ``is_binary`` and ``is_webpage`` options their :ref:`plugin_register_output_renderer` plugin hook set, used by the export dialog.

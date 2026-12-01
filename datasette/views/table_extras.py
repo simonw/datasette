@@ -31,6 +31,7 @@ from datasette.m2m import (
 from datasette.m2m_html import attach_m2m_cells
 from datasette.plugins import pm
 from datasette.relationship_columns import (
+    mixed_table_columns,
     order_relationship_columns,
     relationship_column_choices,
     selected_m2m,
@@ -1615,7 +1616,7 @@ class M2MExtra(Extra):
         size = m2m_size_from_request(context.request, default_size)
         full = m2m_full_from_request(context.request)
         try:
-            # ?_rel= and ?_norel= choose the table page's columns
+            # ?_col= and ?_nocol= choose the table page's columns
             selected = None
             if context.scope == ExtraScope.TABLE:
                 selected = await selected_m2m(
@@ -1770,8 +1771,8 @@ class RelationshipColumnsExtra(Extra):
     name = "relationship_columns"
     description = (
         "The ``m2m_columns`` and ``incoming_columns`` as one list, in the "
-        "order that ``?_rel=`` gives, each as ``kind`` (``m2m`` or ``ref``), "
-        "its ``?_rel=`` ``value`` and its ``header``. Each display row gets a "
+        "order that ``?_col=`` gives, each as ``kind`` (``m2m`` or ``ref``), "
+        "its ``?_col=`` ``value`` and its ``header``. Each display row gets a "
         "matching ``relationship_cells`` list."
     )
     scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
@@ -1788,14 +1789,33 @@ class RelationshipColumnsExtra(Extra):
         )
 
 
+class OrderedColumnsExtra(Extra):
+    name = "ordered_columns"
+    description = (
+        "Every column of the table page in display order, the table's own "
+        "columns and its relationship columns mixed as ``?_col=`` lists "
+        "them. Each display row gets a matching ``ordered_cells`` list."
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+    public = False
+
+    async def resolve(self, context, relationship_columns, display_columns_and_rows):
+        return mixed_table_columns(
+            context.request,
+            display_columns_and_rows["columns"],
+            relationship_columns,
+            display_columns_and_rows["rows"],
+        )
+
+
 class RelationshipColumnChoicesExtra(Extra):
     name = "relationship_column_choices"
     description = (
         'For the "Choose columns" dialog: ``choices``, every relationship '
-        "column that can be shown with ``?_rel=``, the shown ones first, "
+        "column that can be shown with ``?_col=``, the shown ones first, "
         "each with its ``value``, ``label``, ``via`` and whether it is "
         "``checked``, and ``default``, the values of the columns shown "
-        "without ``?_rel=``."
+        "without ``?_col=``."
     )
     scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
     public = False
@@ -1916,6 +1936,7 @@ TABLE_EXTRA_BUNDLES = {
         "m2m_columns",
         "incoming_columns",
         "relationship_columns",
+        "ordered_columns",
         "relationship_column_choices",
         "m2m_filters",
     ]
@@ -1970,6 +1991,7 @@ TABLE_EXTRA_CLASSES = [
     M2MColumnsExtra,
     IncomingColumnsExtra,
     RelationshipColumnsExtra,
+    OrderedColumnsExtra,
     RelationshipColumnChoicesExtra,
     M2MFiltersExtra,
 ]

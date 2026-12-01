@@ -3007,31 +3007,6 @@ column-chooser .drag-item-via {
     cursor: default;
 }
 
-/* The relationship columns, after the table's own: dragged within their
-   own list */
-column-chooser .drag-section {
-    border-top: 1px solid var(--rule);
-    padding-top: 12px;
-}
-
-column-chooser .drag-section[hidden] {
-    display: none;
-}
-
-column-chooser .drag-section-title {
-    margin: 0;
-    padding: 0 16px;
-    font-size: 0.9rem;
-    font-weight: 600;
-}
-
-column-chooser .drag-section-hint {
-    margin: 2px 0 0;
-    padding: 0 16px;
-    color: #6b6b6b;
-    font-size: 0.8125rem;
-}
-
 column-chooser .drag-reorder-ghost .drag-item {
     border-bottom: none;
 }

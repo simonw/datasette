@@ -77,14 +77,17 @@ async def available_incoming(ds, request, db, table):
 async def incoming_relations(ds, request, db, table):
     """
     The incoming foreign keys to show as columns, in order: the first
-    ``INCOMING_COLUMNS_LIMIT`` that are available, or those that ``?_rel=``
-    and ``?_norel=`` choose, see ``relationship_columns``.
+    ``INCOMING_COLUMNS_LIMIT`` that are available, or those that ``?_col=``
+    and ``?_nocol=`` choose, see ``relationship_columns``.
     """
     available = await available_incoming(ds, request, db, table)
     by_name = {incoming_name(fk): fk for fk in available}
     default = list(by_name)[:INCOMING_COLUMNS_LIMIT]
     return [
-        by_name[name] for name in choose(REF, by_name, default, rel_selection(request))
+        by_name[name]
+        for name in choose(
+            REF, by_name, default, rel_selection(request, await db.table_columns(table))
+        )
     ]
 
 

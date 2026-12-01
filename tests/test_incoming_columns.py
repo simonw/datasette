@@ -213,39 +213,45 @@ async def _relationship_columns(ds, query):
     "query,expected",
     (
         ("", ["m2m:author_tags", "ref:books.author_id", "ref:reviews.author_id"]),
-        # ?_rel= lists them, in order
+        # ?_col= lists them, in order
         (
-            "?_rel=ref:reviews.author_id&_rel=ref:books.author_id",
+            "?_col=ref:reviews.author_id&_col=ref:books.author_id",
             ["ref:reviews.author_id", "ref:books.author_id"],
         ),
-        ("?_rel=m2m:author_tags", ["m2m:author_tags"]),
+        ("?_col=m2m:author_tags", ["m2m:author_tags"]),
         # The two kinds can be in any order
         (
-            "?_rel=ref:reviews.author_id&_rel=m2m:author_tags",
+            "?_col=ref:reviews.author_id&_col=m2m:author_tags",
             ["ref:reviews.author_id", "m2m:author_tags"],
         ),
-        # A single empty ?_rel= shows none
-        ("?_rel=", []),
-        # ?_norel= hides some of the default ones
+        # ?_nocol= hides some of the default ones
         (
-            "?_norel=ref:books.author_id",
+            "?_nocol=ref:books.author_id",
             ["m2m:author_tags", "ref:reviews.author_id"],
+        ),
+        # ...or all of them
+        (
+            (
+                "?_nocol=m2m:author_tags&_nocol=ref:books.author_id"
+                "&_nocol=ref:reviews.author_id"
+            ),
+            [],
         ),
         # Duplicates are shown once
         (
-            "?_rel=ref:books.author_id&_rel=ref:books.author_id",
+            "?_col=ref:books.author_id&_col=ref:books.author_id",
             ["ref:books.author_id"],
         ),
     ),
 )
-async def test_rel_chooses_relationship_columns(ds, query, expected):
+async def test_col_chooses_relationship_columns(ds, query, expected):
     assert await _relationship_columns(ds, query) == expected
 
 
-async def test_rel_hidden_m2m_junction_is_not_a_column(ds):
+async def test_hidden_m2m_junction_is_not_a_column(ds):
     # Hiding the many-to-many column does not turn its junction table into
     # a column for a table that points here
-    assert await _relationship_columns(ds, "?_norel=m2m:author_tags") == [
+    assert await _relationship_columns(ds, "?_nocol=m2m:author_tags") == [
         "ref:books.author_id",
         "ref:reviews.author_id",
     ]
@@ -254,31 +260,35 @@ async def test_rel_hidden_m2m_junction_is_not_a_column(ds):
 @pytest.mark.parametrize(
     "query,message",
     (
-        ("?_rel=books.author_id", "expected m2m:RELATIONSHIP or ref:TABLE.COLUMN"),
-        ("?_rel=ref:letters.author_id", "invalid relationships"),
-        ("?_rel=m2m:nope", "invalid relationships"),
-        ("?_norel=ref:nope.x", "invalid relationships"),
+        # Without a prefix it is a column of the table
+        ("?_col=books.author_id", "invalid columns"),
+        ("?_col=ref:letters.author_id", "invalid relationships"),
+        ("?_col=m2m:nope", "invalid relationships"),
+        ("?_nocol=ref:nope.x", "invalid relationships"),
     ),
 )
-async def test_rel_errors(ds, query, message):
+async def test_relationship_column_errors(ds, query, message):
     # letters.author_id is not indexed, so it cannot be shown
     response = await ds.client.get("/data/authors" + query)
     assert response.status_code == 400
     assert message in response.text
 
 
-async def test_rel_m2m_extra(ds):
-    data = (await ds.client.get("/data/authors.json?_extra=m2m&_rel=")).json()
-    assert data["m2m"] == {}
-    data = (
-        await ds.client.get("/data/authors.json?_extra=m2m&_norel=ref:books.author_id")
-    ).json()
-    assert list(data["m2m"]) == ["author_tags"]
+async def test_relationship_columns_m2m_extra(ds):
+    async def m2m_keys(query):
+        response = await ds.client.get("/data/authors.json?_extra=m2m&" + query)
+        return list(response.json()["m2m"])
+
+    assert await m2m_keys("_nocol=m2m:author_tags") == []
+    assert await m2m_keys("_col=name&_col=ref:books.author_id") == []
+    assert await m2m_keys("_nocol=ref:books.author_id") == ["author_tags"]
+    # ?_col= with no relationship columns does not change them
+    assert await m2m_keys("_col=name") == ["author_tags"]
 
 
-async def test_rel_choices_for_the_dialog(ds):
+async def test_relationship_choices_for_the_dialog(ds):
     response = await ds.client.get(
-        "/data/authors?_rel=ref:reviews.author_id&_rel=m2m:author_tags"
+        "/data/authors?_col=ref:reviews.author_id&_col=m2m:author_tags"
     )
     data = json.loads(
         re.search(r"window._columnChooserData = (.*);", response.text).group(1)
@@ -314,7 +324,7 @@ async def test_rel_choices_for_the_dialog(ds):
 
 async def test_rel_cells_follow_headings(ds):
     soup = await _soup(
-        ds, "/data/authors?_rel=ref:books.author_id&_rel=m2m:author_tags"
+        ds, "/data/authors?_col=ref:books.author_id&_col=m2m:author_tags"
     )
     first = soup.select("tbody tr")[0]
     cells = [
@@ -325,3 +335,113 @@ async def test_rel_cells_follow_headings(ds):
     assert [a.text for a in first.select('td[data-m2m="author_tags"] a.m2m-item')] == [
         "poetry"
     ]
+
+
+async def _column_order(ds, query):
+    soup = await _soup(ds, "/data/authors" + query)
+    order = []
+    for th in soup.select("table.rows-and-columns thead th"):
+        if th.has_attr("data-m2m"):
+            order.append("m2m:" + th["data-m2m"])
+        elif th.has_attr("data-incoming"):
+            order.append("ref:" + th["data-incoming"])
+        else:
+            order.append(th["data-column"])
+    return order
+
+
+@pytest.mark.parametrize(
+    "query,expected",
+    (
+        (
+            "",
+            [
+                "id",
+                "name",
+                "m2m:author_tags",
+                "ref:books.author_id",
+                "ref:reviews.author_id",
+            ],
+        ),
+        # Relationship columns in ?_col= go where they are listed
+        (
+            "?_col=ref:books.author_id&_col=name&_col=m2m:author_tags",
+            ["id", "ref:books.author_id", "name", "m2m:author_tags"],
+        ),
+        ("?_col=ref:books.author_id", ["id", "ref:books.author_id"]),
+        # Without any, the default relationship columns go at the end
+        (
+            "?_col=name",
+            [
+                "id",
+                "name",
+                "m2m:author_tags",
+                "ref:books.author_id",
+                "ref:reviews.author_id",
+            ],
+        ),
+        (
+            (
+                "?_col=name&_nocol=m2m:author_tags&_nocol=ref:books.author_id"
+                "&_nocol=ref:reviews.author_id"
+            ),
+            ["id", "name"],
+        ),
+        # ?_nocol= hides those listed in ?_col= too
+        (
+            (
+                "?_col=m2m:author_tags&_col=name&_col=ref:books.author_id"
+                "&_nocol=ref:books.author_id"
+            ),
+            ["id", "m2m:author_tags", "name"],
+        ),
+    ),
+)
+async def test_col_mixes_relationship_columns(ds, query, expected):
+    assert await _column_order(ds, query) == expected
+
+
+async def test_col_mixed_cells_and_mobile_labels(ds):
+    query = "?_col=ref:books.author_id&_col=name&_col=m2m:author_tags"
+    response = await ds.client.get("/data/authors" + query)
+    soup = Soup(response.text, "html.parser")
+    first = soup.select("tbody tr")[0]
+    cells = [
+        td.get("data-incoming")
+        or td.get("data-m2m")
+        or next(c for c in td["class"] if c.startswith("col-"))
+        for td in first.select("td")
+    ]
+    assert cells == ["col-id", "books.author_id", "col-name", "author_tags"]
+    # Stacked cards label the table's own columns by position
+    assert 'td:nth-of-type(1):before { content: "id"; }' in response.text
+    assert 'td:nth-of-type(3):before { content: "name"; }' in response.text
+
+
+async def test_col_bad_relationship(ds):
+    response = await ds.client.get("/data/authors?_col=name&_col=ref:nope.x")
+    assert response.status_code == 400
+    assert "invalid relationships" in response.text
+
+
+async def test_col_relationships_ignored_in_json_rows(ds):
+    response = await ds.client.get(
+        "/data/authors.json?_col=name&_col=ref:books.author_id"
+    )
+    assert response.status_code == 200
+    assert list(response.json()["rows"][0]) == ["id", "name"]
+
+
+async def test_column_named_like_a_relationship():
+    # A column of the table named m2m:x is a column of the table
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_incoming_named_like", name="data")
+    await db.execute_write_script(
+        'create table t (id integer primary key, "m2m:x" text, other text);'
+        "insert into t values (1, 'a', 'b');"
+    )
+    response = await ds.client.get("/data/t.json?_col=m2m:x")
+    assert response.status_code == 200
+    assert response.json()["rows"] == [{"id": 1, "m2m:x": "a"}]
+    response = await ds.client.get("/data/t.json?_nocol=m2m:x")
+    assert response.json()["rows"] == [{"id": 1, "other": "b"}]

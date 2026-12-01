@@ -1,14 +1,15 @@
 """
-Choosing the relationship columns at the end of the table page: the
-many-to-many columns and the columns for tables with a foreign key that
-points at the table.
+Choosing the relationship columns of the table page: the many-to-many
+columns and the columns for tables with a foreign key that points at the
+table, with ``?_col=`` and ``?_nocol=``, like the table's own columns.
 
-``?_rel=`` lists the relationship columns to show, in order, each as
-``m2m:NAME`` for a many-to-many relationship, such as ``m2m:movie_actors``,
-or ``ref:TABLE.COLUMN`` for a table that points here, such as
-``ref:reviews.movie_id``. Any ``?_rel=`` replaces the default columns, and
-a single empty ``?_rel=`` shows none. ``?_norel=`` hides some of the
-default columns instead, or of those listed with ``?_rel=``.
+A relationship column is ``m2m:NAME`` for a many-to-many relationship, such
+as ``m2m:movie_actors``, or ``ref:TABLE.COLUMN`` for a table that points
+here, such as ``ref:reviews.movie_id``. If ``?_col=`` lists any, it lists
+all of the relationship columns to show, in place among the table's own
+columns. Otherwise the default ones follow the table's own columns.
+``?_nocol=`` hides relationship columns too. A column of the table whose
+name looks like a relationship column is a column of the table.
 """
 
 from dataclasses import dataclass, field
@@ -30,9 +31,9 @@ KINDS = (M2M, REF)
 
 @dataclass
 class RelSelection:
-    # [(kind, name)] from ?_rel=, in order, or None without any ?_rel=
+    # [(kind, name)] listed in ?_col=, in order, or None if it lists none
     explicit: list | None = None
-    # {(kind, name)} from ?_norel=
+    # {(kind, name)} from ?_nocol=
     hidden: set = field(default_factory=set)
 
     @property
@@ -40,33 +41,36 @@ class RelSelection:
         return self.explicit is not None or bool(self.hidden)
 
 
-def _parse(value, arg):
+def is_relationship_value(value):
+    "True for a ``?_col=`` or ``?_nocol=`` value that names a relationship column"
     kind, sep, name = value.partition(":")
-    if not sep or kind not in KINDS or not name:
-        raise BadRequest(
-            f"{arg}={value} - expected m2m:RELATIONSHIP or ref:TABLE.COLUMN"
-        )
-    return kind, name
+    return bool(sep) and kind in KINDS and bool(name)
 
 
-def rel_selection(request):
-    "The ``RelSelection`` that ``?_rel=`` and ``?_norel=`` ask for"
-    explicit = None
-    if "_rel" in request.args:
-        explicit = [
-            _parse(value, "_rel") for value in request.args.getlist("_rel") if value
-        ]
-    hidden = {
-        _parse(value, "_norel") for value in request.args.getlist("_norel") if value
-    }
+def _relationship_values(request, arg, table_columns):
+    return [
+        tuple(value.split(":", 1))
+        for value in request.args.getlist(arg)
+        if is_relationship_value(value) and value not in table_columns
+    ]
+
+
+def rel_selection(request, table_columns=()):
+    """
+    The relationship columns that ``?_col=`` and ``?_nocol=`` choose. Values
+    in ``table_columns`` are columns of the table, not relationships.
+    """
+    explicit = _relationship_values(request, "_col", table_columns) or None
+    hidden = set(_relationship_values(request, "_nocol", table_columns))
     return RelSelection(explicit, hidden)
 
 
 def choose(kind, available, default, selection):
     """
     The names of the ``kind`` columns to show, in order, from ``available``
-    (every name that can be shown) and ``default`` (those shown without
-    ``?_rel=``). Raises ``BadRequest`` for a name that is not available.
+    (every name that can be shown) and ``default`` (those shown unless
+    ``?_col=`` lists some). Raises ``BadRequest`` for a name that is not
+    available.
     """
     if selection.explicit is not None:
         names = [name for k, name in selection.explicit if k == kind]
@@ -80,7 +84,7 @@ def choose(kind, available, default, selection):
     ]
     if bad:
         raise BadRequest(
-            "_rel={} - invalid relationships".format(
+            "_col={} - invalid relationships".format(
                 ", ".join(f"{kind}:{name}" for name in bad)
             )
         )
@@ -141,9 +145,10 @@ async def m2m_junction_names(datasette, request, db, table):
 async def selected_m2m(datasette, request, database, table):
     """
     The many-to-many relationships to show as columns, in order, or None
-    for the default ones when neither ``?_rel=`` nor ``?_norel=`` is used.
+    for the default ones when ``?_col=`` and ``?_nocol=`` choose none.
     """
-    selection = rel_selection(request)
+    db = datasette.get_database(database)
+    selection = rel_selection(request, await db.table_columns(table))
     if not selection.active:
         return None
     available = await available_m2m(datasette, request, database, table)
@@ -160,7 +165,7 @@ async def selected_m2m(datasette, request, database, table):
 def order_relationship_columns(request, m2m_columns, incoming_columns, display_rows):
     """
     The many-to-many columns and the columns for tables that point here, as
-    one list in the order ``?_rel=`` gives, or many-to-many columns first
+    one list in the order ``?_col=`` gives, or many-to-many columns first
     without it: ``[{"kind", "value", "header"}]``, where ``header`` is the
     column's entry in ``m2m_columns`` or ``incoming_columns``. Each of
     ``display_rows`` gets a matching ``relationship_cells`` list of
@@ -200,8 +205,8 @@ async def relationship_column_choices(datasette, request, db, table, columns):
     ``choices`` has every relationship column that can be shown, the shown
     ones (``columns``, from ``order_relationship_columns()``) first in their
     order, each as ``{"value", "label", "via", "checked"}``, where ``value``
-    is its ``?_rel=`` value. ``default`` lists the values of the columns
-    shown without ``?_rel=``, in order.
+    is its ``?_col=`` value. ``default`` lists the values of the columns
+    shown without ``?_col=``, in order.
     """
     from datasette.incoming_columns import (
         INCOMING_COLUMNS_LIMIT,
@@ -221,7 +226,7 @@ async def relationship_column_choices(datasette, request, db, table, columns):
         )
     shown = {choice["value"] for choice in choices}
     # The default relationships that are hidden. Those beyond the first
-    # M2M_DETECTED_DISPLAY_LIMIT can be listed with ?_rel=, but working
+    # M2M_DETECTED_DISPLAY_LIMIT can be listed in ?_col=, but working
     # them all out for every page would cost more for each junction table
     default_m2m = []
     if not m2m_disabled(request) and m2m_display_available():
@@ -256,3 +261,55 @@ async def relationship_column_choices(datasette, request, db, table, columns):
         f"{REF}:{incoming_name(fk)}" for fk in available[:INCOMING_COLUMNS_LIMIT]
     ]
     return {"choices": choices, "default": default}
+
+
+def mixed_table_columns(request, display_columns, relationship_columns, display_rows):
+    """
+    Every column of the table page, in order: ``{"kind": "col", "column"}``
+    for the table's own columns and ``{"kind", "value", "header"}`` from
+    ``relationship_columns`` for the others. Relationship columns listed in
+    ``?_col=`` go after the column listed before them there, or before the
+    first listed column; the others go at the end. Each of
+    ``display_rows`` gets a matching ``ordered_cells`` list.
+    """
+    col_values = request.args.getlist("_col")
+    names = [column["name"] for column in display_columns]
+    after = {}
+    last = None
+    for value in col_values:
+        if value in names:
+            last = value
+        elif is_relationship_value(value):
+            after.setdefault(value, last)
+    first_listed = next((value for value in col_values if value in names), None)
+    placed = {}
+    at_end = []
+    for column in relationship_columns:
+        if column["value"] in after:
+            placed.setdefault(after[column["value"]], []).append(column)
+        else:
+            at_end.append(column)
+    ordered = []
+    for column in display_columns:
+        if column["name"] == first_listed:
+            ordered.extend(placed.pop(None, []))
+        ordered.append({"kind": "col", "column": column})
+        ordered.extend(placed.pop(column["name"], []))
+    for columns in placed.values():
+        ordered.extend(columns)
+    ordered.extend(at_end)
+    for row in display_rows:
+        cells = {cell["column"]: cell for cell in row.cells}
+        relationship_cells = {
+            column["value"]: cell
+            for column, cell in zip(relationship_columns, row.relationship_cells)
+        }
+        row.ordered_cells = [
+            (
+                {"kind": "col", "cell": cells[item["column"]["name"]]}
+                if item["kind"] == "col"
+                else relationship_cells[item["value"]]
+            )
+            for item in ordered
+        ]
+    return ordered

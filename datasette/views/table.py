@@ -24,6 +24,7 @@ from datasette.filters import Filters, column_type_has_no_affinity
 from datasette.labels import LabelTemplateError, label_info
 from datasette.m2m import M2M_PREFIX, through_redirect_query_string
 from datasette.plugins import pm
+from datasette.relationship_columns import is_relationship_value
 from datasette.renderer import apply_column_type_transforms, row_as_dict
 from datasette.resources import DatabaseResource, TableResource
 from datasette.rows import label_rows
@@ -122,7 +123,7 @@ class TableContext(Context):
     is_view: bool = from_extra()
     m2m_columns: list = from_extra()
     incoming_columns: list = from_extra()
-    relationship_columns: list = from_extra()
+    ordered_columns: list = from_extra()
     relationship_column_choices: dict | None = from_extra()
     m2m_filters: dict = from_extra()
     m2m_capped: int | None = field(
@@ -2127,7 +2128,13 @@ async def _columns_to_select(table_columns, pks, request):
     columns = list(table_columns)
     if "_col" in request.args:
         columns = list(pks)
-        _cols = request.args.getlist("_col")
+        # Relationship columns, such as m2m:movie_actors, can be listed in
+        # ?_col= too, see relationship_columns.py
+        _cols = [
+            column
+            for column in request.args.getlist("_col")
+            if column in table_columns or not is_relationship_value(column)
+        ]
         bad_columns = [column for column in _cols if column not in table_columns]
         if bad_columns:
             raise DatasetteError(
@@ -2137,11 +2144,13 @@ async def _columns_to_select(table_columns, pks, request):
         # De-duplicate maintaining order, skipping columns already added (pks):
         columns.extend(c for c in dict.fromkeys(_cols) if c not in columns)
     if "_nocol" in request.args:
-        # Return all columns EXCEPT these
+        # Return all columns EXCEPT these. Relationship columns are hidden
+        # by relationship_columns.py
         bad_columns = [
             column
             for column in request.args.getlist("_nocol")
-            if (column not in table_columns) or (column in pks)
+            if ((column not in table_columns) and not is_relationship_value(column))
+            or (column in pks)
         ]
         if bad_columns:
             raise DatasetteError(
@@ -2389,7 +2398,7 @@ async def table_view_traced(datasette, request):
             is_view=data["is_view"],
             m2m_columns=data["m2m_columns"],
             incoming_columns=data["incoming_columns"],
-            relationship_columns=data["relationship_columns"],
+            ordered_columns=data["ordered_columns"],
             relationship_column_choices=data["relationship_column_choices"],
             m2m_filters=data["m2m_filters"],
             m2m_capped=data.get("m2m_capped"),

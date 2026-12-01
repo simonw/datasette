@@ -947,8 +947,6 @@ def _index_foreign_key_columns(conn, table_name, columns):
     Create an index on each of ``columns``, the columns that this request
     has just made into foreign keys, named ``idx_<table>_<column>`` as
     sqlite-utils names them. Columns that are already indexed are skipped.
-    Other foreign keys on the table, such as ones created outside
-    Datasette, are never touched. Returns the names of the indexes created.
     """
     created = []
     names_in_use = _names_in_use(conn)

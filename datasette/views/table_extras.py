@@ -30,6 +30,11 @@ from datasette.m2m import (
 )
 from datasette.m2m_html import attach_m2m_cells
 from datasette.plugins import pm
+from datasette.relationship_columns import (
+    order_relationship_columns,
+    relationship_column_choices,
+    selected_m2m,
+)
 from datasette.resources import DatabaseResource, TableResource
 from datasette.utils import (
     await_me_maybe,
@@ -1610,6 +1615,17 @@ class M2MExtra(Extra):
         size = m2m_size_from_request(context.request, default_size)
         full = m2m_full_from_request(context.request)
         try:
+            # ?_rel= and ?_norel= choose the table page's columns
+            selected = None
+            if context.scope == ExtraScope.TABLE:
+                selected = await selected_m2m(
+                    context.datasette,
+                    context.request,
+                    context.db.name,
+                    context.table_name,
+                )
+                if selected == []:
+                    return {}
             data = await m2m_data_for_rows(
                 context.datasette,
                 context.request,
@@ -1618,9 +1634,10 @@ class M2MExtra(Extra):
                 context.rows,
                 context.pks,
                 size,
+                displayed_relations=selected,
                 full=full,
             )
-            if isinstance(data, M2MUnavailable):
+            if isinstance(data, M2MUnavailable) or selected is not None:
                 return data
             # Only the first relationships were included, see m2m_capped
             capped = await m2m_detected_count(
@@ -1729,18 +1746,76 @@ class IncomingColumnsExtra(Extra):
     # Contains markupsafe values - not JSON serializable
     public = False
 
-    async def resolve(self, context, m2m, display_columns_and_rows):
+    async def resolve(self, context, display_columns_and_rows):
         if context.is_view:
             return []
-        return await attach_incoming_cells(
-            context.datasette,
+        try:
+            return await attach_incoming_cells(
+                context.datasette,
+                context.request,
+                context.db,
+                context.table_name,
+                context.rows,
+                display_columns_and_rows["rows"],
+            )
+        except BadRequest:
+            raise
+        except Exception as e:  # noqa: BLE001
+            # The page renders without these columns, like the m2m columns
+            m2m_failed(e, "find the tables that point at this one")
+            return []
+
+
+class RelationshipColumnsExtra(Extra):
+    name = "relationship_columns"
+    description = (
+        "The ``m2m_columns`` and ``incoming_columns`` as one list, in the "
+        "order that ``?_rel=`` gives, each as ``kind`` (``m2m`` or ``ref``), "
+        "its ``?_rel=`` ``value`` and its ``header``. Each display row gets a "
+        "matching ``relationship_cells`` list."
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+    public = False
+
+    async def resolve(
+        self, context, m2m_columns, incoming_columns, display_columns_and_rows
+    ):
+        return order_relationship_columns(
             context.request,
-            context.db,
-            context.table_name,
-            context.rows,
+            m2m_columns,
+            incoming_columns,
             display_columns_and_rows["rows"],
-            m2m,
         )
+
+
+class RelationshipColumnChoicesExtra(Extra):
+    name = "relationship_column_choices"
+    description = (
+        'For the "Choose columns" dialog: ``choices``, every relationship '
+        "column that can be shown with ``?_rel=``, the shown ones first, "
+        "each with its ``value``, ``label``, ``via`` and whether it is "
+        "``checked``, and ``default``, the values of the columns shown "
+        "without ``?_rel=``."
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+    public = False
+
+    async def resolve(self, context, relationship_columns):
+        if context.is_view:
+            return None
+        try:
+            return await relationship_column_choices(
+                context.datasette,
+                context.request,
+                context.db,
+                context.table_name,
+                relationship_columns,
+            )
+        except BadRequest:
+            raise
+        except Exception as e:  # noqa: BLE001
+            m2m_failed(e, "list the relationship columns")
+            return None
 
 
 class _M2MColumns(list):
@@ -1840,6 +1915,8 @@ TABLE_EXTRA_BUNDLES = {
         "set_label_column_ui",
         "m2m_columns",
         "incoming_columns",
+        "relationship_columns",
+        "relationship_column_choices",
         "m2m_filters",
     ]
 }
@@ -1892,6 +1969,8 @@ TABLE_EXTRA_CLASSES = [
     M2MThroughExtra,
     M2MColumnsExtra,
     IncomingColumnsExtra,
+    RelationshipColumnsExtra,
+    RelationshipColumnChoicesExtra,
     M2MFiltersExtra,
 ]
 

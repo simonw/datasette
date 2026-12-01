@@ -429,6 +429,12 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 ``query_ms`` - ``float``
     Time taken by the SQL queries for this page, in milliseconds
 
+``relationship_column_choices`` - ``dict | None``
+    For the "Choose columns" dialog: ``choices``, every relationship column that can be shown with ``?_rel=``, the shown ones first, each with its ``value``, ``label``, ``via`` and whether it is ``checked``, and ``default``, the values of the columns shown without ``?_rel=``.
+
+``relationship_columns`` - ``list``
+    The ``m2m_columns`` and ``incoming_columns`` as one list, in the order that ``?_rel=`` gives, each as ``kind`` (``m2m`` or ``ref``), its ``?_rel=`` ``value`` and its ``header``. Each display row gets a matching ``relationship_cells`` list.
+
 ``renderer_options`` - ``dict``
     Dictionary mapping output format names to the ``label``, ``description``, ``is_binary`` and ``is_webpage`` options their :ref:`plugin_register_output_renderer` plugin hook set, used by the export dialog.
 

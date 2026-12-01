@@ -259,7 +259,7 @@
     <span>Column actions</span>
 </button>
 <script>
-window._columnChooserData = {{ {"allColumns": all_columns, "selectedColumns": display_columns|map(attribute='name')|list, "primaryKeys": primary_keys}|tojson }};
+window._columnChooserData = {{ {"allColumns": all_columns, "selectedColumns": display_columns|map(attribute='name')|list, "primaryKeys": primary_keys, "relationships": relationship_column_choices}|tojson }};
 </script>
 {% endif %}
 {% if set_column_type_ui %}

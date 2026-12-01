@@ -3,6 +3,7 @@ Columns on the table page for tables with a foreign key that points at
 the table, see datasette/incoming_columns.py
 """
 
+import json
 import re
 
 import pytest
@@ -194,3 +195,133 @@ async def test_incoming_columns_not_on_views(ds):
     )
     soup = await _soup(ds, "/data/author_names")
     assert not soup.select("[data-incoming]")
+
+
+async def _relationship_columns(ds, query):
+    soup = await _soup(ds, "/data/authors" + query)
+    return [
+        (
+            ("m2m:" + th["data-m2m"])
+            if th.has_attr("data-m2m")
+            else ("ref:" + th["data-incoming"])
+        )
+        for th in soup.select("th[data-m2m], th[data-incoming]")
+    ]
+
+
+@pytest.mark.parametrize(
+    "query,expected",
+    (
+        ("", ["m2m:author_tags", "ref:books.author_id", "ref:reviews.author_id"]),
+        # ?_rel= lists them, in order
+        (
+            "?_rel=ref:reviews.author_id&_rel=ref:books.author_id",
+            ["ref:reviews.author_id", "ref:books.author_id"],
+        ),
+        ("?_rel=m2m:author_tags", ["m2m:author_tags"]),
+        # The two kinds can be in any order
+        (
+            "?_rel=ref:reviews.author_id&_rel=m2m:author_tags",
+            ["ref:reviews.author_id", "m2m:author_tags"],
+        ),
+        # A single empty ?_rel= shows none
+        ("?_rel=", []),
+        # ?_norel= hides some of the default ones
+        (
+            "?_norel=ref:books.author_id",
+            ["m2m:author_tags", "ref:reviews.author_id"],
+        ),
+        # Duplicates are shown once
+        (
+            "?_rel=ref:books.author_id&_rel=ref:books.author_id",
+            ["ref:books.author_id"],
+        ),
+    ),
+)
+async def test_rel_chooses_relationship_columns(ds, query, expected):
+    assert await _relationship_columns(ds, query) == expected
+
+
+async def test_rel_hidden_m2m_junction_is_not_a_column(ds):
+    # Hiding the many-to-many column does not turn its junction table into
+    # a column for a table that points here
+    assert await _relationship_columns(ds, "?_norel=m2m:author_tags") == [
+        "ref:books.author_id",
+        "ref:reviews.author_id",
+    ]
+
+
+@pytest.mark.parametrize(
+    "query,message",
+    (
+        ("?_rel=books.author_id", "expected m2m:RELATIONSHIP or ref:TABLE.COLUMN"),
+        ("?_rel=ref:letters.author_id", "invalid relationships"),
+        ("?_rel=m2m:nope", "invalid relationships"),
+        ("?_norel=ref:nope.x", "invalid relationships"),
+    ),
+)
+async def test_rel_errors(ds, query, message):
+    # letters.author_id is not indexed, so it cannot be shown
+    response = await ds.client.get("/data/authors" + query)
+    assert response.status_code == 400
+    assert message in response.text
+
+
+async def test_rel_m2m_extra(ds):
+    data = (await ds.client.get("/data/authors.json?_extra=m2m&_rel=")).json()
+    assert data["m2m"] == {}
+    data = (
+        await ds.client.get("/data/authors.json?_extra=m2m&_norel=ref:books.author_id")
+    ).json()
+    assert list(data["m2m"]) == ["author_tags"]
+
+
+async def test_rel_choices_for_the_dialog(ds):
+    response = await ds.client.get(
+        "/data/authors?_rel=ref:reviews.author_id&_rel=m2m:author_tags"
+    )
+    data = json.loads(
+        re.search(r"window._columnChooserData = (.*);", response.text).group(1)
+    )
+    relationships = data["relationships"]
+    # The shown ones first, in order, then the others
+    assert relationships["choices"] == [
+        {
+            "value": "ref:reviews.author_id",
+            "label": "reviews",
+            "via": "where author_id = this",
+            "checked": True,
+        },
+        {
+            "value": "m2m:author_tags",
+            "label": "tags",
+            "via": "via author_tags",
+            "checked": True,
+        },
+        {
+            "value": "ref:books.author_id",
+            "label": "books",
+            "via": "where author_id = this",
+            "checked": False,
+        },
+    ]
+    assert relationships["default"] == [
+        "m2m:author_tags",
+        "ref:books.author_id",
+        "ref:reviews.author_id",
+    ]
+
+
+async def test_rel_cells_follow_headings(ds):
+    soup = await _soup(
+        ds, "/data/authors?_rel=ref:books.author_id&_rel=m2m:author_tags"
+    )
+    first = soup.select("tbody tr")[0]
+    cells = [
+        td.get("data-m2m") or td.get("data-incoming")
+        for td in first.select("td[data-m2m], td[data-incoming]")
+    ]
+    assert cells == ["books.author_id", "author_tags"]
+    assert [a.text for a in first.select('td[data-m2m="author_tags"] a.m2m-item')] == [
+        "poetry"
+    ]

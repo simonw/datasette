@@ -1684,6 +1684,7 @@ These :ref:`special table arguments <json_api_table_arguments>` change what the 
 - ``?_m2m_size=N`` sets how many related rows are returned for each row, up to 100. The default is 5 for table JSON and 20 for row JSON. It counts related rows, not the links between them.
 - ``?_m2m_truncate=0`` returns the text values of extra columns in full, rather than cut to 100 characters, see :ref:`json_api_m2m_truncated`.
 - ``?_nom2m=1`` makes the ``m2m`` extra return ``{}``. It does not affect the ``m2m_through`` extra.
+- ``?_rel=`` and ``?_norel=`` choose which relationships the ``m2m`` extra returns for table JSON, the same as the many-to-many columns of the table page: see :ref:`json_api_table_arguments`.
 
 These extras are ignored by :ref:`CSV and TSV exports <csv_export>`, which only include the table's own columns.
 
@@ -2172,6 +2173,12 @@ Special table arguments
 
 ``?_nocol=COLUMN1&_nocol=COLUMN2``
     List specific columns to hide - any column not listed will be displayed. Primary keys cannot be hidden.
+
+``?_rel=m2m:RELATIONSHIP&_rel=ref:TABLE.COLUMN``
+    List the relationship columns to show at the end of the table page, in order, after the table's own columns: ``m2m:`` and the name of a :ref:`many-to-many relationship <many_to_many>`, such as ``m2m:movie_actors``, or ``ref:`` and a table and column with a foreign key that points at this table, such as ``ref:reviews.movie_id``. Any relationship that can be shown can be listed, including those not shown by default, such as many-to-many relationships beyond the first ten. A single empty ``?_rel=`` shows none. The "Choose columns" dialog sets this. The ``m2m`` extra returns the listed many-to-many relationships too. An unknown relationship is a ``400`` error.
+
+``?_norel=m2m:RELATIONSHIP&_norel=ref:TABLE.COLUMN``
+    Hide some of the relationship columns that would otherwise be shown.
 
 ``?_labels=on/off``
     Expand foreign key references for every possible column. See below.

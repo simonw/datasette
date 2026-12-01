@@ -1257,14 +1257,36 @@ function openColumnChooser() {
     return data.primaryKeys.indexOf(col) === -1;
   });
 
+  var relationships = data.relationships || { choices: [], default: [] };
+
   chooser.open({
     columns: nonPkColumns,
     selected: selected,
-    onApply: function (cols) {
+    related: relationships.choices,
+    onApply: function (cols, related) {
       var params = new URLSearchParams(location.search);
       params.delete("_col");
       params.delete("_nocol");
+      params.delete("_rel");
+      params.delete("_norel");
       params.delete("_next");
+
+      // Relationship columns: no ?_rel= for the default ones, in their
+      // default order, and a single empty ?_rel= for none
+      var relatedIsDefault =
+        related.length === relationships.default.length &&
+        related.every(function (value, i) {
+          return value === relationships.default[i];
+        });
+      if (!relatedIsDefault) {
+        if (related.length) {
+          related.forEach(function (value) {
+            params.append("_rel", value);
+          });
+        } else {
+          params.append("_rel", "");
+        }
+      }
 
       if (cols.length === nonPkColumns.length) {
         // Check if order matches original - if so, no params needed

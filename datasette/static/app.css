@@ -2988,6 +2988,50 @@ column-chooser .drag-item-label {
     cursor: default;
 }
 
+/* A relationship column: "people" then a muted "via movie_actors" */
+column-chooser .drag-item-label:has(+ .drag-item-via) {
+    flex: 0 1 auto;
+    padding-right: 0.5em;
+}
+
+column-chooser .drag-item-via {
+    flex: 1;
+    min-width: 0;
+    color: #6b6b6b;
+    font-size: 0.8125rem;
+    line-height: 48px;
+    padding-right: 16px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: default;
+}
+
+/* The relationship columns, after the table's own: dragged within their
+   own list */
+column-chooser .drag-section {
+    border-top: 1px solid var(--rule);
+    padding-top: 12px;
+}
+
+column-chooser .drag-section[hidden] {
+    display: none;
+}
+
+column-chooser .drag-section-title {
+    margin: 0;
+    padding: 0 16px;
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+column-chooser .drag-section-hint {
+    margin: 2px 0 0;
+    padding: 0 16px;
+    color: #6b6b6b;
+    font-size: 0.8125rem;
+}
+
 column-chooser .drag-reorder-ghost .drag-item {
     border-bottom: none;
 }

@@ -1,17 +1,22 @@
 // Small bootstrap for the row/table editing UI.
 //
-// The editing dialogs live in edit-tools.js, which is large. This loader
-// wires up click handlers for the buttons that open those dialogs and only
-// fetches edit-tools.js the first time one of them is used (or hovered/focused,
-// so the code is usually ready by the time the click lands).
+// The editing dialogs live in edit-tools.js and the files next to it, which
+// are large. This loader wires up click handlers for the buttons that open
+// those dialogs and only fetches the files a dialog needs the first time
+// one of its buttons is used (or hovered/focused, so the code is usually
+// ready by the time the click lands): edit-tools.js, the helpers they all
+// share, plus the files listed for that dialog in ACTIONS below.
 //
-// The URL of the full script is passed using a data-edit-tools-src attribute
-// on the <script> tag that loads this file.
+// The URLs of those files, with their cache-busting hashes, are passed
+// using data-edit-tools-src (edit-tools.js) and data-edit-tools-NAME-src
+// (edit-tools-NAME.js) attributes on the <script> tag that loads this file,
+// see _edit_tools_loader.html.
+//
+// A dialog can also use files that are not part of the editing tools, see
+// SHARED_FILES below.
 (function () {
   var currentScript = document.currentScript;
-  var editToolsSrc =
-    currentScript && currentScript.getAttribute("data-edit-tools-src");
-  var loadPromise = null;
+  var scriptPromises = {};
   var pendingOpen = false;
 
   function tablePageData() {
@@ -22,12 +27,21 @@
     return window._datasetteDatabaseData || {};
   }
 
-  // Each action maps a button selector to the function in edit-tools.js
-  // that opens the corresponding dialog.
+  // Files the dialogs use which other parts of Datasette use too, mapped
+  // to the global each one defines. One that the page has already loaded
+  // is not fetched again: the table page loads drag-reorder.js for its
+  // column chooser. The URL of NAME.js is passed as data-NAME-src.
+  var SHARED_FILES = { "drag-reorder": "DatasetteDragReorder" };
+
+  // Each action maps a button selector to the function that opens the
+  // corresponding dialog, the files besides edit-tools.js that define
+  // it, and the shared files it uses.
   var ACTIONS = [
     {
       selector: 'button[data-database-action="create-table"]',
       open: "openTableCreateDialog",
+      files: ["table"],
+      shared: ["drag-reorder"],
       enabled: function () {
         return !!databasePageData().createTable;
       },
@@ -35,6 +49,8 @@
     {
       selector: 'button[data-table-action="alter-table"]',
       open: "openTableAlterDialog",
+      files: ["table"],
+      shared: ["drag-reorder"],
       enabled: function () {
         return !!tablePageData().alterTable;
       },
@@ -42,6 +58,7 @@
     {
       selector: 'button[data-table-action="insert-row"]',
       open: "openRowInsertDialog",
+      files: ["rows", "links"],
       enabled: function () {
         return !!tablePageData().insertRow;
       },
@@ -49,46 +66,101 @@
     {
       selector: 'button[data-row-action="edit"]',
       open: "openRowEditDialog",
+      files: ["rows", "links"],
     },
     {
       selector: 'button[data-row-action="delete"]',
       open: "openRowDeleteDialog",
+      files: ["delete"],
     },
   ];
 
-  function loadEditTools() {
-    if (window.datasetteEditTools) {
-      return Promise.resolve(window.datasetteEditTools);
+  // Fetches the file whose URL is in attribute, once. label names the file
+  // in errors.
+  function loadScriptFrom(attribute, label) {
+    if (scriptPromises[attribute]) {
+      return scriptPromises[attribute];
     }
-    if (loadPromise) {
-      return loadPromise;
-    }
-    loadPromise = new Promise(function (resolve, reject) {
-      if (!editToolsSrc) {
-        reject(new Error("edit-tools.js URL not configured"));
+    var src = currentScript && currentScript.getAttribute(attribute);
+    scriptPromises[attribute] = new Promise(function (resolve, reject) {
+      if (!src) {
+        reject(new Error(label + " URL not configured"));
         return;
       }
       var script = document.createElement("script");
-      script.src = editToolsSrc;
+      script.src = src;
       script.async = true;
-      script.onload = function () {
-        if (window.datasetteEditTools) {
-          resolve(window.datasetteEditTools);
-        } else {
-          reject(new Error("edit-tools.js did not initialize"));
-        }
-      };
+      script.onload = resolve;
       script.onerror = function () {
         script.remove();
-        reject(new Error("Could not load " + editToolsSrc));
+        reject(new Error("Could not load " + src));
       };
       document.head.appendChild(script);
     }).catch(function (error) {
       // Allow a later click to retry
-      loadPromise = null;
+      delete scriptPromises[attribute];
       throw error;
     });
-    return loadPromise;
+    return scriptPromises[attribute];
+  }
+
+  // name is "" for edit-tools.js, or NAME for edit-tools-NAME.js
+  function loadScript(name) {
+    return loadScriptFrom(
+      name ? "data-edit-tools-" + name + "-src" : "data-edit-tools-src",
+      "edit-tools" + (name ? "-" + name : "") + ".js",
+    );
+  }
+
+  // name is a key of SHARED_FILES
+  function loadSharedScript(name) {
+    if (window[SHARED_FILES[name]]) {
+      return Promise.resolve();
+    }
+    return loadScriptFrom("data-" + name + "-src", name + ".js");
+  }
+
+  function isLoaded(tools, action) {
+    return !!(
+      tools &&
+      typeof tools[action.open] === "function" &&
+      !tools[action.open].loadsFirst
+    );
+  }
+
+  // Resolves to window.datasetteEditTools once all of the files action
+  // needs have run, which adds action.open to it
+  function loadEditTools(action) {
+    return Promise.all(
+      [""]
+        .concat(action.files)
+        .map(loadScript)
+        .concat((action.shared || []).map(loadSharedScript)),
+    ).then(function () {
+      var tools = window.datasetteEditTools;
+      if (!isLoaded(tools, action)) {
+        throw new Error("edit-tools.js did not initialize");
+      }
+      addLoadingOpeners(tools);
+      return tools;
+    });
+  }
+
+  // window.datasetteEditTools has every open function once any of the
+  // files has loaded: one whose files have not loaded yet loads them first
+  function addLoadingOpeners(tools) {
+    ACTIONS.forEach(function (action) {
+      if (tools[action.open]) {
+        return;
+      }
+      var opener = function (button, manager) {
+        return loadEditTools(action).then(function (tools) {
+          return tools[action.open](button, manager);
+        });
+      };
+      opener.loadsFirst = true;
+      tools[action.open] = opener;
+    });
   }
 
   function matchAction(target, actions) {
@@ -122,7 +194,7 @@
     }
   }
 
-  // Registered eagerly (rather than from edit-tools.js) so it keeps its
+  // Registered eagerly (rather than from edit-tools-rows.js) so it keeps its
   // place in plugin registration order - the first makeColumnField() to
   // return a control wins.
   function registerBuiltinColumnFieldPlugins(manager) {
@@ -170,8 +242,9 @@
     }
 
     function preload(ev) {
-      if (matchAction(ev.target, actions)) {
-        loadEditTools().catch(function () {});
+      var match = matchAction(ev.target, actions);
+      if (match) {
+        loadEditTools(match.action).catch(function () {});
       }
     }
     document.addEventListener("pointerover", preload);
@@ -188,7 +261,7 @@
       }
       pendingOpen = true;
       match.button.setAttribute("aria-busy", "true");
-      loadEditTools()
+      loadEditTools(match.action)
         .then(function (editTools) {
           editTools[match.action.open](match.button, manager);
         })

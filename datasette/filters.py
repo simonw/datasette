@@ -4,6 +4,7 @@ import re
 from typing import ClassVar
 
 from datasette import hookimpl
+from datasette.m2m import m2m_value_labels, parse_m2m_key, resolve_m2m_relation
 from datasette.resources import DatabaseResource, TableResource
 from datasette.utils.asgi import BadRequest
 from datasette.views.base import DatasetteError
@@ -139,52 +140,82 @@ def search_filters(request, database, table, datasette):
 
 
 @hookimpl(specname="filters_from_request")
-def through_filters(request, database, table, datasette):
-    # ?_search= and _search_colname=
+def m2m_filters(request, database, table, datasette):
+    # ?_m2m.junction_table=value and ?_m2m.junction_table.column=value
     async def inner():
         where_clauses = []
         params = {}
         human_descriptions = []
-        extra_context = {}
 
-        # Support for ?_through={table, column, value}
         if "_through" in request.args:
-            for through in request.args.getlist("_through"):
-                through_data = json.loads(through)
-                through_table = through_data["table"]
-                other_column = through_data["column"]
-                value = through_data["value"]
-                await datasette.ensure_permission(
-                    action="view-table",
-                    resource=TableResource(database=database, table=through_table),
-                    actor=request.actor,
-                )
-                db = datasette.get_database(database)
-                outgoing_foreign_keys = await db.foreign_keys_for_table(through_table)
-                fk_to_us = next(
-                    (fk for fk in outgoing_foreign_keys if fk["other_table"] == table),
-                    None,
-                )
-                if fk_to_us is None:
-                    raise DatasetteError(
-                        "Invalid _through - could not find corresponding foreign key"
-                    )
-                param = f"p{len(params)}"
-                where_clauses.append(
-                    "{our_pk} in (select {our_column} from {through_table} where {other_column} = :{param})".format(
-                        through_table=escape_sqlite(through_table),
-                        our_pk=escape_sqlite(fk_to_us["other_column"]),
-                        our_column=escape_sqlite(fk_to_us["column"]),
-                        other_column=escape_sqlite(other_column),
-                        param=param,
-                    )
-                )
-                params[param] = value
-                human_descriptions.append(f'{through_table}.{other_column} = "{value}"')
+            # Removed in 1.0. The table page redirects it to ?_m2m. before
+            # filters run, but other views that use these filters, such as
+            # /-/count and /-/fragment, get here: without this it would be
+            # silently ignored and every row counted or returned
+            raise BadRequest(
+                "?_through= has been replaced by ?_m2m.<table>.<column>=<value>"
+            )
 
-        return FilterArguments(where_clauses, params, human_descriptions, extra_context)
+        for key in request.args:
+            parsed = parse_m2m_key(key)
+            if parsed is None:
+                continue
+            junction, far_column, lookup = parsed
+            relation = await resolve_m2m_relation(
+                datasette, request, database, table, junction, far_column
+            )
+            for value in request.args.getlist(key):
+                if lookup in ("in", "notin"):
+                    values = _split_m2m_values(value)
+                else:
+                    values = [value]
+                placeholders = []
+                for individual_value in values:
+                    param = f"m2m_{len(params)}"
+                    params[param] = individual_value
+                    placeholders.extend(
+                        relation.value_placeholders(param, individual_value)
+                    )
+                negate = lookup in ("not", "notin")
+                where_clauses.append(
+                    "{table_column} {op} ({subquery})".format(
+                        table_column=escape_sqlite(relation.table_column),
+                        op="not in" if negate else "in",
+                        subquery=relation.subquery(
+                            "in ({})".format(", ".join(placeholders))
+                        ),
+                    )
+                )
+                labels = await m2m_value_labels(
+                    datasette, request, database, relation, values
+                )
+                described = ", ".join(f'"{labels.get(v, v)}"' for v in values)
+                # The same words as the filter form: "subjects has "Dams""
+                verb = {
+                    "exact": "has",
+                    "not": "does not have",
+                    "in": "has any of",
+                    "notin": "has none of",
+                }[lookup]
+                if lookup in ("in", "notin"):
+                    described = f"[{described}]"
+                human_descriptions.append(f"{relation.other_table} {verb} {described}")
+
+        return FilterArguments(where_clauses, params, human_descriptions)
 
     return inner
+
+
+def _split_m2m_values(value):
+    if value.startswith("["):
+        try:
+            values = json.loads(value)
+        except ValueError:
+            raise BadRequest("Invalid _m2m: value is not a valid JSON list")
+        if not isinstance(values, list) or not values:
+            raise BadRequest("Invalid _m2m: value must be a non-empty JSON list")
+        return [str(v) for v in values]
+    return [v.strip() for v in value.split(",")]
 
 
 class FilterArguments:

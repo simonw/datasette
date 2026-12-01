@@ -5,7 +5,6 @@ from datasette.filters import (
     column_type_has_no_affinity,
     looks_numeric,
     search_filters,
-    through_filters,
     where_filters,
 )
 from datasette.utils.asgi import BadRequest, Request
@@ -117,26 +116,6 @@ def test_build_where_escapes_table_name():
     filters = Filters((("tags__arraycontains", "value"),))
     sql_bits, _ = filters.build_where_clauses("items]bracket")
     assert sql_bits == [':p0 in (select value from json_each("items]bracket"."tags"))']
-
-
-async def test_through_filters_from_request(ds_client):
-    request = Request.fake(
-        '/?_through={"table":"roadside_attraction_characteristics","column":"characteristic_id","value":"1"}'
-    )
-    filter_args = await through_filters(
-        request=request,
-        datasette=ds_client.ds,
-        table="roadside_attractions",
-        database="fixtures",
-    )()
-    assert filter_args.where_clauses == [
-        "pk in (select attraction_id from roadside_attraction_characteristics where characteristic_id = :p0)"
-    ]
-    assert filter_args.params == {"p0": "1"}
-    assert filter_args.human_descriptions == [
-        'roadside_attraction_characteristics.characteristic_id = "1"'
-    ]
-    assert filter_args.extra_context == {}
 
 
 async def test_where_filters_from_request(ds_client):

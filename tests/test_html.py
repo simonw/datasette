@@ -734,32 +734,38 @@ async def test_row_html_null_values_have_no_copy_button(ds_client):
     )
 
 
-@pytest.mark.parametrize(
-    "path,expected_text,expected_link",
-    (
-        (
-            "/fixtures/facet_cities/1",
-            "6 facetable rows via _city_id",
-            "/fixtures/facetable?_city_id__exact=1",
-        ),
-        (
-            "/fixtures/attraction_characteristic/2",
-            "3 roadside_attraction_characteristics rows via characteristic_id",
-            "/fixtures/roadside_attraction_characteristics?characteristic_id=2",
-        ),
-    ),
-)
-async def test_row_links_from_other_tables(
-    ds_client, path, expected_text, expected_link
-):
-    response = await ds_client.get(path)
+async def test_row_links_from_other_tables(ds_client):
+    # Tables that point at this row are shown after its many-to-many
+    # relationships, with pills for the rows that point at it
+    response = await ds_client.get("/fixtures/facet_cities/1")
     assert response.status_code == 200
     soup = Soup(response.text, "html.parser")
-    li = soup.select_one(".row-referenced-by li")
-    text = re.sub(r"\s+", " ", li.text.strip())
-    assert text == expected_text
-    link = li.find("a")["href"]
-    assert link == expected_link
+    section = soup.select_one(".row-m2m")
+    assert section.h2.text == "Related rows"
+    block = section.select_one('.row-m2m-reference[data-referenced-by="facetable"]')
+    assert re.sub(r"\s+", " ", block.h3.text.strip()) == (
+        "facetable where _city_id = this 6 total"
+    )
+    assert block.select_one("a.row-m2m-total")["href"] == (
+        "/fixtures/facetable?_city_id__exact=1"
+    )
+    pills = block.select("a.m2m-item")
+    assert len(pills) == 6
+    # Most recent first, by primary key, linking to each row
+    ids = [int(pill["href"].rsplit("/", 1)[1]) for pill in pills]
+    assert ids == sorted(ids, reverse=True)
+
+
+async def test_row_links_from_other_tables_skips_m2m_junctions(ds_client):
+    # The junction table of a many-to-many relationship is not repeated as a
+    # table that points at the row: the relationship's heading links to it
+    response = await ds_client.get("/fixtures/attraction_characteristic/2")
+    assert response.status_code == 200
+    section = Soup(response.text, "html.parser").select_one(".row-m2m")
+    assert section.select_one(
+        '.row-m2m-relationship[data-m2m-junction="roadside_attraction_characteristics"]'
+    )
+    assert not section.select(".row-m2m-reference")
 
 
 async def test_row_foreign_key_links(ds_client):
@@ -1709,6 +1715,15 @@ async def test_breadcrumbs_respect_permissions(ds_client, path, config, expected
         ds_client.ds.config = previous_config
 
 
+async def test_breadcrumbs_allow_wrapping_at_underscores(ds_client):
+    # Long names should be able to wrap at underscores on narrow screens
+    response = await ds_client.get("/fixtures/simple_primary_key")
+    soup = Soup(response.text, "html.parser")
+    link = soup.select("p.crumbs a")[-1]
+    assert link.text == "simple_primary_key"
+    assert link.decode_contents() == "simple_<wbr/>primary_<wbr/>key"
+
+
 async def test_database_color(ds_client):
     expected_color = ds_client.ds.get_database("fixtures").color
     # Should be something like #9403e5
@@ -1808,3 +1823,37 @@ async def test_permission_debug_tabs_with_query_string(ds_client):
         assert 'href="/-/rules?action=execute-sql"' in response.text
     finally:
         ds_client.ds.root_enabled = original_root_enabled
+
+
+async def test_row_tables_with_no_rows_pointing_here():
+    # Tables with no rows that point at this row are listed in one sentence,
+    # with the column only for a table that points here through more than one
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_row_no_references", name="data")
+    await db.execute_write_script("""
+        create table parent (id integer primary key, name text);
+        create table notes (id integer primary key, parent_id integer
+            references parent(id));
+        create table pairs (id integer primary key,
+            a_id integer references parent(id),
+            b_id integer references parent(id),
+            note_id integer references notes(id));
+        insert into parent values (1, 'one');
+        """)
+    response = await ds.client.get("/data/parent/1")
+    soup = Soup(response.text, "html.parser")
+    # Three foreign keys, so pairs is not a many-to-many junction table
+    assert not soup.select("[data-m2m]")
+    assert not soup.select(".row-m2m-reference")
+    assert soup.select_one(".row-m2m-empty-references").text == (
+        "No notes, pairs (a_id) or pairs (b_id) rows point here"
+    )
+    # A pairs row with a_id = 1: pairs (a_id) gets pills, and b_id still
+    # needs its column, or the sentence would say no pairs rows point here
+    await db.execute_write("insert into pairs (id, a_id) values (1, 1)")
+    soup = Soup((await ds.client.get("/data/parent/1")).text, "html.parser")
+    block = soup.select_one(".row-m2m-reference")
+    assert " ".join(block.h3.text.split()) == "pairs where a_id = this 1 total"
+    assert soup.select_one(".row-m2m-empty-references").text == (
+        "No notes or pairs (b_id) rows point here"
+    )

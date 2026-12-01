@@ -388,6 +388,35 @@ def test_sqlite_table_type_detects_attached_database_tables(monkeypatch, use_fal
         conn.close()
 
 
+@pytest.mark.parametrize("use_fallback", (False, True))
+def test_sqlite_hidden_table_names_reads_schema_once(monkeypatch, use_fallback):
+    # https://github.com/simonw/datasette/issues/3148
+    if use_fallback:
+        monkeypatch.setattr("datasette.utils.sqlite.sqlite_version", lambda: (3, 25, 0))
+    conn = utils.sqlite3.connect(":memory:")
+    try:
+        conn.executescript(
+            "".join(f"create table t{i}(id integer primary key);" for i in range(50))
+            + "create virtual table search_index using fts5(title);"
+        )
+        statements = []
+        conn.set_trace_callback(statements.append)
+        hidden = sqlite_hidden_table_names(conn)
+        conn.set_trace_callback(None)
+
+        assert hidden == [
+            "search_index_config",
+            "search_index_content",
+            "search_index_data",
+            "search_index_docsize",
+            "search_index_idx",
+        ]
+        # Should not grow with the number of tables
+        assert len(statements) <= 2
+    finally:
+        conn.close()
+
+
 def test_sqlite_hidden_table_names_hides_multiline_content_fts_table():
     conn = utils.sqlite3.connect(":memory:")
     try:

@@ -23,6 +23,8 @@ from datasette.events import AlterTableEvent, CreateTableEvent, InsertRowsEvent
 from datasette.m2m_schema import (
     MAX_M2M_PER_CREATE_TABLE,
     M2MSchemaError,
+    _free_name,
+    _names_in_use,
     create_m2m_in_conn,
     parse_m2m_create_body,
 )
@@ -915,6 +917,52 @@ def _table_schema_from_conn(conn, table_name):
     return row[0] if row else None
 
 
+def _column_is_indexed(conn, table_name, column):
+    """
+    True if lookups on ``column`` can use an index: it is the table's
+    ``INTEGER PRIMARY KEY``, or the first column of an index that is not
+    partial, which includes the indexes SQLite creates for primary keys and
+    unique constraints.
+    """
+    quoted_table = escape_sqlite(table_name)
+    pks = [
+        row
+        for row in conn.execute(f"PRAGMA table_info({quoted_table})").fetchall()
+        if row[5]
+    ]
+    if len(pks) == 1 and pks[0][1] == column and pks[0][2].upper() == "INTEGER":
+        return True
+    for index in conn.execute(f"PRAGMA index_list({quoted_table})").fetchall():
+        # Rows are (seq, name, unique, origin, partial)
+        if len(index) > 4 and index[4]:
+            continue
+        first = conn.execute(f"PRAGMA index_info({escape_sqlite(index[1])})").fetchone()
+        if first is not None and first[2] == column:
+            return True
+    return False
+
+
+def _index_foreign_key_columns(conn, table_name, columns):
+    """
+    Create an index on each of ``columns``, the columns that this request
+    has just made into foreign keys, named ``idx_<table>_<column>`` as
+    sqlite-utils names them. Columns that are already indexed are skipped.
+    """
+    created = []
+    names_in_use = _names_in_use(conn)
+    for column in dict.fromkeys(columns):
+        if _column_is_indexed(conn, table_name, column):
+            continue
+        index_name = _free_name(f"idx_{table_name}_{column}", names_in_use)
+        conn.execute(
+            f"CREATE INDEX {escape_sqlite(index_name)} ON "
+            f"{escape_sqlite(table_name)} ({escape_sqlite(column)})"
+        )
+        names_in_use.add(index_name.lower())
+        created.append(index_name)
+    return created
+
+
 def _primary_key_value(columns):
     if len(columns) == 1:
         return columns[0]
@@ -1129,6 +1177,12 @@ class TableCreateView(BaseView):
                     not_null=not_null or None,
                     defaults=defaults or None,
                 )
+                if create_request.foreign_keys:
+                    _index_foreign_key_columns(
+                        conn,
+                        table.name,
+                        [fk[0] for fk in create_request.foreign_keys],
+                    )
             m2m_created = []
             for index, m2m_create in enumerate(m2m_creates):
                 try:
@@ -1535,6 +1589,27 @@ class TableAlterView(BaseView):
                     elif operation.op == "set_foreign_keys":
                         foreign_keys = [fk.tuple for fk in args.foreign_keys]
 
+                # The foreign keys that this request creates: the ones that
+                # add_foreign_key or set_foreign_keys name and that the table
+                # did not already have. set_foreign_keys lists every foreign
+                # key on the table, including ones created outside Datasette,
+                # and those are left as they are
+                new_foreign_key_columns = []
+                requested_foreign_keys = add_foreign_keys + (foreign_keys or [])
+                if requested_foreign_keys:
+                    existing_foreign_keys = {
+                        (
+                            rename.get(fk["column"], fk["column"]),
+                            fk["other_table"].lower(),
+                        )
+                        for fk in get_outbound_foreign_keys(operation_conn, table_name)
+                    }
+                    new_foreign_key_columns = [
+                        fk[0]
+                        for fk in requested_foreign_keys
+                        if (fk[0], fk[1].lower()) not in existing_foreign_keys
+                    ]
+
                 # Use a savepoint inside execute_write_fn's transaction so
                 # write_wrapper hooks can still reject and roll back the write.
                 with db_for_write.atomic():
@@ -1581,6 +1656,10 @@ class TableAlterView(BaseView):
                             add_foreign_keys=add_foreign_keys or None,
                             drop_foreign_keys=drop_foreign_keys or None,
                             foreign_keys=foreign_keys,
+                        )
+                    if new_foreign_key_columns:
+                        _index_foreign_key_columns(
+                            operation_conn, current_table_name, new_foreign_key_columns
                         )
                     if (
                         rename_table_to is not None

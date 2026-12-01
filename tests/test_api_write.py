@@ -2866,6 +2866,145 @@ async def test_create_table_with_foreign_key(ds_write):
     )
 
 
+async def _index_first_columns(db, table):
+    "{index_name: first column} for each index on the table"
+
+    def read(conn):
+        # Everything on one connection: reading sqlite_master reloads a
+        # schema the write connection changed, which PRAGMA does not do,
+        # and another read connection could still have the old schema
+        names = [
+            row[0]
+            for row in conn.execute(
+                "select name from sqlite_master "
+                "where type = 'index' and tbl_name = ?",
+                [table],
+            )
+        ]
+        return {
+            name: conn.execute(f"PRAGMA index_info([{name}])").fetchone()[2]
+            for name in names
+        }
+
+    return await db.execute_fn(read)
+
+
+async def test_create_table_indexes_foreign_key_columns(ds_write):
+    token = write_token(ds_write)
+    db = ds_write.get_database("data")
+    await db.execute_write("create table owners (id integer primary key)")
+    await db.execute_write("create table teams (id integer primary key)")
+    response = await ds_write.client.post(
+        "/data/-/create",
+        json={
+            "table": "projects",
+            "columns": [
+                {"name": "id", "type": "integer"},
+                {"name": "owner_id", "type": "integer", "fk_table": "owners"},
+                {"name": "team_id", "type": "integer", "fk_table": "teams"},
+                {"name": "title", "type": "text"},
+            ],
+            "pk": "id",
+        },
+        headers=_headers(token),
+    )
+    assert response.status_code == 201, response.text
+    assert await _index_first_columns(db, "projects") == {
+        "idx_projects_owner_id": "owner_id",
+        "idx_projects_team_id": "team_id",
+    }
+
+
+async def test_create_table_does_not_index_foreign_key_primary_key(ds_write):
+    # A foreign key column that leads the primary key is already indexed
+    token = write_token(ds_write)
+    db = ds_write.get_database("data")
+    await db.execute_write("create table owners (id integer primary key)")
+    response = await ds_write.client.post(
+        "/data/-/create",
+        json={
+            "table": "owner_profiles",
+            "columns": [
+                {"name": "owner_id", "type": "integer", "fk_table": "owners"},
+                {"name": "bio", "type": "text"},
+            ],
+            "pk": "owner_id",
+        },
+        headers=_headers(token),
+    )
+    assert response.status_code == 201, response.text
+    assert await _index_first_columns(db, "owner_profiles") == {}
+
+
+async def test_alter_table_indexes_new_foreign_key_columns(ds_write):
+    token = write_token(ds_write, permissions=["at"])
+    db = ds_write.get_database("data")
+    await db.execute_write("create table owners (id integer primary key)")
+    await db.execute_write("create table teams (id integer primary key)")
+    await db.execute_write("create table editors (id integer primary key)")
+    await db.execute_write(
+        "create table articles (id integer primary key, owner_id integer, "
+        "team_id integer, editor_id integer, untouched_id integer "
+        # A foreign key made outside Datasette, without a column
+        "references owners)"
+    )
+    # editor_id already has an index that starts with it
+    await db.execute_write(
+        "create index articles_editor_title on articles (editor_id, id)"
+    )
+    response = await ds_write.client.post(
+        "/data/articles/-/alter",
+        json={
+            "operations": [
+                {
+                    "op": "add_foreign_key",
+                    "args": {"column": "owner_id", "fk_table": "owners"},
+                },
+                {
+                    "op": "add_foreign_key",
+                    "args": {"column": "editor_id", "fk_table": "editors"},
+                },
+            ]
+        },
+        headers=_headers(token),
+    )
+    assert response.status_code == 200, response.text
+    # untouched_id was a foreign key before and is left alone
+    assert await _index_first_columns(db, "articles") == {
+        "articles_editor_title": "editor_id",
+        "idx_articles_owner_id": "owner_id",
+    }
+
+    # set_foreign_keys, as the alter table dialog sends it: every foreign
+    # key, with a column renamed in the same request. Only squad_id is new
+    response = await ds_write.client.post(
+        "/data/articles/-/alter",
+        json={
+            "operations": [
+                {"op": "rename_column", "args": {"name": "team_id", "to": "squad_id"}},
+                {
+                    "op": "set_foreign_keys",
+                    "args": {
+                        "foreign_keys": [
+                            {"column": "owner_id", "fk_table": "owners"},
+                            {"column": "editor_id", "fk_table": "editors"},
+                            {"column": "untouched_id", "fk_table": "owners"},
+                            {"column": "squad_id", "fk_table": "teams"},
+                        ]
+                    },
+                },
+            ]
+        },
+        headers=_headers(token),
+    )
+    assert response.status_code == 200, response.text
+    assert await _index_first_columns(db, "articles") == {
+        "articles_editor_title": "editor_id",
+        "idx_articles_owner_id": "owner_id",
+        "idx_articles_squad_id": "squad_id",
+    }
+
+
 async def test_create_table_with_column_constraints(ds_write):
     token = write_token(ds_write)
     response = await ds_write.client.post(

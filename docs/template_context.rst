@@ -387,6 +387,9 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 ``human_description_en`` - ``str``
     Human-readable description of the filters
 
+``incoming_columns`` - ``list``
+    Tables with an indexed foreign key that points at this table, shown as extra columns after the many-to-many columns, with pills for the most recent rows that point at each row. Each display row gets a matching ``incoming_cells`` list.
+
 ``is_sortable`` - ``bool``
     True if any of the displayed columns can be used to sort
 

@@ -637,9 +637,14 @@ const initDatasetteTable = function (manager) {
     document.querySelectorAll(manager.selectors.tableHeaders),
   );
   ths.forEach((th) => {
-    // Relationship headings are not columns of the table: their only link
-    // is "via <junction>", to the junction table
-    if (th.hasAttribute("data-m2m") || !th.querySelector("a")) return;
+    // Relationship headings, and those for tables that point at this one,
+    // are not columns of the table
+    if (
+      th.hasAttribute("data-m2m") ||
+      th.hasAttribute("data-incoming") ||
+      !th.querySelector("a")
+    )
+      return;
     const trigger = document.createElement("button");
     trigger.type = "button";
     trigger.className = "column-menu-trigger";

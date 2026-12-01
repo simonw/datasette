@@ -270,8 +270,10 @@
       .flatMap((tr) => [...tr.cells])
       .filter(
         (td) =>
-          // Many-to-many cells are a short, capped list of links: never clamp
+          // Many-to-many cells, and cells for the tables that point at
+          // this one, are a short, capped list of links: never clamp
           !td.hasAttribute("data-m2m") &&
+          !td.hasAttribute("data-incoming") &&
           !td.querySelector(":scope > .long-value") &&
           mightBeTall(td),
       )

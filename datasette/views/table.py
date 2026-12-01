@@ -121,6 +121,7 @@ class TableContext(Context):
     human_description_en: str = from_extra()
     is_view: bool = from_extra()
     m2m_columns: list = from_extra()
+    incoming_columns: list = from_extra()
     m2m_filters: dict = from_extra()
     m2m_capped: int | None = field(
         metadata={
@@ -289,6 +290,8 @@ class Row:
         self.row_label = row_label
         # Cells for many-to-many relationship columns, see m2m_html.py
         self.m2m_cells = []
+        # Cells for tables that point at this one, see incoming_columns.py
+        self.incoming_cells = []
 
     def __iter__(self):
         return iter(self.cells)
@@ -2381,6 +2384,7 @@ async def table_view_traced(datasette, request):
             sort_description_en=data["sort_description_en"],
             is_view=data["is_view"],
             m2m_columns=data["m2m_columns"],
+            incoming_columns=data["incoming_columns"],
             m2m_filters=data["m2m_filters"],
             m2m_capped=data.get("m2m_capped"),
             metadata=data["metadata"],

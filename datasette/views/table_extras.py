@@ -6,6 +6,7 @@ from datasette.column_types import SQLiteType
 from datasette.database import QueryInterrupted
 from datasette.extras import Extra, ExtraExample, ExtraRegistry, ExtraScope, Provider
 from datasette.facets import M2MFacet, start_suggest_deadline
+from datasette.incoming_columns import attach_incoming_cells
 from datasette.labels import label_info
 from datasette.m2m import (
     M2M_PREFIX,
@@ -1716,6 +1717,32 @@ class M2MColumnsExtra(Extra):
         return columns
 
 
+class IncomingColumnsExtra(Extra):
+    name = "incoming_columns"
+    description = (
+        "Tables with an indexed foreign key that points at this table, shown "
+        "as extra columns after the many-to-many columns, with pills for the "
+        "most recent rows that point at each row. Each display row gets a "
+        "matching ``incoming_cells`` list."
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+    # Contains markupsafe values - not JSON serializable
+    public = False
+
+    async def resolve(self, context, m2m, display_columns_and_rows):
+        if context.is_view:
+            return []
+        return await attach_incoming_cells(
+            context.datasette,
+            context.request,
+            context.db,
+            context.table_name,
+            context.rows,
+            display_columns_and_rows["rows"],
+            m2m,
+        )
+
+
 class _M2MColumns(list):
     "The m2m_columns extra, with the m2m extra's capped"
 
@@ -1812,6 +1839,7 @@ TABLE_EXTRA_BUNDLES = {
         "set_column_type_ui",
         "set_label_column_ui",
         "m2m_columns",
+        "incoming_columns",
         "m2m_filters",
     ]
 }
@@ -1863,6 +1891,7 @@ TABLE_EXTRA_CLASSES = [
     M2MExtra,
     M2MThroughExtra,
     M2MColumnsExtra,
+    IncomingColumnsExtra,
     M2MFiltersExtra,
 ]
 

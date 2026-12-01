@@ -5,6 +5,8 @@ referencing table, with a pill for each of the first rows that point at
 this row.
 """
 
+from dataclasses import dataclass
+
 from datasette.database import QueryInterrupted
 from datasette.m2m import M2M_ROW_DEFAULT_SIZE
 from datasette.utils import escape_sqlite, path_from_row_pks
@@ -72,30 +74,71 @@ async def _borrowed_label(db, table, filter_column):
     return None
 
 
-async def _pills(ds, db, database, fk, pk_value):
-    other_table = fk["other_table"]
-    pks = await db.primary_keys(other_table)
+@dataclass
+class PillQuery:
+    """
+    How to select the rows of ``table`` that point at a row through
+    ``filter_column``, for pills: ``select`` is the list of select
+    expressions (the key columns, then the label as ``_label``) and ``join``
+    the join that a borrowed label needs, both for ``table`` aliased as
+    ``t``. ``order`` lists the most recent rows first, by primary key.
+    """
+
+    table: str
+    pks: list
+    use_rowid: bool
+    key_columns: list
+    select: list
+    join: str
+    order: str
+
+
+async def pill_query(db, table, filter_column):
+    pks = await db.primary_keys(table)
     use_rowid = not pks
     key_columns = pks or ["rowid"]
     select = [f"t.{escape_sqlite(c)} as {escape_sqlite(c)}" for c in key_columns]
     join = ""
-    label_sql = await db.label_sql_for_table(other_table, alias="t")
+    label_sql = await db.label_sql_for_table(table, alias="t")
     if label_sql:
         select.append(f"{label_sql} as _label")
     else:
-        borrowed = await _borrowed_label(db, other_table, fk["other_column"])
+        borrowed = await _borrowed_label(db, table, filter_column)
         if borrowed:
             column, joined_table, joined_column, joined_label_sql = borrowed
             select.append(f"{joined_label_sql} as _label")
             joined = escape_sqlite(joined_table)
             on = f"j.{escape_sqlite(joined_column)} = t.{escape_sqlite(column)}"
             join = f" left join {joined} j on {on}"
+    order = ", ".join(f"t.{escape_sqlite(c)} desc" for c in key_columns)
+    return PillQuery(table, pks, use_rowid, key_columns, select, join, order)
+
+
+def pill_for_row(ds, database, query, row):
+    """
+    ``{"label", "url", "value"}`` for one row selected with ``query``, as a
+    dictionary of its key columns and ``_label``. Without a label, the label
+    is the row's primary key.
+    """
+    path = path_from_row_pks(row, query.pks, query.use_rowid)
+    label = row.get("_label")
+    if label is None or str(label).strip() == "":
+        label = path_from_row_pks(row, query.pks, query.use_rowid, quote=False)
+    return {
+        "label": str(label),
+        "url": ds.urls.row(database, query.table, path),
+        "value": path,
+    }
+
+
+async def _pills(ds, db, database, fk, pk_value):
+    query = await pill_query(db, fk["other_table"], fk["other_column"])
     sql = "select {} from {} t{} where t.{} = :id order by {} limit {}".format(
-        ", ".join(select),
-        escape_sqlite(other_table),
-        join,
+        ", ".join(query.select),
+        escape_sqlite(query.table),
+        query.join,
         escape_sqlite(fk["other_column"]),
-        ", ".join(f"t.{escape_sqlite(c)} desc" for c in key_columns),
+        query.order,
         REFERENCED_BY_PILLS,
     )
     try:
@@ -108,14 +151,4 @@ async def _pills(ds, db, database, fk, pk_value):
         )
     except QueryInterrupted:
         return None
-    pills = []
-    for row in results.rows:
-        row = dict(row)
-        path = path_from_row_pks(row, pks, use_rowid)
-        label = row.get("_label")
-        if label is None or str(label).strip() == "":
-            label = path_from_row_pks(row, pks, use_rowid, quote=False)
-        pills.append(
-            {"label": str(label), "url": ds.urls.row(database, other_table, path)}
-        )
-    return pills
+    return [pill_for_row(ds, database, query, dict(row)) for row in results.rows]

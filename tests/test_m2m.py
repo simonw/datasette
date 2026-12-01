@@ -5097,8 +5097,11 @@ async def test_m2m_pill_row_page_json_unchanged():
 
 async def test_m2m_pills_nom2m():
     ds = await _pill_ds()
-    html = (await ds.client.get("/data/films?_nom2m=1")).text
-    assert "m2m-item" not in html
+    soup = Soup((await ds.client.get("/data/films?_nom2m=1")).text, "html.parser")
+    # No many-to-many columns: film_actors gets a column as a table that
+    # points at this one instead
+    assert not soup.select("[data-m2m]")
+    assert soup.select_one('th[data-incoming="film_actors.film_id"]')
     soup = Soup((await ds.client.get("/data/films/1?_nom2m=1")).text, "html.parser")
     # No many-to-many relationship: film_actors is shown as a table that
     # points at the row instead

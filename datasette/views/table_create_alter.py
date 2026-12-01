@@ -942,6 +942,19 @@ def _column_is_indexed(conn, table_name, column):
     return False
 
 
+def _foreign_key_identity(fk, rename=None):
+    """
+    ``(column, other table)`` for a foreign key from
+    ``get_outbound_foreign_keys()``, with ``column`` renamed by ``rename``.
+    The other column is left out: a foreign key declared without one gets
+    one when sqlite-utils rewrites the table, but is the same foreign key.
+    """
+    column = fk["column"]
+    if rename:
+        column = rename.get(column, column)
+    return (column, fk["other_table"].lower())
+
+
 def _index_foreign_key_columns(conn, table_name, columns=None):
     """
     Create an index on each foreign key column of ``table_name`` that does
@@ -1589,6 +1602,17 @@ class TableAlterView(BaseView):
                     elif operation.op == "set_foreign_keys":
                         foreign_keys = [fk.tuple for fk in args.foreign_keys]
 
+                # Foreign keys from before this request, under the column
+                # names this request gives them. Only foreign keys that are
+                # not in here get an index, not ones made outside Datasette
+                # that set_foreign_keys lists again unchanged
+                foreign_keys_before = set()
+                if add_foreign_keys or foreign_keys is not None:
+                    foreign_keys_before = {
+                        _foreign_key_identity(fk, rename)
+                        for fk in get_outbound_foreign_keys(operation_conn, table_name)
+                    }
+
                 # Use a savepoint inside execute_write_fn's transaction so
                 # write_wrapper hooks can still reject and roll back the write.
                 with db_for_write.atomic():
@@ -1636,20 +1660,20 @@ class TableAlterView(BaseView):
                             drop_foreign_keys=drop_foreign_keys or None,
                             foreign_keys=foreign_keys,
                         )
-                    # Index the columns that have just become foreign keys,
-                    # under their new names if this request renames them
-                    new_foreign_key_columns = {
-                        fk[0] for fk in (add_foreign_keys + (foreign_keys or []))
-                    }
-                    new_foreign_key_columns |= {
-                        rename.get(column, column) for column in new_foreign_key_columns
-                    }
-                    if new_foreign_key_columns:
-                        _index_foreign_key_columns(
-                            operation_conn,
-                            current_table_name,
-                            new_foreign_key_columns,
-                        )
+                    if add_foreign_keys or foreign_keys is not None:
+                        new_foreign_key_columns = {
+                            fk["column"]
+                            for fk in get_outbound_foreign_keys(
+                                operation_conn, current_table_name
+                            )
+                            if _foreign_key_identity(fk) not in foreign_keys_before
+                        }
+                        if new_foreign_key_columns:
+                            _index_foreign_key_columns(
+                                operation_conn,
+                                current_table_name,
+                                new_foreign_key_columns,
+                            )
                     if (
                         rename_table_to is not None
                         and rename_table_to != current_table_name

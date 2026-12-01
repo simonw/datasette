@@ -2940,7 +2940,8 @@ async def test_alter_table_indexes_new_foreign_key_columns(ds_write):
     await db.execute_write(
         "create table articles (id integer primary key, owner_id integer, "
         "team_id integer, editor_id integer, untouched_id integer "
-        "references owners(id))"
+        # A foreign key made outside Datasette, without a column
+        "references owners)"
     )
     # editor_id already has an index that starts with it
     await db.execute_write(
@@ -2969,7 +2970,8 @@ async def test_alter_table_indexes_new_foreign_key_columns(ds_write):
         "idx_articles_owner_id": "owner_id",
     }
 
-    # set_foreign_keys, with a column renamed in the same request
+    # set_foreign_keys, as the alter table dialog sends it: every foreign
+    # key, with a column renamed in the same request. Only squad_id is new
     response = await ds_write.client.post(
         "/data/articles/-/alter",
         json={
@@ -2980,6 +2982,8 @@ async def test_alter_table_indexes_new_foreign_key_columns(ds_write):
                     "args": {
                         "foreign_keys": [
                             {"column": "owner_id", "fk_table": "owners"},
+                            {"column": "editor_id", "fk_table": "editors"},
+                            {"column": "untouched_id", "fk_table": "owners"},
                             {"column": "squad_id", "fk_table": "teams"},
                         ]
                     },

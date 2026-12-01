@@ -3553,7 +3553,7 @@ Supported operations:
 * ``drop_foreign_key`` removes the foreign key constraint for a column. ``args`` accepts ``column``.
 * ``set_foreign_keys`` replaces all foreign key constraints on the table. ``args`` accepts ``foreign_keys``, a list of objects that each have ``column``, ``fk_table`` and optional ``fk_column``. An empty list removes all foreign key constraints.
 
-  Each column that ``add_foreign_key`` or ``set_foreign_keys`` makes a foreign key gets an index named ``idx_<table>_<column>``, unless it is the table's primary key or already starts an index, as with the :ref:`create table API <TableCreateView>`. Removing a foreign key leaves its index in place.
+  Each new foreign key that ``add_foreign_key`` or ``set_foreign_keys`` adds gets an index on its column named ``idx_<table>_<column>``, unless the column is the table's primary key or already starts an index, as with the :ref:`create table API <TableCreateView>`. Foreign keys the table already had are left as they are, even if ``set_foreign_keys`` lists them again. Removing a foreign key constraint keeps the column, and any index on it.
 
 * ``reorder_columns`` reorders columns. ``args`` accepts ``columns``, a list of one or more column names. Columns omitted from this list will appear afterwards in their existing order.
 * ``add_m2m`` creates a :ref:`many-to-many relationship <many_to_many>` between this table and another table, by creating a junction table. ``args`` accepts ``other_table`` or ``new_table``, and an optional junction table ``name``. See :ref:`TableAlterView_m2m`.

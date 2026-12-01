@@ -141,7 +141,7 @@ class RowContext(Context):
     )
     referenced_by: dict = field(
         metadata={
-            "help": "The ``foreign_key_tables`` shown after the many-to-many relationships in the \"Related rows\" section, leaving out the junction tables of those relationships: ``sections`` (tables with referencing rows, each with ``pills``, a list of ``label`` and ``url`` dictionaries for the first of those rows, or None if they could not be read in time), ``empty`` (tables with no referencing rows) and ``empty_names`` (those tables as names for a sentence, with ``(column)`` added for a table that points at this one through more than one column)."
+            "help": 'The ``foreign_key_tables`` shown after the many-to-many relationships in the "Related rows" section, leaving out the junction tables of those relationships: ``sections`` (tables with referencing rows, each with ``pills``, a list of ``label`` and ``url`` dictionaries for the first of those rows, or None if they could not be read in time), ``empty`` (tables with no referencing rows) and ``empty_names`` (those tables as names for a sentence, with ``(column)`` added for a table that points at this one through more than one column).'
         }
     )
     row_actions: list = field(

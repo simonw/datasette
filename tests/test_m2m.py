@@ -1168,9 +1168,7 @@ async def test_m2m_configured_table_with_four_extra_columns():
     # Configuration can still name a table with more extra columns
     ds = Datasette(
         memory=True,
-        config={
-            "databases": {"data": {"tables": {"people": {"m2m": ["assets"]}}}}
-        },
+        config={"databases": {"data": {"tables": {"people": {"m2m": ["assets"]}}}}},
     )
     db = ds.add_memory_database("test_m2m_extra_columns_configured", name="data")
     await db.execute_write_script(EXTRA_COLUMNS_SCHEMA)
@@ -3716,7 +3714,10 @@ async def test_foreign_key_tables_timeout(movies_ds, monkeypatch):
     assert str(actors.select_one("a.row-m2m-total")) == (
         '<a class="row-m2m-total" href="/data/movie_actors?movie_id=1">all rows</a>'
     )
-    assert " ".join(actors.h3.text.split()) == "movie_actors where movie_id = this all rows"
+    assert (
+        " ".join(actors.h3.text.split())
+        == "movie_actors where movie_id = this all rows"
+    )
 
 
 async def test_foreign_key_details_runs_no_data_queries(movies_ds, monkeypatch):

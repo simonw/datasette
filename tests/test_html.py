@@ -1830,8 +1830,7 @@ async def test_row_tables_with_no_rows_pointing_here():
     # with the column only for a table that points here through more than one
     ds = Datasette(memory=True)
     db = ds.add_memory_database("test_row_no_references", name="data")
-    await db.execute_write_script(
-        """
+    await db.execute_write_script("""
         create table parent (id integer primary key, name text);
         create table notes (id integer primary key, parent_id integer
             references parent(id));
@@ -1840,8 +1839,7 @@ async def test_row_tables_with_no_rows_pointing_here():
             b_id integer references parent(id),
             note_id integer references notes(id));
         insert into parent values (1, 'one');
-        """
-    )
+        """)
     response = await ds.client.get("/data/parent/1")
     soup = Soup(response.text, "html.parser")
     # Three foreign keys, so pairs is not a many-to-many junction table

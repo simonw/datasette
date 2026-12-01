@@ -175,9 +175,9 @@ async def test_row_page_via_link_markup(ds):
     soup = Soup(html, "html.parser")
     h3 = soup.select_one('.row-m2m-relationship[data-m2m="movie_actors"] h3')
     links = h3.select("a")
-    # "via movie_actors" and "2 total" are separate links
+    # "through movie_actors" and "2 total" are separate links
     assert [(a["class"], a.get_text()) for a in links] == [
-        (["row-m2m-via"], "via movie_actors"),
+        (["row-m2m-via"], "through movie_actors"),
         (["row-m2m-total"], "2 total"),
     ]
     assert links[1]["href"] == "/data/people?_m2m.movie_actors=1"

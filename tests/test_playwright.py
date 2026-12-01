@@ -8802,7 +8802,7 @@ def test_m2m_via_link_on_row_page(page, m2m_pill_server):
     page.goto(f"{m2m_pill_server}pills/movies/1")
     heading = page.locator('.row-m2m-relationship[data-m2m="movie_actors"] h3')
     via = heading.locator("a.row-m2m-via")
-    assert via.text_content() == "via movie_actors"
+    assert via.text_content() == "through movie_actors"
     # A quiet link: the muted grey, underlined only on hover and focus
     grey = "rgb(107, 107, 107)"
     assert _via_link_styles(via) == [grey, "none", "none"]

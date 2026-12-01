@@ -123,7 +123,8 @@ async def test_row_page_has_no_related_rows(ds):
     response = await ds.client.get("/data/movies/1", cookies=_cookies(ds))
     assert response.status_code == 200
     soup = Soup(response.text, "html.parser")
-    assert not soup.select("section.row-m2m")
+    # No many-to-many relationships: the junction tables are listed as
+    # tables that point at the row instead
     assert not soup.select("[data-m2m]")
 
 

@@ -553,6 +553,9 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 ``query_ms`` - ``float``
     Time taken by the SQL queries for this page, in milliseconds
 
+``referenced_by`` - ``dict``
+    The ``foreign_key_tables`` shown after the many-to-many relationships in the "Related rows" section, leaving out the junction tables of those relationships: ``sections`` (tables with referencing rows, each with ``pills``, a list of ``label`` and ``url`` dictionaries for the first of those rows, or None if they could not be read in time), ``empty`` (tables with no referencing rows) and ``empty_names`` (those tables as names for a sentence, with ``(column)`` added for a table that points at this one through more than one column).
+
 ``renderer_options`` - ``dict``
     Dictionary mapping output format names to the ``label``, ``description``, ``is_binary`` and ``is_webpage`` options their :ref:`plugin_register_output_renderer` plugin hook set, used by the export dialog.
 

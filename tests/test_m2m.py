@@ -1123,6 +1123,59 @@ async def test_m2m_detection_heuristic(movies_ds):
     assert await _displayed_names(movies_ds, "reviews") == []
 
 
+EXTRA_COLUMNS_SCHEMA = """
+create table people (id integer primary key, name text);
+create table releases (id integer primary key, name text);
+-- Three extra columns: still a junction table
+create table credits (
+    id integer primary key,
+    person_id integer references people(id),
+    release_id integer references releases(id),
+    job text, department text, credited integer
+);
+-- Four: a table of assets in its own right, with an uploader and a release
+create table assets (
+    id integer primary key,
+    uploader integer references people(id),
+    release integer references releases(id),
+    name text, url text, size integer, content_type text
+);
+create unique index credits_pair on credits (person_id, release_id);
+create unique index assets_pair on assets (uploader, release);
+insert into people values (1, 'Ada');
+insert into releases values (1, 'v1.0');
+insert into credits values (1, 1, 1, 'Author', 'Code', 1);
+insert into assets values (1, 1, 1, 'app.tar.gz', 'https://example.com/a', 10, 'x');
+"""
+
+
+async def test_m2m_detection_skips_tables_with_four_extra_columns():
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_m2m_extra_columns_cutoff", name="data")
+    await db.execute_write_script(EXTRA_COLUMNS_SCHEMA)
+    await ds.invoke_startup()
+    assert await _displayed_names(ds, "people") == ["credits"]
+    assert await _displayed_names(ds, "releases") == ["credits"]
+    # On the row page assets is a table that points at the row instead
+    soup = Soup((await ds.client.get("/data/people/1")).text, "html.parser")
+    assert [d["data-m2m"] for d in soup.select("[data-m2m-junction]")] == ["credits"]
+    assets = soup.select_one('.row-m2m-reference[data-referenced-by="assets"]')
+    assert " ".join(assets.h3.text.split()) == "assets where uploader = this 1 total"
+    assert [a.text for a in assets.select("a.m2m-item")] == ["app.tar.gz"]
+
+
+async def test_m2m_configured_table_with_four_extra_columns():
+    # Configuration can still name a table with more extra columns
+    ds = Datasette(
+        memory=True,
+        config={"databases": {"data": {"tables": {"people": {"m2m": ["assets"]}}}}},
+    )
+    db = ds.add_memory_database("test_m2m_extra_columns_configured", name="data")
+    await db.execute_write_script(EXTRA_COLUMNS_SCHEMA)
+    await ds.invoke_startup()
+    assert await _displayed_names(ds, "people") == ["assets"]
+
+
 async def test_m2m_detection_config():
     ds = Datasette(
         memory=True,
@@ -3605,17 +3658,21 @@ async def test_foreign_key_tables_count_cap(movies_ds, monkeypatch):
     # Exactly the cap is not capped
     assert counts[("related_movies", "movie_id")] == (2, False)
     assert counts[("credits", "movie_id")] == (1, False)
-    # The row page says 3+
-    response = await movies_ds.client.get("/data/movies/1")
-    section = Soup(response.text, "html.parser").select_one(".row-referenced-by")
-    links = [li.select_one("a").text for li in section.select("li")]
-    assert "3+ movie_actors rows" in links
-    assert "1 credits row" in links
-    assert "2 related_movies rows" in links
-    actors = next(li for li in section.select("li") if "movie_actors" in li.text)
-    assert str(actors.select_one("a")) == (
-        '<a href="/data/movie_actors?movie_id=1"><strong>3+</strong> '
-        "movie_actors rows</a>"
+    # The row page says 3+: with ?_nom2m=1, so that movie_actors is shown
+    # as a table that points at the row, not as a many-to-many relationship
+    response = await movies_ds.client.get("/data/movies/1?_nom2m=1")
+    section = Soup(response.text, "html.parser").select_one(".row-m2m")
+    totals = {
+        block["data-referenced-by"]: block.select_one("a.row-m2m-total").text
+        for block in section.select(".row-m2m-reference")
+        if block["data-referenced-by-column"] == "movie_id"
+    }
+    assert totals["movie_actors"] == "3+ total"
+    assert totals["credits"] == "1 total"
+    assert totals["related_movies"] == "2 total"
+    actors = section.select_one('.row-m2m-reference[data-referenced-by="movie_actors"]')
+    assert str(actors.select_one("a.row-m2m-total")) == (
+        '<a class="row-m2m-total" href="/data/movie_actors?movie_id=1">3+ total</a>'
     )
 
 
@@ -3649,15 +3706,18 @@ async def test_foreign_key_tables_timeout(movies_ds, monkeypatch):
         (item["other_table"], item["other_column"])
         for item in data["foreign_key_details"]
     ] == [(item["other_table"], item["other_column"]) for item in items]
-    # The row page lists the tables as links, with no number
-    response = await movies_ds.client.get("/data/movies/1")
-    section = Soup(response.text, "html.parser").select_one(".row-referenced-by")
-    assert len(section.select("li")) == 8
-    actors = next(li for li in section.select("li") if "movie_actors" in li.text)
-    assert str(actors.select_one("a")) == (
-        '<a href="/data/movie_actors?movie_id=1">movie_actors rows</a>'
+    # The row page lists the tables, with no number
+    response = await movies_ds.client.get("/data/movies/1?_nom2m=1")
+    section = Soup(response.text, "html.parser").select_one(".row-m2m")
+    assert len(section.select(".row-m2m-reference")) == 8
+    actors = section.select_one('.row-m2m-reference[data-referenced-by="movie_actors"]')
+    assert str(actors.select_one("a.row-m2m-total")) == (
+        '<a class="row-m2m-total" href="/data/movie_actors?movie_id=1">all rows</a>'
     )
-    assert actors.text == "movie_actors rows via movie_id"
+    assert (
+        " ".join(actors.h3.text.split())
+        == "movie_actors where movie_id = this all rows"
+    )
 
 
 async def test_foreign_key_details_runs_no_data_queries(movies_ds, monkeypatch):
@@ -4410,7 +4470,8 @@ PILL_SCHEMA = """
     );
     -- So that it is detected, read-only
     create index film_credits_film on film_credits(film_id);
-    -- Five, one of them a blob
+    -- Five, one of them a blob: too many to be detected, so it is only shown
+    -- when configured
     create table film_notes (
         film_id integer not null references films(id),
         person_id integer not null references people(id),
@@ -4511,7 +4572,8 @@ def _pills(html, name, row="1"):
 
 
 async def test_m2m_pill_columns_default_rule():
-    ds = await _pill_ds()
+    # Configured: film_notes has five extra columns, too many to be detected
+    ds = await _pill_ds(PILL_JUNCTIONS)
     m2m = await _m2m_extra(ds, "/data/films.json?_extra=m2m")
     assert {
         name: (m2m[name]["pill_columns"], m2m[name]["pill_columns_more"])
@@ -4542,7 +4604,8 @@ async def test_m2m_pill_columns_default_rule():
 
 
 async def test_m2m_pill_html_table_page():
-    ds = await _pill_ds()
+    # Configured: film_notes has five extra columns, too many to be detected
+    ds = await _pill_ds(PILL_JUNCTIONS)
     html = (await ds.client.get("/data/films")).text
     # Highest key first. An empty string or null adds nothing, so those
     # links get a plain pill, since there are no other columns to count
@@ -5001,12 +5064,16 @@ async def test_m2m_pills_nom2m():
     ds = await _pill_ds()
     html = (await ds.client.get("/data/films?_nom2m=1")).text
     assert "m2m-item" not in html
-    html = (await ds.client.get("/data/films/1?_nom2m=1")).text
-    assert "m2m-item" not in html
+    soup = Soup((await ds.client.get("/data/films/1?_nom2m=1")).text, "html.parser")
+    # No many-to-many relationship: film_actors is shown as a table that
+    # points at the row instead
+    assert not soup.select("[data-m2m]")
+    assert soup.select_one('.row-m2m-reference[data-referenced-by="film_actors"]')
 
 
 async def test_m2m_pills_one_query_per_relationship(monkeypatch):
-    ds = await _pill_ds()
+    # Configured: film_notes has five extra columns, too many to be detected
+    ds = await _pill_ds(PILL_JUNCTIONS)
     db = ds.get_database("data")
     queries = []
     original = db.execute

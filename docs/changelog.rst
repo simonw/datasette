@@ -4,29 +4,30 @@
 Changelog
 =========
 
-.. _unreleased:
 
-Unreleased
-----------
+.. _v1_0_a45:
+
+1.0a45 (2026-11-30)
+-------------------
 
 Many-to-many relationships
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-- Datasette now shows :ref:`many-to-many relationships <many_to_many>`. It detects junction tables - tables with exactly two single-column foreign keys - and adds a column to the table page for each relationship, up to the first 10 detected for a table unless its configuration lists them (:ref:`many_to_many_detection_limit`), showing up to five related rows for each row as pills, with a link to the full list, and a "Related rows" section to the row page. The "via" part of each relationship's heading links to the junction table, filtered to the row's links on the row page. Related rows are fetched with one extra query per relationship, subject to :ref:`setting_facet_time_limit_ms`, and need SQLite's JSON functions: without them relationships are not shown, and nothing fails. (:issue:`621`)
+Datasette now displays :ref:`many-to-many relationships <many_to_many>` on table and row pages, and provides tools for manipulating those relationships while editing a row. :pr:`3133`
 
-  - Pills for a junction table with :ref:`extra columns <many_to_many_extra_columns>` are split in two: the related row on the left, and on the right a link to the junction table row showing the values of its first two text or number columns, such as a ``role``, followed by "+N" for any others, with every value in its tooltip. See :ref:`many_to_many_pill_columns`.
-  - Links can be added, removed and changed through plain junction tables and junction tables with extra columns (:ref:`many_to_many_detection`). Unless they are configured, the links of relationships through :ref:`repeatable junction tables <many_to_many_repeatable>`, such as a ``reviews`` table with columns of its own, cannot be changed from the rows they link, only by editing the junction table's own rows, and these relationships are only shown if their foreign key is indexed.
-  - New ``m2m`` table configuration key, for turning relationships off for a table, or choosing which ones to show, how to label them and which extra columns their pills show. The links of configured relationships can be edited from the rows they link whatever the kind of their junction table. See :ref:`table_configuration_m2m`.
-  - New ``?_m2m_size=``, ``?_m2m_truncate=0`` and ``?_nom2m=1`` table and row arguments, for changing how many related rows are shown, showing extra column values in full and turning relationships off. See :ref:`json_api_table_arguments`.
-  - New ``?_m2m.TABLE=value`` table filter, with ``__not``, ``__in`` and ``__notin`` lookups, which filters a table by its rows' related rows through the junction table ``TABLE``. The table page filter form shows these filters and can add them, searching the related table by label. See :ref:`json_api_table_m2m` and :ref:`many_to_many_filter_form`.
-  - New ``?_facet_m2m=TABLE`` facet type, and ``m2m`` facets in configuration, which facet a table by its related rows. Datasette suggests these facets for tables that have a junction table. See :ref:`facet_by_m2m`.
-  - The row edit and insert row dialogs can add and remove links, set and change the values of their extra columns, and create a related row from a label. The row and all of its link changes are saved in one transaction. See :ref:`many_to_many_editing`.
-  - The delete row dialog says what links to the row and what references it, and can delete its links and clear the foreign keys of rows that reference it, in the same transaction as the row. See :ref:`many_to_many_deleting`.
-  - The create table and alter table dialogs have a "Relationships" section, for creating relationships, which creates a junction table, and removing them, which drops it. See :ref:`many_to_many_creating`.
-  - New ``?_extra=m2m`` and ``?_extra=m2m_through`` extras for table and row JSON, and a ``?_extra=foreign_key_details`` row extra. See :ref:`json_api_m2m`.
-  - New APIs: ``POST /<database>/<table>/<row-pks>/-/m2m/<relationship>`` for adding, removing and changing links (:ref:`M2MWriteView`), and ``GET /<database>/<table>/-/m2m`` for listing a table's relationships (:ref:`M2MRelationshipsView`).
-  - New options for existing write APIs: an ``m2m`` key for the :ref:`row update <RowUpdateView_m2m>`, :ref:`row insert <TableInsertView_m2m>` and :ref:`create table <TableCreateView>` APIs, ``add_m2m`` and ``drop_m2m`` operations for the :ref:`alter table API <TableAlterView_m2m>`, which do not need ``alter-table`` on their own, and ``delete_m2m`` and ``clear_references`` keys for the :ref:`row delete API <RowDeleteView_delete_m2m>`.
-  - Custom table templates get ``m2m_columns`` and ``row.m2m_cells``, and row templates get ``m2m_sections``. Relationship columns have the CSS classes ``m2m-col`` and ``m2m-col-NAME`` and a ``data-m2m="NAME"`` attribute. See :ref:`customization_custom_templates`.
+- Pills for a junction table with :ref:`extra columns <many_to_many_extra_columns>` are split in two: the related row on the left, and on the right a link to the junction table row showing the values of its first two text or number columns, such as a ``role``, followed by "+N" for any others, with every value in its tooltip. See :ref:`many_to_many_pill_columns`.
+- Links can be added, removed and changed through plain junction tables and junction tables with extra columns (:ref:`many_to_many_detection`). Unless they are configured, the links of relationships through :ref:`repeatable junction tables <many_to_many_repeatable>`, such as a ``reviews`` table with columns of its own, cannot be changed from the rows they link, only by editing the junction table's own rows, and these relationships are only shown if their foreign key is indexed.
+- New ``m2m`` table configuration key, for turning relationships off for a table, or choosing which ones to show, how to label them and which extra columns their pills show. The links of configured relationships can be edited from the rows they link whatever the kind of their junction table. See :ref:`table_configuration_m2m`.
+- New ``?_m2m_size=``, ``?_m2m_truncate=0`` and ``?_nom2m=1`` table and row arguments, for changing how many related rows are shown, showing extra column values in full and turning relationships off. See :ref:`json_api_table_arguments`.
+- New ``?_m2m.TABLE=value`` table filter, with ``__not``, ``__in`` and ``__notin`` lookups, which filters a table by its rows' related rows through the junction table ``TABLE``. The table page filter form shows these filters and can add them, searching the related table by label. See :ref:`json_api_table_m2m` and :ref:`many_to_many_filter_form`.
+- New ``?_facet_m2m=TABLE`` facet type, and ``m2m`` facets in configuration, which facet a table by its related rows. Datasette suggests these facets for tables that have a junction table. See :ref:`facet_by_m2m`.
+- The row edit and insert row dialogs can add and remove links, set and change the values of their extra columns, and create a related row from a label. The row and all of its link changes are saved in one transaction. See :ref:`many_to_many_editing`.
+- The delete row dialog says what links to the row and what references it, and can delete its links and clear the foreign keys of rows that reference it, in the same transaction as the row. See :ref:`many_to_many_deleting`.
+- The create table and alter table dialogs have a "Relationships" section, for creating relationships, which creates a junction table, and removing them, which drops it. See :ref:`many_to_many_creating`.
+- New ``?_extra=m2m`` and ``?_extra=m2m_through`` extras for table and row JSON, and a ``?_extra=foreign_key_details`` row extra. See :ref:`json_api_m2m`.
+- New APIs: ``POST /<database>/<table>/<row-pks>/-/m2m/<relationship>`` for adding, removing and changing links (:ref:`M2MWriteView`), and ``GET /<database>/<table>/-/m2m`` for listing a table's relationships (:ref:`M2MRelationshipsView`).
+- New options for existing write APIs: an ``m2m`` key for the :ref:`row update <RowUpdateView_m2m>`, :ref:`row insert <TableInsertView_m2m>` and :ref:`create table <TableCreateView>` APIs, ``add_m2m`` and ``drop_m2m`` operations for the :ref:`alter table API <TableAlterView_m2m>`, which do not need ``alter-table`` on their own, and ``delete_m2m`` and ``clear_references`` keys for the :ref:`row delete API <RowDeleteView_delete_m2m>`.
+- Custom table templates get ``m2m_columns`` and ``row.m2m_cells``, and row templates get ``m2m_sections``. Relationship columns have the CSS classes ``m2m-col`` and ``m2m-col-NAME`` and a ``data-m2m="NAME"`` attribute. See :ref:`customization_custom_templates`.
 
 Breaking changes
 ~~~~~~~~~~~~~~~~

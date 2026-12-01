@@ -5,6 +5,13 @@ Changelog
 =========
 
 
+.. _unreleased:
+
+Unreleased
+----------
+
+- The create table and alter table dialogs now have a drag handle on each column for reordering them, like the column chooser, in place of their four move buttons. The handles work with touch, and from the keyboard: with a handle focused the up and down arrow keys move its column, and ``Home`` and ``End`` move it as far as it can go. The column chooser's handles can be used from the keyboard in the same way. (:pr:`3157`)
+
 .. _v1_0_a45:
 
 1.0a45 (2026-11-30)

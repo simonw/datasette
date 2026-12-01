@@ -217,15 +217,8 @@ function syncSchemaDialogDefaultControls(row, prefix) {
   updateSelectPlaceholder(defaultExprSelect, prefix + "-input-placeholder");
 }
 
-var COLUMN_MOVE_ICONS = {
-  top: '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 17-6-6-6 6"></path><path d="m18 11-6-6-6 6"></path></svg>',
-  up: '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"></path></svg>',
-  down: '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>',
-  bottom:
-    '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 7 6 6 6-6"></path><path d="m6 13 6 6 6-6"></path></svg>',
-  remove:
-    '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg>',
-};
+var COLUMN_REMOVE_ICON =
+  '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg>';
 
 function createSchemaDialogIconButton(prefix, modifier, ariaLabel, title, svg) {
   var button = _E("button", {
@@ -239,50 +232,12 @@ function createSchemaDialogIconButton(prefix, modifier, ariaLabel, title, svg) {
   return button;
 }
 
-function createSchemaDialogMoveControls(prefix) {
-  var moveControls = _E("div", { class: prefix + "-move-controls" });
-
-  var moveTopButton = createSchemaDialogIconButton(
-    prefix,
-    "move-top",
-    "Move column to top",
-    "Move column to top",
-    COLUMN_MOVE_ICONS.top,
-  );
-  var moveUpButton = createSchemaDialogIconButton(
-    prefix,
-    "move-up",
-    "Move column up",
-    "Move column up",
-    COLUMN_MOVE_ICONS.up,
-  );
-  var moveDownButton = createSchemaDialogIconButton(
-    prefix,
-    "move-down",
-    "Move column down",
-    "Move column down",
-    COLUMN_MOVE_ICONS.down,
-  );
-  var moveBottomButton = createSchemaDialogIconButton(
-    prefix,
-    "move-bottom",
-    "Move column to bottom",
-    "Move column to bottom",
-    COLUMN_MOVE_ICONS.bottom,
-  );
-
-  moveControls.appendChild(moveTopButton);
-  moveControls.appendChild(moveUpButton);
-  moveControls.appendChild(moveDownButton);
-  moveControls.appendChild(moveBottomButton);
-
-  return {
-    controls: moveControls,
-    topButton: moveTopButton,
-    upButton: moveUpButton,
-    downButton: moveDownButton,
-    bottomButton: moveBottomButton,
-  };
+// The handle a column row is dragged by to reorder it, see drag-reorder.js
+function createSchemaDialogDragHandle(prefix) {
+  var handle = DatasetteDragReorder.createHandle({ label: "Reorder column" });
+  handle.classList.add(prefix + "-drag-handle");
+  handle.dataset.defaultTitle = handle.title;
+  return handle;
 }
 
 function createSchemaDialogMoreOptionsButton(prefix, details) {
@@ -323,57 +278,32 @@ function schemaDialogRowIsPrimaryKey(row, prefix) {
   return !!(input && input.checked);
 }
 
-function schemaDialogFirstNonPrimaryRow(state, prefix) {
-  var rows = schemaDialogRows(state, prefix);
-  for (var i = 0; i < rows.length; i += 1) {
-    if (!schemaDialogRowIsPrimaryKey(rows[i], prefix)) {
-      return rows[i];
-    }
-  }
-  return null;
-}
-
-function updateSchemaDialogMoveButtons(state, prefix) {
+// Primary key columns are listed first and cannot be reordered, and other
+// columns cannot be dragged above them: drag-reorder.js keeps a row with a
+// disabled handle where it is
+function updateSchemaDialogDragHandles(state, prefix) {
   if (!state || !state.columnList) {
     return;
   }
-  var firstNonPrimary = schemaDialogFirstNonPrimaryRow(state, prefix);
-  var rows = schemaDialogRows(state, prefix);
-  var hasPrimaryKeys = rows.some(function (row) {
-    return schemaDialogRowIsPrimaryKey(row, prefix);
-  });
-  var primaryKeyMoveTitle = "Primary key columns are always listed first";
-  rows.forEach(function (row) {
+  schemaDialogRows(state, prefix).forEach(function (row) {
     var isPrimaryKey = schemaDialogRowIsPrimaryKey(row, prefix);
-    var previous = row.previousElementSibling;
-    var next = row.nextElementSibling;
-    row
-      .querySelectorAll("." + prefix + "-move-controls button")
-      .forEach(function (button) {
-        button.title = button.dataset.defaultTitle || button.title;
-        button.disabled = state.isSaving || isPrimaryKey;
-        if (isPrimaryKey) {
-          button.title = primaryKeyMoveTitle;
-        }
-      });
-    if (!isPrimaryKey) {
-      var topButton = row.querySelector("." + prefix + "-move-top");
-      var upButton = row.querySelector("." + prefix + "-move-up");
-      var downButton = row.querySelector("." + prefix + "-move-down");
-      var bottomButton = row.querySelector("." + prefix + "-move-bottom");
-      topButton.disabled =
-        state.isSaving || !firstNonPrimary || row === firstNonPrimary;
-      upButton.disabled =
-        state.isSaving ||
-        !previous ||
-        schemaDialogRowIsPrimaryKey(previous, prefix);
-      downButton.disabled = state.isSaving || !next;
-      bottomButton.disabled = state.isSaving || !next;
-      if (hasPrimaryKeys && row === firstNonPrimary) {
-        topButton.title = primaryKeyMoveTitle;
-        upButton.title = primaryKeyMoveTitle;
-      }
-    }
+    var handle = row.querySelector("." + prefix + "-drag-handle");
+    handle.disabled = state.isSaving || isPrimaryKey;
+    handle.title = isPrimaryKey
+      ? "Primary key columns are always listed first"
+      : handle.dataset.defaultTitle;
+  });
+}
+
+// Dragging a column row's handle, or pressing the arrow keys with it
+// focused, moves the row
+function bindSchemaDialogColumnReorder(state, prefix) {
+  DatasetteDragReorder.attach(state.columnList, {
+    itemSelector: "." + prefix + "-column-row",
+    onReorder: function () {
+      clearSchemaDialogError(state);
+      schemaDialogRowsChanged(state, prefix);
+    },
   });
 }
 
@@ -738,7 +668,7 @@ function updateTableCreateColumnRules(state) {
     syncSchemaDialogCustomTypeAndForeignKey(row, state, "table-create");
     syncSchemaDialogDefaultControls(row, "table-create");
   });
-  updateSchemaDialogMoveButtons(state, "table-create");
+  updateSchemaDialogDragHandles(state, "table-create");
 }
 
 async function loadTableCreateForeignKeyTargets(state) {
@@ -870,7 +800,7 @@ function setTableCreateDialogSaving(state, isSaving) {
     updateTableCreateColumnRules(state);
   }
   updateTableCreateDialogButtons(state);
-  updateSchemaDialogMoveButtons(state, "table-create");
+  updateSchemaDialogDragHandles(state, "table-create");
 }
 
 function clearSchemaDialogError(state) {
@@ -1012,8 +942,8 @@ function schemaColumnRowDataset(column, values) {
   };
 }
 
-// One column of the create table or alter table dialog: name, type, move
-// and remove buttons, and "Advanced options" with the custom type, default,
+// One column of the create table or alter table dialog: drag handle, name,
+// type, remove button, and "Advanced options" with the custom type, default,
 // not null, primary key and foreign key. prefix is "table-create" or
 // "table-alter"; see schemaColumnRowValues() for column.
 //
@@ -1030,7 +960,6 @@ function createSchemaColumnRow(state, column, prefix) {
   bindSchemaColumnRowClearError(state, parts);
   bindSchemaColumnRowDefaults(state, prefix, parts);
   bindSchemaColumnRowTypeAndKeys(state, prefix, parts);
-  bindSchemaColumnRowMoves(state, prefix, parts);
   bindSchemaColumnRowRemove(state, prefix, parts);
 
   syncSchemaDialogDefaultControls(parts.row, prefix);
@@ -1090,7 +1019,7 @@ function buildSchemaColumnRow(state, column, prefix) {
 
   buildSchemaColumnRowOptions(column, prefix, parts);
 
-  parts.moveControls = createSchemaDialogMoveControls(prefix);
+  parts.dragHandle = createSchemaDialogDragHandle(prefix);
   var removeLabel =
     alter && parts.values.existing ? "Drop column" : "Remove column";
   parts.removeButton = createSchemaDialogIconButton(
@@ -1098,7 +1027,7 @@ function buildSchemaColumnRow(state, column, prefix) {
     "remove-column",
     removeLabel,
     removeLabel,
-    COLUMN_MOVE_ICONS.remove,
+    COLUMN_REMOVE_ICON,
   );
 
   appendSchemaColumnRowParts(prefix, parts);
@@ -1240,9 +1169,9 @@ function appendSchemaColumnRowParts(prefix, parts) {
         attrs: { for: parts.nameInput.id },
         text: "Column",
       }),
+      parts.dragHandle,
       parts.nameInput,
       parts.typeSelect,
-      parts.moveControls.controls,
       parts.removeButton,
       parts.expandButton,
     ),
@@ -1259,9 +1188,9 @@ function schemaColumnRowChanged(state, parts) {
 }
 
 // After a change that can move column rows or change which are primary keys
-function schemaColumnRowRowsChanged(state, prefix, parts) {
-  if (parts.alter) {
-    updateSchemaDialogMoveButtons(state, prefix);
+function schemaDialogRowsChanged(state, prefix) {
+  if (prefix === "table-alter") {
+    updateSchemaDialogDragHandles(state, prefix);
     updateTableAlterSaveButtonState(state);
   } else {
     updateTableCreateColumnRules(state);
@@ -1338,7 +1267,7 @@ function bindSchemaColumnRowTypeAndKeys(state, prefix, parts) {
     if (parts.alter) {
       normalizeSchemaDialogPrimaryKeyRows(state, prefix);
     }
-    schemaColumnRowRowsChanged(state, prefix, parts);
+    schemaDialogRowsChanged(state, prefix);
   });
   parts.expandButton.addEventListener("click", function () {
     toggleSchemaDialogMoreOptions(parts.expandButton, parts.details);
@@ -1378,69 +1307,6 @@ function bindSchemaColumnRowTypeAndKeys(state, prefix, parts) {
   });
 }
 
-// Moves a column row within the non-primary-key rows, which come after the
-// primary key rows
-function moveSchemaColumnRow(state, prefix, parts, canMove, move) {
-  if (
-    state.isSaving ||
-    schemaDialogRowIsPrimaryKey(parts.row, prefix) ||
-    !canMove
-  ) {
-    return;
-  }
-  move();
-  clearSchemaDialogError(state);
-  schemaColumnRowRowsChanged(state, prefix, parts);
-  parts.nameInput.focus();
-}
-
-function bindSchemaColumnRowMoves(state, prefix, parts) {
-  var row = parts.row;
-  var moveControls = parts.moveControls;
-  moveControls.topButton.addEventListener("click", function () {
-    var first = schemaDialogFirstNonPrimaryRow(state, prefix);
-    moveSchemaColumnRow(
-      state,
-      prefix,
-      parts,
-      first && first !== row,
-      function () {
-        state.columnList.insertBefore(row, first);
-      },
-    );
-  });
-  moveControls.upButton.addEventListener("click", function () {
-    var previous = row.previousElementSibling;
-    moveSchemaColumnRow(
-      state,
-      prefix,
-      parts,
-      previous && !schemaDialogRowIsPrimaryKey(previous, prefix),
-      function () {
-        state.columnList.insertBefore(row, previous);
-      },
-    );
-  });
-  moveControls.downButton.addEventListener("click", function () {
-    var next = row.nextElementSibling;
-    moveSchemaColumnRow(state, prefix, parts, next, function () {
-      state.columnList.insertBefore(next, row);
-    });
-  });
-  moveControls.bottomButton.addEventListener("click", function () {
-    var last = state.columnList.lastElementChild;
-    moveSchemaColumnRow(
-      state,
-      prefix,
-      parts,
-      last && last !== row,
-      function () {
-        state.columnList.appendChild(row);
-      },
-    );
-  });
-}
-
 function bindSchemaColumnRowRemove(state, prefix, parts) {
   var row = parts.row;
   parts.removeButton.addEventListener("click", function () {
@@ -1452,7 +1318,7 @@ function bindSchemaColumnRowRemove(state, prefix, parts) {
     }
     row.remove();
     clearSchemaDialogError(state);
-    schemaColumnRowRowsChanged(state, prefix, parts);
+    schemaDialogRowsChanged(state, prefix);
     var nextInput = state.columnList.querySelector(
       "." + prefix + "-column-name",
     );
@@ -2331,6 +2197,7 @@ function ensureTableCreateDialog(manager) {
     createM2MSection,
   );
   bindTableCreateDialogEditor(tableCreateDialogState, modal);
+  bindSchemaDialogColumnReorder(tableCreateDialogState, "table-create");
   bindTableCreateDataFile(tableCreateDialogState);
   bindTableCreateDataDrop(tableCreateDialogState);
 
@@ -2376,9 +2243,9 @@ function buildTableCreateDialog(modal) {
         </div>
         <div class="table-create-columns">
           <div class="table-create-column-headings" aria-hidden="true">
+            <span></span>
             <span>Column</span>
             <span>Type</span>
-            <span>Move</span>
             <span></span>
           </div>
           <div class="table-create-column-list"></div>
@@ -2702,7 +2569,7 @@ function setTableAlterDialogSaving(state, isSaving) {
       });
     refreshSchemaDialogForeignKeyControls(state, "table-alter");
   }
-  updateSchemaDialogMoveButtons(state, "table-alter");
+  updateSchemaDialogDragHandles(state, "table-alter");
   updateTableAlterSaveButtonState(state);
 }
 
@@ -3320,7 +3187,7 @@ function showTableAlterEditor(state) {
   state.dropConfirmButton.hidden = true;
   state.saveButton.hidden = false;
   state.saveButton.textContent = tableAlterSaveButtonText(state);
-  updateSchemaDialogMoveButtons(state, "table-alter");
+  updateSchemaDialogDragHandles(state, "table-alter");
   updateTableAlterSaveButtonState(state);
 }
 
@@ -3580,6 +3447,7 @@ function ensureTableAlterDialog(manager) {
     alterM2MSection,
   );
   bindTableAlterDialogEditor(tableAlterDialogState);
+  bindSchemaDialogColumnReorder(tableAlterDialogState, "table-alter");
   bindTableAlterDialogFooter(tableAlterDialogState, modal);
 
   modal.beforeClose = function (source) {
@@ -3617,9 +3485,9 @@ function buildTableAlterDialog(modal) {
       <div class="modal-body table-alter-fields">
         <div class="table-alter-columns">
           <div class="table-alter-column-headings" aria-hidden="true">
+            <span></span>
             <span>Column</span>
             <span>Type</span>
-            <span>Move</span>
             <span></span>
           </div>
           <div class="table-alter-column-list"></div>
@@ -3737,7 +3605,7 @@ function bindTableAlterDialogEditor(state) {
       expanded: true,
     });
     clearSchemaDialogError(state);
-    updateSchemaDialogMoveButtons(state, "table-alter");
+    updateSchemaDialogDragHandles(state, "table-alter");
     updateTableAlterSaveButtonState(state);
     row.querySelector(".table-alter-column-name").focus();
   });

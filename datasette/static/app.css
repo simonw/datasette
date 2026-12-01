@@ -2691,6 +2691,136 @@ navigation-search .visually-hidden,
 }
 
 
+/* drag-reorder.js: lists reordered by dragging a handle */
+.drag-reorder-handle {
+    appearance: none;
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+    color: #a09c94;
+    cursor: grab;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    touch-action: none;
+    transition: color 0.15s;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+.drag-reorder-handle:hover,
+.drag-reorder-handle:focus-visible,
+.drag-reorder-ghost .drag-reorder-handle {
+    color: var(--accent, #1a56db);
+}
+
+.drag-reorder-handle:focus-visible {
+    outline: 3px solid #b3d4ff;
+    outline-offset: -3px;
+}
+
+.drag-reorder-handle:disabled {
+    color: #a09c94;
+    cursor: not-allowed;
+    opacity: 0.45;
+}
+
+.drag-reorder-handle svg {
+    display: block;
+    pointer-events: none;
+}
+
+/* The item being dragged leaves a gap: a copy of it follows the pointer */
+.drag-reorder-dragging {
+    opacity: 0;
+}
+
+.drag-reorder-active,
+.drag-reorder-active * {
+    cursor: grabbing !important;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+.drag-reorder-ghost {
+    position: fixed;
+    margin: 0;
+    pointer-events: none;
+    z-index: 9999;
+    background: white;
+    border-radius: 6px;
+    box-shadow:
+        0 8px 32px rgba(0, 0, 0, 0.18),
+        0 2px 8px rgba(0, 0, 0, 0.1);
+    opacity: 0.97;
+}
+
+.drag-reorder-ghost.drag-reorder-settling {
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+    opacity: 0;
+    transition:
+        left 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+        top 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow 0.15s,
+        opacity 0.1s 0.1s;
+}
+
+/* The line showing where the item will be dropped */
+.drag-reorder-indicator {
+    position: fixed;
+    height: 2px;
+    background: var(--accent, #1a56db);
+    border-radius: 99px;
+    pointer-events: none;
+    z-index: 9998;
+}
+
+/* Shown at the edge the list is scrolling towards */
+.drag-reorder-scroll-hint {
+    position: fixed;
+    width: 32px;
+    height: 32px;
+    margin-left: -16px;
+    border-radius: 50%;
+    background: var(--accent, #1a56db);
+    opacity: 0.18;
+    pointer-events: none;
+    z-index: 9998;
+    animation: drag-reorder-pulse 0.8s ease-in-out infinite;
+}
+
+.drag-reorder-indicator[hidden],
+.drag-reorder-scroll-hint[hidden] {
+    display: none;
+}
+
+@keyframes drag-reorder-pulse {
+    0%,
+    100% {
+        transform: scale(1);
+        opacity: 0.18;
+    }
+    50% {
+        transform: scale(1.5);
+        opacity: 0.07;
+    }
+}
+
+.drag-reorder-status {
+    border: 0;
+    clip: rect(0 0 0 0);
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    padding: 0;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+}
+
+
 /* column-chooser */
 column-chooser {
     display: contents;
@@ -2791,23 +2921,6 @@ column-chooser .list-wrap::after {
     margin-top: -20px;
 }
 
-column-chooser .scroll-zone {
-    position: absolute;
-    left: 0;
-    right: 0;
-    height: 72px;
-    pointer-events: none;
-    z-index: 10;
-}
-
-column-chooser .scroll-zone-top {
-    top: 0;
-}
-
-column-chooser .scroll-zone-bot {
-    bottom: 0;
-}
-
 column-chooser .drag-list {
     list-style: none;
     padding: 4px 0;
@@ -2830,25 +2943,9 @@ column-chooser .drag-item:last-child {
 }
 
 column-chooser .drag-handle {
-    display: flex;
-    align-items: center;
-    justify-content: center;
     width: 48px;
     height: 48px;
     flex-shrink: 0;
-    cursor: grab;
-    color: #c8c4bc;
-    touch-action: none;
-    transition: color 0.15s;
-}
-
-column-chooser .drag-handle:hover {
-    color: var(--accent);
-}
-
-column-chooser .drag-handle svg {
-    pointer-events: none;
-    display: block;
 }
 
 column-chooser .drag-item-content {
@@ -2885,89 +2982,8 @@ column-chooser .drag-item-label {
     cursor: default;
 }
 
-column-chooser .drag-item.is-dragging {
-    opacity: 0;
-}
-
-column-chooser .drop-indicator {
-    position: absolute;
-    left: 48px;
-    right: 0;
-    height: 2px;
-    background: var(--accent);
-    border-radius: 99px;
-    pointer-events: none;
-    z-index: 20;
-    display: none;
-}
-
-column-chooser .drop-indicator.top {
-    top: -1px;
-    display: block;
-}
-
-column-chooser .drop-indicator.bottom {
-    bottom: -1px;
-    display: block;
-}
-
-column-chooser .drag-ghost {
-    position: fixed;
-    pointer-events: none;
-    z-index: 9999;
-    background: white;
-    border-radius: 6px;
-    box-shadow:
-        0 8px 32px rgba(0, 0, 0, 0.18),
-        0 2px 8px rgba(0, 0, 0, 0.1);
-    display: flex;
-    align-items: center;
-    border: 1.5px solid var(--accent-light);
-    opacity: 0.97;
-    will-change: transform;
-    font-family:
-        system-ui,
-        -apple-system,
-        sans-serif;
-}
-
-column-chooser .scroll-pulse {
-    position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    background: var(--accent);
-    opacity: 0;
-    pointer-events: none;
-    z-index: 10;
-    transition: opacity 0.15s;
-}
-
-column-chooser .scroll-pulse.top {
-    top: 8px;
-}
-
-column-chooser .scroll-pulse.bot {
-    bottom: 8px;
-}
-
-column-chooser .scroll-pulse.active {
-    opacity: 0.18;
-    animation: column-chooser-pulse 0.8s ease-in-out infinite;
-}
-
-@keyframes column-chooser-pulse {
-    0%,
-    100% {
-        transform: translateX(-50%) scale(1);
-        opacity: 0.18;
-    }
-    50% {
-        transform: translateX(-50%) scale(1.5);
-        opacity: 0.07;
-    }
+column-chooser .drag-reorder-ghost .drag-item {
+    border-bottom: none;
 }
 
 column-chooser .modal-btn-primary {
@@ -4941,7 +4957,7 @@ dialog.table-create-dialog {
 :where(dialog.table-create-dialog) .table-create-column-headings,
 :where(dialog.table-create-dialog) .table-create-column-main {
     display: grid;
-    grid-template-columns: minmax(140px, 1.2fr) minmax(7.5rem, 0.7fr) max-content 32px;
+    grid-template-columns: 24px minmax(140px, 1.2fr) minmax(7.5rem, 0.7fr) 32px;
     align-items: center;
     gap: 8px;
     min-width: 0;
@@ -5053,11 +5069,24 @@ dialog.table-create-dialog {
     overflow-wrap: break-word;
 }
 
-:where(dialog.table-create-dialog) .table-create-move-controls {
-    display: grid;
-    grid-template-columns: repeat(4, 32px);
-    gap: 4px;
-    justify-content: start;
+:where(dialog.table-create-dialog) .table-create-drag-handle {
+    height: 32px;
+    position: relative;
+    width: 24px;
+}
+
+/* A larger target for fingers, reaching into the space around the handle */
+:where(dialog.table-create-dialog) .table-create-drag-handle::before {
+    content: "";
+    position: absolute;
+    inset: -6px -4px -6px -14px;
+}
+
+/* The copy of a column row that follows the pointer while it is dragged */
+:where(dialog.table-create-dialog) .drag-reorder-ghost {
+    box-sizing: content-box;
+    margin: -6px;
+    padding: 6px;
 }
 
 :where(dialog.table-create-dialog) .table-create-more-options {
@@ -5070,7 +5099,7 @@ dialog.table-create-dialog {
     font-size: 0.85rem;
     justify-self: start;
     padding: 0;
-    grid-column: 1 / -1;
+    grid-column: 2 / -1;
     text-align: left;
 }
 
@@ -5310,7 +5339,7 @@ dialog.table-alter-dialog {
 :where(dialog.table-alter-dialog) .table-alter-column-headings,
 :where(dialog.table-alter-dialog) .table-alter-column-main {
     display: grid;
-    grid-template-columns: minmax(140px, 1.2fr) minmax(7.5rem, 0.7fr) max-content 32px;
+    grid-template-columns: 24px minmax(140px, 1.2fr) minmax(7.5rem, 0.7fr) 32px;
     align-items: center;
     gap: 8px;
     min-width: 0;
@@ -5433,11 +5462,24 @@ dialog.table-alter-dialog {
     overflow-wrap: break-word;
 }
 
-:where(dialog.table-alter-dialog) .table-alter-move-controls {
-    display: grid;
-    grid-template-columns: repeat(4, 32px);
-    gap: 4px;
-    justify-content: start;
+:where(dialog.table-alter-dialog) .table-alter-drag-handle {
+    height: 32px;
+    position: relative;
+    width: 24px;
+}
+
+/* A larger target for fingers, reaching into the space around the handle */
+:where(dialog.table-alter-dialog) .table-alter-drag-handle::before {
+    content: "";
+    position: absolute;
+    inset: -6px -4px -6px -14px;
+}
+
+/* The copy of a column row that follows the pointer while it is dragged */
+:where(dialog.table-alter-dialog) .drag-reorder-ghost {
+    box-sizing: content-box;
+    margin: -6px;
+    padding: 6px;
 }
 
 :where(dialog.table-alter-dialog) .table-alter-more-options {
@@ -5450,7 +5492,7 @@ dialog.table-alter-dialog {
     font-size: 0.85rem;
     justify-self: start;
     padding: 0;
-    grid-column: 1 / -1;
+    grid-column: 2 / -1;
     text-align: left;
 }
 
@@ -5590,37 +5632,13 @@ dialog.table-alter-dialog {
         border-bottom: 1px solid var(--rule);
     }
 
+    :where(dialog.table-alter-dialog) .drag-reorder-ghost .table-alter-column-row {
+        padding-bottom: 0;
+        border-bottom: 0;
+    }
+
     :where(dialog.table-alter-dialog) .table-alter-column-main {
-        grid-template-columns: minmax(0, 1fr) minmax(7.5rem, 0.8fr) 32px;
-        align-items: end;
-    }
-
-    :where(dialog.table-alter-dialog) .table-alter-column-name {
-        grid-column: 1;
-        grid-row: 1;
-    }
-
-    :where(dialog.table-alter-dialog) .table-alter-column-type {
-        grid-column: 2;
-        grid-row: 1;
-    }
-
-    :where(dialog.table-alter-dialog) .table-alter-remove-column {
-        grid-column: 3;
-        grid-row: 1;
-        justify-self: end;
-    }
-
-    :where(dialog.table-alter-dialog) .table-alter-move-controls {
-        grid-column: 1;
-        grid-row: 2;
-        justify-self: start;
-    }
-
-    :where(dialog.table-alter-dialog) .table-alter-more-options {
-        align-self: center;
-        grid-column: 2 / 4;
-        grid-row: 2;
+        grid-template-columns: 24px minmax(0, 1fr) minmax(7.5rem, 0.8fr) 32px;
     }
 
     :where(dialog.table-alter-dialog) .table-alter-column-details {
@@ -5839,37 +5857,13 @@ dialog.table-alter-dialog {
         border-bottom: 1px solid var(--rule);
     }
 
+    :where(dialog.table-create-dialog) .drag-reorder-ghost .table-create-column-row {
+        padding-bottom: 0;
+        border-bottom: 0;
+    }
+
     :where(dialog.table-create-dialog) .table-create-column-main {
-        grid-template-columns: minmax(0, 1fr) minmax(7.5rem, 0.8fr) 32px;
-        align-items: end;
-    }
-
-    :where(dialog.table-create-dialog) .table-create-column-name {
-        grid-column: 1;
-        grid-row: 1;
-    }
-
-    :where(dialog.table-create-dialog) .table-create-column-type {
-        grid-column: 2;
-        grid-row: 1;
-    }
-
-    :where(dialog.table-create-dialog) .table-create-remove-column {
-        grid-column: 3;
-        grid-row: 1;
-        justify-self: end;
-    }
-
-    :where(dialog.table-create-dialog) .table-create-move-controls {
-        grid-column: 1;
-        grid-row: 2;
-        justify-self: start;
-    }
-
-    :where(dialog.table-create-dialog) .table-create-more-options {
-        align-self: center;
-        grid-column: 2 / 4;
-        grid-row: 2;
+        grid-template-columns: 24px minmax(0, 1fr) minmax(7.5rem, 0.8fr) 32px;
     }
 
     :where(dialog.table-create-dialog) .table-create-column-details {

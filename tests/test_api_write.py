@@ -4152,3 +4152,130 @@ async def test_upsert_can_update_a_row_without_its_not_null_columns(tmp_path):
         assert [tuple(row) for row in rows.rows] == [(1,)]
     finally:
         ds.close()
+
+
+async def test_insert_compact_form(ds_write):
+    token = write_token(ds_write)
+    # More rows than max_insert_rows, which does not apply to this form
+    response = await ds_write.client.post(
+        "/data/docs/-/insert",
+        json={
+            "columns": ["id", "title", "age"],
+            "rows": [[i, f"Title {i}", "7"] for i in range(1, 251)],
+        },
+        headers=_headers(token),
+    )
+    assert response.status_code == 201, response.text
+    assert response.json() == {"ok": True}
+    db = ds_write.get_database("data")
+    assert (await db.execute("select count(*) from docs")).single_value() == 250
+    # The text "7" is stored as an integer by the column's affinity
+    assert [
+        tuple(row)
+        for row in await db.execute(
+            "select id, title, age, typeof(age), score from docs where id = 250"
+        )
+    ] == [(250, "Title 250", 7, "integer", None)]
+
+    # ignore, and return
+    response = await ds_write.client.post(
+        "/data/docs/-/insert",
+        json={
+            "columns": ["id", "title"],
+            "rows": [[250, "Ignored"], [251, "New"]],
+            "ignore": True,
+        },
+        headers=_headers(token),
+    )
+    assert response.status_code == 201, response.text
+    assert [
+        tuple(row)
+        for row in await db.execute("select id, title from docs where id >= 250")
+    ] == [(250, "Title 250"), (251, "New")]
+    response = await ds_write.client.post(
+        "/data/docs/-/insert",
+        json={"columns": ["title"], "rows": [["Returned"]], "return": True},
+        headers=_headers(token),
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["rows"] == [
+        {"id": 252, "title": "Returned", "score": None, "age": None}
+    ]
+
+
+async def test_upsert_compact_form(ds_write):
+    token = write_token(ds_write)
+    db = ds_write.get_database("data")
+    await db.execute_write("insert into docs (id, title, age) values (1, 'One', 5)")
+    response = await ds_write.client.post(
+        "/data/docs/-/upsert",
+        json={
+            "columns": ["id", "title"],
+            "rows": [[1, "One updated"]] + [[i, f"Title {i}"] for i in range(2, 152)],
+        },
+        headers=_headers(token),
+    )
+    assert response.status_code == 200, response.text
+    assert (await db.execute("select count(*) from docs")).single_value() == 151
+    assert [
+        tuple(row)
+        for row in await db.execute("select title, age from docs where id = 1")
+    ] == [("One updated", 5)]
+    # The primary key is still required
+    response = await ds_write.client.post(
+        "/data/docs/-/upsert",
+        json={"columns": ["title"], "rows": [["No pk"]]},
+        headers=_headers(token),
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == ['Row 0 is missing primary key column(s): "id"']
+
+
+@pytest.mark.parametrize(
+    "body,expected_errors",
+    (
+        (
+            {"columns": ["title"], "row": {"title": "One"}},
+            ['Cannot use "row" and "columns" at the same time'],
+        ),
+        (
+            {"columns": "title", "rows": [["One"]]},
+            ['"columns" must be a list of column names'],
+        ),
+        ({"columns": [], "rows": [[]]}, ['"columns" must be a list of column names']),
+        (
+            {"columns": ["title", 1], "rows": [["One", 1]]},
+            ['"columns" must be a list of column names'],
+        ),
+        (
+            {"columns": ["title", "title"], "rows": [["One", "Two"]]},
+            ['"columns" must not repeat a column name'],
+        ),
+        ({"columns": ["title"]}, ['"rows" must be a list']),
+        (
+            {"columns": ["title"], "rows": [{"title": "One"}]},
+            ['"rows" must be a list of lists when "columns" is used'],
+        ),
+        (
+            {"columns": ["title", "age"], "rows": [["One", 1], ["Two"]]},
+            ["Row 1 has 1 value, expected 2"],
+        ),
+        (
+            {"columns": ["title"], "rows": [["One", 1, 2]]},
+            ["Row 0 has 3 values, expected 1"],
+        ),
+        (
+            {"columns": ["title", "nope"], "rows": [["One", 1]]},
+            ["Row 0 has invalid columns: nope"],
+        ),
+    ),
+)
+async def test_insert_compact_form_errors(ds_write, body, expected_errors):
+    token = write_token(ds_write)
+    response = await ds_write.client.post(
+        "/data/docs/-/insert", json=body, headers=_headers(token)
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == expected_errors
+    db = ds_write.get_database("data")
+    assert (await db.execute("select count(*) from docs")).single_value() == 0

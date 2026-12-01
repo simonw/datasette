@@ -1086,6 +1086,39 @@ async def display_columns_and_rows(
     return columns, cell_rows
 
 
+def _rows_from_columns_and_lists(data):
+    """
+    The rows of an insert or upsert request in the compact form, as a list of
+    dictionaries, and a list of errors: {"columns": ["id", "title"], "rows":
+    [[1, "One"], [2, "Two"]]}
+    """
+    columns = data["columns"]
+    if "row" in data:
+        return None, ['Cannot use "row" and "columns" at the same time']
+    if (
+        not isinstance(columns, list)
+        or not columns
+        or not all(isinstance(column, str) for column in columns)
+    ):
+        return None, ['"columns" must be a list of column names']
+    if len(set(columns)) != len(columns):
+        return None, ['"columns" must not repeat a column name']
+    rows = data.get("rows")
+    if not isinstance(rows, list):
+        return None, ['"rows" must be a list']
+    num_columns = len(columns)
+    for i, row in enumerate(rows):
+        if not isinstance(row, list):
+            return None, ['"rows" must be a list of lists when "columns" is used']
+        if len(row) != num_columns:
+            return None, [
+                "Row {} has {} value{}, expected {}".format(
+                    i, len(row), "" if len(row) == 1 else "s", num_columns
+                )
+            ]
+    return [dict(zip(columns, row)) for row in rows], []
+
+
 class TableInsertView(BaseView):
     name = "table-insert"
 
@@ -1116,11 +1149,17 @@ class TableInsertView(BaseView):
             return _errors(["JSON must be a dictionary"])
         keys = data.keys()
 
-        # keys must contain "row" or "rows"
-        if "row" not in keys and "rows" not in keys:
-            return _errors(['JSON must have one or other of "row" or "rows"'])
+        # "columns" with "rows" as a list of lists is the compact form
+        compact = "columns" in keys
         rows = []
-        if "row" in keys:
+        if compact:
+            rows, compact_errors = _rows_from_columns_and_lists(data)
+            if compact_errors:
+                return _errors(compact_errors)
+        # otherwise keys must contain "row" or "rows"
+        elif "row" not in keys and "rows" not in keys:
+            return _errors(['JSON must have one or other of "row" or "rows"'])
+        elif "row" in keys:
             if "rows" in keys:
                 return _errors(['Cannot use "row" and "rows" at the same time'])
             row = data["row"]
@@ -1136,14 +1175,17 @@ class TableInsertView(BaseView):
             if not isinstance(row, dict):
                 return _errors(['"rows" must be a list of dictionaries'])
 
-        # Does this exceed max_insert_rows?
+        # Does this exceed max_insert_rows? The compact form is limited by
+        # the size of the request body instead.
         max_insert_rows = self.ds.setting("max_insert_rows")
-        if len(rows) > max_insert_rows:
+        if not compact and len(rows) > max_insert_rows:
             return _errors([f"Too many rows, maximum allowed is {max_insert_rows}"])
 
         # Validate other parameters
         extras = {
-            key: value for key, value in data.items() if key not in ("row", "rows")
+            key: value
+            for key, value in data.items()
+            if key not in ("row", "rows", "columns")
         }
         valid_extras = {"return", "ignore", "replace", "alter", "m2m"}
         invalid_extras = extras.keys() - valid_extras

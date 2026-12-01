@@ -2592,6 +2592,33 @@ Or you can pass ``"replace": true`` to replace any rows with conflicting primary
 
 Pass ``"alter: true`` to automatically add any missing columns to the table. This requires the :ref:`actions_alter_table` permission.
 
+.. _TableInsertView_compact:
+
+Inserting many rows in a compact form
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Larger batches of rows can name their columns once, in a ``columns`` list, with each of the ``rows`` as a list of values in the same order:
+
+.. code-block:: json
+
+    {
+        "columns": ["id", "column1", "column2"],
+        "rows": [
+            [1, "value1", "value2"],
+            [2, "value3", "value4"]
+        ]
+    }
+
+- The :ref:`setting_max_insert_rows` limit does not apply to this form. The number of rows is limited by the size of the request body, 10MB unless the :ref:`setting_max_post_body_bytes` setting has changed it.
+- All of the rows in a request are inserted in one transaction: if any of them fails, none are inserted.
+- Every row must have exactly one value for each of the ``columns``. Use ``null`` for a missing value.
+- ``"ignore"``, ``"replace"``, ``"alter"`` and ``"return"`` work as they do for a list of objects. ``"row"`` cannot be used with ``"columns"``.
+- Values can use the :ref:`binary value JSON format <binary_json_format>`.
+
+The :ref:`upsert API <TableUpsertView>` accepts the same form. The ``columns`` must include the table's primary key columns.
+
+Datasette's own dialogs for importing CSV and TSV files use this form.
+
 .. _TableInsertView_m2m:
 
 Linking a new row to other rows
@@ -2681,6 +2708,8 @@ The above example will:
 - Insert a new row with ``id`` of ``3`` and both ``title`` and ``description`` set to the new values
 
 Similar to ``/-/insert``, a ``row`` key with an object can be used instead of a ``rows`` array to upsert a single row.
+
+The :ref:`compact form <TableInsertView_compact>`, a ``columns`` list with each of the ``rows`` as a list of values, can be used here too.
 
 If successful, this will return a ``200`` status code and a ``{"ok": true}`` response body. This is deliberately different from the ``201`` returned by :ref:`insert <TableInsertView>`: an upsert may update existing rows without creating anything, so it does not claim resource creation.
 

@@ -61,12 +61,22 @@ def wait_for_server(process, url, timeout=30):
 
 @pytest.fixture
 def datasette_server(tmp_path):
+    yield from _datasette_server(tmp_path)
+
+
+@pytest.fixture
+def datasette_server_drop_table(tmp_path):
+    # The same, with permission to drop any table in the data database
+    yield from _datasette_server(tmp_path, {"drop-table": True})
+
+
+def _datasette_server(tmp_path, data_permissions=None):
     fixtures_db_path = tmp_path / "fixtures.db"
     write_fixture_database(str(fixtures_db_path))
     data_db_path = tmp_path / "data.db"
     write_playwright_database(str(data_db_path))
     config_path = tmp_path / "datasette.json"
-    write_playwright_config(config_path)
+    write_playwright_config(config_path, data_permissions)
     plugins_dir = tmp_path / "plugins"
     write_playwright_plugin(plugins_dir)
     port = find_free_port()
@@ -307,7 +317,7 @@ def write_playwright_database(db_path):
         conn.close()
 
 
-def write_playwright_config(config_path):
+def write_playwright_config(config_path, data_permissions=None):
     config_path.write_text(
         json.dumps(
             {
@@ -336,6 +346,7 @@ def write_playwright_config(config_path):
                             "execute-write-sql": True,
                             "insert-row": True,
                             "set-column-type": True,
+                            **(data_permissions or {}),
                         },
                         "tables": {
                             "projects": {
@@ -880,6 +891,309 @@ def test_create_table_from_csv_leading_zeros_and_hex_are_text(page, datasette_se
             "ratio": 1000.0,
         },
     ]
+
+
+def _open_create_table_from_data(page, datasette_server):
+    page.goto(f"{datasette_server}data")
+    page.locator("details.actions-menu-links summary").click()
+    page.locator('button[data-database-action="create-table"]').click()
+    dialog = page.locator("#table-create-dialog")
+    dialog.wait_for()
+    # The import tools are only fetched once the dialog is used for data
+    assert page.evaluate("typeof runRowImport") == "undefined"
+    dialog.locator(".table-create-from-data").click()
+    page.wait_for_function("typeof runRowImport === 'function'")
+    return dialog
+
+
+def _large_csv(rows, header="name,score,note"):
+    # More than the 1MB that is put in the textarea
+    padding = "x" * 100
+    lines = [header] + rows(padding)
+    content = "\n".join(lines) + "\n"
+    assert len(content) > 1024 * 1024
+    return content.encode("utf-8")
+
+
+def _data_query(datasette_server, sql):
+    response = httpx2.get(
+        f"{datasette_server}data/-/query.json",
+        params={"sql": sql, "_shape": "arrays"},
+    )
+    response.raise_for_status()
+    return response.json()["rows"]
+
+
+@pytest.mark.playwright
+def test_import_parser_matches_parser_for_pasted_text(page, datasette_server):
+    # createDelimitedParser() is given text a piece at a time. Whatever the
+    # pieces, it has to find the rows that splitDelimitedRows() finds.
+    _open_create_table_from_data(page, datasette_server)
+    result = page.evaluate("""() => {
+        const alphabet = ["a", "b", ",", ",", '"', '"', "\\n", "\\r", "\\r\\n", "\\t", " ", "é", '""'];
+        let seed = 7;
+        const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+        const blank = (row) => row.every((value) => value.trim() === "");
+        let compared = 0;
+        let unclosed = 0;
+        for (let t = 0; t < 3000; t += 1) {
+            let text = "";
+            const length = Math.floor(random() * 30);
+            for (let i = 0; i < length; i += 1) {
+                text += alphabet[Math.floor(random() * alphabet.length)];
+            }
+            for (const delimiter of [",", "\\t"]) {
+                let expected = null;
+                try {
+                    expected = splitDelimitedRows(text, delimiter);
+                } catch (error) {
+                    expected = null;
+                }
+                const parser = createDelimitedParser(delimiter, {});
+                let rows = [];
+                let failed = false;
+                try {
+                    let position = 0;
+                    while (position < text.length) {
+                        const size = 1 + Math.floor(random() * 5);
+                        rows = rows.concat(parser.push(text.slice(position, position + size)).rows);
+                        position += size;
+                    }
+                    rows = rows.concat(parser.end().rows);
+                } catch (error) {
+                    failed = true;
+                }
+                if (expected === null) {
+                    if (!failed) {
+                        return "Expected an unclosed quote error for " + JSON.stringify(text);
+                    }
+                    unclosed += 1;
+                    continue;
+                }
+                const want = JSON.stringify(expected.filter((row) => !blank(row)));
+                const got = failed ? "error" : JSON.stringify(rows.filter((row) => !blank(row)));
+                if (want !== got) {
+                    return JSON.stringify(text) + " gave " + got + ", expected " + want;
+                }
+                compared += 1;
+            }
+        }
+        const parser = createDelimitedParser(",", {});
+        const first = parser.push('h1,h2\\r\\n1,"a\\nb"\\n\\n3,4');
+        const last = parser.end();
+        return {
+            compared: compared > 1000,
+            unclosed: unclosed > 1000,
+            lines: first.lines.concat(last.lines),
+            rows: first.rows.concat(last.rows),
+        };
+    }""")
+    assert result == {
+        "compared": True,
+        "unclosed": True,
+        # The line that each row starts on: the second row has two lines
+        "lines": [1, 2, 4, 5],
+        "rows": [["h1", "h2"], ["1", "a\nb"], [""], ["3", "4"]],
+    }
+
+
+@pytest.mark.playwright
+def test_create_table_from_large_csv_file(page, datasette_server):
+    from playwright.sync_api import expect
+
+    dialog = _open_create_table_from_data(page, datasette_server)
+    # Several batches, without needing a file of many megabytes
+    page.evaluate("IMPORT_BATCH_ROWS = 3000")
+
+    def rows(padding):
+        # score is blank for more rows than types are detected from, and
+        # one of the values after that is not a number
+        return [
+            "name {},{},{}".format(
+                i, "" if i <= 1200 else ("N/A" if i == 1500 else i), padding
+            )
+            for i in range(1, 16001)
+        ]
+
+    dialog.locator(".table-create-data-file-input").set_input_files(
+        {"name": "Big Import.csv", "mimeType": "text/csv", "buffer": _large_csv(rows)}
+    )
+    # It goes straight to the preview, without filling the textarea
+    expect(dialog.locator(".table-create-save")).to_have_text("Create table")
+    assert dialog.locator(".table-create-table-name").input_value() == "big_import"
+    assert dialog.locator(".table-create-data-textarea").input_value() == ""
+    summary = dialog.locator(".table-create-data-preview-summary").inner_text()
+    assert summary.startswith("Previewing the first 100 rows of this 1.")
+    assert summary.endswith(
+        "MB file. Column types are detected from the first 1,000 rows."
+    )
+    assert dialog.locator(".table-create-data-preview-table tbody tr").count() == 100
+    assert dialog.locator(".table-create-data-primary-key").input_value() == (
+        "__datasette_automatic_pk__"
+    )
+    types = dialog.locator(".table-create-data-preview-type")
+    assert [types.nth(i).input_value() for i in range(3)] == ["text", "text", "text"]
+
+    # Back shows the file, not the textarea
+    dialog.locator(".table-create-cancel").click()
+    assert dialog.locator(".table-create-data-textarea").is_hidden()
+    assert (
+        dialog.locator(".table-create-data-file-name")
+        .inner_text()
+        .startswith("Big Import.csv (1.")
+    )
+    dialog.locator(".table-create-save").click()
+    expect(dialog.locator(".table-create-save")).to_have_text("Create table")
+
+    # score was blank in every row that was looked at: make it an integer
+    types = dialog.locator(".table-create-data-preview-type")
+    types.nth(1).select_option("integer")
+    assert (
+        dialog.locator(".table-create-data-preview-table tbody td").nth(1).inner_text()
+        == "null"
+    )
+    dialog.locator(".table-create-save").click()
+
+    # One value was not an integer, so the dialog stays open to say so
+    expect(dialog.locator(".table-create-save")).to_have_text("View table")
+    assert dialog.locator(".table-create-data-import-result").inner_text() == (
+        "Imported 16,000 rows into big_import."
+    )
+    assert dialog.locator(
+        ".table-create-data-import-mismatches li"
+    ).all_inner_texts() == ["score: 1 value is not an integer"]
+    assert dialog.locator(".import-progress-status").inner_text() == (
+        "16,000 rows imported."
+    )
+    assert dialog.locator(".table-create-data-drop-table").count() == 0
+    dialog.locator(".table-create-save").click()
+    page.wait_for_url("**/data/big_import")
+
+    assert _data_query(
+        datasette_server,
+        "select count(*), min(id), max(id), sum(score is null), "
+        "sum(typeof(score) = 'integer'), sum(typeof(score) = 'text') "
+        "from big_import",
+    ) == [[16000, 1, 16000, 1200, 14799, 1]]
+    assert _data_query(
+        datasette_server,
+        "select id, name, score from big_import where id in (1, 1500, 16000)",
+    ) == [[1, "name 1", None], [1500, "name 1500", "N/A"], [16000, "name 16000", 16000]]
+
+
+@pytest.mark.playwright
+def test_create_table_from_large_csv_file_skips_bad_rows(page, datasette_server):
+    from playwright.sync_api import expect
+
+    dialog = _open_create_table_from_data(page, datasette_server)
+
+    def rows(padding):
+        # Two rows have too many values, and two have the same key
+        result = []
+        for i in range(1, 12001):
+            key = 2000 if i == 9000 else i
+            extra = ",extra" if i in (5000, 7000) else ""
+            result.append(f"{key},{i},{padding}{extra}")
+        return result
+
+    dialog.locator(".table-create-data-file-input").set_input_files(
+        {
+            "name": "bad_rows.csv",
+            "mimeType": "text/csv",
+            "buffer": _large_csv(rows, header="key,score,note"),
+        }
+    )
+    expect(dialog.locator(".table-create-save")).to_have_text("Create table")
+    assert dialog.locator(".table-create-data-primary-key").input_value() == "key"
+    dialog.locator(".table-create-save").click()
+
+    question = dialog.locator(".import-progress-question")
+    expect(question).to_be_visible()
+    assert dialog.locator(".import-progress-message").inner_text() == (
+        "Row 5,000, on line 5,001, has 4 values, but only 3 columns were provided."
+    )
+    # Every row before it has been saved, and the import cannot be stopped
+    # from the footer while it is asking
+    assert _data_query(datasette_server, "select count(*) from bad_rows") == [[4999]]
+    assert dialog.locator(".table-create-cancel").is_disabled()
+    assert question.locator("button").all_inner_texts() == [
+        "Skip this row",
+        "Skip all rows like this",
+        "Stop import",
+    ]
+    question.get_by_text("Skip all rows like this").click()
+
+    # The duplicate key is rejected by the server, and found by sending
+    # smaller and smaller parts of its batch
+    expect(dialog.locator(".import-progress-message")).to_have_text(
+        "Row 9,000 was rejected: UNIQUE constraint failed: bad_rows.key"
+    )
+    assert question.locator("button").all_inner_texts() == [
+        "Skip this row",
+        "Skip all rejected rows",
+        "Skip all duplicates",
+        "Stop import",
+    ]
+    question.get_by_text("Skip this row").click()
+
+    expect(dialog.locator(".table-create-save")).to_have_text("View table")
+    assert dialog.locator(".table-create-data-import-result").inner_text() == (
+        "Imported 11,997 rows into bad_rows. 3 rows were skipped."
+    )
+    assert _data_query(
+        datasette_server,
+        "select count(*), sum(score), sum(key in (5000, 7000, 9000)) from bad_rows",
+    ) == [[11997, sum(range(1, 12001)) - 5000 - 7000 - 9000, 0]]
+    # Closing reloads the page, which now lists the table
+    # There was no permission to drop the table, so no button for that
+    assert dialog.locator(".table-create-data-drop-table").count() == 0
+    with page.expect_navigation():
+        dialog.locator(".table-create-cancel").click()
+    expect(page.locator('a[href$="/data/bad_rows"]').first).to_be_visible()
+
+
+@pytest.mark.playwright
+def test_create_table_from_large_csv_file_stop_and_drop(
+    page, datasette_server_drop_table
+):
+    from playwright.sync_api import expect
+
+    datasette_server = datasette_server_drop_table
+    dialog = _open_create_table_from_data(page, datasette_server)
+
+    def rows(padding):
+        return [
+            "name {},{},{}{}".format(i, i, padding, ",extra" if i == 6000 else "")
+            for i in range(1, 12001)
+        ]
+
+    dialog.locator(".table-create-data-file-input").set_input_files(
+        {"name": "stopped.csv", "mimeType": "text/csv", "buffer": _large_csv(rows)}
+    )
+    expect(dialog.locator(".table-create-save")).to_have_text("Create table")
+    dialog.locator(".table-create-save").click()
+    question = dialog.locator(".import-progress-question")
+    expect(question).to_be_visible()
+    question.get_by_text("Stop import").click()
+
+    expect(dialog.locator(".table-create-save")).to_have_text("View table")
+    assert dialog.locator(".table-create-cancel").inner_text() == "Close"
+    assert dialog.locator(".table-create-data-import-result").inner_text() == (
+        "Import stopped. 5,999 rows were imported into stopped before it stopped."
+    )
+    assert _data_query(datasette_server, "select count(*) from stopped") == [[5999]]
+
+    drop = dialog.locator(".table-create-data-drop-table")
+    assert drop.inner_text() == "Drop table stopped"
+    drop.click()
+    # Back at the preview, ready to try again
+    expect(dialog.locator(".table-create-save")).to_have_text("Create table")
+    assert dialog.locator(".table-create-data-preview").is_visible()
+    assert dialog.locator(".table-create-data-import").is_hidden()
+    assert _data_query(
+        datasette_server,
+        "select count(*) from sqlite_master where name = 'stopped'",
+    ) == [[0]]
 
 
 @pytest.mark.playwright

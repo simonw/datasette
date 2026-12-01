@@ -3585,6 +3585,24 @@ async def test_create_table_ignore_replace(ds_write, input, expected_rows_after)
     assert event_names == ["insert-rows"]
 
 
+async def test_create_table_is_listed_straight_away(ds_write):
+    # Schema refreshes are throttled to one a second, so the database page
+    # could leave out a table that had just been created
+    token = write_token(ds_write)
+    await ds_write.client.get("/data.json")
+    response = await ds_write.client.post(
+        "/data/-/create",
+        json={
+            "table": "listed_at_once",
+            "columns": [{"name": "id", "type": "integer"}],
+        },
+        headers=_headers(token),
+    )
+    assert response.status_code == 201
+    tables = (await ds_write.client.get("/data.json")).json()["tables"]
+    assert "listed_at_once" in [table["name"] for table in tables]
+
+
 async def test_create_table_max_insert_rows(ds_write):
     token = write_token(ds_write)
     too_many = await ds_write.client.post(

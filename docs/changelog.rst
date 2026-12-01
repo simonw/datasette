@@ -10,6 +10,9 @@ Changelog
 Unreleased
 ----------
 
+- "Create table from data" can now import CSV and TSV files of any size. A file larger than 1MB is no longer loaded into the dialog's textarea, or into memory: it is read a piece at a time and its rows are inserted in batches, with a progress bar and a button to stop. The preview shows the first 100 rows and detects column types from the first 1,000, with a menu on each column for changing its type. If a row cannot be imported the dialog asks whether to skip it, skip every row like it or stop, and an import that does not finish offers to drop the table it created, given the :ref:`actions_drop_table` permission. JSON files are still read whole, and are limited to 50MB.
+- Integers too large for JavaScript, such as 64 bit IDs, are no longer rounded when a table is created from CSV or TSV.
+- A table created with the :ref:`create table API <TableCreateView>` is now listed on its database page straight away. It could be missing for up to a second.
 - The :ref:`insert <TableInsertView_compact>` and :ref:`upsert <TableUpsertView>` APIs accept a new compact form for larger batches of rows: a ``columns`` list of column names, with each of the ``rows`` as a list of values. This form is limited by :ref:`setting_max_post_body_bytes` rather than :ref:`setting_max_insert_rows`.
 - Creating a table from pasted or uploaded CSV or TSV no longer loses the leading zeros of values such as the ZIP code ``01234``, or stores ``0x1A`` as ``26``: a column with a value like those is now a text column.
 - **Breaking change**: the :ref:`create table API <TableCreateView_example>` now applies the :ref:`setting_max_insert_rows` limit to its ``rows``, as the insert API does. A request with more than 100 rows, by default, is a ``400`` error and no table is created. Previously the only limit was the size of the request body.

@@ -112,6 +112,11 @@
     );
   }
 
+  // For a dialog to fetch a file that only part of it uses, the first
+  // time that part is used: edit-tools-import.js, which the create table
+  // and insert row dialogs use to import data. See loadImportTools().
+  window.datasetteLoadEditTools = loadScript;
+
   // name is a key of SHARED_FILES
   function loadSharedScript(name) {
     if (window[SHARED_FILES[name]]) {

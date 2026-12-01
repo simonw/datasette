@@ -388,6 +388,13 @@ async def _create_table_ui_context(
             resource=DatabaseResource(database=database_name),
             actor=request.actor,
         ),
+        # For offering to drop a table after importing data into it failed
+        "canDropTable": await datasette.allowed(
+            action="drop-table",
+            resource=TableResource(database=database_name, table="__new_table__"),
+            actor=request.actor,
+        ),
+        "maxPostBodyBytes": datasette.setting("max_post_body_bytes"),
     }
     can_set_column_type = await datasette.allowed(
         action="set-column-type",
@@ -1239,6 +1246,9 @@ class TableCreateView(BaseView):
             details["row_count"] = len(rows)
 
         if not table_exists:
+            # So that the new table is listed straight away: schema
+            # refreshes are otherwise throttled to one a second
+            await self.ds.refresh_schemas(force=True)
             # Only log creation if we created a table
             await self.ds.track_event(
                 CreateTableEvent(

@@ -1308,6 +1308,8 @@ async def test_database_create_table_action_button_and_data():
                 "columnTypes": ["text", "integer", "float", "blob"],
                 "defaultExpressions": DEFAULT_EXPRESSION_OPTIONS,
                 "canInsertRows": False,
+                "canDropTable": False,
+                "maxPostBodyBytes": 10 * 1024 * 1024,
             },
         }
         assert "customColumnTypes" not in database_data_from_soup(soup)["createTable"]

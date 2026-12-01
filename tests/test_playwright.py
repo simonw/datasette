@@ -1082,6 +1082,8 @@ def test_alter_table_flow(page, datasette_server):
 
 @pytest.mark.playwright
 def test_alter_table_primary_key_columns_stay_at_top(page, datasette_server):
+    from playwright.sync_api import expect
+
     page.goto(f"{datasette_server}data/projects")
     page.locator("details.actions-menu-links summary").click()
     page.locator('button[data-table-action="alter-table"]').click()
@@ -1090,26 +1092,133 @@ def test_alter_table_primary_key_columns_stay_at_top(page, datasette_server):
     dialog.wait_for()
     rows = dialog.locator(".table-alter-column-row")
     assert rows.nth(0).locator(".table-alter-column-name").input_value() == "id"
-    first_row_move_buttons = rows.nth(0).locator(".table-alter-move-controls button")
-    for i in range(first_row_move_buttons.count()):
-        assert first_row_move_buttons.nth(i).is_disabled()
-        assert (
-            first_row_move_buttons.nth(i).get_attribute("title")
-            == "Primary key columns are always listed first"
-        )
+    # Not the copy of a row that is shown while it is dragged
+    column_list = dialog.locator(".table-alter-column-list")
+    names = column_list.locator(".table-alter-column-name")
+    handles = column_list.locator(".table-alter-drag-handle")
+    # The move buttons were replaced by a drag handle
+    assert dialog.locator(".table-alter-move-controls").count() == 0
+    assert handles.count() == rows.count()
+    assert handles.nth(0).is_disabled()
+    assert (
+        handles.nth(0).get_attribute("title")
+        == "Primary key columns are always listed first"
+    )
+    assert handles.nth(1).is_enabled()
+    assert handles.nth(1).get_attribute("aria-label") == "Reorder column"
 
-    assert rows.nth(1).locator(".table-alter-move-up").is_disabled()
-    assert rows.nth(1).locator(".table-alter-move-top").get_attribute("title") == (
-        "Primary key columns are always listed first"
+    def column_names():
+        return names.evaluate_all("inputs => inputs.map(input => input.value)")
+
+    assert column_names() == ["id", "title", "metadata", "logo", "notes", "score"]
+    assert dialog.locator(".table-alter-save").is_disabled()
+
+    # Dragging the last column above the primary key leaves it just below
+    handle = handles.nth(5).bounding_box()
+    first_row = rows.nth(0).bounding_box()
+    page.mouse.move(
+        handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2
     )
-    assert rows.nth(1).locator(".table-alter-move-up").get_attribute("title") == (
-        "Primary key columns are always listed first"
+    page.mouse.down()
+    page.mouse.move(first_row["x"] + 40, first_row["y"] + 2, steps=5)
+    expect(dialog.locator(".drag-reorder-ghost")).to_be_visible()
+    expect(dialog.locator(".drag-reorder-indicator")).to_be_visible()
+    page.mouse.up()
+    assert column_names() == ["id", "score", "title", "metadata", "logo", "notes"]
+    expect(dialog.locator(".drag-reorder-ghost")).to_have_count(0)
+    assert dialog.locator(".table-alter-save").is_enabled()
+
+    # Escape cancels a drag, without closing the dialog
+    handle = handles.nth(1).bounding_box()
+    last_row = rows.nth(5).bounding_box()
+    page.mouse.move(
+        handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2
     )
-    last_row = rows.nth(rows.count() - 1)
-    assert last_row.locator(".table-alter-column-name").input_value() == "score"
-    last_row.locator(".table-alter-move-top").click()
-    assert rows.nth(0).locator(".table-alter-column-name").input_value() == "id"
-    assert rows.nth(1).locator(".table-alter-column-name").input_value() == "score"
+    page.mouse.down()
+    page.mouse.move(last_row["x"] + 40, last_row["y"] + 2, steps=5)
+    expect(dialog.locator(".drag-reorder-ghost")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(dialog.locator(".drag-reorder-ghost")).to_have_count(0)
+    page.mouse.up()
+    expect(dialog).to_be_visible()
+    assert column_names() == ["id", "score", "title", "metadata", "logo", "notes"]
+
+    # The arrow keys move the column of the focused handle
+    handles.nth(1).focus()
+    page.keyboard.press("ArrowUp")
+    assert column_names() == ["id", "score", "title", "metadata", "logo", "notes"]
+    page.keyboard.press("ArrowDown")
+    assert column_names() == ["id", "title", "score", "metadata", "logo", "notes"]
+    expect(handles.nth(2)).to_be_focused()
+    expect(dialog.locator(".drag-reorder-status")).to_have_text(
+        "Moved to position 3 of 6"
+    )
+    page.keyboard.press("End")
+    assert column_names() == ["id", "title", "metadata", "logo", "notes", "score"]
+    page.keyboard.press("Home")
+    assert column_names() == ["id", "score", "title", "metadata", "logo", "notes"]
+
+    # A column made a primary key joins the others at the top and is locked
+    rows.nth(3).locator(".table-alter-more-options").click()
+    rows.nth(3).locator(".table-alter-primary-key-input").check()
+    assert column_names() == ["id", "metadata", "score", "title", "logo", "notes"]
+    assert handles.nth(1).is_disabled()
+    assert handles.nth(2).is_enabled()
+
+
+@pytest.mark.playwright
+def test_create_table_columns_reordered_with_drag_handles(page, datasette_server):
+    from playwright.sync_api import expect
+
+    requested = []
+    page.on(
+        "request",
+        lambda request: (
+            requested.append(request.url) if "/drag-reorder.js" in request.url else None
+        ),
+    )
+    page.goto(f"{datasette_server}data")
+    page.wait_for_load_state("networkidle")
+    # Loaded on demand, with the rest of the dialog's code
+    assert requested == []
+    page.locator("details.actions-menu-links summary").click()
+    page.locator('button[data-database-action="create-table"]').click()
+
+    dialog = page.locator("#table-create-dialog")
+    dialog.wait_for()
+    assert len(requested) == 1
+    column_list = dialog.locator(".table-create-column-list")
+    names = column_list.locator(".table-create-column-name")
+    handles = column_list.locator(".table-create-drag-handle")
+    assert dialog.locator(".table-create-move-controls").count() == 0
+
+    def column_names():
+        return names.evaluate_all("inputs => inputs.map(input => input.value)")
+
+    # The primary key column the dialog starts with stays first
+    assert names.nth(0).input_value() == "id"
+    assert handles.nth(0).is_disabled()
+    dialog.locator(".table-create-add-column").click()
+    assert names.count() == 3
+    names.nth(1).fill("title")
+    names.nth(2).fill("body")
+
+    handles.nth(2).focus()
+    page.keyboard.press("ArrowUp")
+    assert column_names() == ["id", "body", "title"]
+    page.keyboard.press("ArrowUp")
+    assert column_names() == ["id", "body", "title"]
+
+    handle = handles.nth(1).bounding_box()
+    last_row = dialog.locator(".table-create-column-row").nth(2).bounding_box()
+    page.mouse.move(
+        handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2
+    )
+    page.mouse.down()
+    page.mouse.move(last_row["x"] + 40, last_row["y"] + last_row["height"] - 2, steps=5)
+    expect(dialog.locator(".drag-reorder-ghost")).to_be_visible()
+    page.mouse.up()
+    assert column_names() == ["id", "title", "body"]
 
 
 @pytest.mark.playwright
@@ -1413,9 +1522,20 @@ def test_column_chooser_selection_and_drag_in_document(page, datasette_server):
     page.mouse.move(handle["x"] + handle["width"] / 2, handle["y"] + 24)
     page.mouse.down()
     page.mouse.move(target["x"] + 24, target["y"] + target["height"] - 4, steps=5)
-    expect(dialog.locator(".drag-ghost")).to_be_visible()
+    expect(dialog.locator(".drag-reorder-ghost")).to_be_visible()
     page.mouse.up()
-    expect(dialog.locator(".drag-item-label")).to_have_text(["notes", "score", "title"])
+    labels = dialog.locator(".drag-list .drag-item-label")
+    expect(labels).to_have_text(["notes", "score", "title"])
+    # The handles are buttons, which the arrow keys move
+    handle = dialog.locator(".drag-list").get_by_role(
+        "button", name="Reorder title", exact=True
+    )
+    handle.focus()
+    page.keyboard.press("ArrowUp")
+    expect(labels).to_have_text(["notes", "title", "score"])
+    expect(handle).to_be_focused()
+    page.keyboard.press("ArrowDown")
+    expect(labels).to_have_text(["notes", "score", "title"])
     dialog.get_by_role("button", name="Apply", exact=True).click()
     expect(dialog).not_to_be_visible()
     assert page.evaluate("appliedColumns") == ["notes", "score", "title"]
@@ -1969,6 +2089,11 @@ def test_delete_row_flow_removes_row(page, datasette_server):
     dialog.wait_for()
     assert dialog.locator(".modal-title").inner_text() == "Delete row 1 from projects?"
     assert dialog.locator(".row-delete-label").inner_text() == "Build Datasette"
+    # Enter does nothing until the lookup of what links to the row is done
+    page.wait_for_function(
+        "!document.querySelector('.row-delete-confirm')"
+        ".hasAttribute('aria-disabled')"
+    )
     dialog.locator(".row-delete-confirm").press("Enter")
 
     page.locator(".row-mutation-status", has_text="Deleted row 1").wait_for()
@@ -5052,3 +5177,4094 @@ def test_above_table_panel_keeps_selection_when_plugin_registers_later(
     expect(tabs.nth(1)).to_have_attribute("aria-selected", "true")
     expect(tabs.nth(3)).to_have_attribute("aria-selected", "false")
     expect(page.get_by_role("tabpanel")).to_have_text("Second panel content")
+
+
+@pytest.fixture
+def m2m_server(tmp_path):
+    db_path = tmp_path / "m2m.db"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript("""
+        create table movies (id integer primary key, title text);
+        create table genres (slug text primary key, name text);
+        create table people (id integer primary key, name text);
+        create table movie_genres (
+            movie_id integer not null references movies(id),
+            genre_slug text not null references genres(slug),
+            primary key (movie_id, genre_slug)
+        );
+        create table movie_actors (
+            movie_id integer not null references movies(id),
+            person_id integer not null references people(id),
+            role text,
+            primary key (movie_id, person_id)
+        );
+        -- Junction tables with extra columns: one required, and one that
+        -- can link the same pair more than once
+        create table users (id integer primary key, name text);
+        create table movie_crew (
+            movie_id integer not null references movies(id),
+            person_id integer not null references people(id),
+            job text not null,
+            department text,
+            credited integer not null default 1,
+            primary key (movie_id, person_id)
+        );
+        create table reviews (
+            id integer primary key,
+            movie_id integer references movies(id),
+            user_id integer references users(id),
+            stars integer,
+            body text
+        );
+        -- So that reviews is detected on users, read-only
+        create index reviews_user on reviews(user_id);
+        -- Self-referential, on people
+        create table follows (
+            follower_id integer references people(id),
+            followed_id integer references people(id),
+            primary key (follower_id, followed_id)
+        );
+        -- Not junction tables. The delete dialog offers to clear
+        -- trailers.movie_id; screenings.movie_id can't be blank, and
+        -- posters can't be updated, so it warns about those
+        create table trailers (
+            id integer primary key,
+            movie_id integer references movies(id),
+            url text
+        );
+        create table screenings (
+            id integer primary key,
+            movie_id integer not null references movies(id),
+            cinema text
+        );
+        create table posters (
+            id integer primary key,
+            movie_id integer references movies(id),
+            url text
+        );
+        insert into movies values (1, 'Alien'), (2, 'Brazil');
+        insert into trailers values (1, 1, 'https://example.com/1'),
+            (2, 1, 'https://example.com/2');
+        insert into screenings values (1, 1, 'Odeon');
+        insert into posters values (1, 1, 'https://example.com/p1');
+        insert into genres values ('horror', 'Horror'), ('comedy', 'Comedy'),
+            ('drama', 'Drama');
+        insert into movie_genres values (1, 'horror');
+        with recursive n(i) as (select 1 union all select i + 1 from n where i < 300)
+        insert into people select i, 'Person ' || i from n;
+        with recursive n(i) as (select 1 union all select i + 1 from n where i < 300)
+        insert into movie_actors (movie_id, person_id) select 2, i from n;
+        insert into movie_actors values (1, 1, 'Lead'), (1, 2, null);
+        insert into movie_crew (movie_id, person_id, job, department)
+            values (1, 3, 'Editor', 'Editorial');
+        -- Longer than the 100 characters shown on the table and row pages
+        insert into movie_crew (movie_id, person_id, job, department)
+            values (2, 4, 'Grip', 'The department of '
+                || replace(hex(zeroblob(40)), '00', 'very ') || 'long names');
+        -- Person 5 follows themself, so (5, 5) is in both directions
+        insert into follows values (5, 5), (5, 6), (7, 5);
+        insert into users values (1, 'ursula'), (2, 'victor');
+        insert into reviews values
+            (1, 1, 1, 2, 'First impression: not for me.'),
+            (2, 1, 1, 5, 'Second viewing: I was wrong.'),
+            (3, 1, 2, 4, 'A long review that goes on and on about the '
+                || 'lighting, the sound design and the ending.');
+        """)
+        conn.commit()
+    finally:
+        conn.close()
+    config_path = tmp_path / "datasette.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "databases": {
+                    "m2m": {
+                        "permissions": {
+                            "insert-row": True,
+                            "update-row": True,
+                            "delete-row": True,
+                        },
+                        "tables": {
+                            "movies": {
+                                "m2m": [
+                                    "movie_genres",
+                                    "movie_actors",
+                                    "movie_crew",
+                                    "reviews",
+                                ]
+                            },
+                            "posters": {"permissions": {"update-row": False}},
+                        },
+                    }
+                }
+            }
+        )
+    )
+    port = find_free_port()
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "datasette",
+            str(db_path),
+            "--config",
+            str(config_path),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        wait_for_server(process, url)
+        yield url
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def m2m_linked(m2m_server, path):
+    return [
+        item["value"]
+        for item in httpx2.get(f"{m2m_server}m2m/movies/{path}.json?_extra=m2m").json()[
+            "m2m"
+        ]["movie_genres"]["rows"][path]["items"]
+    ]
+
+
+@pytest.mark.playwright
+def test_m2m_row_page_edit_dialog_stages_and_saves(page, m2m_server):
+    page.goto(f"{m2m_server}m2m/movies/1")
+    page.locator(".row-page-actions summary").first.click()
+    page.locator('button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    genres = dialog.locator('.row-edit-m2m-field[data-m2m="movie_genres"]')
+    genres.locator(".m2m-chip").first.wait_for()
+    genres.locator(".m2m-editor-input").click()
+    page.keyboard.type("com")
+    genres.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Enter")
+    new_chip = genres.locator(".m2m-chip-new")
+    new_chip.wait_for()
+    assert new_chip.inner_text().startswith("comedy")
+    # Adding one that is already linked is a visible no-op
+    page.keyboard.type("hor")
+    option = genres.locator(".datasette-autocomplete-option").first
+    option.wait_for()
+    assert "linked" in option.inner_text()
+    page.keyboard.press("Enter")
+    assert "already linked" in genres.locator(".m2m-editor-message").inner_text()
+    assert genres.locator(".m2m-chip-new").count() == 1
+    # Remove, undo (focus stays on the chip), remove again
+    genres.locator(".m2m-chip[data-key='\"horror\"'] .m2m-chip-remove").click()
+    assert page.evaluate("document.activeElement.dataset.chipAction") == "undo"
+    genres.locator(".m2m-chip[data-key='\"horror\"'] .m2m-chip-undo").click()
+    genres.locator(".m2m-chip[data-key='\"horror\"'] .m2m-chip-remove").click()
+    assert "1 to add, 1 to remove" in genres.locator(".m2m-editor-summary").inner_text()
+    with page.expect_navigation():
+        dialog.locator(".row-edit-save").click()
+    # The row page reloads, with the new links in Related rows
+    section = page.locator('.row-m2m-relationship[data-m2m="movie_genres"]')
+    assert section.locator(".m2m-item").all_inner_texts() == ["comedy"]
+    assert m2m_linked(m2m_server, "1") == ["comedy"]
+
+
+@pytest.mark.playwright
+def test_m2m_row_edit_dialog_saves_row_and_links(page, m2m_server):
+    page.goto(f"{m2m_server}m2m/movies")
+    page.locator('tr[data-row="2"] button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    actors.locator(".m2m-chip").first.wait_for()
+    # 300 linked, 20 shown, more on request
+    assert actors.locator(".m2m-chip").count() == 20
+    assert "300 linked" in actors.locator(".m2m-editor-summary").inner_text()
+    actors.locator(".m2m-editor-more").click()
+    page.wait_for_function(
+        "document.querySelectorAll('[data-m2m=movie_actors] .m2m-chip').length == 70"
+    )
+    dialog.locator('input[name="title"]').fill("Brazil (1985)")
+    genres = dialog.locator('.row-edit-m2m-field[data-m2m="movie_genres"]')
+    genres.locator(".m2m-editor-input").click()
+    page.keyboard.type("dram")
+    genres.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Enter")
+    genres.locator(".m2m-chip-new").wait_for()
+    posted = []
+    page.on(
+        "request",
+        lambda request: request.method == "POST"
+        and posted.append(
+            (urllib.parse.urlparse(request.url).path, json.loads(request.post_data))
+        ),
+    )
+    dialog.locator(".row-edit-save").click()
+    dialog.wait_for(state="hidden")
+    assert m2m_linked(m2m_server, "2") == ["drama"]
+    row = page.locator('tr[data-row="2"]')
+    assert "Brazil (1985)" in row.inner_text()
+    assert row.locator('td[data-m2m="movie_genres"] .m2m-item').all_inner_texts() == [
+        "drama"
+    ]
+    # One request for the row and its links, with only the changed
+    # relationship
+    assert posted == [
+        (
+            "/m2m/movies/2/-/update",
+            {
+                "return": True,
+                "update": {"title": "Brazil (1985)"},
+                "m2m": {"movie_genres": {"add": ["drama"]}},
+            },
+        )
+    ]
+    assert page.locator(".row-mutation-status").inner_text() == (
+        "Updated row 2. genres: added 1."
+    )
+
+
+@pytest.mark.playwright
+def test_m2m_editor_filter_keeps_staged_changes_visible(page, m2m_server):
+    # Movie 2 has 300 actors, shown from Person 300 down. Persons 250 and 251
+    # are only found by filtering; changes staged on them stay in view once
+    # the filter is cleared, and the summary matches what is shown
+    page.goto(f"{m2m_server}m2m/movies")
+    page.locator('tr[data-row="2"] button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    actors.locator(".m2m-chip").first.wait_for()
+    assert actors.locator(".m2m-chip[data-key='250']").count() == 0
+    filter_input = actors.locator(".m2m-editor-filter-input")
+    filter_input.fill("Person 25")
+    filter_input.press("Enter")
+    actors.locator(".m2m-chip[data-key='250']").wait_for()
+    actors.locator(".m2m-chip[data-key='250'] .m2m-chip-remove").click()
+    actors.locator(".m2m-chip[data-key='251'] .m2m-chip-edit").click()
+    actors.locator(".m2m-chip-form input[name=role]").fill("Cameo")
+    page.keyboard.press("Enter")
+    actors.locator(".m2m-chip-edited[data-key='251']").wait_for()
+    summary = actors.locator(".m2m-editor-summary")
+    assert "1 to remove, 1 to change" in summary.inner_text()
+
+    # A filter that matches neither of them
+    filter_input.fill("Person 30")
+    filter_input.press("Enter")
+    actors.locator(".m2m-chip[data-key='252']").wait_for(state="detached")
+    for state in ("filtered", "cleared"):
+        if state == "cleared":
+            filter_input.fill("")
+            filter_input.press("Enter")
+            actors.locator(".m2m-chip[data-key='300']").wait_for()
+        removed = actors.locator(".m2m-chip[data-key='250']")
+        edited = actors.locator(".m2m-chip[data-key='251']")
+        assert removed.is_visible(), state
+        assert "m2m-chip-removed" in removed.get_attribute("class"), state
+        assert edited.is_visible(), state
+        assert "m2m-chip-edited" in edited.get_attribute("class"), state
+        assert "1 to remove, 1 to change" in summary.inner_text(), state
+        # Each shown once
+        assert actors.locator(".m2m-chip[data-key='250']").count() == 1
+    # Undo still works on a chip that is only shown because it is staged
+    actors.locator(".m2m-chip[data-key='251'] .m2m-chip-unedit").click()
+    assert actors.locator(".m2m-chip[data-key='251']").count() == 0
+    assert "1 to remove" in summary.inner_text()
+    assert "to change" not in summary.inner_text()
+
+    posted = []
+    page.on(
+        "request",
+        lambda request: request.method == "POST"
+        and posted.append(json.loads(request.post_data)),
+    )
+    dialog.locator(".row-edit-save").click()
+    dialog.wait_for(state="hidden")
+    assert posted == [{"return": True, "m2m": {"movie_actors": {"remove": [250]}}}]
+
+
+@pytest.mark.playwright
+def test_m2m_editor_shows_m2m_through_error(page, m2m_server):
+    # The extra column values of the next page could not be read: the field
+    # says so rather than showing chips without them
+    def degrade(route):
+        response = route.fetch()
+        data = response.json()
+        data["m2m_through"] = {}
+        data["m2m_through_error"] = (
+            "Could not read the junction rows for m2m_through: it took too long"
+        )
+        route.fulfill(response=response, json=data)
+
+    page.route(lambda url: "_extra=m2m_through" in url, degrade)
+    page.goto(f"{m2m_server}m2m/movies")
+    page.locator('tr[data-row="2"] button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    actors.locator(".m2m-chip").first.wait_for()
+    actors.locator(".m2m-editor-more").click()
+    message = actors.locator(".m2m-editor-message-error")
+    message.wait_for()
+    assert message.inner_text() == (
+        "Could not load more links: Could not read the junction rows for "
+        "m2m_through: it took too long"
+    )
+    assert actors.locator(".m2m-chip").count() == 20
+    filter_input = actors.locator(".m2m-editor-filter-input")
+    filter_input.fill("Person 25")
+    filter_input.press("Enter")
+    expect(message).to_contain_text("Could not filter links: Could not read")
+
+
+CONTRAST_JS = """
+(element) => {
+    function rgb(value) {
+        const parts = value.match(/[\\d.]+/g).map(Number);
+        return {rgb: parts.slice(0, 3), alpha: parts.length > 3 ? parts[3] : 1};
+    }
+    function luminance([r, g, b]) {
+        const [R, G, B] = [r, g, b].map((c) => {
+            c = c / 255;
+            return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+        });
+        return 0.2126 * R + 0.7152 * G + 0.0722 * B;
+    }
+    let node = element;
+    let background = null;
+    while (node) {
+        const color = rgb(getComputedStyle(node).backgroundColor);
+        if (color.alpha > 0) {
+            background = color.rgb;
+            break;
+        }
+        node = node.parentElement;
+    }
+    const style = getComputedStyle(element);
+    const foreground = rgb(style.color).rgb;
+    const [a, b] = [luminance(foreground), luminance(background || [255, 255, 255])];
+    return {
+        color: style.color,
+        outline: `${style.outlineStyle} ${style.outlineWidth}`,
+        contrast: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05),
+    };
+}
+"""
+
+
+@pytest.mark.playwright
+def test_m2m_editor_show_more_readable_on_hover_and_focus(page, m2m_server):
+    # The link-style "Show 50 more" button stays readable on the white dialog
+    page.goto(f"{m2m_server}m2m/movies")
+    page.locator('tr[data-row="2"] button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    actors.locator(".m2m-chip").first.wait_for()
+    more = actors.locator(".m2m-editor-more")
+    more.hover()
+    hovered = more.evaluate(CONTRAST_JS)
+    assert hovered["contrast"] >= 4.5, hovered
+    page.mouse.move(0, 0)
+    # Focus from the keyboard, so the focus ring shows
+    more.focus()
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Tab")
+    assert more.evaluate(
+        "e => e === document.activeElement && e.matches(':focus-visible')"
+    )
+    focused = more.evaluate(CONTRAST_JS)
+    assert focused["contrast"] >= 4.5, focused
+    assert focused["outline"] == "solid 2px"
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("outcome", ("success", "failure"))
+def test_m2m_editor_disabled_while_saving(page, m2m_server, outcome):
+    # Nothing can be changed between pressing Save and the response: such
+    # a change would not be sent, and would be lost on success
+    held = []
+    page.route("**/-/update", lambda route: held.append(route))
+    page.goto(f"{m2m_server}m2m/movies")
+    page.locator('tr[data-row="2"] button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    actors.locator(".m2m-chip").first.wait_for()
+    actors.locator(".m2m-chip[data-key='300'] .m2m-chip-remove").click()
+    dialog.locator(".row-edit-save").click()
+    while not held:
+        page.wait_for_timeout(50)
+    controls = actors.locator("button, input")
+    assert controls.count() > 5
+    for i in range(controls.count()):
+        control = controls.nth(i)
+        assert control.is_disabled(), control.evaluate("node => node.outerHTML")
+    genres = dialog.locator('.row-edit-m2m-field[data-m2m="movie_genres"]')
+    assert genres.locator(".m2m-editor-input").is_disabled()
+    body = json.loads(held[0].request.post_data)
+    assert body["m2m"] == {"movie_actors": {"remove": [300]}}
+    if outcome == "failure":
+        held[0].fulfill(
+            status=400,
+            json={"ok": False, "errors": ["m2m.movie_actors: Nope"], "status": 400},
+        )
+        actors.locator(".m2m-editor-message-error").wait_for()
+        # Everything is still staged, and can be changed again
+        assert actors.locator(".m2m-chip-removed[data-key='300']").count() == 1
+        assert actors.locator(".m2m-chip[data-key='299'] .m2m-chip-remove").is_enabled()
+        assert actors.locator(".m2m-editor-filter-input").is_enabled()
+        assert actors.locator(".m2m-editor-more").is_enabled()
+        assert genres.locator(".m2m-editor-input").is_enabled()
+        assert "m2m-editor-busy" not in actors.locator(".m2m-editor").get_attribute(
+            "class"
+        )
+    else:
+        held[0].continue_()
+        dialog.wait_for(state="hidden")
+        assert page.locator(".row-mutation-status").inner_text() == (
+            "Updated row 2. people: removed 1."
+        )
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("action", ("choose", "escape"))
+def test_autocomplete_late_response_does_not_reopen(page, m2m_server, action):
+    # A search response that arrives after a choice, or after the box was
+    # cleared or the list closed, must not open the list again, where a
+    # second Enter would pick another row
+    page.goto(f"{m2m_server}m2m/movies")
+    page.locator('tr[data-row="1"] button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    genres = dialog.locator('.row-edit-m2m-field[data-m2m="movie_genres"]')
+    genres.locator(".m2m-chip").first.wait_for()
+    listbox = genres.locator(".datasette-autocomplete-list")
+    genres.locator(".m2m-editor-input").click()
+    page.keyboard.type("d")
+    genres.locator(".datasette-autocomplete-option").first.wait_for()
+    held = []
+    page.route("**/-/autocomplete*", lambda route: held.append(route))
+    page.keyboard.type("r")
+    while not held:
+        page.wait_for_timeout(20)
+    if action == "choose":
+        page.keyboard.press("Enter")
+        genres.locator(".m2m-chip-new").wait_for()
+    else:
+        page.keyboard.press("Escape")
+    assert listbox.is_hidden()
+    for route in held:
+        route.continue_()
+    page.unroute("**/-/autocomplete*")
+    page.wait_for_timeout(500)
+    assert listbox.is_hidden(), action
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(200)
+    assert genres.locator(".m2m-chip-new").count() == (1 if action == "choose" else 0)
+
+
+@pytest.mark.playwright
+def test_autocomplete_late_response_after_clearing(page, m2m_server):
+    # The filter form's related table value box: clearing it while a search
+    # is on its way leaves the list closed
+    page.goto(f"{m2m_server}m2m/movies")
+    page.locator(
+        "select.filter-column, select[name^=_filter_column]"
+    ).first.select_option("_m2m.movie_genres")
+    wrapper = page.locator("datasette-autocomplete.filter-value-autocomplete")
+    wrapper.wait_for()
+    box = wrapper.locator("input.filter-value")
+    listbox = wrapper.locator(".datasette-autocomplete-list")
+    box.click()
+    page.keyboard.type("d")
+    wrapper.locator(".datasette-autocomplete-option").first.wait_for()
+    held = []
+    page.route("**/-/autocomplete*", lambda route: held.append(route))
+    page.keyboard.type("r")
+    while not held:
+        page.wait_for_timeout(20)
+    box.fill("")
+    page.wait_for_timeout(300)
+    assert listbox.is_hidden()
+    for route in held:
+        route.continue_()
+    page.unroute("**/-/autocomplete*")
+    page.wait_for_timeout(500)
+    assert listbox.is_hidden()
+    # The element removed while a search is pending: no list, and nothing
+    # left listening for resizes
+    page.keyboard.type("d")
+    held.clear()
+    page.route("**/-/autocomplete*", lambda route: held.append(route))
+    while not held:
+        page.wait_for_timeout(20)
+    page.evaluate("""() => {
+        const element = document.querySelector('datasette-autocomplete.filter-value-autocomplete');
+        window.__removedAutocomplete = element;
+        element.remove();
+    }""")
+    for route in held:
+        route.continue_()
+    page.unroute("**/-/autocomplete*")
+    page.wait_for_timeout(500)
+    assert page.evaluate("""() => window.__removedAutocomplete.listbox.hidden
+        && !window.__removedAutocomplete.listening""")
+
+
+@pytest.mark.playwright
+def test_m2m_row_edit_dialog_failure_saves_nothing(page, m2m_server):
+    page.goto(f"{m2m_server}m2m/movies")
+    page.locator('tr[data-row="1"] button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    genres = dialog.locator('.row-edit-m2m-field[data-m2m="movie_genres"]')
+    genres.locator(".m2m-chip").first.wait_for()
+    dialog.locator('input[name="title"]').fill("Alien (1979)")
+    genres.locator(".m2m-editor-input").click()
+    page.keyboard.type("dram")
+    genres.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Enter")
+    genres.locator(".m2m-chip-new").wait_for()
+    genres.locator(".m2m-chip[data-key='\"horror\"'] .m2m-chip-remove").click()
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    actors.locator(".m2m-chip[data-key='1'] .m2m-chip-edit").click()
+    actors.locator(".m2m-chip-form input[name=role]").fill("Star")
+    page.keyboard.press("Enter")
+
+    # The server refuses the request: one of the values it is sent does not
+    # exist, so the valid changes are not saved either
+    def add_missing_genre(route):
+        body = json.loads(route.request.post_data)
+        body["m2m"]["movie_genres"]["add"].append("missing")
+        route.continue_(post_data=json.dumps(body))
+
+    page.route("**/movies/1/-/update*", add_missing_genre)
+    posted = m2m_posts(page)
+    dialog.locator(".row-edit-save").click()
+    error = dialog.locator(".row-edit-error")
+    error.wait_for()
+    assert posted == ["/m2m/movies/1/-/update"]
+    assert error.inner_text() == (
+        "Could not save genres via movie_genres: Values not found in "
+        'genres.slug: "missing"'
+    )
+    # Next to the relationship too
+    assert genres.locator(".m2m-editor-message").inner_text() == (
+        'Values not found in genres.slug: "missing"'
+    )
+    # Nothing was written
+    assert m2m_sql(m2m_server, "select title from movies where id = 1") == [["Alien"]]
+    assert m2m_linked(m2m_server, "1") == ["horror"]
+    assert m2m_through(m2m_server, 1, "movie_actors")[1] == {"role": "Lead"}
+    # Everything is still staged
+    assert dialog.is_visible()
+    assert dialog.locator('input[name="title"]').input_value() == "Alien (1979)"
+    assert genres.locator(".m2m-chip-new").inner_text().startswith("drama")
+    assert genres.locator(".m2m-chip[data-key='\"horror\"'] .m2m-chip-undo").count()
+    assert (
+        actors.locator(".m2m-chip[data-key='1'] .m2m-chip-label").inner_text()
+        == "Person 1 · Star"
+    )
+    # Saving again, without the bad value, saves everything in one request
+    page.unroute("**/movies/1/-/update*")
+    dialog.locator(".row-edit-save").click()
+    dialog.wait_for(state="hidden")
+    assert posted == ["/m2m/movies/1/-/update", "/m2m/movies/1/-/update"]
+    assert m2m_sql(m2m_server, "select title from movies where id = 1") == [
+        ["Alien (1979)"]
+    ]
+    assert m2m_linked(m2m_server, "1") == ["drama"]
+    assert m2m_through(m2m_server, 1, "movie_actors")[1] == {"role": "Star"}
+
+
+@pytest.mark.playwright
+def test_m2m_edit_dialog_extra_columns(page, m2m_server):
+    page.goto(f"{m2m_server}m2m/movies/1")
+    page.locator(".row-page-actions summary").first.click()
+    page.locator('button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    actors.locator(".m2m-chip").first.wait_for()
+    # Chips show the junction table's extra columns, all of them in the title
+    assert actors.locator(".m2m-chip-label").all_inner_texts() == [
+        "Person 2",
+        "Person 1 · Lead",
+    ]
+    lead = actors.locator(".m2m-chip[data-key='1']")
+    assert lead.locator(".m2m-chip-label").get_attribute("title") == (
+        "Person 1\nrole: Lead"
+    )
+    assert lead.locator(".m2m-visually-hidden").inner_text() == "role: Lead"
+    crew = dialog.locator('.row-edit-m2m-field[data-m2m="movie_crew"]')
+    assert crew.locator(".m2m-chip-label").all_inner_texts() == [
+        "Person 3 · Editor · Editorial · credited: 1"
+    ]
+    # job is required, and is filled in when adding, see
+    # test_m2m_edit_dialog_sets_extra_columns
+    assert crew.locator(".m2m-editor-input").count() == 1
+    # A pair linked by two junction rows is one chip with a count, and long
+    # text is truncated in the chip but not in the title
+    reviews = dialog.locator('.row-edit-m2m-field[data-m2m="reviews"]')
+    labels = reviews.locator(".m2m-chip-label").all_inner_texts()
+    assert labels[0].startswith("victor · stars: 4 · A long review")
+    assert labels[0].endswith("…")
+    assert labels[1] == "ursula · 2 rows"
+    title = reviews.locator(".m2m-chip[data-key='1'] .m2m-chip-label").get_attribute(
+        "title"
+    )
+    assert title == (
+        "ursula\n2 reviews rows:\n"
+        "1. stars: 2, body: First impression: not for me.\n"
+        "2. stars: 5, body: Second viewing: I was wrong."
+    )
+    # Removing says what goes with it
+    reviews.locator(".m2m-chip[data-key='1'] .m2m-chip-remove").click()
+    assert reviews.locator(".m2m-editor-message").inner_text() == (
+        "ursula will be removed when you save, deleting 2 reviews rows: "
+        "(1) stars: 2, body: First impression: not for me. "
+        "(2) stars: 5, body: Second viewing: I was wrong."
+    )
+    reviews.locator(".m2m-chip[data-key='1'] .m2m-chip-undo").click()
+    assert reviews.locator(".m2m-chip-removed").count() == 0
+    assert reviews.locator(".m2m-editor-message").inner_text() == (
+        "ursula will stay linked."
+    )
+    lead.locator(".m2m-chip-remove").click()
+    assert actors.locator(".m2m-editor-message").inner_text() == (
+        "Person 1 will be removed when you save, deleting role: Lead."
+    )
+    assert "Lead" in actors.locator(".m2m-chip-removed").inner_text()
+    # A link with no extra values says nothing more
+    actors.locator(".m2m-chip[data-key='2'] .m2m-chip-remove").click()
+    assert actors.locator(".m2m-editor-message").inner_text() == (
+        "Person 2 will be removed when you save."
+    )
+    actors.locator(".m2m-chip[data-key='2'] .m2m-chip-undo").click()
+    # Adding opens a form for the extra columns; an optional one can be
+    # left empty
+    actors.locator(".m2m-editor-input").click()
+    page.keyboard.type("Person 5")
+    actors.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Enter")
+    actors.locator(".m2m-chip-new").wait_for()
+    assert page.evaluate("document.activeElement.name") == "role"
+    page.keyboard.press("Enter")
+    assert actors.locator(".m2m-chip-form").count() == 0
+    # Reviews can link a pair more than once, so their values are not
+    # editable here
+    assert reviews.locator(".m2m-chip-edit").count() == 0
+    assert "can link the same rows more than once" in (
+        reviews.locator(".m2m-editor-pair-note").inner_text()
+    )
+    with page.expect_navigation():
+        dialog.locator(".row-edit-save").click()
+    data = httpx2.get(f"{m2m_server}m2m/movies/1.json?_extra=m2m").json()["m2m"]
+    items = data["movie_actors"]["rows"]["1"]["items"]
+    # Person 1 and its role are gone, the new link has no role
+    assert len(items) == 2
+    assert 1 not in [i["value"] for i in items]
+    assert [i["links"][0]["through"] for i in items] == [
+        {"role": None},
+        {"role": None},
+    ]
+    assert data["reviews"]["rows"]["1"]["total"] == 2
+
+
+@pytest.mark.playwright
+def test_m2m_edit_dialog_adds_another_link_to_a_linked_row(page, m2m_server):
+    # reviews can link the same movie and user more than once. A user who
+    # has reviewed the movie can be chosen again, to add another review
+    # with values of its own.
+    page.goto(f"{m2m_server}m2m/movies/1")
+    page.locator(".row-page-actions summary").first.click()
+    page.locator('button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    reviews = dialog.locator('.row-edit-m2m-field[data-m2m="reviews"]')
+    reviews.locator(".m2m-chip").first.wait_for()
+    assert reviews.locator(".m2m-chip[data-key='1'] .m2m-chip-label").inner_text() == (
+        "ursula · 2 rows"
+    )
+    reviews.locator(".m2m-editor-input").click()
+    page.keyboard.type("ursula")
+    option = reviews.locator(".datasette-autocomplete-option").first
+    option.wait_for()
+    assert "linked, choose to add another link" in option.inner_text()
+    page.keyboard.press("Enter")
+    new = reviews.locator(".m2m-chip-new")
+    new.wait_for()
+    assert reviews.locator(".m2m-editor-message").inner_text() == (
+        "Another link to ursula will be added when you save."
+    )
+    # The existing chip is still there, and the new link has a form
+    assert reviews.locator(".m2m-chip[data-key='1']").count() == 1
+    form = reviews.locator(".m2m-chip-form")
+    form.locator("[name=stars]").fill("3")
+    form.locator("[name=body]").fill("Third time lucky")
+    form.locator(".m2m-chip-form-done").click()
+    assert "Third time lucky" in new.locator(".m2m-chip-label").inner_text()
+    # And again, in the same dialog
+    reviews.locator(".m2m-editor-input").click()
+    page.keyboard.type("ursula")
+    option = reviews.locator(".datasette-autocomplete-option").first
+    option.wait_for()
+    assert "choose to add another link" in option.inner_text()
+    page.keyboard.press("Enter")
+    reviews.locator(".m2m-chip-form [name=stars]").fill("1")
+    reviews.locator(".m2m-chip-form .m2m-chip-form-done").click()
+    assert reviews.locator(".m2m-chip-new").count() == 2
+    with (
+        page.expect_request(
+            lambda request: request.method == "POST" and "/-/update" in request.url
+        ) as request,
+        page.expect_navigation(),
+    ):
+        dialog.locator(".row-edit-save").click()
+    assert json.loads(request.value.post_data)["m2m"] == {
+        "reviews": {
+            "add": [
+                {"value": 1, "through": {"stars": 3, "body": "Third time lucky"}},
+                {"value": 1, "through": {"stars": 1}},
+            ]
+        }
+    }
+    data = httpx2.get(f"{m2m_server}m2m/movies/1.json?_extra=m2m").json()["m2m"]
+    (ursula,) = [
+        item for item in data["reviews"]["rows"]["1"]["items"] if item["value"] == 1
+    ]
+    assert sorted(link["through"]["stars"] for link in ursula["links"]) == [1, 2, 3, 5]
+
+
+@pytest.mark.playwright
+def test_m2m_edit_dialog_cannot_stage_a_hidden_link(page, m2m_server):
+    # movie_crew.job is required. Picking another row while a new link's
+    # form is open and invalid must not stage a link that is not shown,
+    # which would then be sent without its job.
+    dialog = m2m_dialog(page, f"{m2m_server}m2m/movies/1")
+    crew = dialog.locator('.row-edit-m2m-field[data-m2m="movie_crew"]')
+    search = crew.locator(".m2m-editor-input")
+
+    def pick(text):
+        search.fill("")
+        search.click()
+        page.keyboard.type(text)
+        page.wait_for_function(
+            """(text) => {
+                const option = document.querySelector(
+                    '[data-m2m="movie_crew"] .datasette-autocomplete-option'
+                );
+                return option && option.textContent.startsWith(text);
+            }""",
+            arg=text,
+        )
+        page.keyboard.press("Enter")
+
+    posts = []
+    page.on(
+        "request",
+        lambda request: posts.append(request) if request.method == "POST" else None,
+    )
+    pick("Person 5")
+    crew.locator(".m2m-chip-form").wait_for()
+    pick("Person 6")
+    # Nothing staged for Person 6: Person 5's form stays open with its error
+    assert crew.locator(".m2m-chip-label").all_inner_texts() == [
+        "Person 5",
+        "Person 3 · Editor · Editorial · credited: 1",
+    ]
+    assert crew.locator(".m2m-chip-form-heading").all_inner_texts() == [
+        "New link to Person 5"
+    ]
+    assert crew.locator(".m2m-editor-message").inner_text() == (
+        "Person 5: job is required. Finish or cancel Person 5 before adding "
+        "Person 6."
+    )
+    assert page.evaluate("document.activeElement.name") == "job"
+    # The text is kept, to pick it again
+    assert search.input_value() == "Person 6"
+    page.keyboard.type("Grip")
+    page.keyboard.press("Enter")
+    assert crew.locator(".m2m-chip-form").count() == 0
+    assert crew.locator(".m2m-chip-label").all_inner_texts() == [
+        "Person 5 · Grip",
+        "Person 3 · Editor · Editorial · credited: 1",
+    ]
+    # Now Person 6 can be added, with its own form
+    pick("Person 6")
+    assert crew.locator(".m2m-chip-form-heading").all_inner_texts() == [
+        "New link to Person 6"
+    ]
+    page.keyboard.type("Gaffer")
+    page.keyboard.press("Enter")
+    assert crew.locator(".m2m-chip-label").all_inner_texts() == [
+        "Person 5 · Grip",
+        "Person 6 · Gaffer",
+        "Person 3 · Editor · Editorial · credited: 1",
+    ]
+
+    # Every staged link is checked at save, not just an open form: a link
+    # whose form was never confirmed stops the save and gets its form
+    page.evaluate("""() => {
+        const item = rowEditDialogState.m2mEditors.find(
+            (item) => item.relation.junction === "movie_crew"
+        );
+        m2mStageAdd(item.editor, {
+            value: 7, label: "Person 7", url: null, throughRows: [],
+            junctionRows: 1,
+        }, true);
+    }""")
+    dialog.locator(".row-edit-save").click()
+    crew.locator(".m2m-chip-form").wait_for()
+    assert crew.locator(".m2m-chip-form-heading").all_inner_texts() == [
+        "New link to Person 7"
+    ]
+    assert "Fill in the missing values for Person 7" in (
+        dialog.locator(".row-edit-error").inner_text()
+    )
+    assert posts == []
+    crew.locator(".m2m-chip-form").get_by_role("button", name="Cancel").click()
+    with page.expect_navigation():
+        dialog.locator(".row-edit-save").click()
+    assert len(posts) == 1
+    assert json.loads(posts[0].post_data)["m2m"] == {
+        "movie_crew": {
+            "add": [
+                {"value": 5, "through": {"job": "Grip"}},
+                {"value": 6, "through": {"job": "Gaffer"}},
+            ]
+        }
+    }
+
+
+def m2m_dialog(page, url):
+    page.goto(url)
+    page.locator(".row-page-actions summary").first.click()
+    page.locator('button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    dialog.locator(".m2m-chip").first.wait_for()
+    return dialog
+
+
+def m2m_through(m2m_server, movie, name):
+    data = httpx2.get(
+        f"{m2m_server}m2m/movies/{movie}.json?_extra=m2m&_m2m_size=100"
+    ).json()["m2m"][name]["rows"][str(movie)]
+    return {i["value"]: i["links"][0]["through"] for i in data["items"]}
+
+
+@pytest.mark.playwright
+def test_m2m_edit_dialog_sets_extra_columns(page, m2m_server):
+    dialog = m2m_dialog(page, f"{m2m_server}m2m/movies/1")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    lead = actors.locator(".m2m-chip[data-key='1']")
+    # Edit a role: the form opens under the chip with the current value
+    edit = lead.locator(".m2m-chip-edit")
+    assert edit.get_attribute("aria-label") == "Edit role for Person 1"
+    edit.click()
+    form = actors.locator(".m2m-chip-form")
+    assert form.locator("input[name=role]").input_value() == "Lead"
+    assert page.evaluate("document.activeElement.name") == "role"
+    form.locator("input[name=role]").fill("Narrator")
+    form.locator(".m2m-chip-form-done").click()
+    assert form.count() == 0
+    assert lead.locator(".m2m-chip-label").inner_text() == "Person 1 · Narrator"
+    assert "edited" in lead.locator(".m2m-chip-badge").inner_text().lower()
+    assert "1 to change" in actors.locator(".m2m-editor-summary").inner_text()
+    # Removing an edited link describes what is in the database, and wins
+    lead.locator(".m2m-chip-remove").click()
+    assert actors.locator(".m2m-editor-message").inner_text() == (
+        "Person 1 will be removed when you save, deleting role: Lead."
+    )
+    assert "1 to remove" in actors.locator(".m2m-editor-summary").inner_text()
+    assert "to change" not in actors.locator(".m2m-editor-summary").inner_text()
+    # Undoing the removal brings the edit back
+    lead.locator(".m2m-chip-undo").click()
+    assert lead.locator(".m2m-chip-label").inner_text() == "Person 1 · Narrator"
+    # Undo the edit, then edit again
+    lead.locator(".m2m-chip-unedit").click()
+    assert lead.locator(".m2m-chip-label").inner_text() == "Person 1 · Lead"
+    lead.locator(".m2m-chip-edit").click()
+    form.locator("input[name=role]").fill("Narrator")
+    page.keyboard.press("Enter")
+
+    # Add an actor with a role
+    actors.locator(".m2m-editor-input").click()
+    page.keyboard.type("Person 9")
+    actors.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Enter")
+    new_form = actors.locator(".m2m-chip-form")
+    new_form.wait_for()
+    new_key = actors.locator(".m2m-chip-new").get_attribute("data-key")
+    page.keyboard.type("Cameo")
+    page.keyboard.press("Enter")
+    assert (
+        actors.locator(".m2m-chip-new .m2m-chip-label")
+        .inner_text()
+        .endswith(" · Cameo")
+    )
+
+    # Add crew: job is required, credited has a default
+    crew = dialog.locator('.row-edit-m2m-field[data-m2m="movie_crew"]')
+    crew.locator(".m2m-editor-input").click()
+    page.keyboard.type("Person 4")
+    crew.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Enter")
+    crew_form = crew.locator(".m2m-chip-form")
+    crew_form.wait_for()
+    crew_key = crew.locator(".m2m-chip-new").get_attribute("data-key")
+    assert page.evaluate("document.activeElement.name") == "job"
+    crew_form.locator(".m2m-chip-form-done").click()
+    # Not confirmed: the error is shown on the field
+    assert crew_form.count() == 1
+    assert crew_form.locator(
+        ".row-edit-field-validation-error:not([hidden])"
+    ).inner_text() == ("job is required")
+    assert "job is required" in crew.locator(".m2m-editor-message").inner_text()
+    # Saving is not possible either
+    posted = []
+    page.on("request", lambda r: r.method == "POST" and posted.append(r.url))
+    dialog.locator(".row-edit-save").click()
+    page.wait_for_timeout(300)
+    assert posted == []
+    assert crew_form.count() == 1
+    crew_form.locator("input[name=job]").fill("Gaffer")
+    crew_form.locator(".m2m-chip-form-done").click()
+    assert crew_form.count() == 0
+    with page.expect_navigation():
+        dialog.locator(".row-edit-save").click()
+    actors_through = m2m_through(m2m_server, 1, "movie_actors")
+    assert actors_through[1] == {"role": "Narrator"}
+    assert actors_through[int(new_key)] == {"role": "Cameo"}
+    crew_through = m2m_through(m2m_server, 1, "movie_crew")
+    # The default applied to credited
+    assert crew_through[int(crew_key)] == {
+        "job": "Gaffer",
+        "department": None,
+        "credited": 1,
+    }
+
+
+@pytest.mark.playwright
+def test_m2m_edit_dialog_edits_paged_in_link(page, m2m_server):
+    dialog = m2m_dialog(page, f"{m2m_server}m2m/movies/2")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    actors.locator(".m2m-editor-more").click()
+    page.wait_for_function(
+        "document.querySelectorAll('[data-m2m=movie_actors] .m2m-chip').length == 70"
+    )
+    # Person 231 was loaded by "Show 50 more"
+    chip = actors.locator(".m2m-chip[data-key='231']")
+    chip.locator(".m2m-chip-edit").click()
+    actors.locator(".m2m-chip-form input[name=role]").fill("Extra")
+    page.keyboard.press("Enter")
+    assert chip.locator(".m2m-chip-label").inner_text() == "Person 231 · Extra"
+    with page.expect_navigation():
+        dialog.locator(".row-edit-save").click()
+    # The 100 highest keys include 231
+    assert m2m_through(m2m_server, 2, "movie_actors")[231] == {"role": "Extra"}
+
+
+@pytest.mark.playwright
+def test_m2m_editor_paged_in_links_show_extra_columns(page, m2m_server, tmp_path):
+    # Links loaded by "Show 50 more" and "Filter linked" come from the
+    # m2m_through extra, with the same chips as the links shown at first
+    conn = sqlite3.connect(tmp_path / "m2m.db")
+    with conn:
+        conn.executescript("""
+            update movie_actors set role = 'Stunt double'
+                where movie_id = 2 and person_id = 240;
+            with recursive n(i) as (select 3 union all select i + 1 from n where i < 62)
+            insert into users select i, 'user ' || i from n;
+            insert into reviews (movie_id, user_id, stars, body)
+                select 2, id, 3, 'Fine' from users where id >= 3;
+            -- More junction rows than are read for one pair, and two
+            with recursive n(i) as (select 1 union all select i + 1 from n where i < 11)
+            insert into reviews (movie_id, user_id, stars, body)
+                select 2, 40, i, 'Again' from n;
+            insert into reviews (movie_id, user_id, stars, body)
+                values (2, 41, 1, 'Twice');
+        """)
+    conn.close()
+    requested = []
+    page.on(
+        "request",
+        lambda request: "_extra=m2m_through" in request.url
+        and requested.append(request.url),
+    )
+    dialog = m2m_dialog(page, f"{m2m_server}m2m/movies/2")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    actors.locator(".m2m-editor-more").click()
+    chip = actors.locator(".m2m-chip[data-key='240'] .m2m-chip-label")
+    chip.wait_for()
+    assert chip.inner_text() == "Person 240 · Stunt double"
+    assert chip.get_attribute("title") == "Person 240\nrole: Stunt double"
+    assert (
+        actors.locator(".m2m-chip[data-key='239'] .m2m-chip-label").inner_text()
+        == "Person 239"
+    )
+    reviews = dialog.locator('.row-edit-m2m-field[data-m2m="reviews"]')
+    reviews.locator(".m2m-editor-more").click()
+    many = reviews.locator(".m2m-chip[data-key='40'] .m2m-chip-label")
+    many.wait_for()
+    assert many.inner_text() == "user 40 · 10+ rows"
+    title = many.get_attribute("title").split("\n")
+    assert title[:3] == [
+        "user 40",
+        "10+ reviews rows:",
+        "1. stars: 3, body: Fine",
+    ]
+    assert title[-1] == "and more"
+    two = reviews.locator(".m2m-chip[data-key='41'] .m2m-chip-label")
+    assert two.inner_text() == "user 41 · 2 rows"
+    assert (
+        reviews.locator(".m2m-chip[data-key='42'] .m2m-chip-label").inner_text()
+        == "user 42 · stars: 3 · Fine"
+    )
+    # Filtering asks the server, as not every actor is loaded
+    filter_input = actors.locator(".m2m-editor-filter-input")
+    filter_input.fill("Person 24")
+    filter_input.press("Enter")
+    actors.locator(".m2m-chip[data-key='24']").wait_for()
+    expect(actors.locator(".m2m-chip[data-key='300']")).to_have_count(0)
+    assert actors.locator(".m2m-chip-label").all_inner_texts()[:3] == [
+        "Person 249",
+        "Person 248",
+        "Person 247",
+    ]
+    assert chip.inner_text() == "Person 240 · Stunt double"
+    assert len(requested) == 3
+
+
+@pytest.mark.playwright
+def test_m2m_insert_dialog_sets_extra_columns(page, m2m_server):
+    page.goto(f"{m2m_server}m2m/movies")
+    page.locator('button[data-table-action="insert-row"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    dialog.locator('input[name="title"]').fill("Cube")
+    crew = dialog.locator('.row-edit-m2m-field[data-m2m="movie_crew"]')
+    crew.locator(".m2m-editor-input").click()
+    page.keyboard.type("Person 7")
+    crew.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Enter")
+    crew.locator(".m2m-chip-form").wait_for()
+    key = crew.locator(".m2m-chip-new").get_attribute("data-key")
+    page.keyboard.type("Grip")
+    page.keyboard.press("Enter")
+    posted = m2m_posts(page)
+    dialog.locator(".row-edit-save").click()
+    dialog.wait_for(state="hidden")
+    # The row and its links are inserted by one request
+    assert posted == ["/m2m/movies/-/insert"]
+    assert m2m_through(m2m_server, 3, "movie_crew") == {
+        int(key): {"job": "Grip", "department": None, "credited": 1}
+    }
+
+
+@pytest.mark.playwright
+def test_m2m_edit_dialog_extra_columns_permissions(page, m2m_server):
+    # Without can_update there is no way to edit values, and without
+    # can_add no way to add links (and so no form for new ones)
+    def without_permissions(route):
+        response = route.fetch()
+        data = response.json()
+        for name in ("movie_actors", "movie_crew"):
+            data["m2m"][name]["can_update"] = False
+        data["m2m"]["movie_crew"]["can_add"] = False
+        route.fulfill(response=response, json=data)
+
+    page.route("**/m2m/movies/1.json*", without_permissions)
+    dialog = m2m_dialog(page, f"{m2m_server}m2m/movies/1")
+    actors = dialog.locator('.row-edit-m2m-field[data-m2m="movie_actors"]')
+    crew = dialog.locator('.row-edit-m2m-field[data-m2m="movie_crew"]')
+    assert actors.locator(".m2m-chip-edit").count() == 0
+    assert actors.locator(".m2m-chip-extra-editable").count() == 0
+    assert crew.locator(".m2m-chip-edit").count() == 0
+    assert crew.locator(".m2m-editor-input").count() == 0
+    # Adding still works where can_add is true, with the form
+    assert actors.locator(".m2m-editor-input").count() == 1
+
+
+@pytest.fixture
+def m2m_create_server(tmp_path):
+    # Relationships whose other table rows can, and cannot, be created from
+    # the row edit and insert dialogs
+    db_path = tmp_path / "m2m.db"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript("""
+        create table movies (id integer primary key, title text);
+        create table tags (id integer primary key, name text);
+        -- weight is required, so a topics row cannot be created from a name
+        create table topics (
+            id integer primary key, name text, weight integer not null
+        );
+        create table genres (slug text primary key);
+        create table people (id integer primary key, name text);
+        create table movie_tags (
+            movie_id integer not null references movies(id),
+            tag_id integer not null references tags(id),
+            primary key (movie_id, tag_id)
+        );
+        create table movie_topics (
+            movie_id integer not null references movies(id),
+            topic_id integer not null references topics(id),
+            primary key (movie_id, topic_id)
+        );
+        create table movie_genres (
+            movie_id integer not null references movies(id),
+            genre_slug text not null references genres(slug),
+            primary key (movie_id, genre_slug)
+        );
+        create table movie_crew (
+            movie_id integer not null references movies(id),
+            person_id integer not null references people(id),
+            job text not null,
+            primary key (movie_id, person_id)
+        );
+        insert into movies values (1, 'Alien');
+        insert into tags values (1, 'python'), (2, 'sqlite');
+        insert into topics values (1, 'Space', 1);
+        insert into genres values ('horror');
+        insert into people values (1, 'Ripley');
+        insert into movie_tags values (1, 1);
+        """)
+        conn.commit()
+    finally:
+        conn.close()
+    config_path = tmp_path / "datasette.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "databases": {
+                    "m2m": {
+                        "permissions": {
+                            "insert-row": True,
+                            "update-row": True,
+                            "delete-row": True,
+                        },
+                        "tables": {
+                            "movies": {
+                                "m2m": [
+                                    "movie_tags",
+                                    "movie_topics",
+                                    "movie_genres",
+                                    "movie_crew",
+                                ]
+                            }
+                        },
+                    }
+                }
+            }
+        )
+    )
+    port = find_free_port()
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "datasette",
+            str(db_path),
+            "--config",
+            str(config_path),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        wait_for_server(process, url)
+        yield url
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def m2m_sql(server, sql):
+    return httpx2.get(
+        f"{server}m2m/-/query.json",
+        params={"sql": sql, "_shape": "arrays"},
+    ).json()["rows"]
+
+
+def m2m_field(dialog, name):
+    return dialog.locator(f'.row-edit-m2m-field[data-m2m="{name}"]')
+
+
+def m2m_type(page, field, text):
+    field.locator(".m2m-editor-input").click()
+    page.keyboard.type(text)
+    # The suggestion list opens, whether or not anything matches
+    field.locator(".datasette-autocomplete-list:not([hidden])").wait_for()
+
+
+def m2m_posts(page):
+    posted = []
+    page.on(
+        "request",
+        lambda request: request.method == "POST"
+        and posted.append(urllib.parse.urlparse(request.url).path),
+    )
+    return posted
+
+
+@pytest.mark.playwright
+def test_m2m_leftover_search_text_blocks_edit_dialog_save(page, m2m_create_server):
+    page.goto(f"{m2m_create_server}m2m/movies")
+    page.locator('tr[data-row="1"] button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    tags = m2m_field(dialog, "movie_tags")
+    topics = m2m_field(dialog, "movie_topics")
+    tags.locator(".m2m-chip").first.wait_for()
+    posted = m2m_posts(page)
+    m2m_type(page, tags, "No-match")
+    page.keyboard.press("Escape")
+    m2m_type(page, topics, "zzz")
+    page.keyboard.press("Escape")
+    dialog.locator(".row-edit-save").click()
+    error = tags.locator(".m2m-editor-input-error")
+    error.wait_for()
+    assert error.inner_text() == (
+        'No tags row matches "No-match". Pick a suggestion, create it, or '
+        "clear this box."
+    )
+    # topics rows cannot be created from a name
+    assert topics.locator(".m2m-editor-input-error").inner_text() == (
+        'No topics row matches "zzz". Pick a suggestion or clear this box.'
+    )
+    # The first box has focus, and says it is invalid
+    tags_input = tags.locator(".m2m-editor-input")
+    assert tags_input.evaluate("el => el === document.activeElement")
+    assert tags_input.get_attribute("aria-invalid") == "true"
+    assert error.get_attribute("id") in tags_input.get_attribute("aria-describedby")
+    assert dialog.is_visible()
+    assert posted == []
+    # Text that matches something does not claim that nothing matches
+    tags_input.fill("pyth")
+    dialog.locator(".row-edit-save").click()
+    page.wait_for_function(
+        "document.querySelector('[data-m2m=movie_tags] .m2m-editor-input-error')"
+        ".textContent === 'Pick a suggestion or clear this box.'"
+    )
+    # Emptying a box clears its error
+    tags_input.fill("")
+    assert error.is_hidden()
+    assert tags_input.get_attribute("aria-invalid") is None
+    # Picking a suggestion clears it too
+    topics.locator(".m2m-editor-input").fill("")
+    m2m_type(page, topics, "Spa")
+    topics.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Enter")
+    topics.locator(".m2m-chip-new").wait_for()
+    assert topics.locator(".m2m-editor-input-error").is_hidden()
+    assert posted == []
+    dialog.locator(".row-edit-save").click()
+    dialog.wait_for(state="hidden")
+    assert posted == ["/m2m/movies/1/-/update"]
+    assert m2m_sql(m2m_create_server, "select * from movie_topics") == [[1, 1]]
+    assert m2m_sql(m2m_create_server, "select count(*) from tags") == [[2]]
+
+
+@pytest.mark.playwright
+def test_m2m_leftover_search_text_blocks_insert_dialog_save(page, m2m_create_server):
+    page.goto(f"{m2m_create_server}m2m/movies")
+    page.locator('button[data-table-action="insert-row"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    dialog.locator('input[name="title"]').fill("Cube")
+    tags = m2m_field(dialog, "movie_tags")
+    posted = m2m_posts(page)
+    m2m_type(page, tags, "No-match")
+    page.keyboard.press("Escape")
+    dialog.locator(".row-edit-save").click()
+    error = tags.locator(".m2m-editor-input-error")
+    error.wait_for()
+    assert error.inner_text() == (
+        'No tags row matches "No-match". Pick a suggestion, create it, or '
+        "clear this box."
+    )
+    assert posted == []
+    assert m2m_sql(m2m_create_server, "select count(*) from movies") == [[1]]
+    # Clearing the box lets the row be saved
+    tags.locator(".m2m-editor-input").fill("")
+    dialog.locator(".row-edit-save").click()
+    dialog.wait_for(state="hidden")
+    assert m2m_sql(m2m_create_server, "select title from movies order by id") == [
+        ["Alien"],
+        ["Cube"],
+    ]
+    assert m2m_sql(m2m_create_server, "select count(*) from tags") == [[2]]
+
+
+@pytest.mark.playwright
+def test_m2m_no_matching_rows_and_create_item(page, m2m_create_server):
+    page.goto(f"{m2m_create_server}m2m/movies")
+    page.locator('tr[data-row="1"] button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    tags = m2m_field(dialog, "movie_tags")
+    topics = m2m_field(dialog, "movie_topics")
+    tags.locator(".m2m-chip").first.wait_for()
+    # No create item for topics, which needs a weight
+    m2m_type(page, topics, "zzz")
+    topics_list = topics.locator(".datasette-autocomplete-list")
+    assert topics_list.locator(".datasette-autocomplete-empty").inner_text() == (
+        "No matching topics rows"
+    )
+    assert topics_list.locator(".datasette-autocomplete-action").count() == 0
+    page.keyboard.press("Escape")
+    topics.locator(".m2m-editor-input").fill("")
+    # tags rows can be created
+    m2m_type(page, tags, "No-match")
+    tags_list = tags.locator(".datasette-autocomplete-list")
+    tags_list.locator(".datasette-autocomplete-action").wait_for()
+    assert tags_list.inner_text().split("\n") == [
+        "No matching tags rows",
+        '+ Create tags row "No-match"',
+    ]
+    # Enter alone does not create it: nothing is highlighted
+    assert (
+        tags.locator(".m2m-editor-input").get_attribute("aria-activedescendant") is None
+    )
+    # Not offered when a suggestion has exactly that label, ignoring case
+    tags.locator(".m2m-editor-input").fill("")
+    m2m_type(page, tags, "PYTHON")
+    tags_list.locator(".datasette-autocomplete-option").first.wait_for()
+    page.wait_for_timeout(300)
+    assert tags_list.locator(".datasette-autocomplete-action").count() == 0
+    # Offered after the matches when only some of the label matches
+    tags.locator(".m2m-editor-input").fill("")
+    m2m_type(page, tags, "pyt")
+    tags_list.locator(".datasette-autocomplete-action").wait_for()
+    assert tags_list.inner_text().split("\n") == [
+        "python (1) linked",
+        '+ Create tags row "pyt"',
+    ]
+
+
+@pytest.mark.playwright
+def test_m2m_create_row_from_edit_dialog(page, m2m_create_server):
+    page.goto(f"{m2m_create_server}m2m/movies")
+    page.locator('tr[data-row="1"] button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    tags = m2m_field(dialog, "movie_tags")
+    tags.locator(".m2m-chip").first.wait_for()
+    # With the keyboard
+    m2m_type(page, tags, "No-match")
+    tags.locator(".datasette-autocomplete-action").wait_for()
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Enter")
+    new_chip = tags.locator(".m2m-chip-new")
+    new_chip.wait_for()
+    assert new_chip.locator(".m2m-chip-name").inner_text() == "No-match"
+    assert new_chip.locator(".m2m-chip-badge").inner_text().lower() == "new"
+    assert tags.locator(".m2m-editor-input").input_value() == ""
+    assert tags.locator(".m2m-editor-message").inner_text() == (
+        'A new tags row "No-match" will be created and linked when you save.'
+    )
+    # The same text again, with the mouse: still one chip
+    m2m_type(page, tags, "No-match")
+    tags.locator(".datasette-autocomplete-action").click()
+    assert tags.locator(".m2m-chip-new").count() == 1
+    assert "already going to be created" in (
+        tags.locator(".m2m-editor-message").inner_text()
+    )
+    # Undo, and stage it again
+    new_chip.locator(".m2m-chip-unadd").click()
+    assert tags.locator(".m2m-chip-new").count() == 0
+    m2m_type(page, tags, "No-match")
+    tags.locator(".datasette-autocomplete-action").click()
+    new_chip.wait_for()
+    # A text primary key: the label is the key
+    genres = m2m_field(dialog, "movie_genres")
+    m2m_type(page, genres, "noir")
+    genres.locator(".datasette-autocomplete-action").click()
+    genres.locator(".m2m-chip-new").wait_for()
+    # Nothing is written until the dialog is saved
+    assert m2m_sql(m2m_create_server, "select count(*) from tags") == [[2]]
+    dialog.locator(".row-edit-save").click()
+    dialog.wait_for(state="hidden")
+    assert m2m_sql(m2m_create_server, "select * from tags order by id") == [
+        [1, "python"],
+        [2, "sqlite"],
+        [3, "No-match"],
+    ]
+    assert m2m_sql(m2m_create_server, "select * from movie_tags order by 2") == [
+        [1, 1],
+        [1, 3],
+    ]
+    assert m2m_sql(m2m_create_server, "select * from movie_genres") == [[1, "noir"]]
+    status = page.locator(".row-mutation-status").inner_text()
+    assert "tags: created 1, added 1" in status
+
+
+@pytest.mark.playwright
+def test_m2m_create_row_from_insert_dialog_with_required_extra_column(
+    page, m2m_create_server
+):
+    page.goto(f"{m2m_create_server}m2m/movies")
+    page.locator('button[data-table-action="insert-row"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    dialog.locator('input[name="title"]').fill("Cube")
+    tags = m2m_field(dialog, "movie_tags")
+    m2m_type(page, tags, "cult")
+    tags.locator(".datasette-autocomplete-action").click()
+    tags.locator(".m2m-chip-new").wait_for()
+    # movie_crew.job is required: the form for it opens first
+    crew = m2m_field(dialog, "movie_crew")
+    m2m_type(page, crew, "Kazan")
+    crew.locator(".datasette-autocomplete-action").click()
+    crew.locator(".m2m-chip-form").wait_for()
+    assert crew.locator(".m2m-chip-form-heading").inner_text() == (
+        "New people row Kazan"
+    )
+    page.keyboard.type("Director")
+    page.keyboard.press("Enter")
+    assert crew.locator(".m2m-chip-new .m2m-chip-name").inner_text() == "Kazan"
+    dialog.locator(".row-edit-save").click()
+    dialog.wait_for(state="hidden")
+    assert m2m_sql(
+        m2m_create_server, "select * from movie_tags where movie_id = 2"
+    ) == [[2, 3]]
+    assert m2m_sql(m2m_create_server, "select name from tags where id = 3") == [
+        ["cult"]
+    ]
+    assert m2m_sql(
+        m2m_create_server,
+        "select people.name, job from movie_crew join people on people.id = person_id",
+    ) == [["Kazan", "Director"]]
+
+
+@pytest.mark.playwright
+def test_m2m_create_item_at_phone_width(browser, m2m_create_server):
+    context = browser.new_context(
+        viewport={"width": 390, "height": 664}, has_touch=True
+    )
+    page = context.new_page()
+    try:
+        page.goto(f"{m2m_create_server}m2m/movies")
+        page.locator('tr[data-row="1"] button[data-row-action="edit"]').click()
+        dialog = page.locator("#row-edit-dialog")
+        # The last field, nearest the bottom of the dialog
+        crew = m2m_field(dialog, "movie_crew")
+        m2m_type(page, crew, "Somebody")
+        action = crew.locator(".datasette-autocomplete-action")
+        action.wait_for()
+        # Inside the dialog's scrolling body, and inside the viewport
+        box = action.bounding_box()
+        body = dialog.locator(".row-edit-fields").first.bounding_box()
+        assert box["x"] >= 0 and box["x"] + box["width"] <= 390
+        assert box["y"] >= body["y"] - 1
+        assert box["y"] + box["height"] <= min(body["y"] + body["height"], 664) + 1
+        action.tap()
+        crew.locator(".m2m-chip-form").wait_for()
+    finally:
+        context.close()
+
+
+def m2m_filter_query(page):
+    # The filter form also submits the sort order, ?_sort=id
+    parsed = urllib.parse.urlparse(page.url)
+    assert parsed.path == "/m2m/movies"
+    return [
+        (key, value)
+        for key, value in urllib.parse.parse_qsl(parsed.query)
+        if key != "_sort"
+    ]
+
+
+@pytest.mark.playwright
+def test_m2m_filter_form_label_follows_key(page, m2m_server):
+    # Switching operators shows the label for the key the row holds now,
+    # not the one the server rendered for the key in the URL
+    page.goto(f"{m2m_server}m2m/movies?_m2m.movie_actors=7")
+    row = page.locator(".filter-row-m2m")
+    search = row.locator("input.filter-value")
+    key = row.locator("input.filter-value-key")
+    op = row.locator(".filter-op select")
+    assert (search.input_value(), key.input_value()) == ("Person 7", "7")
+    search.fill("")
+    search.click()
+    page.keyboard.type("Person 12")
+    page.wait_for_function("""() => {
+        const option = document.querySelector(
+            '.filter-row-m2m .datasette-autocomplete-option'
+        );
+        return option && option.textContent.startsWith('Person 12');
+    }""")
+    page.keyboard.press("Enter")
+    assert (search.input_value(), key.input_value()) == ("Person 12", "12")
+    # "has any of" takes keys, so the input shows the key
+    op.select_option("in")
+    assert row.locator("input.filter-value").input_value() == "12"
+    assert key.count() == 0
+    # Back to "has": the label of the key it holds
+    op.select_option("exact")
+    assert (search.input_value(), key.input_value()) == ("Person 12", "12")
+    # A key typed while it was a plain input has no known label, so the
+    # key itself is shown rather than another row's label, even for the
+    # key the page was loaded with
+    op.select_option("in")
+    row.locator("input.filter-value").fill("7")
+    op.select_option("exact")
+    assert (search.input_value(), key.input_value()) == ("7", "7")
+    op.select_option("in")
+    row.locator("input.filter-value").fill("13")
+    op.select_option("exact")
+    assert (search.input_value(), key.input_value()) == ("13", "13")
+    with page.expect_navigation():
+        page.locator(".filters input[type=submit]").click()
+    assert m2m_filter_query(page) == [("_m2m.movie_actors", "13")]
+
+
+@pytest.mark.playwright
+def test_m2m_filter_form_add_change_remove(page, m2m_server):
+    page.goto(f"{m2m_server}m2m/movies")
+    blank = page.locator(".filter-row").filter(
+        has=page.locator("select[name=_filter_column]")
+    )
+    column = blank.locator("select[name=_filter_column]")
+    column.focus()
+    column.select_option("_m2m.movie_genres")
+    # The row switched to the many-to-many operators and a search of genres,
+    # leaving focus on the column select
+    assert blank.locator(".filter-op option").all_inner_texts() == [
+        "has",
+        "does not have",
+        "has any of",
+        "has none of",
+    ]
+    assert page.evaluate("document.activeElement.name") == "_filter_column"
+    search = blank.locator("datasette-autocomplete input.filter-value")
+    assert search.get_attribute("aria-label") == "Filter value: search genres"
+    search.click()
+    page.keyboard.type("dram")
+    blank.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Enter")
+    # genres has no label column, so its label is the key
+    assert search.input_value() == "drama"
+    assert blank.locator("input.filter-value-key").input_value() == "drama"
+    with page.expect_navigation():
+        page.locator(".filters input[type=submit]").click()
+    assert m2m_filter_query(page) == [("_m2m.movie_genres", "drama")]
+    assert "where genres has" in page.locator("h3.table-summary").inner_text()
+
+    # The filter is now a row showing the label, submitting the key
+    row = page.locator(".filter-row-m2m")
+    assert row.count() == 1
+    assert row.locator("select").first.input_value() == "_m2m.movie_genres"
+    assert row.locator(".filter-op select").input_value() == "exact"
+    assert row.locator("input.filter-value").input_value() == "drama"
+    assert row.locator("input.filter-value-key").get_attribute("name") == (
+        "_filter_value_1"
+    )
+
+    # Change it to "does not have" horror, typed without choosing a
+    # suggestion: an exact label or key match is looked up on submit
+    row.locator(".filter-op select").select_option("not")
+    row.locator("input.filter-value").fill("horror")
+    row.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Escape")
+    with page.expect_navigation():
+        page.locator(".filters input[type=submit]").click()
+    assert m2m_filter_query(page) == [("_m2m.movie_genres__not", "horror")]
+
+    # Text that matches nothing is not submitted
+    row = page.locator(".filter-row-m2m")
+    row.locator("input.filter-value").fill("nothing like this")
+    page.locator(".filters input[type=submit]").click()
+    error = row.locator(".filter-value-error")
+    error.wait_for()
+    assert "No genres matches" in error.inner_text()
+    assert m2m_filter_query(page) == [("_m2m.movie_genres__not", "horror")]
+
+    # Add a second relationship from the blank row, then remove it again
+    page.goto(f"{m2m_server}m2m/movies?_m2m.movie_genres=drama&_m2m.movie_actors=7")
+    rows = page.locator(".filter-row-m2m")
+    assert rows.count() == 2
+    assert rows.nth(1).locator("input.filter-value").input_value() == "Person 7"
+    # A typed label, ignoring case
+    rows.nth(1).locator("input.filter-value").fill("person 12")
+    rows.nth(1).locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Escape")
+    with page.expect_navigation():
+        page.locator(".filters input[type=submit]").click()
+    assert m2m_filter_query(page) == [
+        ("_m2m.movie_genres", "drama"),
+        ("_m2m.movie_actors", "12"),
+    ]
+    rows = page.locator(".filter-row-m2m")
+    assert rows.nth(1).locator("input.filter-value").input_value() == "Person 12"
+    rows.nth(1).locator(".filter-row-remove").click()
+    with page.expect_navigation():
+        page.locator(".filters input[type=submit]").click()
+    assert m2m_filter_query(page) == [("_m2m.movie_genres", "drama")]
+
+    # Switching the row back to a column restores the column operators
+    row = page.locator(".filters .filter-controls-row").first
+    row.locator("select").first.select_option("title")
+    assert "contains" in row.locator(".filter-op option").all_inner_texts()
+    assert row.locator("datasette-autocomplete").count() == 0
+    assert row.locator("input.filter-value").get_attribute("name") == (
+        "_filter_value_1"
+    )
+
+
+def m2m_movie_references(m2m_server, movie_id):
+    "Junction and other rows that point at a movie, by table"
+    sql = (
+        "select (select count(*) from movies where id = :id) as movies, "
+        "(select count(*) from movie_genres where movie_id = :id) as movie_genres, "
+        "(select count(*) from movie_actors where movie_id = :id) as movie_actors, "
+        "(select count(*) from movie_crew where movie_id = :id) as movie_crew, "
+        "(select count(*) from reviews where movie_id = :id) as reviews, "
+        "(select count(*) from trailers where movie_id = :id) as trailers, "
+        "(select count(*) from screenings where movie_id = :id) as screenings, "
+        "(select count(*) from posters where movie_id = :id) as posters, "
+        "(select count(*) from reviews) as all_reviews, "
+        "(select count(*) from trailers) as all_trailers"
+    )
+    return httpx2.get(
+        f"{m2m_server}m2m/-/query.json",
+        params={"sql": sql, "id": movie_id, "_shape": "array"},
+    ).json()[0]
+
+
+MOVIE_1_REFERENCES = {
+    "movies": 1,
+    "movie_genres": 1,
+    "movie_actors": 2,
+    "movie_crew": 1,
+    "reviews": 3,
+    "trailers": 2,
+    "screenings": 1,
+    "posters": 1,
+    "all_reviews": 3,
+    "all_trailers": 2,
+}
+
+
+def open_m2m_delete_dialog(page, m2m_server, movie_id):
+    page.goto(f"{m2m_server}m2m/movies?id={movie_id}")
+    page.locator(f'tr[data-row="{movie_id}"] button[data-row-action="delete"]').click()
+    dialog = page.locator("#row-delete-dialog")
+    dialog.wait_for()
+    return dialog
+
+
+def wait_for_delete_references(page):
+    page.wait_for_function(
+        "document.querySelector('#row-delete-dialog .row-delete-references')"
+        " && !document.querySelector("
+        "'#row-delete-dialog .row-delete-references-loading')"
+    )
+
+
+def visible_delete_options(dialog):
+    return dialog.locator(
+        ".row-delete-links-option:visible, .row-delete-data-option:visible"
+    ).count()
+
+
+MOVIE_1_DEFAULT_LABEL = "Delete row and 4 linked rows, clear 5 references"
+
+
+@pytest.mark.playwright
+def test_row_delete_dialog_lists_links_and_deletes_them(page, m2m_server):
+    assert m2m_movie_references(m2m_server, 1) == MOVIE_1_REFERENCES
+    dialog = open_m2m_delete_dialog(page, m2m_server, 1)
+    wait_for_delete_references(page)
+    # One line, collapsed, that opens to a line per relationship
+    linked = dialog.locator("details.row-delete-linked")
+    assert linked.locator("summary").inner_text() == "Linked to 6 rows via 4 tables"
+    assert linked.get_attribute("open") is None
+    # Focus stays on the Delete button while it loads, which says what it
+    # will do
+    assert page.evaluate("document.activeElement.textContent") == (
+        MOVIE_1_DEFAULT_LABEL
+    )
+    linked.locator("summary").click()
+    assert dialog.locator(".row-delete-links li").all_inner_texts() == [
+        "1 genres row via movie_genres",
+        "2 people rows via movie_actors, including role",
+        "1 people row via movie_crew, including job, department and credited",
+        "2 users rows via reviews (3 reviews rows), including stars and body",
+    ]
+    # References that can't be cleared: a warning each, with a link and the
+    # reason
+    warnings = dialog.locator(".row-delete-warnings li")
+    assert warnings.all_inner_texts() == [
+        (
+            "1 posters row references this row through movie_id, which you "
+            "don't have permission to change, and will be left pointing at "
+            "this deleted row's old ID."
+        ),
+        (
+            "1 screenings row references this row through movie_id, which "
+            "can't be blank, and will be left pointing at this deleted row's "
+            "old ID."
+        ),
+    ]
+    assert (
+        warnings.nth(1).locator("a").get_attribute("href")
+        == "/m2m/screenings?movie_id=1"
+    )
+    assert warnings.nth(1).locator("code").inner_text() == "movie_id"
+    # What leaving a checkbox unticked does is said once, above them all
+    assert dialog.locator("#row-delete-options-intro").inner_text() == (
+        "Anything left unticked stays behind, pointing at this deleted row's " "old ID."
+    )
+    checkbox = dialog.get_by_role("checkbox", name="Also delete 4 linked rows")
+    assert checkbox.is_checked()
+    assert checkbox.get_attribute("aria-describedby") == (
+        "row-delete-options-intro row-delete-links-note"
+    )
+    assert dialog.locator("#row-delete-links-note").inner_text() == (
+        "1 movie_genres row, 2 movie_actors rows and 1 movie_crew row."
+    )
+    # reviews is configured, but its rows hold data of their own: a choice,
+    # keeping them and clearing their movie_id by default
+    group = dialog.get_by_role("group", name="3 reviews rows")
+    assert group.locator("legend").inner_text() == (
+        "3 reviews rows (each has its own stars and body)"
+    )
+    assert group.locator("label").all_inner_texts() == [
+        "Keep them, and clear their movie_id",
+        "Delete them",
+        "Leave them pointing at this deleted row's old ID",
+    ]
+    assert group.get_by_role(
+        "radio", name="Keep them, and clear their movie_id"
+    ).is_checked()
+    # trailers is an ordinary reference that can be cleared: ticked
+    clear = dialog.get_by_role("checkbox", name="Clear movie_id in 2 trailers rows")
+    assert clear.is_checked()
+    assert dialog.locator("#row-delete-clear-note-0").inner_text() == (
+        "The rows are kept, but will no longer say which movies row they "
+        "belonged to."
+    )
+    # The notes are not live regions: they never change
+    assert dialog.locator(".row-delete-links-note[aria-live]").count() == 0
+    # The warning is part of the dialog's description
+    assert dialog.get_attribute("aria-describedby") == "row-delete-message"
+    assert dialog.locator("#row-delete-message .row-delete-links").count() == 1
+
+    with page.expect_request("**/1/-/delete") as request:
+        dialog.locator(".row-delete-confirm").click()
+    assert json.loads(request.value.post_data) == {
+        "delete_m2m": ["movie_genres", "movie_actors", "movie_crew"],
+        "clear_references": ["reviews.movie_id", "trailers.movie_id"],
+    }
+    page.locator(
+        ".row-mutation-status",
+        has_text="Deleted row 1 and 4 links, cleared 5 references.",
+    ).wait_for()
+    page.locator('tr[data-row="1"]').wait_for(state="detached")
+    assert m2m_movie_references(m2m_server, 1) == {
+        **MOVIE_1_REFERENCES,
+        "movies": 0,
+        "movie_genres": 0,
+        "movie_actors": 0,
+        "movie_crew": 0,
+        # Kept, no longer pointing at the movie
+        "reviews": 0,
+        "trailers": 0,
+    }
+
+
+@pytest.mark.playwright
+def test_row_delete_dialog_rows_with_their_own_data(page, m2m_server):
+    dialog = open_m2m_delete_dialog(page, m2m_server, 1)
+    wait_for_delete_references(page)
+    confirm = dialog.locator(".row-delete-confirm")
+    outcome = dialog.locator(".row-delete-outcome")
+    notes = dialog.locator(".row-delete-options")
+    notes_before = notes.inner_text()
+    group = dialog.get_by_role("group", name="3 reviews rows")
+    assert confirm.inner_text() == MOVIE_1_DEFAULT_LABEL
+    # Delete them: they count as linked rows, and are not cleared
+    group.get_by_role("radio", name="Delete them").check()
+    assert confirm.inner_text() == "Delete row and 7 linked rows, clear 2 references"
+    assert outcome.inner_text() == ("Delete row and 7 linked rows, clear 2 references.")
+    # Leave them
+    group.get_by_role("radio", name="Leave them pointing").check()
+    assert confirm.inner_text() == "Delete row and 4 linked rows, clear 2 references"
+    dialog.get_by_role("checkbox", name="Also delete 4 linked rows").uncheck()
+    assert confirm.inner_text() == "Delete row, clear 2 references"
+    dialog.get_by_role("checkbox", name="Clear movie_id in 2 trailers rows").uncheck()
+    assert confirm.inner_text() == "Delete row"
+    group.get_by_role("radio", name="Keep them, and clear their movie_id").check()
+    assert confirm.inner_text() == "Delete row, clear 3 references"
+    # The notes and labels say the same whatever is chosen
+    assert notes.inner_text() == notes_before
+    group.get_by_role("radio", name="Delete them").check()
+    assert confirm.inner_text() == "Delete row and 3 linked rows"
+    with page.expect_request("**/1/-/delete") as request:
+        dialog.locator(".row-delete-confirm").click()
+    assert json.loads(request.value.post_data) == {"delete_m2m": ["reviews"]}
+    page.locator(
+        ".row-mutation-status", has_text="Deleted row 1 and 3 links."
+    ).wait_for()
+    assert m2m_movie_references(m2m_server, 1) == {
+        **MOVIE_1_REFERENCES,
+        "movies": 0,
+        "reviews": 0,
+        "all_reviews": 0,
+    }
+
+
+@pytest.mark.playwright
+def test_row_delete_dialog_unchecked_leaves_links(page, m2m_server):
+    # From the row page, with Row actions
+    page.goto(f"{m2m_server}m2m/movies/1")
+    page.locator(".row-page-actions summary").first.click()
+    page.locator('button[data-row-action="delete"]').click()
+    dialog = page.locator("#row-delete-dialog")
+    dialog.wait_for()
+    wait_for_delete_references(page)
+    checkbox = dialog.get_by_role("checkbox", name="Also delete 4 linked rows")
+    note = dialog.locator("#row-delete-links-note")
+    note_before = note.inner_text()
+    confirm = dialog.locator(".row-delete-confirm")
+    assert confirm.inner_text() == MOVIE_1_DEFAULT_LABEL
+    checkbox.uncheck()
+    dialog.get_by_role("checkbox", name="Clear movie_id in 2 trailers rows").uncheck()
+    dialog.get_by_role("radio", name="Leave them pointing").check()
+    assert note.inner_text() == note_before
+    assert confirm.inner_text() == "Delete row"
+    with page.expect_request("**/1/-/delete?_redirect_to_table=1") as request:
+        dialog.locator(".row-delete-confirm").click()
+    # Exactly the request the dialog sent before
+    assert request.value.post_data is None
+    page.wait_for_url(f"{m2m_server}m2m/movies")
+    assert m2m_movie_references(m2m_server, 1) == {**MOVIE_1_REFERENCES, "movies": 0}
+
+
+@pytest.mark.playwright
+def test_row_delete_dialog_row_page_deletes_links(page, m2m_server):
+    page.goto(f"{m2m_server}m2m/movies/1")
+    page.locator(".row-page-actions summary").first.click()
+    page.locator('button[data-row-action="delete"]').click()
+    dialog = page.locator("#row-delete-dialog")
+    dialog.wait_for()
+    wait_for_delete_references(page)
+    dialog.locator(".row-delete-confirm").click()
+    page.wait_for_url(f"{m2m_server}m2m/movies")
+    assert (
+        "Deleted row 1 (Alien) and 4 links, cleared 5 references"
+        in page.locator(".message-info").inner_text()
+    )
+    references = m2m_movie_references(m2m_server, 1)
+    assert (references["movie_actors"], references["trailers"]) == (0, 0)
+
+
+@pytest.mark.playwright
+def test_row_delete_dialog_linked_list_collapsed_by_default(page, m2m_server):
+    dialog = open_m2m_delete_dialog(page, m2m_server, 1)
+    wait_for_delete_references(page)
+    linked = dialog.locator("details.row-delete-linked")
+    summary = linked.locator("summary")
+    # Inside the dialog's description, collapsed, the lines not shown
+    assert dialog.locator("#row-delete-message details.row-delete-linked").count() == 1
+    assert linked.get_attribute("open") is None
+    assert dialog.locator(".row-delete-links li").first.is_hidden()
+    # The warnings about rows left dangling are never collapsed
+    assert dialog.locator(".row-delete-warnings li").first.is_visible()
+    # Opens with a click, or from the keyboard
+    summary.click()
+    assert linked.get_attribute("open") == ""
+    assert dialog.locator(".row-delete-links li").nth(3).is_visible()
+    summary.click()
+    assert linked.get_attribute("open") is None
+    summary.focus()
+    page.keyboard.press("Enter")
+    assert linked.get_attribute("open") == ""
+    # Opening it changes nothing that would be deleted
+    assert dialog.locator(".row-delete-confirm").inner_text() == (MOVIE_1_DEFAULT_LABEL)
+
+
+def scrollable_regions_in_delete_dialog(page):
+    return page.evaluate(
+        """() => [...document.querySelectorAll('#row-delete-dialog, #row-delete-dialog *')]
+        .filter(el => {
+            const style = getComputedStyle(el);
+            return /(auto|scroll)/.test(style.overflowY)
+                && el.scrollHeight > el.clientHeight + 1;
+        })
+        .map(el => el.className)"""
+    )
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("height", [844, 600])
+def test_row_delete_dialog_options_scroll_into_view_on_a_phone(
+    page, m2m_server, height
+):
+    page.set_viewport_size({"width": 390, "height": height})
+    dialog = open_m2m_delete_dialog(page, m2m_server, 1)
+    wait_for_delete_references(page)
+    # Measure after the dialog's opening animation
+    dialog.evaluate(
+        "d => Promise.all(d.getAnimations({subtree: true}).map(a => a.finished))"
+    )
+    # Open the list too, so there is the most to scroll past
+    dialog.locator(".row-delete-linked-summary").click()
+    # One scrolling area at most: the body, with the options inside it
+    regions = scrollable_regions_in_delete_dialog(page)
+    assert regions in ([], ["row-delete-body"])
+    if height == 600:
+        assert regions == ["row-delete-body"]
+    assert dialog.locator(".row-delete-body .row-delete-options").count() == 1
+    body = dialog.locator(".row-delete-body").bounding_box()
+    footer = dialog.locator(".modal-footer").bounding_box()
+    dialog_box = dialog.bounding_box()
+    assert footer["y"] + footer["height"] <= height
+    # Every control and note can be scrolled into view above the buttons,
+    # and none is cut off at the sides
+    for selector in (
+        "#row-delete-options-intro",
+        "#row-delete-links-note",
+        ".row-delete-data-option label >> nth=2",
+        ".row-delete-clear-checkbox",
+        "#row-delete-clear-note-0",
+    ):
+        locator = dialog.locator(selector)
+        locator.evaluate("el => el.scrollIntoView({block: 'nearest'})")
+        box = locator.bounding_box()
+        assert box["y"] >= body["y"] - 1
+        assert box["y"] + box["height"] <= body["y"] + body["height"] + 1
+        assert box["x"] >= dialog_box["x"]
+        assert box["x"] + box["width"] <= dialog_box["x"] + dialog_box["width"]
+        # The buttons have not moved
+        assert dialog.locator(".modal-footer").bounding_box() == footer
+    # The longest Delete label fits, with Cancel, inside the dialog
+    dialog.get_by_role("radio", name="Delete them").check()
+    assert dialog.locator(".row-delete-confirm").inner_text() == (
+        "Delete row and 7 linked rows, clear 2 references"
+    )
+    box = dialog.bounding_box()
+    for selector in (".row-delete-cancel", ".row-delete-confirm"):
+        button = dialog.locator(selector)
+        button_box = button.bounding_box()
+        assert button_box["x"] >= box["x"]
+        assert button_box["x"] + button_box["width"] <= box["x"] + box["width"]
+        assert button_box["y"] + button_box["height"] <= box["y"] + box["height"]
+        assert page.evaluate(
+            "el => el.scrollWidth <= el.clientWidth", button.element_handle()
+        )
+
+
+@pytest.mark.playwright
+def test_row_delete_dialog_counts_a_self_link_once(page, m2m_server):
+    page.goto(f"{m2m_server}m2m/people?id=5")
+    page.locator('tr[data-row="5"] button[data-row-action="delete"]').click()
+    dialog = page.locator("#row-delete-dialog")
+    wait_for_delete_references(page)
+    summary = dialog.locator(".row-delete-linked-summary")
+    assert summary.inner_text() == "Linked to 5 rows via 2 tables"
+    summary.click()
+    assert dialog.locator(".row-delete-links li").all_inner_texts() == [
+        "2 people rows via follows (followed_id)",
+        "2 people rows via follows (follower_id)",
+        "1 movies row via movie_actors, including role",
+    ]
+    # (5, 5), (5, 6) and (7, 5): three follows rows, not four
+    checkbox = dialog.get_by_role("checkbox", name="Also delete 4 linked rows")
+    assert checkbox.is_checked()
+    assert dialog.locator("#row-delete-links-note").inner_text() == (
+        "3 follows rows and 1 movie_actors row."
+    )
+    assert (
+        dialog.locator(".row-delete-confirm").inner_text()
+        == "Delete row and 4 linked rows"
+    )
+    with page.expect_response("**/5/-/delete") as response:
+        dialog.locator(".row-delete-confirm").click()
+    assert response.value.json()["m2m_deleted"] == {
+        "movie_actors": 1,
+        "follows.followed_id": 2,
+        "follows.follower_id": 1,
+    }
+
+
+@pytest.mark.playwright
+def test_m2m_repeatable_junction_relationship_has_no_link_field(page, m2m_server):
+    # reviews is detected on users, but it is a repeatable junction table,
+    # and not configured there: shown, with no link
+    # field and no links deleted with the row
+    page.goto(f"{m2m_server}m2m/users")
+    page.locator('th[data-m2m="reviews"]').wait_for()
+    page.locator('tr[data-row="1"] button[data-row-action="edit"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    dialog.locator('input[name="name"]').wait_for()
+    page.wait_for_timeout(200)
+    assert dialog.locator(".row-edit-m2m-field").count() == 0
+    page.keyboard.press("Escape")
+    dialog.wait_for(state="hidden")
+    page.locator('tr[data-row="1"] button[data-row-action="delete"]').click()
+    dialog = page.locator("#row-delete-dialog")
+    wait_for_delete_references(page)
+    # An ordinary reference, which is never deleted, but can be cleared
+    assert dialog.locator(".row-delete-links li").count() == 0
+    assert dialog.locator(".row-delete-warnings li").count() == 0
+    assert dialog.locator(".row-delete-references").is_hidden()
+    clear = dialog.get_by_role("checkbox", name="Clear user_id in 2 reviews rows")
+    assert clear.is_checked()
+    assert dialog.locator("#row-delete-clear-note-0").inner_text() == (
+        "The rows are kept, but will no longer say which users row they " "belonged to."
+    )
+    # With only one checkbox, the sentence above it is about that one
+    assert dialog.locator("#row-delete-options-intro").inner_text() == (
+        "If the box below is left unticked, those rows keep pointing at this "
+        "deleted row's old ID."
+    )
+    confirm = dialog.locator(".row-delete-confirm")
+    assert confirm.inner_text() == "Delete row, clear 2 references"
+    clear.uncheck()
+    assert confirm.inner_text() == "Delete row"
+    assert dialog.locator(".row-delete-outcome").inner_text() == "Delete row."
+    clear.check()
+    with page.expect_response("**/1/-/delete") as response:
+        confirm.click()
+    assert json.loads(response.value.request.post_data) == {
+        "clear_references": ["reviews.user_id"]
+    }
+    assert response.value.json()["references_cleared"] == {"reviews.user_id": 2}
+    page.locator(
+        ".row-mutation-status", has_text="Deleted row 1, cleared 2 references."
+    ).wait_for()
+
+
+@pytest.fixture
+def m2m_hidden_junction_server(tmp_path):
+    # posts shows only post_cats: post_tags and post_refs are plain junction
+    # tables hidden by the m2m configuration, and the anonymous
+    # actor cannot delete post_refs rows
+    db_path = tmp_path / "hidden.db"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript("""
+        create table posts (id integer primary key, title text);
+        create table tags (id integer primary key, name text);
+        create table cats (id integer primary key, name text);
+        create table post_tags (
+            id integer primary key,
+            post_id integer references posts(id),
+            tag_id integer references tags(id)
+        );
+        create table post_refs (
+            id integer primary key,
+            post_id integer references posts(id),
+            ref_id integer references posts(id)
+        );
+        create table post_cats (
+            post_id integer references posts(id),
+            cat_id integer references cats(id),
+            primary key (post_id, cat_id)
+        );
+        create table comments (
+            id integer primary key,
+            post_id integer references posts(id),
+            body text
+        );
+        insert into posts values (1, 'One'), (2, 'Two');
+        insert into tags values (1, 'a'), (2, 'b');
+        insert into cats values (1, 'x');
+        insert into post_tags (post_id, tag_id) values (1, 1), (1, 2);
+        insert into post_refs (post_id, ref_id) values (1, 2);
+        insert into post_cats values (1, 1);
+        insert into comments (post_id, body) values (1, 'Hi');
+        """)
+        conn.commit()
+    finally:
+        conn.close()
+    config_path = tmp_path / "datasette.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "databases": {
+                    "hidden": {
+                        "permissions": {"update-row": True, "delete-row": True},
+                        "tables": {
+                            "posts": {"m2m": ["post_cats"]},
+                            "post_refs": {"permissions": {"delete-row": False}},
+                        },
+                    }
+                }
+            }
+        )
+    )
+    port = find_free_port()
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "datasette",
+            str(db_path),
+            "--config",
+            str(config_path),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        wait_for_server(process, url)
+        yield url
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("m2m_unavailable", (False, True))
+def test_row_delete_dialog_hidden_junction_is_deleted_not_cleared(
+    page, m2m_hidden_junction_server, m2m_unavailable
+):
+    # A junction table that the m2m extra does not list, because the m2m
+    # configuration hides it, or because relationships could not be worked
+    # out at all (m2m_error), is still offered as linked rows to delete,
+    # never as a foreign key to clear
+    server = m2m_hidden_junction_server
+    if m2m_unavailable:
+
+        def degrade(route):
+            response = route.fetch()
+            data = response.json()
+            data["m2m"] = {}
+            data["m2m_error"] = "Could not detect many-to-many relationships"
+            route.fulfill(response=response, json=data)
+
+        page.route(lambda url: "_extra=m2m" in url, degrade)
+    page.goto(f"{server}hidden/posts?id=1")
+    page.locator('tr[data-row="1"] button[data-row-action="delete"]').click()
+    dialog = page.locator("#row-delete-dialog")
+    wait_for_delete_references(page)
+    # post_cats (1 row) and post_tags (2 rows); comments is an ordinary
+    # reference, so it can still be cleared
+    assert dialog.locator(".row-delete-links-checkbox-label").inner_text() == (
+        "Also delete 3 linked rows"
+    )
+    assert dialog.locator(".row-delete-links-checkbox").is_checked()
+    assert [
+        checkbox.get_attribute("value")
+        for checkbox in dialog.locator(".row-delete-clear-checkbox").all()
+    ] == ["comments.post_id"]
+    # post_refs rows cannot be deleted by this actor: a warning, no Clear
+    left = dialog.locator(".row-delete-links-left li").all_inner_texts()
+    assert len(left) == 1 and "via post_refs" in left[0]
+    with page.expect_request(
+        lambda request: request.method == "POST" and "/-/delete" in request.url
+    ) as request:
+        dialog.locator(".row-delete-confirm").click()
+    body = json.loads(request.value.post_data)
+    assert sorted(body["delete_m2m"]) == ["post_cats", "post_tags"]
+    assert body["clear_references"] == ["comments.post_id"]
+    dialog.wait_for(state="hidden")
+    counts = httpx2.get(
+        f"{server}hidden/-/query.json",
+        params={
+            "sql": "select (select count(*) from post_tags) as post_tags, "
+            "(select count(*) from post_refs where post_id = 1) as post_refs",
+            "_shape": "array",
+        },
+    ).json()[0]
+    assert counts == {"post_tags": 0, "post_refs": 1}
+
+
+@pytest.mark.playwright
+def test_row_delete_dialog_junction_unknown_clears_are_unticked(
+    page, m2m_hidden_junction_server
+):
+    # When the server could not work out which tables are junction tables,
+    # a junction table's foreign key arrives as an ordinary reference.
+    # Clearing it would leave junction rows with a null key, so no Clear
+    # checkbox starts ticked
+    server = m2m_hidden_junction_server
+
+    def degrade(route):
+        response = route.fetch()
+        data = response.json()
+        data["m2m"] = {}
+        data["m2m_error"] = "Could not detect many-to-many relationships"
+        for item in data["foreign_key_details"]:
+            item.update(
+                {
+                    "junction": False,
+                    "m2m": None,
+                    "m2m_table": None,
+                    "m2m_column": None,
+                    "junction_kind": None,
+                    "can_remove": None,
+                    "junction_unknown": True,
+                }
+            )
+        route.fulfill(response=response, json=data)
+
+    page.route(lambda url: "_extra=m2m" in url, degrade)
+    page.goto(f"{server}hidden/posts?id=1")
+    page.locator('tr[data-row="1"] button[data-row-action="delete"]').click()
+    dialog = page.locator("#row-delete-dialog")
+    wait_for_delete_references(page)
+    checkboxes = dialog.locator(".row-delete-clear-checkbox")
+    values = [checkbox.get_attribute("value") for checkbox in checkboxes.all()]
+    assert "post_tags.post_id" in values and "comments.post_id" in values
+    assert not any(checkbox.is_checked() for checkbox in checkboxes.all())
+    # The note is the usual one
+    assert "will no longer say which posts row" in (
+        dialog.locator(".row-delete-clear-option").first.inner_text()
+    )
+    # Only what the user ticks is cleared
+    dialog.locator('.row-delete-clear-checkbox[value="comments.post_id"]').check()
+    with page.expect_request(
+        lambda request: request.method == "POST" and "/-/delete" in request.url
+    ) as request:
+        dialog.locator(".row-delete-confirm").click()
+    body = json.loads(request.value.post_data)
+    assert body["clear_references"] == ["comments.post_id"]
+    dialog.wait_for(state="hidden")
+
+
+@pytest.mark.playwright
+def test_row_delete_dialog_with_nothing_pointing_at_the_row(page, m2m_server):
+    response = httpx2.post(
+        f"{m2m_server}m2m/movies/-/insert",
+        json={"row": {"id": 3, "title": "Cube"}},
+    )
+    assert response.status_code == 201, response.text
+    dialog = open_m2m_delete_dialog(page, m2m_server, 3)
+    wait_for_delete_references(page)
+    assert dialog.locator(".row-delete-references").is_hidden()
+    assert visible_delete_options(dialog) == 0
+    assert dialog.locator(".row-delete-options-intro").is_hidden()
+    assert dialog.locator(".row-delete-message").inner_text() == (
+        "Cube\n\nThis can't be undone."
+    )
+    assert dialog.locator(".row-delete-confirm").inner_text() == "Delete row"
+
+
+@pytest.mark.playwright
+def test_row_delete_dialog_lookup_failure_still_deletes(page, m2m_server):
+    page.route("**/m2m/movies/1.json?*", lambda route: route.abort())
+    dialog = open_m2m_delete_dialog(page, m2m_server, 1)
+    dialog.locator(".row-delete-warning").wait_for()
+    assert dialog.locator(".row-delete-warning").inner_text() == (
+        "Links and references to this row could not be checked. Deleting it "
+        "may leave rows in other tables pointing at this deleted row's old ID."
+    )
+    assert visible_delete_options(dialog) == 0
+    # Nothing to say about links it could not check
+    assert dialog.locator(".row-delete-confirm").inner_text() == "Delete"
+    with page.expect_request("**/1/-/delete") as request:
+        dialog.locator(".row-delete-confirm").click()
+    # Neither delete_m2m nor clear_references
+    assert request.value.post_data is None
+    page.locator(".row-mutation-status", has_text="Deleted row 1.").wait_for()
+    assert m2m_movie_references(m2m_server, 1) == {**MOVIE_1_REFERENCES, "movies": 0}
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("lookup", ("succeeds", "fails"))
+def test_row_delete_dialog_cannot_confirm_before_lookup(page, m2m_server, lookup):
+    # Confirming before the lookup returns would send no body, deleting the
+    # row and leaving its links behind
+    held = []
+    page.route("**/m2m/movies/1.json?*", lambda route: held.append(route))
+    deletes = []
+    page.on(
+        "request",
+        lambda request: deletes.append(request) if "/-/delete" in request.url else None,
+    )
+    dialog = open_m2m_delete_dialog(page, m2m_server, 1)
+    while not held:
+        page.wait_for_timeout(20)
+    confirm = dialog.locator(".row-delete-confirm")
+    # The loading state, with the Delete button focused but unavailable
+    dialog.locator(".row-delete-references-loading").wait_for()
+    assert confirm.get_attribute("aria-disabled") == "true"
+    assert page.evaluate(
+        "document.activeElement === document.querySelector('.row-delete-confirm')"
+    )
+    page.keyboard.press("Enter")
+    # Playwright's click() waits for an aria-disabled button to be enabled
+    confirm.dispatch_event("click")
+    page.wait_for_timeout(300)
+    assert deletes == []
+    assert dialog.is_visible()
+    assert m2m_movie_references(m2m_server, 1) == MOVIE_1_REFERENCES
+    # Cancel still works while it loads
+    assert dialog.locator(".row-delete-cancel").is_enabled()
+    if lookup == "fails":
+        held[0].abort()
+        dialog.locator(".row-delete-warning").wait_for()
+        expected_label = "Delete"
+    else:
+        held[0].continue_()
+        wait_for_delete_references(page)
+        expected_label = MOVIE_1_DEFAULT_LABEL
+    page.wait_for_function(
+        "!document.querySelector('.row-delete-confirm')"
+        ".hasAttribute('aria-disabled')"
+    )
+    # Focus has not moved, and screen readers are told it can now be used
+    assert page.evaluate(
+        "document.activeElement === document.querySelector('.row-delete-confirm')"
+    )
+    assert confirm.inner_text() == expected_label
+    assert dialog.locator(".row-delete-outcome").inner_text() == expected_label + "."
+    with page.expect_request("**/1/-/delete*") as request:
+        page.keyboard.press("Enter")
+    if lookup == "fails":
+        # The documented behaviour when the lookup fails: no link options
+        assert request.value.post_data is None
+    else:
+        assert json.loads(request.value.post_data)["delete_m2m"] == [
+            "movie_genres",
+            "movie_actors",
+            "movie_crew",
+        ]
+    assert len(deletes) == 1
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("counts", ("capped", "timed_out"))
+def test_row_delete_dialog_capped_and_uncounted_references(page, m2m_server, counts):
+    # foreign_key_tables counts stop at 10,000, and are all null if counting
+    # times out. The dialog joins them to foreign_key_details.
+    def rewrite(route):
+        response = route.fetch()
+        data = response.json()
+        assert "foreign_key_details" in data
+        for item in data["foreign_key_tables"]:
+            if counts == "capped":
+                if item["count"]:
+                    item["count"] = 10000
+                    item["count_capped"] = True
+            else:
+                item["count"] = None
+                item["count_capped"] = False
+        route.fulfill(response=response, json=data)
+
+    page.route(
+        lambda url: "/m2m/movies/1.json" in url and "foreign_key_tables" in url,
+        rewrite,
+    )
+    dialog = open_m2m_delete_dialog(page, m2m_server, 1)
+    wait_for_delete_references(page)
+    linked = dialog.locator("details.row-delete-linked")
+    assert linked.locator("summary").inner_text() == "Linked to 6 rows via 4 tables"
+    linked.locator("summary").click()
+    links = dialog.locator(".row-delete-links li").all_inner_texts()
+    warnings = dialog.locator(".row-delete-warnings li").all_inner_texts()
+    clear = dialog.locator(".row-delete-clear-checkbox")
+    assert clear.count() == 1
+    assert clear.get_attribute("value") == "trailers.movie_id"
+    assert clear.is_checked()
+    assert dialog.get_by_role(
+        "checkbox", name="Clear movie_id in all trailers rows that reference it"
+    ).is_checked()
+    if counts == "capped":
+        assert links == [
+            "1 genres row via movie_genres (10,000+ movie_genres rows)",
+            (
+                "2 people rows via movie_actors (10,000+ movie_actors rows), "
+                "including role"
+            ),
+            (
+                "1 people row via movie_crew (10,000+ movie_crew rows), including "
+                "job, department and credited"
+            ),
+            (
+                "2 users rows via reviews (10,000+ reviews rows), including stars "
+                "and body"
+            ),
+        ]
+        assert warnings == [
+            (
+                "10,000+ posters rows reference this row through movie_id, which "
+                "you don't have permission to change, and will be left pointing "
+                "at this deleted row's old ID."
+            ),
+            (
+                "10,000+ screenings rows reference this row through movie_id, "
+                "which can't be blank, and will be left pointing at this deleted "
+                "row's old ID."
+            ),
+        ]
+        assert dialog.locator(".row-delete-links-checkbox-label").inner_text() == (
+            "Also delete all linked rows"
+        )
+        assert dialog.locator("#row-delete-links-note").inner_text() == (
+            "All its movie_genres rows, all its movie_actors rows and all its "
+            "movie_crew rows."
+        )
+        assert dialog.locator(".row-delete-confirm").inner_text() == (
+            "Delete row and all linked rows, clear all references"
+        )
+    else:
+        # The m2m extra still counts the related rows
+        assert links == [
+            "1 genres row via movie_genres",
+            "2 people rows via movie_actors, including role",
+            "1 people row via movie_crew, including job, department and credited",
+            "2 users rows via reviews, including stars and body",
+        ]
+        assert warnings == [
+            (
+                "posters rows may reference this row through movie_id, which you "
+                "don't have permission to change, and would be left pointing at "
+                "this deleted row's old ID. They could not be counted."
+            ),
+            (
+                "screenings rows may reference this row through movie_id, which "
+                "can't be blank, and would be left pointing at this deleted row's "
+                "old ID. They could not be counted."
+            ),
+        ]
+        assert dialog.locator(".row-delete-links-checkbox-label").inner_text() == (
+            "Also delete 4 linked rows"
+        )
+        assert dialog.locator(".row-delete-confirm").inner_text() == (
+            "Delete row and 4 linked rows, clear all references"
+        )
+        # reviews can link the same pair of rows twice, so the 2 users the
+        # m2m extra counted do not say how many reviews rows there are
+        legend = dialog.locator(".row-delete-data-legend")
+        assert legend.inner_text() == (
+            "All its reviews rows (each has its own stars and body)"
+        )
+        dialog.get_by_role("radio", name="Delete them").check()
+        assert dialog.locator(".row-delete-confirm").inner_text() == (
+            "Delete row and all linked rows, clear all references"
+        )
+        dialog.get_by_role("radio", name="Keep them").check()
+    with page.expect_request("**/1/-/delete") as request:
+        dialog.locator(".row-delete-confirm").click()
+    assert json.loads(request.value.post_data) == {
+        "delete_m2m": ["movie_genres", "movie_actors", "movie_crew"],
+        "clear_references": ["reviews.movie_id", "trailers.movie_id"],
+    }
+
+
+@pytest.fixture
+def m2m_schema_server(tmp_path):
+    # For the Relationships sections of the create and alter table dialogs
+    yield from _m2m_schema_server(tmp_path)
+
+
+@pytest.fixture
+def m2m_schema_server_hidden(tmp_path):
+    # The same, with movies_tags hidden from the anonymous actor
+    yield from _m2m_schema_server(tmp_path, {"movies_tags": {"allow": False}})
+
+
+@pytest.fixture
+def m2m_schema_server_two_databases(tmp_path):
+    # The same, with a pairs table that has a compound primary key, and a
+    # second database that also has a tags table
+    yield from _m2m_schema_server(
+        tmp_path,
+        extra_sql="create table pairs (a integer, b integer, primary key (a, b));",
+        other_database=True,
+    )
+
+
+def _m2m_schema_server(tmp_path, extra_tables=None, extra_sql="", other_database=False):
+    db_path = tmp_path / "m2m.db"
+    extra_paths = []
+    if other_database:
+        other_path = tmp_path / "other.db"
+        conn = sqlite3.connect(other_path)
+        conn.executescript("""
+        create table tags (id integer primary key, tag text);
+        create table only_other (id integer primary key);
+        """)
+        conn.close()
+        extra_paths.append(str(other_path))
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript("""
+        create table movies (id integer primary key, title text);
+        create table tags (id integer primary key, tag text);
+        create table genres (slug text primary key, name text);
+        create table people (id integer primary key, name text);
+        create table movie_actors (
+            movie_id integer not null references movies(id),
+            person_id integer not null references people(id),
+            role text,
+            primary key (movie_id, person_id)
+        );
+        -- A repeatable junction table: listed, but can't be removed there
+        create table reviews (
+            id integer primary key,
+            movie_id integer references movies(id),
+            person_id integer references people(id),
+            stars integer
+        );
+        create index reviews_movie on reviews(movie_id);
+        create table movies_tags (id integer primary key);
+        insert into movies values (1, 'Alien'), (2, 'Brazil');
+        insert into tags values (1, 'space'), (2, 'dystopia');
+        insert into people values (1, 'Ann'), (2, 'Bo');
+        insert into movie_actors values (1, 1, 'Lead'), (2, 1, null), (2, 2, null);
+        """ + extra_sql)
+        conn.commit()
+    finally:
+        conn.close()
+    config_path = tmp_path / "datasette.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "databases": {
+                    "m2m": {
+                        "permissions": {
+                            "insert-row": True,
+                            "update-row": True,
+                            "delete-row": True,
+                            "create-table": True,
+                            "alter-table": True,
+                            "drop-table": True,
+                        },
+                        "tables": {
+                            "people": {"m2m": ["movie_actors"]},
+                            **(extra_tables or {}),
+                        },
+                    }
+                }
+            }
+        )
+    )
+    port = find_free_port()
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "datasette",
+            str(db_path),
+            *extra_paths,
+            "--config",
+            str(config_path),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        wait_for_server(process, url)
+        yield url
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def open_alter_dialog(page, url):
+    page.goto(url)
+    page.locator("details.actions-menu-links summary").first.click()
+    page.locator('button[data-table-action="alter-table"]').click()
+    dialog = page.locator("#table-alter-dialog")
+    dialog.locator(".m2m-schema-section .m2m-schema-add").wait_for()
+    return dialog
+
+
+def pick_m2m_other(dialog, prefix, table):
+    """
+    Chooses the table to link to in a Relationships form: "self" or "new"
+    for those choices, or a table, found by typing its name in the search
+    box and clicking its suggestion. prefix is "table-alter" or
+    "table-create".
+    """
+    if table in ("self", "new"):
+        dialog.locator(f"#{prefix}-m2m-kind-{table}").check()
+        return
+    search = dialog.locator(f"#{prefix}-m2m-other")
+    search.fill(table)
+    dialog.locator(
+        f'#{prefix}-m2m-other-listbox [role="option"][data-value="{table}"]'
+    ).click()
+    expect(search).to_have_value(table)
+    assert dialog.locator(f"#{prefix}-m2m-kind-existing").is_checked()
+
+
+def m2m_names(server, table):
+    return list(httpx2.get(f"{server}m2m/{table}.json?_extra=m2m").json()["m2m"])
+
+
+def m2m_table_names(server):
+    return {
+        row[0]
+        for row in httpx2.get(
+            f"{server}m2m/-/query.json",
+            params={"sql": "select name from sqlite_master", "_shape": "arrays"},
+        ).json()["rows"]
+    }
+
+
+def expect(locator):
+    from playwright.sync_api import expect
+
+    return expect(locator)
+
+
+def review_lines(dialog):
+    return [
+        " ".join(text.split())
+        for text in dialog.locator(".table-alter-review-list > li").all_inner_texts()
+    ]
+
+
+def hold_m2m_lookups(page):
+    """
+    Holds the dialogs' /-/schema.json name lookups until the test answers
+    them: returns a dict of held routes by table name
+    """
+    held = {}
+
+    def hold(route):
+        held[route.request.url.split("/")[-3]] = route
+
+    page.route("**/-/schema.json", hold)
+    return held
+
+
+def wait_for_held(page, held, name):
+    while name not in held:
+        page.wait_for_timeout(20)
+    return held.pop(name)
+
+
+def settle_m2m_lookups(page):
+    # Lets the dialog act on a lookup response that has arrived
+    page.evaluate("() => new Promise((resolve) => setTimeout(resolve, 50))")
+
+
+def fulfill_lookup(page, route, status):
+    with page.expect_response(route.request.url):
+        route.fulfill(
+            status=status,
+            content_type="application/json",
+            body=json.dumps({"ok": status == 200}),
+        )
+    settle_m2m_lookups(page)
+
+
+@pytest.mark.playwright
+def test_m2m_dialog_lookup_suggests_next_free_name(page, m2m_schema_server):
+    # The suggested name shows at once, and is looked up: movies_tags is
+    # taken, so it becomes movies_tags_2 once that is found to be free
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
+    held = hold_m2m_lookups(page)
+    dialog.locator(".m2m-schema-add").click()
+    pick_m2m_other(dialog, "table-alter", "tags")
+    junction = dialog.locator("#table-alter-m2m-junction")
+    first = wait_for_held(page, held, "movies_tags")
+    assert junction.input_value() == "movies_tags"
+    first.continue_()
+    second = wait_for_held(page, held, "movies_tags_2")
+    second.continue_()
+    expect(junction).to_have_value("movies_tags_2")
+    settle_m2m_lookups(page)
+    assert held == {}
+    # A name typed in a text field is looked up once typing stops
+    pick_m2m_other(dialog, "table-alter", "new")
+    dialog.locator("#table-alter-m2m-new-table").press_sequentially("awards")
+    expect(junction).to_have_value("awards_movies")
+    route = wait_for_held(page, held, "awards_movies")
+    fulfill_lookup(page, route, 404)
+    assert junction.input_value() == "awards_movies"
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("failure", ["403", "network"])
+def test_m2m_dialog_lookup_failure_keeps_name(page, m2m_schema_server, failure):
+    # A lookup that cannot tell leaves the suggested name as it is. The
+    # request leaves the name out, so the server chooses: movies_tags is
+    # taken, so it creates movies_tags_2
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
+    held = hold_m2m_lookups(page)
+    section = dialog.locator(".m2m-schema-section")
+    section.locator(".m2m-schema-add").click()
+    pick_m2m_other(dialog, "table-alter", "tags")
+    route = wait_for_held(page, held, "movies_tags")
+    if failure == "403":
+        fulfill_lookup(page, route, 403)
+    else:
+        with page.expect_event("requestfailed"):
+            route.abort()
+        settle_m2m_lookups(page)
+    junction = dialog.locator("#table-alter-m2m-junction")
+    assert junction.input_value() == "movies_tags"
+    assert held == {}
+    section.locator(".m2m-schema-inline-add").click()
+    dialog.locator(".table-alter-save").click()
+    dialog.locator(".table-alter-review-intro").wait_for()
+    with (
+        page.expect_request("**/m2m/movies/-/alter") as request,
+        page.expect_navigation(),
+    ):
+        dialog.locator(".table-alter-save").click()
+    assert json.loads(request.value.post_data)["operations"] == [
+        {"op": "add_m2m", "args": {"other_table": "tags"}}
+    ]
+    assert "movies_tags_2" in m2m_names(m2m_schema_server, "movies")
+
+
+@pytest.mark.playwright
+def test_m2m_dialog_index_name_clash_reported_by_server(page, m2m_schema_server):
+    # Indexes are not looked up: the server refuses the name
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
+    section = dialog.locator(".m2m-schema-section")
+    section.locator(".m2m-schema-add").click()
+    pick_m2m_other(dialog, "table-alter", "genres")
+    dialog.locator("#table-alter-m2m-junction").fill("reviews_movie")
+    section.locator(".m2m-schema-inline-add").click()
+    dialog.locator(".table-alter-save").click()
+    dialog.locator(".table-alter-review-intro").wait_for()
+    dialog.locator(".table-alter-save").click()
+    error = dialog.locator(".table-alter-error")
+    error.wait_for()
+    assert (
+        "Cannot create junction table reviews_movie: an index named reviews_movie "
+        "already exists"
+    ) in error.inner_text()
+    dialog.get_by_role("button", name="Back").click()
+    assert section.locator('.m2m-schema-item[data-junction="reviews_movie"]').count()
+
+
+@pytest.mark.playwright
+def test_m2m_dialog_lookup_keeps_typed_name(page, m2m_schema_server):
+    # A name typed while the suggestion is being looked up is kept
+    page.goto(f"{m2m_schema_server}m2m")
+    page.locator("details.actions-menu-links summary").click()
+    page.locator('button[data-database-action="create-table"]').click()
+    dialog = page.locator("#table-create-dialog")
+    dialog.wait_for()
+    held = hold_m2m_lookups(page)
+    dialog.locator("#table-create-name").fill("movies")
+    dialog.locator(".m2m-schema-add").click()
+    pick_m2m_other(dialog, "table-create", "tags")
+    junction = dialog.locator("#table-create-m2m-junction")
+    route = wait_for_held(page, held, "movies_tags")
+    assert junction.input_value() == "movies_tags"
+    junction.fill("my_links")
+    fulfill_lookup(page, route, 200)
+    assert junction.input_value() == "my_links"
+
+
+@pytest.mark.playwright
+def test_m2m_dialog_lookup_latest_choice_wins(page, m2m_schema_server):
+    # Choosing another table while the first suggestion is being looked up:
+    # the late answer for the first one does not replace the second
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
+    held = hold_m2m_lookups(page)
+    dialog.locator(".m2m-schema-add").click()
+    pick_m2m_other(dialog, "table-alter", "tags")
+    first = wait_for_held(page, held, "movies_tags")
+    pick_m2m_other(dialog, "table-alter", "genres")
+    junction = dialog.locator("#table-alter-m2m-junction")
+    assert junction.input_value() == "genres_movies"
+    second = wait_for_held(page, held, "genres_movies")
+    fulfill_lookup(page, second, 404)
+    fulfill_lookup(page, first, 200)
+    assert junction.input_value() == "genres_movies"
+    assert held == {}
+
+
+@pytest.mark.playwright
+def test_m2m_alter_dialog_hidden_name(page, m2m_schema_server_hidden):
+    # movies_tags is hidden, so looking it up gives a 403 and the dialog
+    # suggests it. The server chooses the next free name
+    server = m2m_schema_server_hidden
+    dialog = open_alter_dialog(page, f"{server}m2m/movies")
+    section = dialog.locator(".m2m-schema-section")
+    section.locator(".m2m-schema-add").click()
+    with page.expect_response("**/m2m/movies_tags/-/schema.json") as response:
+        pick_m2m_other(dialog, "table-alter", "tags")
+    assert response.value.status == 403
+    junction = dialog.locator("#table-alter-m2m-junction")
+    settle_m2m_lookups(page)
+    assert junction.input_value() == "movies_tags"
+    section.locator(".m2m-schema-inline-add").click()
+    # The first click shows the review, the second applies the changes
+    dialog.locator(".table-alter-save").click()
+    dialog.locator(".table-alter-review-intro").wait_for()
+    with page.expect_navigation():
+        dialog.locator(".table-alter-save").click()
+    assert "movies_tags_2" in m2m_table_names(server)
+    # Typed, a hidden name is refused with the server's error, and the
+    # changes stay in the dialog
+    dialog = open_alter_dialog(page, f"{server}m2m/movies")
+    section.locator(".m2m-schema-add").click()
+    pick_m2m_other(dialog, "table-alter", "genres")
+    junction.fill("movies_tags")
+    section.locator(".m2m-schema-inline-add").click()
+    dialog.locator(".table-alter-save").click()
+    dialog.locator(".table-alter-review-intro").wait_for()
+    dialog.locator(".table-alter-save").click()
+    error = dialog.locator(".table-alter-error")
+    error.wait_for()
+    assert (
+        "Cannot create junction table movies_tags: a table named movies_tags "
+        "already exists"
+    ) in error.inner_text()
+    dialog.get_by_role("button", name="Back").click()
+    assert section.locator('.m2m-schema-item[data-junction="movies_tags"]').count()
+
+
+@pytest.mark.playwright
+def test_m2m_alter_dialog_stages_added_relationship(page, m2m_schema_server):
+    names_before = m2m_table_names(m2m_schema_server)
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
+    section = dialog.locator(".m2m-schema-section")
+    items = section.locator(".m2m-schema-item")
+    assert items.count() == 2
+    actors = section.locator('.m2m-schema-item[data-junction="movie_actors"]')
+    assert "people via movie_actors" in actors.inner_text()
+    assert "3 links" in actors.inner_text()
+    assert "Extra columns: role." in actors.inner_text()
+    reviews = section.locator('.m2m-schema-item[data-junction="reviews"]')
+    assert "Edit or remove this on the reviews table." in reviews.inner_text()
+    assert (
+        reviews.locator("a", has_text="reviews")
+        .last.get_attribute("href")
+        .endswith("/m2m/reviews")
+    )
+    assert reviews.locator("button").count() == 0
+    save = dialog.locator(".table-alter-save")
+    assert save.is_disabled()
+
+    section.locator(".m2m-schema-add").click()
+    other = dialog.locator("#table-alter-m2m-other")
+    assert other.evaluate("node => document.activeElement === node")
+    # The search box suggests the database's tables, the table itself among
+    # them; it and a new table are also choices of their own
+    expect(dialog.locator("#table-alter-m2m-other-listbox")).to_contain_text(
+        "movies (this table)"
+    )
+    assert dialog.locator(".m2m-schema-self-label").inner_text() == (
+        "movies (this table)"
+    )
+    assert dialog.locator('label[for="table-alter-m2m-kind-new"]').inner_text() == (
+        "A new table…"
+    )
+    pick_m2m_other(dialog, "table-alter", "tags")
+    # movies_tags is taken, so the suggestion is the next free name
+    junction = dialog.locator("#table-alter-m2m-junction")
+    expect(junction).to_have_value("movies_tags_2")
+    assert (
+        "movies_id and tags_id"
+        in dialog.locator(".m2m-schema-junction-hint").inner_text()
+    )
+    # A name the dialog has found to exist is refused
+    junction.fill("movies_tags")
+    section.locator(".m2m-schema-inline-add").click()
+    assert (
+        "movies_tags already exists"
+        in dialog.locator(".m2m-schema-field-error").inner_text()
+    )
+    section.locator(".m2m-schema-inline-add").click()
+    junction.fill("movie_tag_links")
+    section.locator(".m2m-schema-inline-add").click()
+    added = section.locator('.m2m-schema-item[data-junction="movie_tag_links"]')
+    assert " ".join(added.locator(".m2m-schema-item-main").text_content().split()) == (
+        "tags via movie_tag_links New"
+    )
+    assert "It is created when you apply the changes" in (
+        section.locator(".m2m-schema-status").inner_text()
+    )
+    assert save.is_enabled()
+    # Nothing has been created yet
+    assert m2m_table_names(m2m_schema_server) == names_before
+
+    # A second one: its suggested name avoids the one already added
+    section.locator(".m2m-schema-add").click()
+    pick_m2m_other(dialog, "table-alter", "tags")
+    expect(junction).to_have_value("movies_tags_2")
+    junction.fill("movie_tag_links")
+    section.locator(".m2m-schema-inline-add").click()
+    assert "movie_tag_links already exists" in (
+        dialog.locator(".m2m-schema-field-error").inner_text()
+    )
+    section.locator(".m2m-schema-inline-cancel").click()
+
+    # Undo takes it off the list
+    added.locator(".m2m-schema-undo").click()
+    assert added.count() == 0
+    assert save.is_disabled()
+    # Cancel discards everything
+    section.locator(".m2m-schema-add").click()
+    pick_m2m_other(dialog, "table-alter", "genres")
+    section.locator(".m2m-schema-inline-add").click()
+    dialog.locator(".table-alter-cancel").click()
+    expect(dialog).to_be_hidden()
+    assert m2m_table_names(m2m_schema_server) == names_before
+    # And it is gone when the dialog is opened again
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
+    assert dialog.locator(".m2m-schema-item").count() == 2
+    assert dialog.locator(".table-alter-save").is_disabled()
+
+
+@pytest.mark.playwright
+def test_m2m_alter_dialog_applies_relationship_with_column_change(
+    page, m2m_schema_server
+):
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
+    requests = []
+    page.on(
+        "request",
+        lambda request: (
+            requests.append(request.url) if request.method == "POST" else None
+        ),
+    )
+    dialog.locator(".table-alter-add-column").click()
+    dialog.locator(".table-alter-column-name").last.fill("year")
+    dialog.locator(".m2m-schema-add").click()
+    pick_m2m_other(dialog, "table-alter", "new")
+    new_table = dialog.locator("#table-alter-m2m-new-table")
+    assert new_table.evaluate("node => document.activeElement === node")
+    new_table.fill("awards")
+    dialog.locator("#table-alter-m2m-label-column").fill("award")
+    assert dialog.locator("#table-alter-m2m-junction").input_value() == (
+        "awards_movies"
+    )
+    assert "text award column" in dialog.locator(".m2m-schema-new-hint").inner_text()
+    # Enter in a field adds it, it does not submit the dialog
+    dialog.locator("#table-alter-m2m-junction").press("Enter")
+    item = dialog.locator('.m2m-schema-item[data-junction="awards_movies"]')
+    assert " ".join(item.locator(".m2m-schema-item-main").text_content().split()) == (
+        "awards via awards_movies new table New"
+    )
+    dialog.locator(".table-alter-save").click()
+    lines = review_lines(dialog)
+    assert lines[-2:] == [
+        "Create table awards with columns id, award.",
+        "Create junction table awards_movies linking movies to awards.",
+    ]
+    assert any(line.startswith("Add column year") for line in lines)
+    assert "If one of them fails, none of them are" in (
+        dialog.locator(".table-alter-review-intro").inner_text()
+    )
+    assert requests == []
+    with page.expect_navigation():
+        dialog.locator(".table-alter-save").click()
+    # One request did everything
+    assert [url for url in requests if "/-/alter" in url] == requests
+    assert len(requests) == 1
+    page.locator('th[data-m2m="awards_movies"]').wait_for()
+    assert "awards_movies" in m2m_names(m2m_schema_server, "movies")
+    data = httpx2.get(f"{m2m_schema_server}m2m/awards.json?_extra=columns").json()
+    assert data["columns"] == ["id", "award"]
+    data = httpx2.get(f"{m2m_schema_server}m2m/movies.json?_extra=columns").json()
+    assert "year" in data["columns"]
+
+
+@pytest.mark.playwright
+def test_m2m_alter_dialog_explicit_config_says_not_shown(page, m2m_schema_server):
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/people")
+    note = dialog.locator(".m2m-schema-note")
+    assert "lists the relationships its pages show" in note.inner_text()
+    dialog.locator(".m2m-schema-add").click()
+    save = dialog.locator(".table-alter-save")
+    assert save.is_disabled()
+    pick_m2m_other(dialog, "table-alter", "tags")
+    # Chosen but not added yet: Review changes adds it
+    assert save.is_enabled()
+    dialog.locator(".m2m-schema-inline-cancel").click()
+    assert save.is_disabled()
+    dialog.locator(".m2m-schema-add").click()
+    pick_m2m_other(dialog, "table-alter", "tags")
+    dialog.locator(".m2m-schema-inline-add").click()
+    item = dialog.locator('.m2m-schema-item[data-junction="people_tags"]')
+    expected = (
+        "Not shown on this table's pages, because its m2m configuration "
+        "lists the relationships to show: add people_tags to that list to "
+        "show it."
+    )
+    assert expected in item.inner_text()
+    dialog.locator(".table-alter-save").click()
+    assert review_lines(dialog) == [
+        "Create junction table people_tags linking people to tags. " + expected
+    ]
+    with page.expect_navigation():
+        dialog.locator(".table-alter-save").click()
+    assert "people_tags" in m2m_table_names(m2m_schema_server)
+    # Not shown, because people lists its relationships
+    assert m2m_names(m2m_schema_server, "people") == ["movie_actors"]
+
+
+@pytest.mark.playwright
+def test_m2m_alter_dialog_removes_relationship(page, m2m_schema_server):
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
+    item = dialog.locator('.m2m-schema-item[data-junction="movie_actors"]')
+    item.locator(".m2m-schema-remove").click()
+    assert "Will be removed" in item.text_content()
+    undo = item.locator(".m2m-schema-undo")
+    assert undo.evaluate("node => document.activeElement === node")
+    # Undo puts it back
+    undo.click()
+    assert "Will be removed" not in item.text_content()
+    assert dialog.locator(".table-alter-save").is_disabled()
+    item.locator(".m2m-schema-remove").click()
+    save = dialog.locator(".table-alter-save")
+    save.click()
+    checkbox = dialog.locator(".m2m-schema-confirm-input")
+    confirm = dialog.locator(".m2m-schema-confirm")
+    expect(confirm).to_have_text("Confirm: delete movie_actors and its 3 rows")
+    assert review_lines(dialog)[0].startswith(
+        "Drop junction table movie_actors, deleting 3 rows and its role data."
+    )
+    assert "Removing a relationship drops its junction table and deletes its rows" in (
+        dialog.locator(".table-alter-review-warning").inner_text()
+    )
+    # Nothing is ticked or enabled until the user says so
+    assert not checkbox.is_checked()
+    assert save.is_disabled()
+    # Back leaves it alone
+    dialog.locator(".table-alter-back").click()
+    assert "movie_actors" in m2m_names(m2m_schema_server, "movies")
+    assert "Will be removed" in item.text_content()
+    save.click()
+    expect(confirm).to_have_text("Confirm: delete movie_actors and its 3 rows")
+    assert save.is_disabled()
+    checkbox.check()
+    assert save.is_enabled()
+    checkbox.uncheck()
+    assert save.is_disabled()
+    checkbox.check()
+    with page.expect_navigation():
+        save.click()
+    assert page.locator('th[data-m2m="movie_actors"]').count() == 0
+    assert "movie_actors" not in m2m_names(m2m_schema_server, "movies")
+    assert "movie_actors" not in m2m_table_names(m2m_schema_server)
+    assert (
+        "dropped the table and its 3 rows"
+        in page.locator(".message-warning").inner_text()
+    )
+
+
+@pytest.mark.playwright
+def test_m2m_alter_dialog_removal_when_rows_cannot_be_counted(page, m2m_schema_server):
+    # The rows are counted with the drop table API, without confirm
+    requests = []
+
+    def refuse(route):
+        requests.append(route.request.post_data_json)
+        route.fulfill(
+            status=403,
+            content_type="application/json",
+            body=json.dumps({"ok": False, "errors": ["Permission denied"]}),
+        )
+
+    page.route("**/m2m/movie_actors/-/drop", refuse)
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
+    dialog.locator(
+        '.m2m-schema-item[data-junction="movie_actors"] .m2m-schema-remove'
+    ).click()
+    save = dialog.locator(".table-alter-save")
+    save.click()
+    confirm = dialog.locator(".m2m-schema-confirm")
+    expect(confirm).to_have_text("Confirm: delete movie_actors and all its rows")
+    assert requests == [{}]
+    assert review_lines(dialog)[0].startswith(
+        "Drop junction table movie_actors, deleting all its rows and its role "
+        "data. Could not count its rows: Permission denied"
+    )
+    assert save.is_disabled()
+    dialog.locator(".m2m-schema-confirm-input").check()
+    assert save.is_enabled()
+    page.unroute("**/m2m/movie_actors/-/drop")
+    dialog.locator(".table-alter-cancel").click()
+    assert "movie_actors" in m2m_table_names(m2m_schema_server)
+
+
+@pytest.mark.playwright
+def test_m2m_alter_dialog_cancel_keeps_staged_removal_unapplied(
+    page, m2m_schema_server
+):
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
+    dialog.locator(
+        '.m2m-schema-item[data-junction="movie_actors"] .m2m-schema-remove'
+    ).click()
+    dialog.locator(".table-alter-save").click()
+    dialog.locator(".m2m-schema-confirm-input").check()
+    dialog.locator(".table-alter-cancel").click()
+    expect(dialog).to_be_hidden()
+    assert "movie_actors" in m2m_table_names(m2m_schema_server)
+
+
+@pytest.mark.playwright
+def test_m2m_create_table_dialog_with_relationships(page, m2m_schema_server):
+    page.goto(f"{m2m_schema_server}m2m")
+    page.locator("details.actions-menu-links summary").click()
+    page.locator('button[data-database-action="create-table"]').click()
+    dialog = page.locator("#table-create-dialog")
+    dialog.wait_for()
+    dialog.locator("#table-create-name").fill("books")
+    dialog.locator(".table-create-column-name").nth(1).fill("title")
+    section = dialog.locator(".m2m-schema-section")
+    section.locator(".m2m-schema-add").click()
+    assert dialog.locator(".m2m-schema-self-label").inner_text() == (
+        "books (this new table)"
+    )
+    pick_m2m_other(dialog, "table-create", "genres")
+    assert dialog.locator("#table-create-m2m-junction").input_value() == (
+        "books_genres"
+    )
+    section.locator(".m2m-schema-inline-add").click()
+    section.locator(".m2m-schema-add").click()
+    pick_m2m_other(dialog, "table-create", "new")
+    dialog.locator("#table-create-m2m-new-table").fill("authors")
+    # Enter adds the relationship, it does not create the table
+    dialog.locator("#table-create-m2m-new-table").press("Enter")
+    items = section.locator(".m2m-schema-item")
+    texts = [
+        " ".join(text.split())
+        for text in items.locator(".m2m-schema-item-main").all_inner_texts()
+    ]
+    assert texts == [
+        "genres via books_genres",
+        "authors via authors_books new table",
+    ]
+    # Junction names follow the table name
+    dialog.locator("#table-create-name").fill("novels")
+    assert "genres via genres_novels" in items.nth(0).inner_text()
+    with page.expect_navigation():
+        dialog.locator(".table-create-save").click()
+    assert page.url.endswith("/m2m/novels")
+    page.locator('th[data-m2m="genres_novels"]').wait_for()
+    page.locator('th[data-m2m="authors_novels"]').wait_for()
+    assert sorted(m2m_names(m2m_schema_server, "novels")) == [
+        "authors_novels",
+        "genres_novels",
+    ]
+
+
+@pytest.mark.playwright
+def test_m2m_alter_dialog_links_table_to_itself(page, m2m_schema_server):
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/tags")
+    section = dialog.locator(".m2m-schema-section")
+    section.locator(".m2m-schema-add").click()
+    pick_m2m_other(dialog, "table-alter", "self")
+    assert dialog.locator(".m2m-schema-new").is_hidden()
+    junction = dialog.locator("#table-alter-m2m-junction").input_value()
+    assert junction
+    section.locator(".m2m-schema-inline-add").click()
+    assert "Added a relationship with this table" in (
+        section.locator(".m2m-schema-status").inner_text()
+    )
+    dialog.locator(".table-alter-save").click()
+    assert review_lines(dialog) == [
+        f"Create junction table {junction} linking tags to itself."
+    ]
+    with (
+        page.expect_request("**/m2m/tags/-/alter") as request,
+        page.expect_navigation(),
+    ):
+        dialog.locator(".table-alter-save").click()
+    assert json.loads(request.value.post_data)["operations"] == [
+        {"op": "add_m2m", "args": {"other_table": "tags"}}
+    ]
+    # Both directions of the relationship are shown
+    assert sorted(m2m_names(m2m_schema_server, "tags")) == [
+        f"{junction}.related_tags_id",
+        f"{junction}.tags_id",
+    ]
+
+
+@pytest.mark.playwright
+def test_m2m_dialog_choices_work_from_the_keyboard(page, m2m_schema_server):
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
+    section = dialog.locator(".m2m-schema-section")
+    section.locator(".m2m-schema-add").click()
+    search = dialog.locator("#table-alter-m2m-other")
+    expect(search).to_be_focused()
+    listbox = dialog.locator("#table-alter-m2m-other-listbox")
+    # Suggestions are shown without typing; Escape closes them, not the form
+    expect(listbox.locator('[data-value="tags"]')).to_be_visible()
+    search.press("Escape")
+    expect(listbox).to_be_hidden()
+    expect(section.locator(".m2m-schema-inline")).to_be_visible()
+    # The arrow keys and Enter choose a suggestion, without adding it yet
+    search.press_sequentially("genre")
+    expect(listbox.locator('[data-value="genres"]')).to_be_visible()
+    search.press("Enter")
+    expect(search).to_have_value("genres")
+    expect(dialog.locator("#table-alter-m2m-junction")).to_have_value("genres_movies")
+    assert section.locator(".m2m-schema-item-new").count() == 0
+    # Shift+Tab goes back to the choices, and the arrow keys move from a
+    # table in this database to this table, then to a new table, which
+    # moves on to its name
+    search.press("Shift+Tab")
+    existing = dialog.locator("#table-alter-m2m-kind-existing")
+    expect(existing).to_be_focused()
+    assert existing.is_checked()
+    existing.press("ArrowDown")
+    self_choice = dialog.locator("#table-alter-m2m-kind-self")
+    expect(self_choice).to_be_checked()
+    expect(dialog.locator("#table-alter-m2m-junction")).to_have_value("movies_movies")
+    self_choice.press("ArrowDown")
+    new_table = dialog.locator("#table-alter-m2m-new-table")
+    expect(new_table).to_be_focused()
+    assert dialog.locator("#table-alter-m2m-kind-new").is_checked()
+    new_table.press_sequentially("awards")
+    new_table.press("Enter")
+    item = section.locator('.m2m-schema-item[data-junction="awards_movies"]')
+    assert " ".join(item.locator(".m2m-schema-item-main").text_content().split()) == (
+        "awards via awards_movies new table New"
+    )
+
+
+@pytest.mark.playwright
+def test_m2m_dialog_search_offers_only_this_databases_tables(
+    page, m2m_schema_server_two_databases
+):
+    server = m2m_schema_server_two_databases
+    dialog = open_alter_dialog(page, f"{server}m2m/movies")
+    section = dialog.locator(".m2m-schema-section")
+    section.locator(".m2m-schema-add").click()
+    search = dialog.locator("#table-alter-m2m-other")
+    listbox = dialog.locator("#table-alter-m2m-other-listbox")
+    # only_other is in the other database
+    with page.expect_response("**/-/jump.json?*q=only_other*") as response:
+        search.fill("only_other")
+    assert "database=m2m" in response.value.url
+    assert "type=table" in response.value.url
+    expect(listbox).to_contain_text("No matching tables")
+    assert listbox.locator('[role="option"]').count() == 0
+    # Both databases have a tags table: only this database's is offered
+    with page.expect_response("**/-/jump.json?*q=tags*"):
+        search.fill("tags")
+    options = listbox.locator('[role="option"]')
+    expect(options).to_have_count(2)
+    assert [option.get_attribute("data-value") for option in options.all()] == [
+        "tags",
+        "movies_tags",
+    ]
+    options.first.click()
+    expect(dialog.locator("#table-alter-m2m-junction")).to_have_value("movies_tags_2")
+    section.locator(".m2m-schema-inline-add").click()
+    dialog.locator(".table-alter-save").click()
+    dialog.locator(".table-alter-review-intro").wait_for()
+    with page.expect_navigation():
+        dialog.locator(".table-alter-save").click()
+    assert "movies_tags_2" in m2m_names(server, "movies")
+    junctions = httpx2.get(f"{server}m2m/movies/-/m2m").json()["junctions"]
+    assert any(
+        item["junction"] == "movies_tags_2" and item["other_table"] == "tags"
+        for item in junctions
+    )
+
+
+@pytest.mark.playwright
+def test_m2m_dialog_compound_primary_key_refused_by_server(
+    page, m2m_schema_server_two_databases
+):
+    # The search offers pairs, which has a compound primary key: the server
+    # refuses it and the changes stay in the dialog
+    server = m2m_schema_server_two_databases
+    dialog = open_alter_dialog(page, f"{server}m2m/movies")
+    section = dialog.locator(".m2m-schema-section")
+    section.locator(".m2m-schema-add").click()
+    pick_m2m_other(dialog, "table-alter", "pairs")
+    section.locator(".m2m-schema-inline-add").click()
+    dialog.locator(".table-alter-save").click()
+    dialog.locator(".table-alter-review-intro").wait_for()
+    dialog.locator(".table-alter-save").click()
+    error = dialog.locator(".table-alter-error")
+    error.wait_for()
+    assert error.inner_text().startswith(
+        "Cannot create a many-to-many relationship with pairs: it has a "
+        "compound primary key (a, b)"
+    )
+    dialog.get_by_role("button", name="Back").click()
+    assert section.locator('.m2m-schema-item[data-junction="movies_pairs"]').count()
+    assert dialog.locator(".table-alter-save").is_enabled()
+    assert "movies_pairs" not in m2m_table_names(server)
+
+
+@pytest.mark.playwright
+def test_m2m_dialog_search_waits_for_typing_to_stop(page, m2m_schema_server):
+    dialog = open_alter_dialog(page, f"{m2m_schema_server}m2m/movies")
+    queries = []
+    page.on(
+        "request",
+        lambda request: (
+            queries.append(request.url.split("q=")[-1].split("&")[0])
+            if "/-/jump.json" in request.url
+            else None
+        ),
+    )
+    with page.expect_response("**/-/jump.json?*_initial=1*"):
+        dialog.locator(".m2m-schema-add").click()
+    with page.expect_response("**/-/jump.json?*q=genres*"):
+        dialog.locator("#table-alter-m2m-other").press_sequentially("genres")
+    typed = [query for query in queries if query]
+    assert typed[-1] == "genres"
+    assert len(typed) < len("genres")
+
+
+@pytest.fixture
+def m2m_pill_server(tmp_path):
+    """
+    movies with actors (role shown by default) and crew (job configured on
+    movies; on people, the default: job and department, then "+1")
+    """
+    db_path = tmp_path / "pills.db"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript("""
+        create table movies (id integer primary key, title text);
+        create table people (id integer primary key, name text);
+        create table movie_actors (
+            movie_id integer not null references movies(id),
+            person_id integer not null references people(id),
+            role text,
+            primary key (movie_id, person_id)
+        );
+        create table movie_crew (
+            movie_id integer not null references movies(id),
+            person_id integer not null references people(id),
+            job text not null,
+            department text,
+            credited integer not null default 1,
+            primary key (movie_id, person_id)
+        );
+        -- No extra columns: plain pills only
+        create table genres (id integer primary key, name text);
+        create table movie_genres (
+            movie_id integer not null references movies(id),
+            genre_id integer not null references genres(id),
+            primary key (movie_id, genre_id)
+        );
+        insert into genres values (1, 'Horror'), (2, 'Science fiction');
+        insert into movie_genres values (1, 1), (1, 2);
+        insert into movies values (1, 'Alien'), (2, 'Brazil');
+        insert into people values (1, 'Ada Lovelace'), (2, 'Grace Hopper'),
+            (3, 'Margaret Hamilton-Smythe');
+        insert into movie_actors values (1, 1, 'Lead'), (1, 2, null),
+            (2, 3, 'The second assistant to the deputy director of '
+                || 'night-time photography, uncredited');
+        insert into movie_crew values (1, 1, 'Editor', 'Editing', 1),
+            (2, 3, 'Second unit director of photography',
+                'Cinematography and lighting for the night-time exteriors', 0),
+            (2, 1, '', null, 1);
+        """)
+        conn.commit()
+    finally:
+        conn.close()
+    config_path = tmp_path / "datasette.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "databases": {
+                    "pills": {
+                        "tables": {
+                            "movies": {
+                                "m2m": [
+                                    "movie_actors",
+                                    {"name": "movie_crew", "pill_columns": ["job"]},
+                                    "movie_genres",
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        )
+    )
+    port = find_free_port()
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "datasette",
+            str(db_path),
+            "--config",
+            str(config_path),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        wait_for_server(process, url)
+        yield url
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def _pill_heights(scope):
+    """
+    Heights of every pill in ``scope``: plain pills, split pills, and the two
+    halves of each split pill
+    """
+    return scope.evaluate("""(scope) => {
+        const height = (el) => el.getBoundingClientRect().height;
+        return {
+            plain: [...scope.querySelectorAll("a.m2m-item")].map(height),
+            split: [...scope.querySelectorAll(".m2m-item-split")].map(height),
+            halves: [...scope.querySelectorAll(
+                ".m2m-item-split > .m2m-item-label, .m2m-item-split > .m2m-item-extra"
+            )].map(height),
+        };
+    }""")
+
+
+def assert_one_phone_pill_size(heights, plain=True):
+    # Every pill the same height, at least 27px, with each half of a split
+    # pill filling it inside its 1px border
+    pills = heights["plain"] + heights["split"]
+    assert heights["split"] and (heights["plain"] or not plain), heights
+    assert max(pills) - min(pills) < 0.5, heights
+    assert min(pills) >= 27, heights
+    assert all(abs(half - (pills[0] - 2)) < 0.5 for half in heights["halves"]), heights
+
+
+def _pill_widths(pill):
+    "Rendered and full widths, and styles, of the two halves of a split pill"
+    return pill.evaluate("""(pill) => {
+        const label = pill.querySelector(".m2m-item-label");
+        const extra = pill.querySelector(".m2m-item-extra");
+        // The values are cut inside their own span, before any "+N"
+        const values = extra.querySelector(".m2m-item-values") || extra;
+        const cell = pill.closest("td, .row-m2m-items");
+        const style = (el) => getComputedStyle(el);
+        return {
+            pill: pill.getBoundingClientRect().toJSON(),
+            cell: cell.getBoundingClientRect().toJSON(),
+            label: label.getBoundingClientRect().toJSON(),
+            extra: extra.getBoundingClientRect().toJSON(),
+            labelShown: label.clientWidth,
+            labelFull: label.scrollWidth,
+            extraShown: values.clientWidth,
+            extraFull: values.scrollWidth,
+            extraColor: style(extra).color,
+            extraBackground: style(extra).backgroundColor,
+            divider: style(extra).borderLeftWidth + " " + style(extra).borderLeftColor,
+            labelColor: style(label).color,
+            labelBackground: style(label).backgroundColor,
+            radius: style(pill).borderTopLeftRadius,
+        };
+    }""")
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("width", (1280, 390))
+def test_m2m_pills_show_extra_column_values(page, m2m_pill_server, width):
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(f"{m2m_pill_server}pills/movies")
+    cell = page.locator('td[data-m2m="movie_actors"][data-row-path="1"]')
+    # Highest key first; a null role gets a plain pill
+    assert cell.locator(".m2m-item").all_text_contents() == [
+        "Grace Hopper",
+        "Ada LovelaceLead",
+    ]
+    assert cell.locator("a.m2m-item").all_text_contents() == ["Grace Hopper"]
+    ada = cell.locator(".m2m-item-split")
+    label = ada.locator(".m2m-item-label")
+    extra = ada.locator(".m2m-item-extra")
+    assert label.get_attribute("title") == "Ada Lovelace"
+    assert extra.get_attribute("title") == "movie_actors row: role: Lead"
+    assert ada.is_visible()
+    # Configured to show just job: "+2" counts the other two columns
+    crew = page.locator('td[data-m2m="movie_crew"][data-row-path="1"] .m2m-item')
+    assert crew.all_text_contents() == ["Ada LovelaceEditor+2"]
+    assert crew.locator(".m2m-item-extra").get_attribute("title") == (
+        "movie_crew row: job: Editor, department: Editing, credited: 1"
+    )
+    widths = _pill_widths(ada)
+    assert widths["labelShown"] == widths["labelFull"]
+    assert widths["labelColor"] == "rgb(30, 79, 143)"
+    assert widths["labelBackground"] == "rgb(238, 245, 253)"
+    assert widths["extraColor"] == "rgb(74, 101, 133)"
+    assert widths["extraBackground"] == "rgb(248, 251, 255)"
+    assert widths["divider"] == "1px rgb(197, 217, 242)"
+    # The two halves side by side inside one rounded outline
+    assert widths["label"]["right"] <= widths["extra"]["left"] + 1
+    assert widths["radius"] == "999px"
+    if width == 390:
+        # One pill size on phones, plain or split, in every relationship on
+        # the card, and nothing wider than the screen
+        card = page.locator('tr[data-row="1"]')
+        assert card.locator('td[data-m2m="movie_genres"] a.m2m-item').count() == 2
+        assert_one_phone_pill_size(_pill_heights(card))
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+        assert widths["pill"]["right"] <= widths["cell"]["right"] + 1
+    # The halves link to the related row and to the junction row
+    with page.expect_navigation():
+        label.click()
+    assert page.url == f"{m2m_pill_server}pills/people/1"
+    page.go_back()
+    with page.expect_navigation():
+        extra.click()
+    assert page.url == f"{m2m_pill_server}pills/movie_actors/1,1"
+
+
+@pytest.mark.playwright
+def test_m2m_split_pill_halves_highlight_on_their_own(page, m2m_pill_server):
+    page.goto(f"{m2m_pill_server}pills/movies/1")
+    pill = page.locator('.row-m2m-items[data-m2m="movie_actors"] .m2m-item-split')
+    label = pill.locator(".m2m-item-label")
+    extra = pill.locator(".m2m-item-extra")
+
+    def styles():
+        return pill.evaluate("""(pill) => [".m2m-item-label", ".m2m-item-extra"]
+            .map((s) => {
+                const style = getComputedStyle(pill.querySelector(s));
+                return [style.backgroundColor, style.textDecorationLine,
+                    style.outlineStyle];
+            })""")
+
+    label.hover()
+    assert styles() == [
+        ["rgb(219, 233, 251)", "underline", "none"],
+        ["rgb(248, 251, 255)", "none", "none"],
+    ]
+    extra.hover()
+    assert styles() == [
+        ["rgb(238, 245, 253)", "none", "none"],
+        ["rgb(219, 233, 251)", "underline", "none"],
+    ]
+    page.mouse.move(0, 0)
+    # Each half is its own link, with a focus ring when focused from the
+    # keyboard. (WebKit on macOS does not Tab to links by default, so this
+    # focuses them after a key press.)
+    page.keyboard.press("Shift")
+    label.focus()
+    assert page.evaluate("document.activeElement.className") == "m2m-item-label"
+    assert styles()[0] == ["rgb(219, 233, 251)", "underline", "solid"]
+    extra.focus()
+    assert page.evaluate("document.activeElement.className") == "m2m-item-extra"
+    assert styles() == [
+        ["rgb(238, 245, 253)", "none", "none"],
+        ["rgb(219, 233, 251)", "underline", "solid"],
+    ]
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("width", (1280, 390))
+def test_m2m_pill_long_extra_value_truncates_before_label(page, m2m_pill_server, width):
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(f"{m2m_pill_server}pills/movies")
+    pill = page.locator(
+        'td[data-m2m="movie_actors"][data-row-path="2"] .m2m-item-split'
+    )
+    widths = _pill_widths(pill)
+    # The value is cut, with the full text in the title
+    assert widths["extraShown"] < widths["extraFull"]
+    assert "night-time photography, uncredited" in pill.locator(
+        ".m2m-item-extra"
+    ).get_attribute("title")
+    # The pill stays inside its cell
+    assert widths["pill"]["right"] <= widths["cell"]["right"] + 1
+    if width == 1280:
+        # The label is shown in full
+        assert widths["labelShown"] == widths["labelFull"]
+    else:
+        # At phone width the label keeps more room than the value
+        assert widths["labelShown"] > widths["extraShown"]
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+    # The row page shows the same pill
+    page.goto(f"{m2m_pill_server}pills/movies/2")
+    pill = page.locator('.row-m2m-items[data-m2m="movie_actors"] .m2m-item-split')
+    assert pill.locator(".m2m-item-label").text_content() == (
+        "Margaret Hamilton-Smythe"
+    )
+    widths = _pill_widths(pill)
+    assert widths["extraShown"] < widths["extraFull"]
+    assert widths["pill"]["right"] <= widths["cell"]["right"] + 1
+    if width == 390:
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+
+
+def _more_widths(pill):
+    "Boxes of the halves of a split pill, its values and its '+N'"
+    return pill.evaluate("""(pill) => {
+        const box = (s) => {
+            const el = pill.querySelector(s);
+            return el && {...el.getBoundingClientRect().toJSON(),
+                shown: el.clientWidth, full: el.scrollWidth,
+                weight: getComputedStyle(el).fontWeight};
+        };
+        return {
+            pill: pill.getBoundingClientRect().toJSON(),
+            cell: pill.closest("td, .row-m2m-items").getBoundingClientRect().toJSON(),
+            label: box(".m2m-item-label"),
+            extra: box(".m2m-item-extra"),
+            values: box(".m2m-item-values"),
+            more: box(".m2m-item-more"),
+        };
+    }""")
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("width", (1280, 390))
+def test_m2m_pill_more_for_a_three_column_junction(page, m2m_pill_server, width):
+    page.set_viewport_size({"width": width, "height": 900})
+    # people shows movie_crew with the default rule: job and department,
+    # then "+1" for credited
+    page.goto(f"{m2m_pill_server}pills/people")
+    cell = page.locator('td[data-m2m="movie_crew"][data-row-path="1"]')
+    pills = cell.locator(".m2m-item-split")
+    assert pills.all_text_contents() == ["Brazil+1", "AlienEditor · Editing+1"]
+    alien = pills.nth(1)
+    extra = alien.locator(".m2m-item-extra")
+    assert extra.get_attribute("title") == (
+        "movie_crew row: job: Editor, department: Editing, credited: 1"
+    )
+    widths = _more_widths(alien)
+    # "+N" in a lighter weight, after the values, inside the right half
+    assert widths["more"]["weight"] == "300"
+    # Half a pixel of slack: browsers report these edges as floats
+    assert widths["values"]["right"] <= widths["more"]["left"] + 0.5
+    assert widths["more"]["right"] <= widths["extra"]["right"] + 0.5
+    # A link with no values to show: just "+1", a comfortable target
+    brazil = pills.nth(0)
+    widths = _more_widths(brazil)
+    assert widths["values"] is None
+    assert widths["extra"]["width"] >= 30
+    assert brazil.locator(".m2m-item-extra").get_attribute("title") == (
+        "movie_crew row: job: (empty), department: null, credited: 1"
+    )
+    if width == 390:
+        # The "+1"-only half is the same height as the other pills
+        assert_one_phone_pill_size(
+            _pill_heights(page.locator('tr[data-row="1"]')), plain=False
+        )
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+    # Long values are cut, but "+1" stays visible at the end
+    cell = page.locator('td[data-m2m="movie_crew"][data-row-path="3"]')
+    pill = cell.locator(".m2m-item-split")
+    widths = _more_widths(pill)
+    assert widths["values"]["shown"] < widths["values"]["full"]
+    assert widths["more"]["shown"] == widths["more"]["full"]
+    assert widths["more"]["width"] > 0
+    assert widths["more"]["right"] <= widths["extra"]["right"] + 0.5
+    assert widths["pill"]["right"] <= widths["cell"]["right"] + 1
+    assert widths["label"]["shown"] == widths["label"]["full"] or width == 390
+    if width == 390:
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+    # The right half goes to the junction row, "+1" only too
+    with page.expect_navigation():
+        alien.locator(".m2m-item-extra").click()
+    assert page.url == f"{m2m_pill_server}pills/movie_crew/1,1"
+    page.go_back()
+    with page.expect_navigation():
+        page.locator(
+            'td[data-m2m="movie_crew"][data-row-path="1"] .m2m-item-extra-more'
+        ).click()
+    assert page.url == f"{m2m_pill_server}pills/movie_crew/2,1"
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("width", (1280, 390))
+def test_m2m_pill_more_on_the_row_page(page, m2m_pill_server, width):
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(f"{m2m_pill_server}pills/people/3")
+    pill = page.locator('.row-m2m-items[data-m2m="movie_crew"] .m2m-item-split')
+    widths = _more_widths(pill)
+    assert widths["more"]["shown"] == widths["more"]["full"]
+    assert widths["more"]["right"] <= widths["extra"]["right"] + 0.5
+    assert widths["pill"]["right"] <= widths["cell"]["right"] + 1
+    if width == 390:
+        assert widths["values"]["shown"] < widths["values"]["full"]
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+        # Related rows: genres (plain pills), actors and crew (split) all
+        # the same size
+        page.goto(f"{m2m_pill_server}pills/movies/1")
+        assert_one_phone_pill_size(_pill_heights(page.locator(".row-m2m")))
+
+
+def _via_link_styles(link):
+    return link.evaluate("""(a) => {
+        const style = getComputedStyle(a);
+        return [style.color, style.textDecorationLine, style.outlineStyle];
+    }""")
+
+
+@pytest.mark.playwright
+def test_m2m_via_link_on_row_page(page, m2m_pill_server):
+    page.goto(f"{m2m_pill_server}pills/movies/1")
+    heading = page.locator('.row-m2m-relationship[data-m2m="movie_actors"] h3')
+    via = heading.locator("a.row-m2m-via")
+    assert via.text_content() == "through movie_actors"
+    # A quiet link: the muted grey, underlined only on hover and focus
+    grey = "rgb(107, 107, 107)"
+    assert _via_link_styles(via) == [grey, "none", "none"]
+    via.hover()
+    assert _via_link_styles(via) == [grey, "underline", "none"]
+    page.mouse.move(0, 0)
+    page.keyboard.press("Shift")
+    via.focus()
+    assert _via_link_styles(via) == [grey, "underline", "solid"]
+    # It goes to the junction table, filtered to this movie's links
+    with page.expect_navigation():
+        via.click()
+    assert page.url == f"{m2m_pill_server}pills/movie_actors?movie_id=1"
+    assert page.locator("table.rows-and-columns tbody tr").count() == 2
+    # Visited, it is still the same grey: never the green of visited links
+    page.go_back()
+    via = page.locator(
+        '.row-m2m-relationship[data-m2m="movie_actors"] h3 a.row-m2m-via'
+    )
+    assert _via_link_styles(via)[0] == grey
+    via.hover()
+    assert _via_link_styles(via)[0] == grey
+
+
+@pytest.mark.playwright
+def test_m2m_via_link_in_table_heading(page, m2m_pill_server):
+    page.goto(f"{m2m_pill_server}pills/movies")
+    via = page.locator('th[data-m2m="movie_crew"] a.m2m-via')
+    # The link does not make the heading look like a column with a menu
+    assert page.locator("th[data-m2m] .column-menu-trigger").count() == 0
+    assert page.locator('th[data-column="title"] .column-menu-trigger').count() == 1
+    grey = "rgb(92, 92, 92)"
+    assert _via_link_styles(via) == [grey, "none", "none"]
+    via.hover()
+    assert _via_link_styles(via) == [grey, "underline", "none"]
+    page.mouse.move(0, 0)
+    page.keyboard.press("Shift")
+    via.focus()
+    assert _via_link_styles(via) == [grey, "underline", "solid"]
+    with page.expect_navigation():
+        via.click()
+    assert page.url == f"{m2m_pill_server}pills/movie_crew"
+    page.go_back()
+    via = page.locator('th[data-m2m="movie_crew"] a.m2m-via')
+    assert _via_link_styles(via)[0] == grey
+
+
+@pytest.mark.playwright
+def test_m2m_split_pills_for_a_repeated_pair(page, m2m_server):
+    # ursula reviewed movie 1 twice: a pill for each review, counted once
+    page.goto(f"{m2m_server}m2m/movies/1")
+    section = page.locator('.row-m2m-relationship[data-m2m="reviews"]')
+    pills = section.locator(".m2m-item-split")
+    assert pills.count() == 3
+    assert pills.locator(".m2m-item-label").all_text_contents() == [
+        "victor",
+        "ursula",
+        "ursula",
+    ]
+    assert [
+        pills.nth(i).locator(".m2m-item-extra").get_attribute("href") for i in range(3)
+    ] == ["/m2m/reviews/3", "/m2m/reviews/1", "/m2m/reviews/2"]
+    assert pills.nth(1).locator(".m2m-item-extra").text_content() == (
+        "2 · First impression: not for me."
+    )
+    assert section.locator(".row-m2m-total").text_content() == "2 total"
+    with page.expect_navigation():
+        pills.nth(2).locator(".m2m-item-extra").click()
+    assert page.url == f"{m2m_server}m2m/reviews/2"
+    # The same on the table page
+    page.goto(f"{m2m_server}m2m/movies")
+    cell = page.locator('td[data-m2m="reviews"][data-row-path="1"]')
+    assert cell.locator(".m2m-item-split").count() == 3
+    assert cell.get_attribute("data-m2m-total") == "2"
+
+
+@pytest.mark.playwright
+def test_m2m_edit_dialog_keeps_long_values(page, m2m_server):
+    # The department is longer than the 100 characters the table and row
+    # pages show, so the edit form must get it in full, or saving a change
+    # to the job would cut it short
+    def crew_row():
+        return httpx2.get(f"{m2m_server}m2m/movie_crew/2,4.json?_shape=objects").json()[
+            "rows"
+        ][0]
+
+    department = crew_row()["department"]
+    assert len(department) > 100
+    # The row page shows it cut short
+    page.goto(f"{m2m_server}m2m/movies/2")
+    assert department not in page.content()
+    dialog = m2m_dialog(page, f"{m2m_server}m2m/movies/2")
+    crew = dialog.locator('.row-edit-m2m-field[data-m2m="movie_crew"]')
+    chip = crew.locator(".m2m-chip[data-key='4']")
+    chip.locator(".m2m-chip-edit").click()
+    form = crew.locator(".m2m-chip-form")
+    assert form.locator("[name=department]").input_value() == department
+    form.locator("input[name=job]").fill("Best boy")
+    form.locator(".m2m-chip-form-done").click()
+    dialog.locator('input[name="title"]').fill("Brazil (1985)")
+    with page.expect_navigation():
+        dialog.locator(".row-edit-save").click()
+    row = crew_row()
+    assert (row["job"], row["department"]) == ("Best boy", department)
+    title = httpx2.get(f"{m2m_server}m2m/movies/2.json?_shape=objects").json()
+    assert title["rows"][0]["title"] == "Brazil (1985)"
+
+
+@pytest.fixture
+def m2m_class_server(tmp_path):
+    "Real columns called m2m and m2m-post_tags next to a post_tags relationship"
+    db_path = tmp_path / "classes.db"
+    conn = sqlite3.connect(db_path)
+    long_value = "\n".join(f"Line {i} of a long value" for i in range(12))
+    try:
+        conn.executescript("""
+        create table posts (
+            id integer primary key, m2m text, [m2m-post_tags] text
+        );
+        create table tags (id integer primary key, name text);
+        create table post_tags (
+            post_id integer references posts(id),
+            tag_id integer references tags(id),
+            primary key (post_id, tag_id)
+        );
+        insert into tags values (1, 'red');
+        insert into post_tags values (1, 1);
+        """)
+        conn.execute("insert into posts values (1, ?, ?)", [long_value, long_value])
+        conn.commit()
+    finally:
+        conn.close()
+    port = find_free_port()
+    process = subprocess.Popen(
+        [sys.executable, "-m", "datasette", str(db_path), "--port", str(port)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        wait_for_server(process, url)
+        yield url
+    finally:
+        process.terminate()
+        process.wait()
+
+
+@pytest.mark.playwright
+def test_m2m_classes_do_not_style_real_columns(page, m2m_class_server):
+    page.goto(f"{m2m_class_server}classes/posts")
+
+    def border(selector):
+        return page.locator(selector).first.evaluate(
+            "node => getComputedStyle(node).borderLeftStyle"
+        )
+
+    relationship = 'td[data-m2m="post_tags"]'
+    assert border(relationship) == "dashed"
+    assert border('th[data-m2m="post_tags"]') == "dashed"
+    for column in ("m2m", "m2m-post_tags"):
+        assert border(f'td[data-column="{column}"], td.col-{column}') != "dashed"
+        assert border(f'th[data-column="{column}"]') != "dashed"
+    # Both real columns are clamped like any long value, the relationship
+    # is not
+    expect(page.locator("table.rows-and-columns .long-value")).to_have_count(2)
+    assert page.locator(f"{relationship} .long-value").count() == 0
+    # Phone-sized cards: each cell is labelled with its own name
+    page.set_viewport_size({"width": 390, "height": 800})
+    labels = page.evaluate(
+        """() => [...document.querySelectorAll('tr[data-row="1"] td')].map(
+            td => getComputedStyle(td, '::before').content)"""
+    )
+    assert '"m2m"' in labels
+    assert '"m2m-post_tags"' in labels
+    assert '"tags (via post_tags)"' in labels
+    assert page.locator(f"{relationship} .m2m-item").inner_text() == "red"
+
+
+@pytest.fixture
+def m2m_memberships_server(tmp_path):
+    # A junction table with extra columns whose primary key is its own id,
+    # with a unique index on the pair
+    db_path = tmp_path / "teams.db"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript("""
+        create table users (id integer primary key, name text);
+        create table teams (id integer primary key, name text);
+        create table memberships (
+            id integer primary key,
+            user_id integer not null references users(id),
+            team_id integer not null references teams(id),
+            role text,
+            unique (user_id, team_id)
+        );
+        insert into users values (1, 'ada');
+        insert into teams values (1, 'red'), (2, 'blue');
+        insert into memberships values (10, 1, 1, 'lead');
+        """)
+        conn.commit()
+    finally:
+        conn.close()
+    config_path = tmp_path / "datasette.json"
+    config_path.write_text(
+        json.dumps(
+            {
+                "databases": {
+                    "teams": {
+                        "permissions": {
+                            "insert-row": True,
+                            "update-row": True,
+                            "delete-row": True,
+                        }
+                    }
+                }
+            }
+        )
+    )
+    port = find_free_port()
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "datasette",
+            str(db_path),
+            "--config",
+            str(config_path),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        wait_for_server(process, url)
+        yield url
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+@pytest.mark.playwright
+def test_m2m_edit_dialog_unique_pair_junction_with_its_own_id(
+    page, m2m_memberships_server
+):
+    server = m2m_memberships_server
+    dialog = m2m_dialog(page, f"{server}teams/users/1")
+    field = dialog.locator('.row-edit-m2m-field[data-m2m="memberships"]')
+    chip = field.locator(".m2m-chip[data-key='1']")
+    assert chip.locator(".m2m-chip-label").inner_text() == "red · lead"
+    # Change the role of the existing link
+    chip.locator(".m2m-chip-edit").click()
+    form = field.locator(".m2m-chip-form")
+    form.locator("input[name=role]").fill("owner")
+    form.locator(".m2m-chip-form-done").click()
+    # And add a link with a role
+    field.locator(".m2m-editor-input").click()
+    page.keyboard.type("blu")
+    field.locator(".datasette-autocomplete-option").first.wait_for()
+    page.keyboard.press("Enter")
+    field.locator(".m2m-chip-form").wait_for()
+    page.keyboard.type("guest")
+    page.keyboard.press("Enter")
+    with page.expect_navigation():
+        dialog.locator(".row-edit-save").click()
+    rows = httpx2.get(
+        f"{server}teams/memberships.json",
+        params={"_shape": "array", "_sort": "id"},
+    ).json()
+    assert [(r["id"], r["team_id"], r["role"]) for r in rows] == [
+        (10, 1, "owner"),
+        (11, 2, "guest"),
+    ]
+
+
+@pytest.fixture
+def m2m_capped_server(tmp_path):
+    # hub has 12 junction tables, more than M2M_DETECTED_DISPLAY_LIMIT
+    from .test_m2m_cap import _schema
+
+    db_path = tmp_path / "capped.db"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript(_schema(12))
+        conn.commit()
+    finally:
+        conn.close()
+    port = find_free_port()
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "datasette",
+            str(db_path),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        wait_for_server(process, url)
+        yield url
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+@pytest.mark.playwright
+def test_m2m_capped_notice_on_table_page(page, m2m_capped_server):
+    page.goto(f"{m2m_capped_server}capped/hub")
+    notice = page.locator("p.m2m-capped")
+    expect(notice).to_be_visible()
+    assert " ".join(notice.inner_text().split()) == (
+        "Showing at most 10 of the 12 many-to-many relationships detected for "
+        "this table. To choose which are shown, list them in the table's m2m "
+        "configuration."
+    )
+    headers = page.locator("th[data-m2m]")
+    expect(headers).to_have_count(10)
+    assert headers.first.get_attribute("data-m2m") == "j00"
+    assert headers.last.get_attribute("data-m2m") == "j09"
+    # The notice comes before the table
+    assert page.evaluate("""() => {
+        const notice = document.querySelector("p.m2m-capped");
+        const table = document.querySelector("table.rows-and-columns");
+        return !!(notice.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING);
+    }""")

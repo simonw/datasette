@@ -4,11 +4,24 @@ import urllib
 
 from datasette import hookimpl
 from datasette.database import QueryInterrupted
+from datasette.m2m import (
+    m2m_display_available,
+    m2m_failed,
+    m2m_filter_key,
+    m2m_relations_for_table,
+    parse_m2m_key,
+    parse_m2m_name,
+    resolve_m2m_relation,
+    warn_m2m_config_once,
+    warn_unresolved_m2m_name,
+)
 from datasette.utils import (
     detect_json1,
     escape_sqlite,
     sqlite3,
+    tilde_encode,
 )
+from datasette.utils.asgi import BadRequest
 
 # Suggesting facets for a page can take at most this many multiples of
 # the facet_suggest_time_limit_ms setting in total, see #862
@@ -80,6 +93,8 @@ def register_facet_classes():
     classes = [ColumnFacet, DateFacet]
     if detect_json1():
         classes.append(ArrayFacet)
+    # Last, so its suggestions cannot use up the time budget of the others
+    classes.append(M2MFacet)
     return classes
 
 
@@ -618,4 +633,236 @@ class DateFacet(Facet):
             except QueryInterrupted:
                 facets_timed_out.append(column)
 
+        return facet_results, facets_timed_out
+
+
+class M2MFacet(Facet):
+    """
+    Facet by a many-to-many relationship through a junction table, see
+    datasette/m2m.py. Configured as ``?_facet_m2m=junction`` or
+    ``?_facet_m2m=junction.column``, and each value toggles the matching
+    ``?_m2m.`` filter.
+    """
+
+    type = "m2m"
+
+    @staticmethod
+    def _config_name(config):
+        """
+        The relationship name, ``junction`` or ``junction.column`` with each
+        part tilde-encoded, for a facet config in either form: the string
+        form, ``{"simple": name}``, or ``{"table": ..., "column": ...}``.
+        """
+        table = config.get("table")
+        column = config.get("column")
+        if isinstance(table, str) and table and isinstance(column, (str, type(None))):
+            name = tilde_encode(table)
+            if column:
+                name += "." + tilde_encode(column)
+            return name
+        if isinstance(config.get("simple"), str):
+            return config["simple"]
+        raise BadRequest(
+            'Invalid m2m facet: use "junction", "junction.column" or '
+            '{"table": "junction", "column": "column"}'
+        )
+
+    def _enabled(self):
+        "``(junction, far_column_or_None)`` for each facet already shown"
+        enabled = []
+        for source_and_config in self.get_configs():
+            try:
+                enabled.append(
+                    parse_m2m_name(self._config_name(source_and_config["config"]))
+                )
+            except BadRequest:
+                continue
+        return enabled
+
+    async def _warn_unresolved(self, config):
+        "Log a warning for a configured facet that does not resolve"
+        try:
+            name = self._config_name(config)
+        except BadRequest:
+            warn_m2m_config_once(
+                self.database,
+                self.table,
+                ("facets", "item", repr(config)),
+                f"Ignoring m2m facet {config!r} in the facets configuration "
+                f"of table {self.table} in database {self.database}: expected "
+                'a relationship name or {"table": "junction", "column": '
+                '"column"}',
+            )
+            return
+        await warn_unresolved_m2m_name(
+            self.ds, self.request, self.database, self.table, name, "facets"
+        )
+
+    async def _relation(self, name):
+        junction, far_column = parse_m2m_name(name)
+        return await resolve_m2m_relation(
+            self.ds, self.request, self.database, self.table, junction, far_column
+        )
+
+    def _facet_sql(self, relation, limit, sql=None):
+        return """
+            select j.{far} as value, count(distinct j.{near}) as count
+            from {junction} j
+            where j.{near} in (select {table_column} from ({sql}))
+            and j.{far} is not null
+            group by j.{far}
+            order by count desc, value
+            limit {limit}
+        """.format(
+            far=escape_sqlite(relation.far_column),
+            near=escape_sqlite(relation.near_column),
+            junction=escape_sqlite(relation.junction),
+            table_column=escape_sqlite(relation.table_column),
+            sql=sql or self.sql,
+            limit=limit,
+        )
+
+    async def suggest(self):
+        # Without SQLite's JSON functions relationships are not shown, so
+        # they are not suggested either. ?_facet_m2m= itself still works
+        if not self.table or not m2m_display_available():
+            return []
+        enabled = self._enabled()
+        suggested_facets = []
+        try:
+            relations = await m2m_relations_for_table(
+                self.ds, self.request, self.database, self.table
+            )
+        except Exception as e:  # noqa: BLE001
+            m2m_failed(e)
+            return []
+        for relation in relations:
+            if self.suggest_time_exceeded():
+                break
+            if any(
+                junction == relation.junction
+                and far_column in (None, relation.far_column)
+                for junction, far_column in enabled
+            ):
+                continue
+            limited_sql = f"select * from ({self.sql}) limit {self.suggest_consider}"
+            try:
+                results = await self.ds.execute(
+                    self.database,
+                    self._facet_sql(relation, 2, sql=limited_sql),
+                    self.params,
+                    truncate=False,
+                    custom_time_limit=self.ds.setting("facet_suggest_time_limit_ms"),
+                    log_sql_errors=False,
+                )
+            except (QueryInterrupted, sqlite3.OperationalError):
+                continue
+            # At least one related value shared by more than one row
+            if results.rows and results.rows[0]["count"] > 1:
+                suggested_facets.append(
+                    {
+                        "name": relation.name,
+                        "type": self.type,
+                        "toggle_url": self.ds.absolute_url(
+                            self.request,
+                            self.ds.urls.modify(
+                                self.request, add={"_facet_m2m": relation.name}
+                            ),
+                        ),
+                    }
+                )
+        return suggested_facets
+
+    async def facet_results(self):
+        facet_results = []
+        facets_timed_out = []
+        if not self.table:
+            return facet_results, facets_timed_out
+        pairs = self.get_querystring_pairs()
+        facet_size = self.get_facet_size()
+        for source_and_config in self.get_configs():
+            config = source_and_config["config"]
+            source = source_and_config["source"]
+            try:
+                config_name = self._config_name(config)
+                relation = await self._relation(config_name)
+            except BadRequest:
+                if source == "metadata":
+                    # A facet from the configuration that this actor cannot
+                    # use, most often because they cannot view its junction
+                    # table, is left out rather than failing the page. It
+                    # must not reveal whether the table exists. Any other
+                    # reason is a mistake in the configuration, logged once
+                    await self._warn_unresolved(config)
+                    continue
+                # One asked for in the query string gives the same error as
+                # a ?_m2m. filter, the same for a missing table and one the
+                # actor cannot view
+                raise
+            name = relation.name
+            filter_key = m2m_filter_key(name)
+            # The keys in this request that are this relationship's "has"
+            # filter: _m2m.NAME or _m2m.NAME__exact
+            parsed_name = (
+                relation.junction,
+                relation.far_column if relation.far_column_explicit else None,
+                "exact",
+            )
+            exact_keys = {key for key, _ in pairs if parse_m2m_key(key) == parsed_name}
+            try:
+                facet_rows_results = await self.ds.execute(
+                    self.database,
+                    self._facet_sql(relation, facet_size + 1),
+                    self.params,
+                    truncate=False,
+                    custom_time_limit=self.ds.setting("facet_time_limit_ms"),
+                )
+            except QueryInterrupted:
+                facets_timed_out.append(name)
+                continue
+            facet_results_values = []
+            facet_results.append(
+                {
+                    "name": name,
+                    "type": self.type,
+                    "results": facet_results_values,
+                    "hideable": source != "metadata",
+                    "toggle_url": self.ds.urls.modify(
+                        self.request, remove={"_facet_m2m": config_name}
+                    ),
+                    "truncated": len(facet_rows_results) > facet_size,
+                }
+            )
+            facet_rows = facet_rows_results.rows[:facet_size]
+            expanded = await self.ds.expand_foreign_keys(
+                self.request.actor,
+                self.database,
+                relation.junction,
+                relation.far_column,
+                [row["value"] for row in facet_rows],
+            )
+            for row in facet_rows:
+                value = str(row["value"])
+                selected_keys = [key for key in exact_keys if (key, value) in pairs]
+                selected = bool(selected_keys)
+                if selected:
+                    toggle_path = self.ds.urls.modify(
+                        self.request,
+                        remove=[(key, value) for key in selected_keys] + ["_next"],
+                    )
+                else:
+                    toggle_path = self.ds.urls.modify(
+                        self.request, add={filter_key: value}, remove="_next"
+                    )
+                facet_results_values.append(
+                    {
+                        "value": row["value"],
+                        "label": expanded.get(
+                            (relation.far_column, row["value"]), row["value"]
+                        ),
+                        "count": row["count"],
+                        "toggle_url": self.ds.absolute_url(self.request, toggle_path),
+                        "selected": selected,
+                    }
+                )
         return facet_results, facets_timed_out

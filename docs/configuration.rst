@@ -1035,13 +1035,123 @@ You can turn on facets by default for specific tables. ``facet_size`` controls h
         }
 .. [[[end]]]
 
-You can also specify :ref:`array <facet_by_json_array>` or :ref:`date <facet_by_date>` facets using JSON objects with a single key of ``array`` or ``date``:
+You can also specify :ref:`array <facet_by_json_array>`, :ref:`date <facet_by_date>` or :ref:`many-to-many <facet_by_m2m>` facets using JSON objects with a single key of ``array``, ``date`` or ``m2m``:
 
 .. code-block:: yaml
 
     facets:
     - array: tags
     - date: created
+    - m2m: movie_tags
+
+.. _table_configuration_m2m:
+
+``m2m``
+^^^^^^^
+
+Datasette automatically shows :ref:`many-to-many relationships <many_to_many>` on the table and row pages for any junction tables it detects, as described in :ref:`many_to_many_detection`, up to 10 of them for each table: see :ref:`many_to_many_detection_limit`. The ``m2m`` key controls which relationships are shown for a table.
+
+Set it to ``false`` to show no relationships for that table:
+
+.. [[[cog
+    config_example(cog, textwrap.dedent(
+      """
+        databases:
+          mydatabase:
+            tables:
+              people:
+                m2m: false
+      """).strip()
+    )
+.. ]]]
+
+.. tab:: datasette.yaml
+
+    .. code-block:: yaml
+
+        databases:
+          mydatabase:
+            tables:
+              people:
+                m2m: false
+
+.. tab:: datasette.json
+
+    .. code-block:: json
+
+        {
+          "databases": {
+            "mydatabase": {
+              "tables": {
+                "people": {
+                  "m2m": false
+                }
+              }
+            }
+          }
+        }
+.. [[[end]]]
+
+Or set it to a list to show exactly those relationships, in that order, however many there are: this is the way to show more than 10, or to choose which ones a table with more than 10 shows. Each item is either a :ref:`relationship name <many_to_many_names>` or an object with a ``name`` key and an optional ``label`` key. The label is shown in place of the name of the related table, in the column heading on the table page and the section heading on the row page:
+
+.. [[[cog
+    config_example(cog, textwrap.dedent(
+      """
+        databases:
+          mydatabase:
+            tables:
+              movies:
+                m2m:
+                - movie_actors
+                - name: reviews.user_id
+                  label: Reviewers
+      """).strip()
+    )
+.. ]]]
+
+.. tab:: datasette.yaml
+
+    .. code-block:: yaml
+
+        databases:
+          mydatabase:
+            tables:
+              movies:
+                m2m:
+                - movie_actors
+                - name: reviews.user_id
+                  label: Reviewers
+
+.. tab:: datasette.json
+
+    .. code-block:: json
+
+        {
+          "databases": {
+            "mydatabase": {
+              "tables": {
+                "movies": {
+                  "m2m": [
+                    "movie_actors",
+                    {
+                      "name": "reviews.user_id",
+                      "label": "Reviewers"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+.. [[[end]]]
+
+A list can include relationships through tables that are not detected as junction tables, such as a table with three foreign keys: use ``junction.column`` to name the foreign key column that points at the related table.
+
+Mistakes in this configuration are logged as warnings, once for each mistake, and are otherwise ignored: an ``m2m`` value that is neither ``false`` nor a list (relationships are then detected as if there were no ``m2m`` key), a list item that is not a name or an object with a ``name``, and a name whose junction table does not exist or that is not a relationship of the table. The same goes for a configured ``m2m`` :ref:`facet <facet_by_m2m>` that names no relationship of the table. A relationship whose junction table the actor cannot view is left out for that actor, without a warning.
+
+Listing a relationship through a :ref:`repeatable junction table <many_to_many_repeatable>`, such as ``reviews``, also lets its links be added and removed from the rows they link, and shows it whether or not its foreign key is indexed.
+
+An object item can also have a ``pill_columns`` key: a list of up to three of the junction table's :ref:`extra columns <many_to_many_extra_columns>` to show in each related row's pill, or ``false`` to show none. See :ref:`many_to_many_pill_columns` for an example.
 
 .. _table_configuration_fts:
 

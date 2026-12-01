@@ -7634,8 +7634,12 @@ a.m2m-item:hover {
     background: var(--m2m-paper);
 }
 .m2m-item-split > .m2m-item-extra {
-    /* Shrinks long before the label does */
-    flex: 0 1000 auto;
+    /* Grows into the room the label leaves, from nothing, so the label is
+       only cut when it does not fit on its own. Shrinking this half from
+       its full width instead, however much faster than the label, takes a
+       fraction of a pixel from the label too - enough for its ellipsis to
+       turn "v0.1.2" into "v0.…" */
+    flex: 1 1 0;
     background: #f8fbff;
     border-left: 1px solid var(--m2m-rule);
     /* The values, then "+N" for the extra columns that are not shown. The

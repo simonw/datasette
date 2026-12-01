@@ -1028,7 +1028,7 @@ class RowDeleteView(BaseView):
                 actor=request.actor,
                 database=resolved.db.name,
                 table=resolved.table,
-                pks=_resolved_row_pks(resolved),
+                pks=resolved.row_pk_values,
             )
         )
 
@@ -1057,10 +1057,6 @@ class RowDeleteView(BaseView):
             result["redirect"] = str(table_url)
 
         return Response.json(result, status=200)
-
-
-def _resolved_row_pks(resolved):
-    return [resolved.row[pk] for pk in resolved.pks]
 
 
 class _BodyError(Exception):
@@ -1425,7 +1421,7 @@ class RowUpdateView(BaseView):
                     actor=request.actor,
                     database=resolved.db.name,
                     table=resolved.table,
-                    pks=_resolved_row_pks(resolved),
+                    pks=resolved.row_pk_values,
                 )
             )
         if has_m2m:

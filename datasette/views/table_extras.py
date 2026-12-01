@@ -28,6 +28,12 @@ from datasette.m2m import (
 )
 from datasette.m2m_html import attach_m2m_cells
 from datasette.plugins import pm
+from datasette.referenced_by import (
+    incoming_references_for_table,
+    referenced_by_data_for_rows,
+    referenced_by_metadata,
+)
+from datasette.referenced_by_html import attach_referenced_by_cells
 from datasette.resources import DatabaseResource, TableResource
 from datasette.utils import (
     await_me_maybe,
@@ -1654,6 +1660,94 @@ class _M2MColumns(list):
     capped = None
 
 
+class ReferencedByExtra(Extra):
+    name = "referenced_by"
+    description = (
+        "Incoming foreign key references to this table: one item per "
+        "reference, with its ``table`` and ``column``, the ``label`` used "
+        "for its column, whether configuration ``promoted`` it to a "
+        "column of its own, and a ``url_template`` for that table "
+        "filtered to one row of this table, with a ``{value}`` "
+        "placeholder for this table's referenced column value."
+    )
+    example = ExtraExample(
+        value=[
+            {
+                "name": "pets.user_id",
+                "table": "pets",
+                "column": "user_id",
+                "referenced_column": "id",
+                "label": "pets",
+                "promoted": False,
+                "label_column": "name",
+                "url_template": "/data/pets?user_id={value}",
+            }
+        ],
+        note="Shape abbreviated from /data/users.json?_extra=referenced_by.",
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+    expensive = True
+
+    async def resolve(self, context):
+        if context.is_view or m2m_disabled(context.request):
+            return []
+        try:
+            references = await incoming_references_for_table(
+                context.datasette,
+                context.request,
+                context.database_name,
+                context.table_name,
+            )
+        except Exception as e:  # noqa: BLE001
+            # The page renders without its incoming references
+            m2m_failed(e)
+            return []
+        return referenced_by_metadata(context.datasette, context.db, references)
+
+
+class ReferencedByColumnsExtra(Extra):
+    name = "referenced_by_columns"
+    description = (
+        "Incoming reference columns shown at the end of the HTML table: "
+        "the \"Referenced by\" counts column and one column per promoted "
+        "reference. Each display row gets a matching "
+        "``referenced_by_cells`` list."
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+    # Contains markupsafe values - not JSON serializable
+    public = False
+    expensive = True
+
+    async def resolve(self, context, referenced_by, display_columns_and_rows):
+        if not referenced_by:
+            return []
+        size = m2m_size_from_request(context.request, M2M_TABLE_DEFAULT_SIZE)
+        try:
+            rows_data = await referenced_by_data_for_rows(
+                context.datasette,
+                context.request,
+                context.db,
+                context.table_name,
+                context.rows,
+                context.pks,
+                size,
+            )
+        except Exception as e:  # noqa: BLE001
+            # The page renders without its incoming reference columns
+            m2m_failed(e)
+            return []
+        return attach_referenced_by_cells(
+            referenced_by,
+            rows_data,
+            display_columns_and_rows["rows"],
+            str(
+                context.datasette.urls.table(
+                    context.database_name, context.table_name
+                )
+            ),
+        )
+
+
 class ExtrasExtra(Extra):
     description = "List of ``?_extra=`` blocks that can be used on this page. Each item has ``name``, ``description``, ``toggle_url`` and ``selected`` keys."
     example = ExtraExample(
@@ -1744,6 +1838,7 @@ TABLE_EXTRA_BUNDLES = {
         "set_column_type_ui",
         "m2m_columns",
         "m2m_filters",
+        "referenced_by_columns",
     ]
 }
 
@@ -1794,6 +1889,8 @@ TABLE_EXTRA_CLASSES = [
     M2MThroughExtra,
     M2MColumnsExtra,
     M2MFiltersExtra,
+    ReferencedByExtra,
+    ReferencedByColumnsExtra,
 ]
 
 

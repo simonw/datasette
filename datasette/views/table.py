@@ -130,6 +130,7 @@ class TableContext(Context):
     primary_keys: list = from_extra()
     private: bool = from_extra()
     query: dict = from_extra()
+    referenced_by_columns: list = from_extra()
     renderers: dict = from_extra()
     renderer_options: dict = field(
         metadata={
@@ -287,6 +288,8 @@ class Row:
         self.row_label = row_label
         # Cells for many-to-many relationship columns, see m2m_html.py
         self.m2m_cells = []
+        # Cells for incoming reference columns, see referenced_by_html.py
+        self.referenced_by_cells = []
 
     def __iter__(self):
         return iter(self.cells)
@@ -2249,6 +2252,7 @@ async def table_view_traced(datasette, request):
             primary_keys=data["primary_keys"],
             private=data["private"],
             query=data["query"],
+            referenced_by_columns=data["referenced_by_columns"],
             renderers=data["renderers"],
             renderer_options=datasette._renderer_options,
             set_column_type_ui=data["set_column_type_ui"],

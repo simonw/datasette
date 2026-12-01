@@ -1974,6 +1974,34 @@ When a table is filtered using exactly one :ref:`?_m2m.NAME=value <json_api_tabl
 
 ``m2m_through`` is ``null`` without exactly one ``?_m2m.NAME=value`` filter, or if the junction table has no extra columns. If reading the links takes too long or fails, it is ``{}`` and the response has an ``m2m_through_error`` message.
 
+.. _json_api_referenced_by:
+
+The referenced_by extra
+~~~~~~~~~~~~~~~~~~~~~~~
+
+An extra describes the :ref:`incoming references <many_to_many_referenced_by>` of a table: the other tables whose foreign keys point at it.
+
+``?_extra=referenced_by`` returns a ``"referenced_by"`` list with one entry for each reference that is shown for the table, in the order they are shown. Each entry has a ``name`` of the form ``table.column``, the ``table`` and ``column`` of the referencing foreign key, the ``referenced_column`` it points at in this table, a ``label``, whether the reference is ``promoted`` to its own column by the :ref:`related configuration <table_configuration_related>`, the ``label_column`` of the referencing table, and a ``url_template`` for the referencing table filtered to one row of this table, with a ``{value}`` placeholder:
+
+.. code-block:: json
+
+    {
+      "referenced_by": [
+        {
+          "name": "dogs.owner_id",
+          "table": "dogs",
+          "column": "owner_id",
+          "referenced_column": "id",
+          "label": "dogs",
+          "promoted": false,
+          "label_column": "name",
+          "url_template": "/db/dogs?owner_id={value}"
+        }
+      ]
+    }
+
+``?_nom2m=1`` turns this extra off, as it does the ``m2m`` extra.
+
 .. _TableCountView:
 
 Counting all matching rows

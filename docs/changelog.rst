@@ -12,6 +12,15 @@ Unreleased
 
 - The create table and alter table dialogs now have a drag handle on each column for reordering them, like the column chooser, in place of their four move buttons. The handles work with touch, and from the keyboard: with a handle focused the up and down arrow keys move its column, and ``Home`` and ``End`` move it as far as it can go. The column chooser's handles can be used from the keyboard in the same way. (:pr:`3157`)
 
+Incoming references
+~~~~~~~~~~~~~~~~~~~
+
+The table page now shows :ref:`incoming references <many_to_many_referenced_by>`: the rows in other tables whose foreign keys point at each row. :issue:`3138`
+
+- A "Referenced by" column on the table page counts the referencing rows for each row, as links to the referencing table filtered to that row. References named in the new ``related`` table configuration key are promoted to pill columns of their own. See :ref:`table_configuration_related`.
+- ``?_m2m_size=`` also changes how many referencing rows a promoted reference shows, and ``?_nom2m=1`` hides the incoming references along with the many-to-many relationships.
+- New ``?_extra=referenced_by`` table extra. See :ref:`json_api_referenced_by`.
+
 .. _v1_0_a45:
 
 1.0a45 (2026-11-30)

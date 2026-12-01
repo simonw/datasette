@@ -31,6 +31,9 @@
 {% endfor %}
 {%- for m2m_column in m2m_columns or [] %}
     .rows-and-columns td[data-m2m="{{ m2m_column.name|escape_css_string }}"]:before { content: "{{ m2m_column.label|escape_css_string }} (via {{ m2m_column.junction|escape_css_string }})"; }
+{% endfor %}
+{%- for ref_column in referenced_by_columns or [] %}
+    .rows-and-columns td[data-referenced-by="{{ ref_column.name|escape_css_string }}"]:before { content: "{{ ref_column.label|escape_css_string }}{% if ref_column.column %} (via {{ ref_column.column|escape_css_string }}){% endif %}"; }
 {% endfor %}}
 </style>
 {% endblock %}

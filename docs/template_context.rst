@@ -426,6 +426,9 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 ``query_ms`` - ``float``
     Time taken by the SQL queries for this page, in milliseconds
 
+``referenced_by_columns`` - ``list``
+    Incoming reference columns shown at the end of the HTML table: the "Referenced by" counts column and one column per promoted reference. Each display row gets a matching ``referenced_by_cells`` list.
+
 ``renderer_options`` - ``dict``
     Dictionary mapping output format names to the ``label``, ``description``, ``is_binary`` and ``is_webpage`` options their :ref:`plugin_register_output_renderer` plugin hook set, used by the export dialog.
 

@@ -1153,6 +1153,111 @@ Listing a relationship through a :ref:`repeatable junction table <many_to_many_r
 
 An object item can also have a ``pill_columns`` key: a list of up to three of the junction table's :ref:`extra columns <many_to_many_extra_columns>` to show in each related row's pill, or ``false`` to show none. See :ref:`many_to_many_pill_columns` for an example.
 
+.. _table_configuration_related:
+
+``related``
+^^^^^^^^^^^
+
+Datasette automatically shows :ref:`incoming references <many_to_many_referenced_by>` on the table page: the counts of rows in other tables whose foreign keys point at each row, gathered into a "Referenced by" column. The ``related`` key controls which references are promoted to columns of their own, showing the referencing rows as pills.
+
+Set it to ``false`` to show no incoming references for that table, not even the counts column:
+
+.. [[[cog
+    config_example(cog, textwrap.dedent(
+      """
+        databases:
+          mydatabase:
+            tables:
+              people:
+                related: false
+      """).strip()
+    )
+.. ]]]
+
+.. tab:: datasette.yaml
+
+    .. code-block:: yaml
+
+        databases:
+          mydatabase:
+            tables:
+              people:
+                related: false
+
+.. tab:: datasette.json
+
+    .. code-block:: json
+
+        {
+          "databases": {
+            "mydatabase": {
+              "tables": {
+                "people": {
+                  "related": false
+                }
+              }
+            }
+          }
+        }
+.. [[[end]]]
+
+Or set it to a list of the references to promote, in order. Each item names a reference as ``table.column``: the table whose rows reference this table, and the foreign key column that points at it. An item can also name just a table, if that table references this table through exactly one column. Promoting a reference shows it whether or not its column is indexed, and a promoted reference is no longer counted in the "Referenced by" column:
+
+.. [[[cog
+    config_example(cog, textwrap.dedent(
+      """
+        databases:
+          mydatabase:
+            tables:
+              people:
+                related:
+                - dogs.owner_id
+                - name: reviews.user_id
+                  label: Reviewers
+      """).strip()
+    )
+.. ]]]
+
+.. tab:: datasette.yaml
+
+    .. code-block:: yaml
+
+        databases:
+          mydatabase:
+            tables:
+              people:
+                related:
+                - dogs.owner_id
+                - name: reviews.user_id
+                  label: Reviewers
+
+.. tab:: datasette.json
+
+    .. code-block:: json
+
+        {
+          "databases": {
+            "mydatabase": {
+              "tables": {
+                "people": {
+                  "related": [
+                    "dogs.owner_id",
+                    {
+                      "name": "reviews.user_id",
+                      "label": "Reviewers"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+.. [[[end]]]
+
+An item can be an object with a ``name`` key and an optional ``label`` key. The label is shown in place of the name of the referencing table, in the column heading on the table page.
+
+Mistakes in this configuration are logged as warnings, once for each mistake, and are otherwise ignored: a ``related`` value that is neither ``false`` nor a list, a list item that is not a name or an object with a ``name``, and a name that matches no incoming reference of the table, including a table-only name for a table that references this table through more than one column.
+
 .. _table_configuration_fts:
 
 ``fts_table`` / ``fts_pk`` / ``searchmode``

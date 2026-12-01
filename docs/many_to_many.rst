@@ -461,6 +461,26 @@ The same section then lists the other tables with a foreign key that points at t
 
 The "through movie_actors" part of the heading links to the junction table filtered to the links of this row, such as ``/m2m/movie_actors?movie_id=40``. If the junction table's foreign key points at a column other than the primary key, such as a ``slug``, the filter uses this row's value of that column.
 
+.. _many_to_many_referenced_by:
+
+Incoming references
+~~~~~~~~~~~~~~~~~~~
+
+A many-to-many relationship is an incoming reference followed by one more hop: another table's foreign key points at this table, and that table's own foreign key points on to a third table. Datasette also shows the incoming references themselves, for any table whose rows are pointed at by foreign keys in other tables. If ``people`` has an ``id`` that a ``dogs.owner_id`` column references, the ``people`` table page gains a "Referenced by" column counting each person's dogs.
+
+A reference is shown when all of these hold:
+
+- The table has a single-column primary key, and is not a view.
+- The referencing table is not already displayed on this table as a many-to-many junction: a junction is shown once, as its many-to-many column.
+- The actor can view the referencing table.
+- The referencing column can use an index: it is the first column of an index on the referencing table, or of its primary key. A reference that is named in the :ref:`related configuration <table_configuration_related>` is shown whether or not its column is indexed.
+
+On the table page, references that have not been promoted (see below) are gathered into one "Referenced by" column, before the many-to-many columns. Each cell lists the references with a count of at least one, as links such as "5 dogs rows" to the referencing table filtered to this row, for example ``/db/dogs?owner_id=1``. If one table references this table through two columns, each count says which column it counts, for example "3 messages rows (sender_id)". A cell lists at most 8 counts, then an "and N more" link to the row page. Counts are worked out up to 10,000: a reference with more than that shows "10,000+", and if the counts query takes too long the cell shows "timed out" instead. On narrow screens each count appears in the row's card under a "Referenced by" heading.
+
+A reference can be **promoted** to a column of its own, showing the referencing rows as pills in the same way as a many-to-many column, by naming it in the :ref:`related configuration <table_configuration_related>`. ``?_m2m_size=`` changes how many pills a promoted column shows, and ``?_nom2m=1`` hides the counts column and the promoted columns along with the many-to-many ones.
+
+Table JSON can include the references with the ``?_extra=referenced_by`` extra, described in :ref:`json_api_referenced_by`, which lists the references of a table.
+
 .. _many_to_many_pill_columns:
 
 Pills

@@ -25,8 +25,9 @@ async def referenced_by_sections(
       newest first. ``pills`` is None if they could not be read in time.
     - ``empty``: tables with no rows referencing this one
     - ``empty_names``: those tables as names to list in a sentence, with the
-      column added, as ``table (column)``, only for a table that points at
-      this one through more than one column
+      column added, as ``table (column)``, for a table that points at this
+      one through more than one column - including one whose other column
+      has rows in ``sections``
 
     The junction table of a many-to-many relationship in ``m2m_sections`` is
     left out, since that relationship's heading links to its rows. A table
@@ -42,7 +43,7 @@ async def referenced_by_sections(
             empty.append(fk)
             continue
         sections.append({**fk, "pills": await _pills(ds, db, database, fk, pk_value)})
-    tables = [fk["other_table"] for fk in empty]
+    tables = [fk["other_table"] for fk in sections + empty]
     empty_names = [
         (
             "{} ({})".format(fk["other_table"], fk["other_column"])

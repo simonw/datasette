@@ -1848,3 +1848,12 @@ async def test_row_tables_with_no_rows_pointing_here():
     assert soup.select_one(".row-m2m-empty-references").text == (
         "No notes, pairs (a_id) or pairs (b_id) rows point here"
     )
+    # A pairs row with a_id = 1: pairs (a_id) gets pills, and b_id still
+    # needs its column, or the sentence would say no pairs rows point here
+    await db.execute_write("insert into pairs (id, a_id) values (1, 1)")
+    soup = Soup((await ds.client.get("/data/parent/1")).text, "html.parser")
+    block = soup.select_one(".row-m2m-reference")
+    assert " ".join(block.h3.text.split()) == "pairs where a_id = this 1 total"
+    assert soup.select_one(".row-m2m-empty-references").text == (
+        "No notes or pairs (b_id) rows point here"
+    )

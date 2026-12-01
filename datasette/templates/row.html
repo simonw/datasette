@@ -6,10 +6,11 @@
 {{- super() -}}
 {% if row_mutation_ui %}
 <script>window._datasetteTableData = {{ table_page_data|tojson }};</script>
-{% if table_page_data.foreignKeys %}
+{#- The row edit dialog searches the other table to add many-to-many links #}
+{% if table_page_data.foreignKeys or (m2m_sections or [])|selectattr("can_add")|list %}
 <script src="{{ static('autocomplete.js') }}" defer></script>
 {% endif %}
-<script src="{{ static('edit-tools-loader.js') }}" data-edit-tools-src="{{ static('edit-tools.js') }}" defer></script>
+{% include "_edit_tools_loader.html" %}
 {% endif %}
 <script src="{{ static('row-fields.js') }}" defer></script>
 {% endblock %}
@@ -43,12 +44,25 @@
 
 {% include custom_table_templates %}
 
+{% if m2m_sections or m2m_capped %}
+<section class="row-m2m">
+    <h2>Related rows</h2>
+    {% if m2m_capped %}{% include "_m2m_capped.html" %}{% endif %}
+    {% for section in m2m_sections %}
+    <div class="row-m2m-relationship {{ section.css_class }}" data-m2m="{{ section.name }}" data-row-path="{{ section.row_path }}" data-m2m-table="{{ section.table }}" data-m2m-junction="{{ section.junction }}" data-m2m-can-add="{{ 1 if section.can_add else 0 }}" data-m2m-can-remove="{{ 1 if section.can_remove else 0 }}" data-m2m-can-update="{{ 1 if section.can_update else 0 }}" data-m2m-write-path="{{ section.write_path_template.replace("{row_path}", section.row_path) }}"{% if section.entry %} data-m2m-total="{{ section.entry.total }}"{% endif %}>
+        <h3><span class="row-m2m-label">{{ section.label }}</span> {% if section.entry and section.entry.junction_rows_url %}<a class="row-m2m-via" href="{{ section.entry.junction_rows_url }}">via {{ section.junction }}</a>{% else %}<span class="row-m2m-via">via {{ section.junction }}</span>{% endif %}{% if section.entry and section.entry.total %} <a class="row-m2m-total" href="{{ section.entry.url }}">{{ section.total_text }}</a>{% endif %}</h3>
+        <div class="row-m2m-items m2m-col" data-m2m="{{ section.name }}" data-row-path="{{ section.row_path }}">{{ section.html }}</div>
+    </div>
+    {% endfor %}
+</section>
+{% endif %}
+
 {% if foreign_key_tables %}
 <section class="row-referenced-by">
     <h2>Referenced by</h2>
     <ul>
         {% for other in foreign_key_tables %}
-            <li><a href="{{ other.link }}"><strong>{{ "{:,}".format(other.count) }}</strong> {{ other.other_table }} row{% if other.count != 1 %}s{% endif %}</a> <span class="row-referenced-by-via">via {{ other.other_column }}</span></li>
+            <li><a href="{{ other.link }}">{% if other.count is none %}{{ other.other_table }} rows{% else %}<strong>{{ "{:,}".format(other.count) }}{% if other.count_capped %}+{% endif %}</strong> {{ other.other_table }} row{% if other.count != 1 or other.count_capped %}s{% endif %}{% endif %}</a> <span class="row-referenced-by-via">via {{ other.other_column }}</span></li>
         {% endfor %}
     </ul>
 </section>

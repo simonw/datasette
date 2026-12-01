@@ -14,6 +14,7 @@ if hasattr(sqlite3, "enable_callback_tracebacks"):
 
 _cached_sqlite_version = None
 _cached_supports_returning = None
+_cached_supports_json = None
 SQLiteTableType = Literal["table", "view", "virtual", "shadow"]
 _SQLITE_IDENTIFIER_RE = (
     r"""(?:"(?:[^"]|"")*"|'(?:[^']|'')*'|`(?:[^`]|``)*`|\[[^\]]*\]|[^\s.()'"`\[\]]+)"""
@@ -69,6 +70,26 @@ def supports_generated_columns():
     return sqlite_version() >= (3, 31, 0)
 
 
+# The type names that STRICT tables allow. Since SQLite 3.37.0, PRAGMA
+# table_info() reports a column declared with one of these names, in any
+# case, in upper case: "text" comes back as "TEXT". Older versions report the
+# declared type as it was written.
+_STRICT_TYPE_NAMES = {"INT", "INTEGER", "REAL", "TEXT", "BLOB", "ANY"}
+
+
+def normalize_declared_type(declared_type):
+    """
+    A column's declared type as SQLite 3.37.0 and later report it, whatever
+    the version: one of the STRICT type names in upper case, otherwise the
+    type as it was declared. ``None`` stays ``None``.
+    """
+    if declared_type is None:
+        return None
+    if declared_type.strip().upper() in _STRICT_TYPE_NAMES:
+        return declared_type.strip().upper()
+    return declared_type
+
+
 def supports_returning():
     global _cached_supports_returning
     if _cached_supports_returning is None:
@@ -84,41 +105,79 @@ def supports_returning():
     return _cached_supports_returning
 
 
+def supports_json():
+    """
+    True if SQLite has its JSON functions. They are built in from 3.38.0,
+    unless compiled out with ``-DSQLITE_OMIT_JSON``, and before that only
+    when compiled with ``-DSQLITE_ENABLE_JSON1``. Many-to-many display uses
+    ``json_each()``, ``json_group_array()``, ``json_object()`` and others.
+    """
+    global _cached_supports_json
+    if _cached_supports_json is None:
+        conn = sqlite3.connect(":memory:")
+        try:
+            conn.execute(
+                "select json_group_array(json(1)), json_object('a', 1), "
+                "json_array(1) from json_each('[1]')"
+            ).fetchall()
+            _cached_supports_json = True
+        except sqlite3.DatabaseError:
+            _cached_supports_json = False
+        finally:
+            conn.close()
+    return _cached_supports_json
+
+
 def sqlite_table_type(
     conn,
     table: str,
     *,
     schema: str | None = "main",
 ) -> SQLiteTableType | None:
-    if supports_table_list():
-        try:
-            # Use the "PRAGMA table_list" statement form rather than the
-            # pragma_table_list(...) table-valued function. The
-            # table-valued function is resolved like an ordinary relation
-            # name, so an attacker-created table or view literally named
-            # "pragma_table_list" can shadow it and spoof the reported
-            # type (e.g. claiming a virtual table is an ordinary table).
-            # The PRAGMA statement form is a distinct piece of SQL syntax
-            # that always invokes SQLite's built-in pragma, so it cannot
-            # be shadowed by a user-created relation.
-            if schema is not None:
-                query = f"PRAGMA {_quote_identifier(schema)}.table_list"
-            else:
-                query = "PRAGMA table_list"
-            cursor = conn.execute(query)
-            columns = [description[0] for description in cursor.description]
-            for row in cursor.fetchall():
-                record = dict(zip(columns, row))
-                if record.get("name") != table:
-                    continue
-                if schema is not None and record.get("schema") != schema:
-                    continue
-                row_type = record.get("type")
-                if row_type in {"table", "view", "virtual", "shadow"}:
-                    return row_type
-        except sqlite3.DatabaseError:
-            pass
+    table_types = _sqlite_table_list_types(conn, schema=schema)
+    if table_types is not None and table in table_types:
+        return table_types[table]
     return _sqlite_table_type_from_schema(conn, table, schema=schema)
+
+
+def _sqlite_table_list_types(
+    conn, *, schema: str | None = "main"
+) -> dict[str, SQLiteTableType] | None:
+    """Return ``{name: type}`` from ``PRAGMA table_list``.
+
+    Returns ``None`` if this SQLite version lacks ``table_list`` or the pragma
+    fails, so callers can fall back to inspecting ``sqlite_master``.
+    """
+    if not supports_table_list():
+        return None
+    # Use the "PRAGMA table_list" statement form rather than the
+    # pragma_table_list(...) table-valued function. The
+    # table-valued function is resolved like an ordinary relation
+    # name, so an attacker-created table or view literally named
+    # "pragma_table_list" can shadow it and spoof the reported
+    # type (e.g. claiming a virtual table is an ordinary table).
+    # The PRAGMA statement form is a distinct piece of SQL syntax
+    # that always invokes SQLite's built-in pragma, so it cannot
+    # be shadowed by a user-created relation.
+    if schema is not None:
+        query = f"PRAGMA {_quote_identifier(schema)}.table_list"
+    else:
+        query = "PRAGMA table_list"
+    try:
+        cursor = conn.execute(query)
+        columns = [description[0] for description in cursor.description]
+        rows = cursor.fetchall()
+    except sqlite3.DatabaseError:
+        return None
+    table_types = {}
+    for row in rows:
+        record = dict(zip(columns, row))
+        if schema is not None and record.get("schema") != schema:
+            continue
+        row_type = record.get("type")
+        if row_type in {"table", "view", "virtual", "shadow"}:
+            table_types.setdefault(record.get("name"), row_type)
+    return table_types
 
 
 def check_structured_write_table(conn, table: str, *, allow_missing=False):
@@ -147,13 +206,25 @@ def sqlite_hidden_table_names(conn, *, schema: str | None = "main") -> list[str]
         ).fetchall()
     except sqlite3.DatabaseError:
         return []
+    # Read the table types once rather than once per table: calling
+    # sqlite_table_type() in the loop below re-reads the whole table list
+    # for every table, which is quadratic in the number of tables.
+    table_types = _sqlite_table_list_types(conn, schema=schema) or {}
+    schema_shadow_tables = _shadow_table_names_from_schema_rows(rows)
+
+    def is_shadow(name, sql):
+        if name in table_types:
+            return table_types[name] == "shadow"
+        # Same rules as _sqlite_table_type_from_schema()
+        return _virtual_table_module(sql) is None and name in schema_shadow_tables
+
     hidden_tables = []
     content_fts_tables = []
     for name, sql in rows:
         if (
             name in {"sqlite_stat1", "sqlite_stat2", "sqlite_stat3", "sqlite_stat4"}
             or name.startswith("_")
-            or sqlite_table_type(conn, name, schema=schema) == "shadow"
+            or is_shadow(name, sql)
         ):
             hidden_tables.append(name)
         elif _is_fts_content_virtual_table(sql):
@@ -298,14 +369,22 @@ def _is_known_shadow_table(
         ).fetchall()
     except sqlite3.DatabaseError:
         return False
+    return table in _shadow_table_names_from_schema_rows(rows)
+
+
+def _shadow_table_names_from_schema_rows(rows) -> set[str]:
+    """Names that would be shadow tables of the virtual tables in ``rows``.
+
+    ``rows`` are ``(name, sql)`` pairs from ``sqlite_master``.
+    """
+    shadow_tables = set()
     for virtual_table, sql in rows:
         module = _virtual_table_module(sql)
         if module is None:
             continue
         for suffix in _VIRTUAL_TABLE_SHADOW_SUFFIXES.get(module, ()):
-            if table == virtual_table + suffix:
-                return True
-    return False
+            shadow_tables.add(virtual_table + suffix)
+    return shadow_tables
 
 
 def _sqlite_schema_table(schema: str | None) -> str:

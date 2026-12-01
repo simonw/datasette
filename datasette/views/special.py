@@ -1446,7 +1446,9 @@ class JumpView(BaseView):
             ) from ex
 
     def _sort_key(self, row, q):
-        display_label = row["display_name"] or row["label"]
+        # The display name or label, without the database name it starts
+        # with if ?database= was used
+        display_label = row["rank_label"]
         display_label_lower = display_label.lower()
         q_lower = q.lower()
         if display_label_lower == q_lower:
@@ -1471,6 +1473,7 @@ class JumpView(BaseView):
         pattern,
         types=None,
         exclude_types=None,
+        databases=None,
     ):
         params = {"q": q, "pattern": pattern}
         union_parts = []
@@ -1500,9 +1503,56 @@ class JumpView(BaseView):
         if exclude_types:
             types_clause += "\n        AND type NOT IN (SELECT value FROM json_each(:exclude_types))"
             params["exclude_types"] = json.dumps(exclude_types)
+        if databases:
+            # The database an item belongs to is the database argument of its
+            # datasette.urls descriptor - items with a plain URL have none
+            item_database = (
+                "CASE WHEN json_valid(url) THEN json_extract(url, '$.database') END"
+            )
+            types_clause += "\n        AND item_database IN (SELECT value FROM json_each(:databases))"
+            params["databases"] = json.dumps(databases)
+        else:
+            item_database = "NULL"
+        # With ?database= every item would match the database's name, so an
+        # item's text and label are searched and ranked without the database
+        # name they start with, such as "fixtures facetable" and
+        # "fixtures: facetable"
         sql = f"""
         WITH jump_items AS (
             {" UNION ALL ".join(union_parts)}
+        ),
+        items AS (
+            SELECT
+                type,
+                label,
+                description,
+                url,
+                search_text,
+                display_name,
+                {item_database} AS item_database
+            FROM jump_items
+        ),
+        named_items AS (
+            SELECT
+                *,
+                CASE
+                    WHEN item_database IS NOT NULL
+                     AND substr(search_text, 1, length(item_database) + 1)
+                         = item_database || ' '
+                    THEN substr(search_text, length(item_database) + 2)
+                    ELSE search_text
+                END AS match_text,
+                COALESCE(
+                    display_name,
+                    CASE
+                        WHEN item_database IS NOT NULL
+                         AND substr(label, 1, length(item_database) + 2)
+                             = item_database || ': '
+                        THEN substr(label, length(item_database) + 3)
+                        ELSE label
+                    END
+                ) AS rank_label
+            FROM items
         )
         SELECT
             type,
@@ -1510,16 +1560,17 @@ class JumpView(BaseView):
             description,
             url,
             search_text,
-            display_name
-        FROM jump_items
+            display_name,
+            rank_label
+        FROM named_items
         WHERE (
             :q = ''
-            OR search_text LIKE :pattern COLLATE NOCASE
+            OR match_text LIKE :pattern COLLATE NOCASE
         ){types_clause}
         ORDER BY
             CASE
-                WHEN lower(COALESCE(display_name, label)) = lower(:q) THEN 0
-                WHEN lower(COALESCE(display_name, label)) LIKE lower(:q || '%') THEN 1
+                WHEN lower(rank_label) = lower(:q) THEN 0
+                WHEN lower(rank_label) LIKE lower(:q || '%') THEN 1
                 ELSE 2
             END,
             CASE type
@@ -1529,7 +1580,7 @@ class JumpView(BaseView):
                 WHEN 'query' THEN 30
                 ELSE 50
             END,
-            length(COALESCE(display_name, label)),
+            length(rank_label),
             label
         LIMIT 101
         """
@@ -1541,7 +1592,16 @@ class JumpView(BaseView):
         result = await db.execute(sql, params)
         return list(result.rows)
 
-    async def matches(self, request, q, *, types=None, exclude_types=None, limit=100):
+    async def matches(
+        self,
+        request,
+        q,
+        *,
+        types=None,
+        exclude_types=None,
+        databases=None,
+        limit=100,
+    ):
         """
         Jump items matching q that request.actor can see, best first.
 
@@ -1563,7 +1623,13 @@ class JumpView(BaseView):
         truncated = False
         for database_name, indexed_fragments in fragments_by_database.items():
             database_rows = await self._rows_for_database(
-                database_name, indexed_fragments, q, pattern, types, exclude_types
+                database_name,
+                indexed_fragments,
+                q,
+                pattern,
+                types,
+                exclude_types,
+                databases,
             )
             if len(database_rows) > 100:
                 truncated = True
@@ -1595,8 +1661,9 @@ class JumpView(BaseView):
 
     async def get(self, request):
         types = [t.strip() for t in request.args.getlist("type") if t.strip()]
+        databases = [d for d in request.args.getlist("database") if d]
         matches, truncated = await self.matches(
-            request, request.args.get("q", ""), types=types
+            request, request.args.get("q", ""), types=types, databases=databases
         )
         return Response.json({"ok": True, "matches": matches, "truncated": truncated})
 
@@ -1731,7 +1798,8 @@ class DatabaseSchemaView(SchemaBaseView):
     name = "database_schema"
 
     async def get(self, request):
-        database_name = request.url_vars["database"]
+        # Database names are tilde-encoded in URLs, as on the database page
+        database_name = tilde_decode(request.url_vars["database"])
         format_ = request.url_vars.get("format") or "html"
 
         # Permission check comes first, so actors without view-database
@@ -1767,8 +1835,9 @@ class TableSchemaView(SchemaBaseView):
     name = "table_schema"
 
     async def get(self, request):
-        database_name = request.url_vars["database"]
-        table_name = request.url_vars["table"]
+        database_name = tilde_decode(request.url_vars["database"])
+        # Table names are tilde-encoded in URLs, as on the table page
+        table_name = tilde_decode(request.url_vars["table"])
         format_ = request.url_vars.get("format") or "html"
 
         # Check view-table permission

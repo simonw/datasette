@@ -12,16 +12,19 @@ def table_extras(cog):
     scopes = [
         (
             ExtraScope.TABLE,
+            "json_api_extras_table",
             "Table JSON responses",
             "The available table extras are listed below.",
         ),
         (
             ExtraScope.ROW,
+            "json_api_extras_row",
             "Row JSON responses",
             "The following extras are available for row JSON responses.",
         ),
         (
             ExtraScope.QUERY,
+            "json_api_extras_query",
             "Query JSON responses",
             (
                 "The following extras are available for arbitrary SQL query "
@@ -30,21 +33,28 @@ def table_extras(cog):
         ),
     ]
     classes_by_scope = [
-        (scope, heading, intro, table_extra_registry.public_classes_for_scope(scope))
-        for scope, heading, intro in scopes
+        (
+            scope,
+            label,
+            heading,
+            intro,
+            table_extra_registry.public_classes_for_scope(scope),
+        )
+        for scope, label, heading, intro in scopes
     ]
 
     live_examples = asyncio.run(
         _fetch_live_examples(
             [
                 (scope, cls)
-                for scope, _, _, classes in classes_by_scope
+                for scope, _, _, _, classes in classes_by_scope
                 for cls in classes
             ]
         )
     )
     cog.out("\n")
-    for scope, heading, intro, classes in classes_by_scope:
+    for scope, label, heading, intro, classes in classes_by_scope:
+        cog.out(f".. _{label}:\n\n")
         cog.out("{}\n{}\n\n".format(heading, "~" * len(heading)))
         cog.out(f"{intro}\n\n")
         for cls in classes:

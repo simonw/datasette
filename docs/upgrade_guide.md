@@ -64,6 +64,31 @@ Add `?_shape=objects` to the URL to get the previous format, with a `"rows"` lis
 
 Output renderer plugins are not affected: on row pages they are still passed a `rows` list containing the one row.
 
+(upgrade_guide_v1_through)=
+### `?_through=` is replaced by `?_m2m.`
+
+The `?_through={json}` table filter has been replaced by `?_m2m.TABLE=value`, where `TABLE` is the junction table:
+
+```
+# Before
+/fixtures/roadside_attractions?_through={"table":"roadside_attraction_characteristics","column":"characteristic_id","value":"1"}
+# After
+/fixtures/roadside_attractions?_m2m.roadside_attraction_characteristics=1
+```
+
+When the junction table has exactly one foreign key to a table other than the one being filtered, the column can be left out. Otherwise include it: `?_m2m.TABLE.COLUMN=value`. The column must now be a foreign key: `?_through=` also accepted any other column in the junction table. See {ref}`json_api_table_m2m`.
+
+For now, table pages in every format redirect `?_through=` URLs to the new syntax, with a `302`, so existing links keep working. Each `?_through={"table": "TABLE", "column": "COLUMN", "value": "VALUE"}` becomes `?_m2m.TABLE.COLUMN=VALUE` in the same place in the query string, with the other arguments left as they are:
+
+```
+# Requested
+/fixtures/roadside_attractions.json?_through={"table":"roadside_attraction_characteristics","column":"characteristic_id","value":"1"}&_size=5
+# Redirected to
+/fixtures/roadside_attractions.json?_m2m.roadside_attraction_characteristics.characteristic_id=1&_size=5
+```
+
+Full stops and other characters in the table and column names are tilde-encoded, as `?_m2m.` expects, and a column whose name ends in `__not`, `__in` or `__notin` gets an explicit `__exact`. The value must be a string or a number: a `?_through=` that is not valid JSON, is not an object, does not have all three keys, or has a value of `null`, `true`, `false`, a list or an object, returns a `400` error. The new filter then makes its usual checks, so a junction table that is missing, cannot be viewed or has no foreign key for the column gives the `?_m2m.` filter's `400` error. This redirect will be removed in a later release, so links should be updated to use `?_m2m.`.
+
 (upgrade_guide_v1_renderer_response)=
 ### Output renderers must return a `Response`
 

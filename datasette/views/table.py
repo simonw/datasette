@@ -21,6 +21,7 @@ from datasette.events import (
 )
 from datasette.extras import ExtraScope, extra_names_from_request
 from datasette.filters import Filters, column_type_has_no_affinity
+from datasette.m2m import M2M_PREFIX, through_redirect_query_string
 from datasette.plugins import pm
 from datasette.renderer import apply_column_type_transforms, row_as_dict
 from datasette.resources import DatabaseResource, TableResource
@@ -33,6 +34,7 @@ from datasette.utils import (
     await_me_maybe,
     compound_keys_after_sql,
     compound_keys_at_or_before_sql,
+    confirm_from_json,
     decode_key_path,
     decode_key_value,
     decode_write_json_rows,
@@ -78,6 +80,7 @@ from .table_create_alter import (
     _custom_column_type_options_for_create_table,
     default_expr_for_sql,
     default_expression_options,
+    m2m_table_search_path,
 )
 from .table_extras import (
     TABLE_EXTRA_BUNDLES,
@@ -116,6 +119,13 @@ class TableContext(Context):
     form_hidden_args: list = from_extra()
     human_description_en: str = from_extra()
     is_view: bool = from_extra()
+    m2m_columns: list = from_extra()
+    m2m_filters: dict = from_extra()
+    m2m_capped: int | None = field(
+        metadata={
+            "help": "The number of many-to-many relationships detected for the table, if it has more than 10 and no ``m2m`` configuration list, so that only the first 10 are shown as columns, or None"
+        },
+    )
     metadata: dict = from_extra()
     primary_keys: list = from_extra()
     private: bool = from_extra()
@@ -252,7 +262,7 @@ class TableContext(Context):
     )
     table_alter_ui: dict = field(
         metadata={
-            "help": "Information needed to enable the alter table UI, or ``None`` if altering this table is not available to the current actor. When present it has ``path``, ``tableName``, ``columns``, ``primaryKeys``, ``columnTypes``, ``defaultExpressions`` and ``foreignKeyTargetsPath`` keys, plus optional ``customColumnTypes`` and ``dropPath`` keys."
+            "help": "Information needed to enable the alter table UI, or ``None`` if altering this table is not available to the current actor. When present it has ``path``, ``tableName``, ``columns``, ``primaryKeys``, ``columnTypes``, ``defaultExpressions`` and ``foreignKeyTargetsPath`` keys, plus ``m2mPath``, the :ref:`many-to-many relationships API <M2MRelationshipsView>` for the table, ``m2mTableSearchPath``, the :ref:`jump API <JumpView>` URL that the Relationships section searches the database's tables with, and optional ``customColumnTypes`` and ``dropPath`` keys."
         }
     )
 
@@ -275,6 +285,8 @@ class Row:
         self.pk_path = pk_path
         self.row_path = row_path
         self.row_label = row_label
+        # Cells for many-to-many relationship columns, see m2m_html.py
+        self.m2m_cells = []
 
     def __iter__(self):
         return iter(self.cells)
@@ -726,6 +738,10 @@ async def _table_alter_ui(
     )
     if can_drop_table:
         data["dropPath"] = f"{datasette.urls.table(database_name, table_name)}/-/drop"
+    # Lists, creates and removes many-to-many relationships, see the
+    # Relationships section of the dialog
+    data["m2mPath"] = f"{datasette.urls.table(database_name, table_name)}/-/m2m"
+    data["m2mTableSearchPath"] = m2m_table_search_path(datasette, database_name)
     return data
 
 
@@ -1129,7 +1145,7 @@ class TableInsertView(BaseView):
         extras = {
             key: value for key, value in data.items() if key not in ("row", "rows")
         }
-        valid_extras = {"return", "ignore", "replace", "alter"}
+        valid_extras = {"return", "ignore", "replace", "alter", "m2m"}
         invalid_extras = extras.keys() - valid_extras
         if invalid_extras:
             return _errors(
@@ -1170,6 +1186,13 @@ class TableInsertView(BaseView):
         return rows, errors, extras
 
     async def post(self, request, upsert=False):
+        from datasette.views.m2m_write import (
+            M2MWriteError,
+            prepare_row_m2m,
+            row_m2m_events_and_response,
+            write_row_m2m,
+        )
+
         try:
             resolved = await self.ds.resolve_table(request)
         except NotFound as e:
@@ -1271,7 +1294,30 @@ class TableInsertView(BaseView):
                 lambda conn: sqlite_utils.Database(conn)[table_name].schema
             )
 
+        # Links for the new row, written in the same transaction
+        has_m2m = "m2m" in extras
+        plans = []
+        if has_m2m:
+            if upsert:
+                return Response.error(["m2m cannot be used with upsert"], 400)
+            if num_rows != 1:
+                return Response.error(
+                    ["m2m can only be used when inserting one row"], 400
+                )
+            if ignore or replace:
+                return Response.error(
+                    ['m2m cannot be used with "ignore" or "replace"'], 400
+                )
+            try:
+                plans = await prepare_row_m2m(
+                    self.ds, request, db, table_name, extras["m2m"]
+                )
+            except M2MWriteError as e:
+                return Response.error(e.errors, e.status)
+
         should_return = bool(extras.get("return", False))
+        # The new row is read back to link it, even if it is not returned
+        fetch_rows = should_return or has_m2m
         row_pk_values_for_later = []
         if should_return and upsert:
             row_pk_values_for_later = [tuple(row[pk] for pk in pks) for row in rows]
@@ -1288,7 +1334,7 @@ class TableInsertView(BaseView):
             else:
                 # Insert
                 kwargs = {"ignore": ignore, "replace": replace, "alter": alter}
-            if should_return and not upsert:
+            if fetch_rows and not upsert:
                 try:
                     conn.execute(
                         f"select rowid from {escape_sqlite(table_name)} limit 0"
@@ -1308,11 +1354,13 @@ class TableInsertView(BaseView):
                     returned = []
                     for values in pk_values:
                         returned.extend(table.rows_where(where, values))
-                    return returned
+                    return returned, (
+                        write_row_m2m(conn, plans, returned[0]) if plans else []
+                    )
                 rowids = []
                 for row in rows:
                     rowids.append(table.insert(row, **kwargs).last_rowid)
-                return list(
+                returned = list(
                     table.rows_where(
                         "rowid in ({})".format(",".join("?" for _ in rowids)),
                         rowids,
@@ -1320,15 +1368,22 @@ class TableInsertView(BaseView):
                         select="rowid, *" if pks == ["rowid"] else "*",
                     )
                 )
+                # In the same transaction, so a failure here undoes the insert
+                return returned, (
+                    write_row_m2m(conn, plans, returned[0]) if plans else []
+                )
             else:
                 method_all = table.upsert_all if upsert else table.insert_all
                 method_all(rows, **kwargs)
 
         try:
-            rows = await db.execute_write_fn(insert_or_upsert_rows, request=request)
+            written = await db.execute_write_fn(insert_or_upsert_rows, request=request)
+        except M2MWriteError as e:
+            return Response.error(e.errors, e.status)
         except Exception as e:  # noqa: BLE001
             # TODO: narrow to expected write errors so Datasette bugs surface as 500s
             return Response.error([str(e)])
+        rows, m2m_done = written if written is not None else (None, [])
         result = {"ok": True}
         # Only read back and disclose stored rows if the actor is also
         # allowed to view this table - insert-row/update-row alone must
@@ -1362,6 +1417,16 @@ class TableInsertView(BaseView):
                 result["rows"] = fetched_rows.dicts()
             else:
                 result["rows"] = rows
+            # The path of each returned row, like the row_paths table extra
+            typed_pks = untyped_columns(await db.table_column_details(table_name))
+            result["row_paths"] = [
+                (
+                    None
+                    if row_has_null_primary_key(row, pks)
+                    else path_from_row_pks(row, pks, False, typed_columns=typed_pks)
+                )
+                for row in result["rows"]
+            ]
         # We track the number of rows requested, but do not attempt to show which were actually
         # inserted or upserted v.s. ignored
         if upsert:
@@ -1399,6 +1464,11 @@ class TableInsertView(BaseView):
                         after_schema=after_schema,
                     )
                 )
+
+        if has_m2m:
+            result["m2m"] = await row_m2m_events_and_response(
+                self.ds, request, m2m_done, rows[0], pks
+            )
 
         return Response.json(
             result,
@@ -1556,12 +1626,13 @@ class TableDropView(BaseView):
             return Response.error(["Database is immutable"], 403)
         confirm = False
         try:
-            data = await request.json()
-            confirm = data.get("confirm")
+            confirm = confirm_from_json(await request.json())
         except json.JSONDecodeError:
             pass
         except PayloadTooLarge as e:
             return Response.error([str(e)], 413)
+        except ValueError as e:
+            return Response.error([str(e)], 400)
 
         if not confirm:
             return Response.json(
@@ -2018,6 +2089,17 @@ async def table_view(datasette, request):
 async def table_view_traced(datasette, request):
     from datasette.app import TableNotFound
 
+    if request.method in ("GET", "HEAD"):
+        # ?_through= was removed in 1.0: redirect to the ?_m2m. filter that
+        # replaced it, for every format. This only rewrites the query
+        # string, before the table is even looked up, so it cannot reveal
+        # anything; the ?_m2m. filter makes its usual checks.
+        query_string = through_redirect_query_string(request.query_string)
+        if query_string is not None:
+            return Response.redirect(
+                datasette.urls.path(request_route_path(request)) + "?" + query_string
+            )
+
     try:
         resolved = await datasette.resolve_table(request)
     except TableNotFound as not_found:
@@ -2159,6 +2241,9 @@ async def table_view_traced(datasette, request):
             filter_description_en=data["filter_description_en"],
             sort_description_en=data["sort_description_en"],
             is_view=data["is_view"],
+            m2m_columns=data["m2m_columns"],
+            m2m_filters=data["m2m_filters"],
+            m2m_capped=data.get("m2m_capped"),
             metadata=data["metadata"],
             next_url=data["next_url"],
             primary_keys=data["primary_keys"],
@@ -2282,14 +2367,16 @@ async def _has_null_keys_query(db, table_name, pks):
     )
     try:
         # This is an index lookup for the first primary key column, but can be
-        # a scan for the others. Without an answer, assume there are none.
+        # a scan for the others. Without an answer, assume there are some:
+        # the null-aware SQL is correct either way, while the other kind
+        # skips over null keys - counting the rows before a page wrongly.
         return bool(
             (
                 await db.execute(sql, custom_time_limit=db.ds.capped_time_limit_ms(20))
             ).first()
         )
     except (QueryInterrupted, sqlite3.OperationalError):
-        return False
+        return True
 
 
 def _cursor_key_columns(components, pks):
@@ -2478,9 +2565,12 @@ def _page_position(datasette, request, is_view, sort, sort_desc, pks, use_rowid)
 async def _table_filters(datasette, request, database_name, table_name):
     # Arguments that start with _ and don't contain a __ are
     # special - things like ?_search= - and should not be
-    # treated as filters.
+    # treated as filters. ?_m2m. filters are handled by the
+    # filters_from_request hook, even when they have a __lookup.
     filter_args = []
     for key in request.args:
+        if key.startswith(M2M_PREFIX):
+            continue
         if not (key.startswith("_") and "__" not in key):
             for v in request.args.getlist(key):
                 filter_args.append((key, v))

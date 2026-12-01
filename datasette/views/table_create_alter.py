@@ -1,6 +1,7 @@
 import json
 import re
 import time
+import urllib.parse
 from typing import Annotated, Any, Literal
 
 import sqlite_utils
@@ -19,12 +20,19 @@ from sqlite_utils.utils import suggest_column_types
 from datasette.column_types import SQLiteType
 from datasette.database import QueryInterrupted
 from datasette.events import AlterTableEvent, CreateTableEvent, InsertRowsEvent
+from datasette.m2m_schema import (
+    MAX_M2M_PER_CREATE_TABLE,
+    M2MSchemaError,
+    create_m2m_in_conn,
+    parse_m2m_create_body,
+)
 from datasette.resources import DatabaseResource, TableResource
 from datasette.utils import (
     WriteJsonValueError,
     decode_write_json_rows,
     escape_sqlite,
     get_outbound_foreign_keys,
+    refresh_schema,
     table_column_details,
 )
 from datasette.utils.asgi import NotFound, PayloadTooLarge, Response
@@ -39,6 +47,15 @@ from datasette.utils.sqlite import (
 )
 
 from .base import BaseView
+from .m2m_schema import (
+    check_m2m_create_permissions,
+    check_m2m_drop,
+    drop_junction_in_conn,
+    m2m_config_kind,
+    m2m_created_events,
+    m2m_dropped_events,
+    relationship_metadata,
+)
 
 CREATE_TABLE_COLUMN_TYPES = ["text", "integer", "float", "blob"]
 CREATE_TABLE_SQLITE_TYPES = {
@@ -62,34 +79,83 @@ ALTER_TABLE_TYPE_FOR_SQLITE_TYPE = {
 FOREIGN_KEY_SUGGESTION_ROW_LIMIT = 500
 FOREIGN_KEY_SUGGESTION_TIME_LIMIT_MS = 50
 FOREIGN_KEY_SUGGESTION_TOTAL_TIME_LIMIT_MS = 200
-FOREIGN_KEY_TARGETS_SQL = """
-select
-  m.name as fk_table,
-  p.name as fk_column,
-  case
-    when upper(coalesce(p.type, '')) like '%INT%' then 'integer'
-    when upper(coalesce(p.type, '')) like '%CHAR%'
-      or upper(coalesce(p.type, '')) like '%CLOB%'
-      or upper(coalesce(p.type, '')) like '%TEXT%' then 'text'
-    when upper(coalesce(p.type, '')) like '%BLOB%'
-      or coalesce(p.type, '') = '' then 'blob'
-    when upper(coalesce(p.type, '')) like '%REAL%'
-      or upper(coalesce(p.type, '')) like '%FLOA%'
-      or upper(coalesce(p.type, '')) like '%' || 'DOU' || 'B' || '%' then 'real'
-    else 'numeric'
-  end as type
-from sqlite_master as m
-cross join pragma_table_info(m.name) as p
-where m.type = 'table'
-  and m.name not like 'sqlite_%'
-  and p.pk > 0
-  and (
-    select count(*)
-    from pragma_table_info(m.name) as p2
-    where p2.pk > 0
-  ) = 1
-order by m.name
-"""
+
+
+def _foreign_key_targets(conn):
+    """
+    ``[{"fk_table", "fk_column", "type"}]`` for every table with a
+    single-column primary key, ``type`` being that column's affinity.
+
+    One query joins ``sqlite_master`` to the ``pragma_table_info()``
+    table-valued function. That function is resolved like an ordinary
+    relation name, so a table or view called ``pragma_table_info`` (in any
+    attached database, any case) would shadow it, breaking the query or
+    spoofing the primary keys it reports: if there is one, this runs a
+    ``PRAGMA table_info`` statement for each table instead, which is much
+    slower with many tables.
+    """
+    refresh_schema(conn)
+    if _pragma_table_info_is_shadowed(conn):
+        return _foreign_key_targets_one_table_at_a_time(conn)
+    pks = {}
+    for table, column, type_ in conn.execute(
+        "select m.name, p.name, p.type from sqlite_master as m "
+        "join pragma_table_info(m.name) as p "
+        "where m.type = 'table' and m.name not like 'sqlite_%' and p.pk > 0 "
+        "order by m.name"
+    ).fetchall():
+        pks.setdefault(table, []).append((column, type_))
+    return [
+        {
+            "fk_table": table,
+            "fk_column": columns[0][0],
+            "type": _sqlite_type_affinity(columns[0][1]),
+        }
+        for table, columns in pks.items()
+        if len(columns) == 1
+    ]
+
+
+def _pragma_table_info_is_shadowed(conn):
+    """
+    True if a table, view or anything else named ``pragma_table_info``, in
+    any letter case, exists in any database this connection has attached,
+    including ``temp``
+    """
+    # The PRAGMA statement, as pragma_database_list() could be shadowed too
+    schemas = [row[1] for row in conn.execute("PRAGMA database_list").fetchall()]
+    if "temp" not in schemas:
+        schemas.append("temp")
+    for schema in schemas:
+        if conn.execute(
+            f"select 1 from {escape_sqlite(schema)}.sqlite_master "
+            "where lower(name) = 'pragma_table_info' limit 1"
+        ).fetchall():
+            return True
+    return False
+
+
+def _foreign_key_targets_one_table_at_a_time(conn):
+    "``_foreign_key_targets()``, with a ``PRAGMA table_info`` for each table"
+    targets = []
+    for (table,) in conn.execute(
+        "select name from sqlite_master where type = 'table' "
+        "and name not like 'sqlite_%' order by name"
+    ).fetchall():
+        pks = [
+            column
+            for column in table_column_details(conn, table)
+            if column.pk_position and not (column.hidden or column.generated)
+        ]
+        if len(pks) == 1:
+            targets.append(
+                {
+                    "fk_table": table,
+                    "fk_column": pks[0].name,
+                    "type": _sqlite_type_affinity(pks[0].type),
+                }
+            )
+    return targets
 
 
 class ForeignKeySuggestionTimedOut(Exception):
@@ -293,6 +359,14 @@ async def _foreign_key_suggestion_values_exist(db, target, values, time_limit_ms
     return all(value in found for value in values)
 
 
+def m2m_table_search_path(datasette, database_name):
+    "The jump API URL that the Relationships form searches the database's tables with"
+    return "{}?{}".format(
+        datasette.urls.path("/-/jump.json"),
+        urllib.parse.urlencode({"type": "table", "database": database_name}),
+    )
+
+
 async def _create_table_ui_context(
     datasette, request, db, database_name, database_action_permissions
 ):
@@ -303,6 +377,7 @@ async def _create_table_ui_context(
     data = {
         "path": f"{datasette.urls.database(database_name)}/-/create",
         "foreignKeyTargetsPath": f"{datasette.urls.database(database_name)}/-/foreign-key-targets",
+        "m2mTableSearchPath": m2m_table_search_path(datasette, database_name),
         "databaseName": database_name,
         "columnTypes": CREATE_TABLE_COLUMN_TYPES,
         "defaultExpressions": default_expression_options(),
@@ -519,6 +594,7 @@ class CreateTableRequest(_StrictPydanticModel):
     ignore: bool | None = None
     replace: bool | None = None
     alter: bool | None = None
+    m2m: Any = None
 
     @field_validator("columns", mode="before")
     @classmethod
@@ -581,6 +657,15 @@ class CreateTableRequest(_StrictPydanticModel):
             if not all(isinstance(pk, str) for pk in self.pks):
                 raise PydanticCustomError(
                     "create_table", "pks must be a list of strings"
+                )
+        if self.m2m is not None:
+            if not isinstance(self.m2m, list):
+                raise PydanticCustomError("create_table", "m2m must be a list")
+            if len(self.m2m) > MAX_M2M_PER_CREATE_TABLE:
+                raise PydanticCustomError(
+                    "create_table",
+                    "m2m can create at most {max} relationships",
+                    {"max": MAX_M2M_PER_CREATE_TABLE},
                 )
         if self.ignore and self.replace:
             raise PydanticCustomError(
@@ -751,6 +836,26 @@ class SetForeignKeysOperation(_StrictPydanticModel):
     args: SetForeignKeysArgs
 
 
+class AddM2MOperation(_StrictPydanticModel):
+    op: Literal["add_m2m"]
+    # The same shape as an item in the create table API's m2m list, parsed
+    # by parse_m2m_create_body()
+    args: dict[str, Any]
+
+
+class DropM2MArgs(_StrictPydanticModel):
+    junction: str = Field(min_length=1)
+
+
+class DropM2MOperation(_StrictPydanticModel):
+    op: Literal["drop_m2m"]
+    args: DropM2MArgs
+
+
+# Operations that create or drop junction tables rather than change the table
+M2M_OPERATIONS = {"add_m2m", "drop_m2m"}
+
+
 AlterTableOperation = Annotated[
     AddColumnOperation
     | RenameColumnOperation
@@ -761,7 +866,9 @@ AlterTableOperation = Annotated[
     | ReorderColumnsOperation
     | AddForeignKeyOperation
     | DropForeignKeyOperation
-    | SetForeignKeysOperation,
+    | SetForeignKeysOperation
+    | AddM2MOperation
+    | DropM2MOperation,
     Field(discriminator="op"),
 ]
 
@@ -881,6 +988,23 @@ class TableCreateView(BaseView):
 
         table_name = create_request.table
         table_exists = await db.table_exists(table_name)
+
+        # Many-to-many relationships to create along with the new table
+        m2m_creates = []
+        if create_request.m2m:
+            if table_exists:
+                return Response.error(
+                    ["m2m can only be used when creating a new table"]
+                )
+            for index, item in enumerate(create_request.m2m):
+                try:
+                    m2m_create = parse_m2m_create_body(item)
+                    await check_m2m_create_permissions(
+                        self.ds, request, db, table_name, m2m_create, new_table=True
+                    )
+                except M2MSchemaError as e:
+                    return Response.error([f"m2m.{index}: {e.message}"], e.status)
+                m2m_creates.append(m2m_create)
         table_resource = TableResource(database=database_name, table=table_name)
 
         # Replacing rows requires update-row permission
@@ -1005,10 +1129,21 @@ class TableCreateView(BaseView):
                     not_null=not_null or None,
                     defaults=defaults or None,
                 )
-            return table.schema
+            m2m_created = []
+            for index, m2m_create in enumerate(m2m_creates):
+                try:
+                    m2m_created.append(create_m2m_in_conn(conn, table.name, m2m_create))
+                except M2MSchemaError as e:
+                    # Rolls back the whole request, the new table included
+                    raise M2MSchemaError(f"m2m.{index}: {e.message}", e.status)
+            return table.schema, m2m_created
 
         try:
-            schema = await db.execute_write_fn(create_table, request=request)
+            schema, m2m_created = await db.execute_write_fn(
+                create_table, request=request
+            )
+        except M2MSchemaError as e:
+            return Response.error([e.message], e.status)
         except Exception as e:  # noqa: BLE001
             # TODO: narrow to expected write errors so Datasette bugs surface as 500s
             return Response.error([str(e)])
@@ -1059,6 +1194,19 @@ class TableCreateView(BaseView):
                     replace=replace,
                 )
             )
+        if m2m_creates:
+            await m2m_created_events(self.ds, request, db, m2m_created)
+            details["m2m"] = {}
+            details["created_tables"] = [table_name]
+            for created in m2m_created:
+                details["created_tables"].extend(
+                    name for name, _ in created.created_tables
+                )
+                details["m2m"].update(
+                    await relationship_metadata(
+                        self.ds, request, db, table_name, created
+                    )
+                )
         return Response.json(details, status=201)
 
 
@@ -1093,7 +1241,7 @@ class DatabaseForeignKeyTargetsView(BaseView):
         )
         targets = [
             target
-            for target in (await db.execute(FOREIGN_KEY_TARGETS_SQL)).dicts()
+            for target in await db.execute_fn(_foreign_key_targets)
             if target["fk_table"] not in hidden_tables
         ]
         targets = await _filter_visible_foreign_key_targets(
@@ -1255,7 +1403,25 @@ class TableAlterView(BaseView):
         database_name = db.name
         table_name = resolved.table
 
-        if not await self.ds.allowed(
+        try:
+            data = await request.json()
+        except json.JSONDecodeError as e:
+            data = e
+        except PayloadTooLarge as e:
+            return Response.error([str(e)], 413)
+
+        # A request that only adds or drops relationships does not need
+        # alter-table: see _check_m2m_operations() for what it does need
+        only_m2m = (
+            isinstance(data, dict)
+            and isinstance(data.get("operations"), list)
+            and bool(data["operations"])
+            and all(
+                isinstance(operation, dict) and operation.get("op") in M2M_OPERATIONS
+                for operation in data["operations"]
+            )
+        )
+        if not only_m2m and not await self.ds.allowed(
             action="alter-table",
             resource=TableResource(database=database_name, table=table_name),
             actor=request.actor,
@@ -1265,12 +1431,8 @@ class TableAlterView(BaseView):
         if not db.is_mutable:
             return Response.error(["Database is immutable"], 403)
 
-        try:
-            data = await request.json()
-        except json.JSONDecodeError as e:
-            return Response.error([f"Invalid JSON: {e}"], 400)
-        except PayloadTooLarge as e:
-            return Response.error([str(e)], 413)
+        if isinstance(data, json.JSONDecodeError):
+            return Response.error([f"Invalid JSON: {data}"], 400)
 
         if not isinstance(data, dict):
             return Response.error(["JSON must be a dictionary"], 400)
@@ -1280,8 +1442,21 @@ class TableAlterView(BaseView):
         except ValidationError as e:
             return Response.error(_pydantic_errors(e), 400)
 
+        try:
+            m2m_adds, m2m_drops = await self._check_m2m_operations(
+                request, resolved, alter_request.operations
+            )
+        except M2MSchemaError as e:
+            return Response.error([e.message], e.status)
+
         def alter_table(conn):
             before_schema = _table_schema_from_conn(conn, table_name)
+            # Drop junction tables first, so a new relationship or the
+            # table's new name can reuse a dropped junction's name
+            dropped = [
+                (junction, drop_junction_in_conn(conn, junction))
+                for _, junction, _ in m2m_drops
+            ]
 
             def apply_operations(operation_conn):
                 db_for_write = sqlite_utils.Database(operation_conn)
@@ -1302,6 +1477,8 @@ class TableAlterView(BaseView):
                 foreign_keys = None
 
                 for operation in alter_request.operations:
+                    if operation.op in M2M_OPERATIONS:
+                        continue
                     args = operation.args
                     if operation.op == "add_column":
                         if args.not_null and not (
@@ -1409,9 +1586,26 @@ class TableAlterView(BaseView):
                         rename_table_to is not None
                         and rename_table_to != current_table_name
                     ):
-                        operation_conn.execute(
-                            f"alter table {escape_sqlite(current_table_name)} rename to {escape_sqlite(rename_table_to)}"
-                        )
+                        # With PRAGMA legacy_alter_table on, which is the default
+                        # in some builds of SQLite including the one that ships
+                        # with macOS, a rename only updates the foreign keys that
+                        # reference the table if PRAGMA foreign_keys is on too.
+                        # Turn it off for the rename so they always follow it.
+                        # The pragma was added in SQLite 3.26.0 - an unknown
+                        # pragma returns no rows
+                        legacy_row = operation_conn.execute(
+                            "PRAGMA legacy_alter_table"
+                        ).fetchone()
+                        legacy_alter_table = bool(legacy_row and legacy_row[0])
+                        if legacy_alter_table:
+                            operation_conn.execute("PRAGMA legacy_alter_table = OFF")
+                        try:
+                            operation_conn.execute(
+                                f"alter table {escape_sqlite(current_table_name)} rename to {escape_sqlite(rename_table_to)}"
+                            )
+                        finally:
+                            if legacy_alter_table:
+                                operation_conn.execute("PRAGMA legacy_alter_table = ON")
                         current_table_name = rename_table_to
 
                 return current_table_name, _table_schema_from_conn(
@@ -1419,15 +1613,36 @@ class TableAlterView(BaseView):
                 )
 
             after_table_name, after_schema = apply_operations(conn)
-            return before_schema, after_schema, after_table_name
+            # Then create relationships, for the table under its new name
+            # and with its new primary key
+            created = []
+            for index, m2m_create in m2m_adds:
+                try:
+                    check_structured_write_table(conn, after_table_name)
+                    created.append(
+                        create_m2m_in_conn(conn, after_table_name, m2m_create)
+                    )
+                except M2MSchemaError as e:
+                    # Rolls back the whole request
+                    raise M2MSchemaError(f"operations.{index}: {e.message}", e.status)
+            return before_schema, after_schema, after_table_name, dropped, created
 
         try:
-            before_schema, after_schema, after_table_name = await db.execute_write_fn(
-                alter_table, request=request
-            )
+            (
+                before_schema,
+                after_schema,
+                after_table_name,
+                m2m_dropped,
+                m2m_created,
+            ) = await db.execute_write_fn(alter_table, request=request)
+        except M2MSchemaError as e:
+            return Response.error([e.message], e.status)
         except Exception as e:  # noqa: BLE001
             # TODO: narrow to expected write errors so Datasette bugs surface as 500s
             return Response.error([str(e)], 400)
+
+        if m2m_dropped:
+            await m2m_dropped_events(self.ds, request, db, m2m_dropped)
 
         altered = before_schema != after_schema
         if altered:
@@ -1447,17 +1662,99 @@ class TableAlterView(BaseView):
         table_api_url = self.ds.absolute_url(
             request, self.ds.urls.table(database_name, after_table_name, format="json")
         )
-        return Response.json(
-            {
-                "ok": True,
-                "database": database_name,
-                "table": after_table_name,
-                "table_url": table_url,
-                "table_api_url": table_api_url,
-                "altered": altered,
-                "schema": after_schema,
-                "before_schema": before_schema,
-                "operations_applied": len(alter_request.operations),
-            },
-            status=200,
-        )
+        details = {
+            "ok": True,
+            "database": database_name,
+            "table": after_table_name,
+            "table_url": table_url,
+            "table_api_url": table_api_url,
+            "altered": altered,
+            "schema": after_schema,
+            "before_schema": before_schema,
+            "operations_applied": len(alter_request.operations),
+        }
+        if m2m_adds or m2m_drops:
+            await m2m_created_events(self.ds, request, db, m2m_created)
+            config = await self.ds.table_config(database_name, after_table_name)
+            details["m2m_config"] = m2m_config_kind(config)
+            details["created_tables"] = [
+                name for created in m2m_created for name, _ in created.created_tables
+            ]
+            details["dropped_tables"] = [junction for junction, _ in m2m_dropped]
+            details["m2m"] = {}
+            for created in m2m_created:
+                details["m2m"].update(
+                    await relationship_metadata(
+                        self.ds, request, db, after_table_name, created
+                    )
+                )
+            details["m2m_dropped"] = [
+                {
+                    "junction": junction,
+                    "row_count": row_count,
+                    "relationships": names,
+                }
+                for (junction, row_count), (_, _, names) in zip(m2m_dropped, m2m_drops)
+            ]
+        return Response.json(details, status=200)
+
+    async def _check_m2m_operations(self, request, resolved, operations):
+        """
+        Parse and check the add_m2m and drop_m2m operations before anything
+        is written, raising ``M2MSchemaError``. Returns ``(adds, drops)``:
+        ``[(index, M2MCreateRequest)]`` and ``[(index, junction, names)]``.
+        """
+        db = resolved.db
+        table_name = resolved.table
+        if not any(operation.op in M2M_OPERATIONS for operation in operations):
+            return [], []
+        if resolved.is_view:
+            raise M2MSchemaError("Views cannot have many-to-many relationships")
+        if not await self.ds.allowed(
+            action="view-table",
+            resource=TableResource(database=db.name, table=table_name),
+            actor=request.actor,
+        ):
+            raise M2MSchemaError("Permission denied: need view-table", 403)
+        final_table_name = table_name
+        for operation in operations:
+            if operation.op == "rename_table":
+                final_table_name = operation.args.to
+        adds = []
+        drops = []
+        for index, operation in enumerate(operations):
+            try:
+                if operation.op == "add_m2m":
+                    m2m_create = parse_m2m_create_body(operation.args)
+                    links_itself = not m2m_create.create_other_table and (
+                        m2m_create.other_table.lower()
+                        in (table_name.lower(), final_table_name.lower())
+                    )
+                    if links_itself:
+                        # The table itself, by its old or its new name
+                        m2m_create.other_table = final_table_name
+                    await check_m2m_create_permissions(
+                        self.ds,
+                        request,
+                        db,
+                        final_table_name,
+                        m2m_create,
+                        new_table=links_itself,
+                    )
+                    adds.append((index, m2m_create))
+                elif operation.op == "drop_m2m":
+                    junction = operation.args.junction
+                    if any(junction.lower() == d[1].lower() for d in drops):
+                        raise M2MSchemaError(f"{junction} is dropped more than once")
+                    _, names = await check_m2m_drop(
+                        self.ds, request, db, table_name, junction
+                    )
+                    drops.append((index, junction, names))
+            except M2MSchemaError as e:
+                raise M2MSchemaError(f"operations.{index}: {e.message}", e.status)
+        if len(adds) > MAX_M2M_PER_CREATE_TABLE:
+            raise M2MSchemaError(
+                f"add_m2m can create at most {MAX_M2M_PER_CREATE_TABLE} "
+                "relationships in one request"
+            )
+        return adds, drops

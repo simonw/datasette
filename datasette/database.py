@@ -148,6 +148,9 @@ class Database:
         # _get_schema_cache() for how this is kept from going stale.
         self._schema_cache = {}
         self._schema_cache_version = None
+        # {key: (cache, task)} for schema lookups that are running, so that
+        # callers asking for the same one at the same time share it
+        self._schema_lookups_running = {}
         # Incremented after every write made through this object, since
         # any of them may have changed the schema
         self._write_generation = 0
@@ -1055,6 +1058,11 @@ class Database:
 
         Callers must not hand the result to code that might modify it,
         since the same object is returned every time.
+
+        Callers that ask for the same ``key`` while it is being worked out,
+        such as two extras of one page, wait for that one call of ``fn``
+        rather than making their own. If it fails, each of them gets the
+        exception, and nothing is cached.
         """
         cache = await self._get_schema_cache()
         if cache is None:
@@ -1063,6 +1071,31 @@ class Database:
             return cache[key]
         except KeyError:
             pass
+        running = self._schema_lookups_running.get(key)
+        if (
+            running is None
+            or running[0] is not cache
+            or running[1].get_loop() is not asyncio.get_running_loop()
+        ):
+            task = asyncio.ensure_future(self._run_schema_lookup(cache, key, fn, table))
+            running = (cache, task)
+            self._schema_lookups_running[key] = running
+
+            def finished(task, key=key, running=running):
+                if self._schema_lookups_running.get(key) is running:
+                    del self._schema_lookups_running[key]
+                if not task.cancelled():
+                    # Retrieved, so that a failure no caller is still
+                    # waiting for is not reported as never retrieved
+                    task.exception()
+
+            task.add_done_callback(finished)
+        # Shielded, so that one caller being cancelled does not cancel the
+        # lookup for the others
+        return await asyncio.shield(running[1])
+
+    async def _run_schema_lookup(self, cache, key, fn, table):
+        "See _cached_schema_lookup(): ``fn``'s result, stored in ``cache``"
         # If the schema changes while this is running then self._schema_cache
         # is replaced, and this result is stored in the discarded dictionary
         result = await self.execute_fn(fn)

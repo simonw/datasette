@@ -269,7 +269,11 @@
     const tall = trs
       .flatMap((tr) => [...tr.cells])
       .filter(
-        (td) => !td.querySelector(":scope > .long-value") && mightBeTall(td),
+        (td) =>
+          // Many-to-many cells are a short, capped list of links: never clamp
+          !td.hasAttribute("data-m2m") &&
+          !td.querySelector(":scope > .long-value") &&
+          mightBeTall(td),
       )
       .filter((td) => {
         range.selectNodeContents(td);

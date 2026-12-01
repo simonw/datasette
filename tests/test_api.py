@@ -454,6 +454,7 @@ async def test_row_foreign_key_tables(ds_client):
             "column": "id",
             "other_column": "f1",
             "count": 1,
+            "count_capped": False,
             "link": "/fixtures/complex_foreign_keys?f1=1",
         },
         {
@@ -461,6 +462,7 @@ async def test_row_foreign_key_tables(ds_client):
             "column": "id",
             "other_column": "f2",
             "count": 0,
+            "count_capped": False,
             "link": "/fixtures/complex_foreign_keys?f2=1",
         },
         {
@@ -468,6 +470,7 @@ async def test_row_foreign_key_tables(ds_client):
             "column": "id",
             "other_column": "f3",
             "count": 1,
+            "count_capped": False,
             "link": "/fixtures/complex_foreign_keys?f3=1",
         },
         {
@@ -475,6 +478,7 @@ async def test_row_foreign_key_tables(ds_client):
             "column": "id",
             "other_column": "foreign_key_with_blank_label",
             "count": 0,
+            "count_capped": False,
             "link": "/fixtures/foreign_key_references?foreign_key_with_blank_label=1",
         },
         {
@@ -482,6 +486,7 @@ async def test_row_foreign_key_tables(ds_client):
             "column": "id",
             "other_column": "foreign_key_with_label",
             "count": 1,
+            "count_capped": False,
             "link": "/fixtures/foreign_key_references?foreign_key_with_label=1",
         },
     ]
@@ -545,6 +550,11 @@ async def test_row_foreign_key_tables_omit_denied_tables(request):
         "denied child table name, foreign-key column, and row count disclosed: "
         f"{foreign_key_tables}"
     )
+    details_response = await ds.client.get(
+        "/data/parents/1.json?_extra=foreign_key_details", actor=actor
+    )
+    assert details_response.status_code == 200
+    assert details_response.json()["foreign_key_details"] == []
 
 
 async def test_row_extras(ds_client):

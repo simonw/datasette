@@ -3310,6 +3310,8 @@ Datasette will create a table with a schema that matches those rows and insert t
 
 Example rows can use the :ref:`binary value JSON format <binary_json_format>`, allowing Datasette to infer ``BLOB`` columns.
 
+The maximum number of ``rows`` that can be submitted at once defaults to 100, the same limit as the :ref:`insert API <TableInsertView>`, and can be changed using the :ref:`setting_max_insert_rows` setting. A request with more rows than that is a ``400`` error, and no table is created. To create a table with more rows, create it and then add the remaining rows using the insert API.
+
 Doing this requires both the :ref:`actions_create_table` and :ref:`actions_insert_row` permissions.
 
 The ``201`` response here will be similar to the ``columns`` form, but will also include the number of rows that were inserted as ``row_count``:

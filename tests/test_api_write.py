@@ -3585,6 +3585,34 @@ async def test_create_table_ignore_replace(ds_write, input, expected_rows_after)
     assert event_names == ["insert-rows"]
 
 
+async def test_create_table_max_insert_rows(ds_write):
+    token = write_token(ds_write)
+    too_many = await ds_write.client.post(
+        "/data/-/create",
+        json={
+            "table": "too_many_rows",
+            "rows": [{"id": i} for i in range(101)],
+            "pk": "id",
+        },
+        headers=_headers(token),
+    )
+    assert too_many.status_code == 400
+    assert too_many.json()["errors"] == ["Too many rows, maximum allowed is 100"]
+    # The table must not have been created
+    assert not await ds_write.get_database("data").table_exists("too_many_rows")
+    at_limit = await ds_write.client.post(
+        "/data/-/create",
+        json={
+            "table": "too_many_rows",
+            "rows": [{"id": i} for i in range(100)],
+            "pk": "id",
+        },
+        headers=_headers(token),
+    )
+    assert at_limit.status_code == 201
+    assert at_limit.json()["row_count"] == 100
+
+
 async def test_create_table_error_if_pk_changed(ds_write):
     token = write_token(ds_write)
     first_response = await ds_write.client.post(
@@ -3663,7 +3691,10 @@ async def test_method_not_allowed(ds_write, path):
     }
 
 
-async def test_create_uses_alter_by_default_for_new_table(ds_write):
+async def test_create_uses_alter_by_default_for_new_table(ds_write, monkeypatch):
+    # The extra column is in the second batch of 100 rows that are inserted,
+    # which needs more rows than max_insert_rows allows by default
+    monkeypatch.setitem(ds_write._settings, "max_insert_rows", 101)
     ds_write._tracked_events = []
     token = write_token(ds_write)
     response = await ds_write.client.post(

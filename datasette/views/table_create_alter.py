@@ -1034,6 +1034,14 @@ class TableCreateView(BaseView):
         ignore = create_request.ignore
         replace = create_request.replace
 
+        # Checked before anything else, so that nothing is created for a
+        # request with too many rows
+        max_insert_rows = self.ds.setting("max_insert_rows")
+        if len(create_request.rows or []) > max_insert_rows:
+            return Response.error(
+                [f"Too many rows, maximum allowed is {max_insert_rows}"]
+            )
+
         table_name = create_request.table
         table_exists = await db.table_exists(table_name)
 

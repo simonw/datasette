@@ -25,8 +25,8 @@ from datasette.m2m import (
     m2m_size_from_request,
 )
 from datasette.m2m_html import row_m2m_sections
-from datasette.referenced_by import referenced_by_sections
 from datasette.plugins import pm
+from datasette.referenced_by import referenced_by_sections
 from datasette.resources import TableResource
 from datasette.rows import label_rows
 from datasette.utils import (

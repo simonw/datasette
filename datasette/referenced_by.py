@@ -86,11 +86,9 @@ async def _pills(ds, db, database, fk, pk_value):
         if borrowed:
             column, joined_table, joined_column, joined_label = borrowed
             select.append(f"j.{escape_sqlite(joined_label)} as _label")
-            join = " left join {} j on j.{} = t.{}".format(
-                escape_sqlite(joined_table),
-                escape_sqlite(joined_column),
-                escape_sqlite(column),
-            )
+            joined = escape_sqlite(joined_table)
+            on = f"j.{escape_sqlite(joined_column)} = t.{escape_sqlite(column)}"
+            join = f" left join {joined} j on {on}"
     sql = "select {} from {} t{} where t.{} = :id order by {} limit {}".format(
         ", ".join(select),
         escape_sqlite(other_table),

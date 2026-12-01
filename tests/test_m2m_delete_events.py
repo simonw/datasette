@@ -173,7 +173,7 @@ async def test_row_update_m2m_events(ds):
     )
     assert response.status_code == 200, response.text
     assert _described(events) == [
-        ("update-row", "posts", ["1"]),
+        ("update-row", "posts", [1]),
         ("delete-row", "post_labels", [10]),
         ("delete-row", "post_labels", [11]),
         ("delete-row", "post_flags", [7]),
@@ -206,7 +206,7 @@ async def test_row_delete_m2m_events(ds):
         ("delete-row", "post_cats", [1, 2]),
         ("delete-row", "post_flags", [5]),
         ("delete-row", "post_flags", [7]),
-        ("delete-row", "posts", ["1"]),
+        ("delete-row", "posts", [1]),
     ]
     # Post 2's links are untouched
     assert await _rows(ds, "post_labels") == [(12, 2, 1)]

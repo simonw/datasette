@@ -1028,7 +1028,7 @@ class RowDeleteView(BaseView):
                 actor=request.actor,
                 database=resolved.db.name,
                 table=resolved.table,
-                pks=resolved.pk_values,
+                pks=resolved.row_pk_values,
             )
         )
 
@@ -1421,7 +1421,7 @@ class RowUpdateView(BaseView):
                     actor=request.actor,
                     database=resolved.db.name,
                     table=resolved.table,
-                    pks=resolved.pk_values,
+                    pks=resolved.row_pk_values,
                 )
             )
         if has_m2m:

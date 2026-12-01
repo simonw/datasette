@@ -18,6 +18,7 @@ from datasette.app import Database, Datasette, ResourcesSQL
 from datasette.database import DatasetteClosedError
 from datasette.resources import DatabaseResource
 from datasette.utils import PrefixedUrlString
+from datasette.utils.asgi import Request
 
 
 @pytest.fixture
@@ -462,3 +463,28 @@ async def test_datasette_render_template_dataclass_values_not_deep_copied():
     await ds.invoke_startup()
     rendered = await ds.render_template("error.html", context)
     assert "shallow-copied-value" in rendered
+
+
+async def test_resolve_row_row_pk_values():
+    ds = Datasette()
+    db = ds.add_memory_database("test_resolve_row_row_pk_values")
+    await db.execute_write_script("""
+        create table typed (id integer primary key, name text);
+        insert into typed values (1, 'one');
+        create table compound (a integer, b text, primary key (a, b));
+        insert into compound values (2, 'x');
+        create table no_pk (name text);
+        insert into no_pk values ('row');
+        """)
+    for table, pks, expected_pk_values, expected_row_pk_values in (
+        ("typed", "1", ["1"], [1]),
+        ("compound", "2,x", ["2", "x"], [2, "x"]),
+        ("no_pk", "1", ["1"], [1]),
+    ):
+        request = Request.fake(
+            f"/{db.name}/{table}/{pks}",
+            url_vars={"database": db.name, "table": table, "pks": pks},
+        )
+        resolved = await ds.resolve_row(request)
+        assert resolved.pk_values == expected_pk_values
+        assert resolved.row_pk_values == expected_row_pk_values

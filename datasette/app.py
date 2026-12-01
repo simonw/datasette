@@ -395,9 +395,22 @@ async def favicon(request, send):
 
 
 ResolvedTable = collections.namedtuple("ResolvedTable", ("db", "table", "is_view"))
-ResolvedRow = collections.namedtuple(
-    "ResolvedRow", ("db", "table", "sql", "params", "pks", "pk_values", "row")
-)
+
+
+class ResolvedRow(
+    collections.namedtuple(
+        "ResolvedRow", ("db", "table", "sql", "params", "pks", "pk_values", "row")
+    )
+):
+    __slots__ = ()
+
+    @property
+    def row_pk_values(self):
+        """
+        The primary key values read from the row, in their SQLite types,
+        unlike pk_values which are decoded from the URL: [1] not ["1"].
+        """
+        return [self.row[pk] for pk in self.pks]
 
 
 def _to_string(value):

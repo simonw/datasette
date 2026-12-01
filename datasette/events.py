@@ -190,7 +190,7 @@ class UpdateRowEvent(Event):
     :type database: str
     :ivar table: The name of the table where the row was updated.
     :type table: str
-    :ivar pks: The primary key values of the updated row.
+    :ivar pks: The primary key values of the updated row in their native SQLite types (e.g. ``int``, ``float``, ``str``, or ``bytes``, or ``[rowid]`` for a table without an explicit primary key).
     """
 
     name = "update-row"
@@ -231,7 +231,7 @@ class DeleteRowEvent(Event):
     :type database: str
     :ivar table: The name of the table where the row was deleted.
     :type table: str
-    :ivar pks: The primary key values of the deleted row.
+    :ivar pks: The primary key values of the deleted row in their native SQLite types (e.g. ``int``, ``float``, ``str``, or ``bytes``, or ``[rowid]`` for a table without an explicit primary key).
     """
 
     name = "delete-row"

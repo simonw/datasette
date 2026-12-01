@@ -1675,6 +1675,8 @@ It returns a ``ResolvedRow`` named tuple instance with the following fields:
 ``row`` - :ref:`Row <internals_row>`
     The row itself
 
+It also has a ``row_pk_values`` property: the primary key values read from ``row``, in the types SQLite stored them as. For an integer primary key this is ``[1]``, where ``pk_values`` is ``["1"]``. For a table without a primary key it is ``[rowid]``.
+
 If the database or table cannot be found it raises a ``datasette.utils.asgi.DatabaseNotFound`` exception.
 
 If the table does not exist it raises a ``datasette.utils.asgi.TableNotFound`` exception.

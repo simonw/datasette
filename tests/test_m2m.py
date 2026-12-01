@@ -3480,7 +3480,7 @@ async def test_row_delete_m2m_events_and_redirect(movies_ds):
     assert [(type(e), e.table, e.pks) for e in events] == [
         *[(DeleteRowEvent, "movie_actors", [1, actor]) for actor in range(1, 8)],
         (DeleteRowEvent, "movie_genres", [1]),
-        (DeleteRowEvent, "movies", ["1"]),
+        (DeleteRowEvent, "movies", [1]),
     ]
     messages = movies_ds.unsign(response.cookies["ds_messages"], "messages")
     assert messages == [["Deleted row 1 (Alien) and 8 links", 1]]
@@ -4351,7 +4351,7 @@ async def test_row_delete_clear_references_events_and_redirect(refs_ds):
     assert [(type(e), e.table, e.pks) for e in events] == [
         (UpdateRowEvent, "posts", [2]),
         (UpdateRowEvent, "notes", [1]),
-        (DeleteRowEvent, "users", ["1"]),
+        (DeleteRowEvent, "users", [1]),
     ]
     messages = refs_ds.unsign(response.cookies["ds_messages"], "messages")
     assert messages == [["Deleted row 1 (ada), cleared 2 references", 1]]

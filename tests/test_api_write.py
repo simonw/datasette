@@ -1272,19 +1272,22 @@ async def test_delete_row_errors(ds_write, scenario):
 
 
 @pytest.mark.parametrize(
-    "table,row_for_create,pks,delete_path",
+    "table,row_for_create,pks,delete_path,expected_pks",
     (
-        ("rowid_table", {"name": "rowid row"}, None, None),
-        ("pk_table", {"id": 1, "name": "ID table"}, "id", "1"),
+        ("rowid_table", {"name": "rowid row"}, None, None, None),
+        ("pk_table", {"id": 1, "name": "ID table"}, "id", "1", [1]),
         (
             "compound_pk_table",
             {"type": "article", "key": "k"},
             ["type", "key"],
             "article,k",
+            ["article", "k"],
         ),
     ),
 )
-async def test_delete_row(ds_write, table, row_for_create, pks, delete_path):
+async def test_delete_row(
+    ds_write, table, row_for_create, pks, delete_path, expected_pks
+):
     # First create the table with that example row
     create_data = {
         "table": table,
@@ -1315,6 +1318,8 @@ async def test_delete_row(ds_write, table, row_for_create, pks, delete_path):
                 f"/data/-/query.json?_shape=arrayfirst&sql=select+rowid+from+{table}"
             )
         ).json()[0]
+        if expected_pks is None:
+            expected_pks = [delete_path]
 
     delete_response = await ds_write.client.post(
         f"/data/{table}/{delete_path}/-/delete",
@@ -1327,7 +1332,8 @@ async def test_delete_row(ds_write, table, row_for_create, pks, delete_path):
     assert event.name == "delete-row"
     assert event.database == "data"
     assert event.table == table
-    assert event.pks == str(delete_path).split(",")
+    assert event.pks == expected_pks
+    assert [type(v) for v in event.pks] == [type(v) for v in expected_pks]
     assert (
         await ds_write.client.get(
             f"/data/-/query.json?_shape=arrayfirst&sql=select+count(*)+from+{table}"
@@ -2223,7 +2229,8 @@ async def test_update_row(ds_write, input, expected_errors, use_return):
     assert event.actor == {"id": "root", "token": "dstok"}
     assert event.database == "data"
     assert event.table == "docs"
-    assert event.pks == [str(pk)]
+    assert event.pks == [pk]
+    assert type(event.pks[0]) is int
 
     # And fetch the row to check it's updated
     response = await ds_write.client.get(
@@ -4168,6 +4175,117 @@ async def test_upsert_can_update_a_row_without_its_not_null_columns(tmp_path):
             assert "NOT NULL" in response.json()["errors"][0]
         rows = await ds.get_database("data").execute("select id from t order by id")
         assert [tuple(row) for row in rows.rows] == [(1,)]
+    finally:
+        ds.close()
+
+
+async def test_row_update_and_delete_event_native_pk_types(tmp_path):
+    ds = _scratch_ds(
+        tmp_path,
+        "create table typed (id integer primary key, title text)",
+        "create table untyped (k primary key, title text)",
+        "create table textkey (slug text primary key, title text)",
+        "create table realkey (score real primary key, title text)",
+        "create table compound (a integer not null, b text not null, title text, primary key (a, b))",
+        "create table norowid (title text)",
+        "create table blobkey (id blob primary key, title text)",
+        "create table children (cid integer primary key, parent_id integer references typed(id))",
+        "insert into typed values (1, 'One')",
+        "insert into untyped values (5, 'FiveInt'), ('5', 'FiveText'), (1.5, 'UntypedFloat')",
+        "insert into textkey values ('7', 'Seven')",
+        "insert into realkey values (1.5, 'OnePointFive')",
+        "insert into compound values (2, 'x', 'TwoX')",
+        "insert into norowid (rowid, title) values (1, 'Row1')",
+        "insert into blobkey values (x'0102', 'Blob')",
+        "insert into children values (40, 1)",
+    )
+    events = []
+
+    async def track(event):
+        events.append(event)
+
+    ds.track_event = track
+    try:
+        headers = _headers(write_token(ds))
+        cases = [
+            ("/data/typed/1/-/update", {"update": {"title": "One2"}}, [1], [int]),
+            (
+                "/data/untyped/i:5/-/update",
+                {"update": {"title": "FiveInt2"}},
+                [5],
+                [int],
+            ),
+            (
+                "/data/untyped/5/-/update",
+                {"update": {"title": "FiveText2"}},
+                ["5"],
+                [str],
+            ),
+            (
+                "/data/untyped/f:0x1~2E8000000000000p0/-/update",
+                {"update": {"title": "UntypedFloat2"}},
+                [1.5],
+                [float],
+            ),
+            ("/data/textkey/7/-/update", {"update": {"title": "Seven2"}}, ["7"], [str]),
+            (
+                "/data/realkey/1.5/-/update",
+                {"update": {"title": "OnePointFive2"}},
+                [1.5],
+                [float],
+            ),
+            (
+                "/data/compound/2,x/-/update",
+                {"update": {"title": "TwoX2"}},
+                [2, "x"],
+                [int, str],
+            ),
+            ("/data/norowid/1/-/update", {"update": {"title": "Row12"}}, [1], [int]),
+            (
+                "/data/blobkey/b:0102/-/update",
+                {"update": {"title": "Blob2"}},
+                [b"\x01\x02"],
+                [bytes],
+            ),
+        ]
+        for path, body, expected_pks, expected_types in cases:
+            events.clear()
+            response = await ds.client.post(path, json=body, headers=headers)
+            assert response.status_code == 200, (path, response.text)
+            assert len(events) == 1
+            assert events[0].name == "update-row"
+            assert events[0].pks == expected_pks
+            assert [type(v) for v in events[0].pks] == expected_types
+
+        events.clear()
+        delete_response = await ds.client.post(
+            "/data/typed/1/-/delete",
+            json={"clear_references": ["children.parent_id"]},
+            headers=headers,
+        )
+        assert delete_response.status_code == 200, delete_response.text
+        assert [(e.name, e.table, e.pks, [type(v) for v in e.pks]) for e in events] == [
+            ("update-row", "children", [40], [int]),
+            ("delete-row", "typed", [1], [int]),
+        ]
+
+        for path, expected_pks, expected_types in [
+            ("/data/untyped/i:5/-/delete", [5], [int]),
+            ("/data/untyped/5/-/delete", ["5"], [str]),
+            ("/data/untyped/f:0x1~2E8000000000000p0/-/delete", [1.5], [float]),
+            ("/data/textkey/7/-/delete", ["7"], [str]),
+            ("/data/realkey/1.5/-/delete", [1.5], [float]),
+            ("/data/compound/2,x/-/delete", [2, "x"], [int, str]),
+            ("/data/norowid/1/-/delete", [1], [int]),
+            ("/data/blobkey/b:0102/-/delete", [b"\x01\x02"], [bytes]),
+        ]:
+            events.clear()
+            response = await ds.client.post(path, headers=headers)
+            assert response.status_code == 200, (path, response.text)
+            assert len(events) == 1
+            assert events[0].name == "delete-row"
+            assert events[0].pks == expected_pks
+            assert [type(v) for v in events[0].pks] == expected_types
     finally:
         ds.close()
 

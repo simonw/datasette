@@ -109,7 +109,7 @@ async def test_row_page_shows_first_ten_with_notice():
     response = await ds.client.get("/data/hub/1")
     soup = Soup(response.text, "html.parser")
     assert [
-        div["data-m2m"] for div in soup.select("div.row-m2m-relationship")
+        div["data-m2m"] for div in soup.select("div.row-m2m-relationship[data-m2m]")
     ] == EXPECTED
     notice = soup.select_one(".row-m2m p.m2m-capped")
     assert " ".join(notice.text.split()) == NOTICE

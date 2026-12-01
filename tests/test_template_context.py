@@ -360,7 +360,9 @@ UNUSED_BY_DEFAULT_TEMPLATES = {
     # next: the pagination token, for templates that build their own links
     # count_sql: matches ?_extra=count_sql
     "table": {"columns", "count_sql", "next", "rows", "url_csv"},
-    "row": {"columns", "rows", "url_csv"},
+    # foreign_key_tables: the default template uses referenced_by, which
+    # groups the same tables
+    "row": {"columns", "foreign_key_tables", "rows", "url_csv"},
     "query_list": {"next"},
 }
 # base_url: used by templates in plugins

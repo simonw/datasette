@@ -25,6 +25,7 @@ from datasette.m2m import (
     m2m_size_from_request,
 )
 from datasette.m2m_html import row_m2m_sections
+from datasette.referenced_by import referenced_by_sections
 from datasette.plugins import pm
 from datasette.resources import TableResource
 from datasette.rows import label_rows
@@ -136,6 +137,11 @@ class RowContext(Context):
     m2m_capped: int | None = field(
         metadata={
             "help": "The number of many-to-many relationships detected for the table, if it has more than 10 and no ``m2m`` configuration list, so that only the first 10 are shown, or None"
+        }
+    )
+    referenced_by: dict = field(
+        metadata={
+            "help": "The ``foreign_key_tables`` shown after the many-to-many relationships in the \"Related rows\" section, leaving out the junction tables of those relationships: ``sections`` (tables with referencing rows, each with ``pills``, a list of ``label`` and ``url`` dictionaries for the first of those rows, or None if they could not be read in time), ``empty`` (tables with no referencing rows) and ``empty_names`` (those tables as names for a sentence, with ``(column)`` added for a table that points at this one through more than one column)."
         }
     )
     row_actions: list = field(
@@ -360,6 +366,13 @@ class RowView(BaseView):
                     foreign_key_tables=context["foreign_key_tables"],
                     m2m_sections=context["m2m_sections"],
                     m2m_capped=context["m2m_capped"],
+                    referenced_by=await referenced_by_sections(
+                        self.ds,
+                        context["database"],
+                        context["primary_key_values"][0],
+                        context["foreign_key_tables"],
+                        context["m2m_sections"],
+                    ),
                     metadata=context["metadata"],
                     primary_keys=context["primary_keys"],
                     private=context["private"],

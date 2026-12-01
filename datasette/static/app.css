@@ -6460,25 +6460,15 @@ button.column-menu-trigger[aria-expanded="true"] {
     margin-bottom: 0;
 }
 
-.row-referenced-by {
-    max-width: 60rem;
-    margin: 0 0 1.5rem;
-}
-.row-referenced-by h2 {
-    margin: 0 0 0.5rem;
-    font-size: 1.05rem;
-}
-.row-referenced-by ul {
+/* After a row's many-to-many relationships: the tables that have no rows
+   pointing at it */
+.row-m2m-empty-references {
     margin: 0;
-    padding: 0;
-    list-style: none;
-}
-.row-referenced-by li {
-    padding: 0.3rem 0;
-}
-.row-referenced-by-via {
+    padding: 0.5rem 0 0;
+    border-top: 1px solid #d8e6f5;
     color: #6b6b6b;
     font-size: 0.8125rem;
+    line-height: 1.7;
 }
 
 .row-fields {

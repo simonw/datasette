@@ -3605,17 +3605,21 @@ async def test_foreign_key_tables_count_cap(movies_ds, monkeypatch):
     # Exactly the cap is not capped
     assert counts[("related_movies", "movie_id")] == (2, False)
     assert counts[("credits", "movie_id")] == (1, False)
-    # The row page says 3+
-    response = await movies_ds.client.get("/data/movies/1")
-    section = Soup(response.text, "html.parser").select_one(".row-referenced-by")
-    links = [li.select_one("a").text for li in section.select("li")]
-    assert "3+ movie_actors rows" in links
-    assert "1 credits row" in links
-    assert "2 related_movies rows" in links
-    actors = next(li for li in section.select("li") if "movie_actors" in li.text)
-    assert str(actors.select_one("a")) == (
-        '<a href="/data/movie_actors?movie_id=1"><strong>3+</strong> '
-        "movie_actors rows</a>"
+    # The row page says 3+: with ?_nom2m=1, so that movie_actors is shown
+    # as a table that points at the row, not as a many-to-many relationship
+    response = await movies_ds.client.get("/data/movies/1?_nom2m=1")
+    section = Soup(response.text, "html.parser").select_one(".row-m2m")
+    totals = {
+        block["data-referenced-by"]: block.select_one("a.row-m2m-total").text
+        for block in section.select(".row-m2m-reference")
+        if block["data-referenced-by-column"] == "movie_id"
+    }
+    assert totals["movie_actors"] == "3+ total"
+    assert totals["credits"] == "1 total"
+    assert totals["related_movies"] == "2 total"
+    actors = section.select_one('.row-m2m-reference[data-referenced-by="movie_actors"]')
+    assert str(actors.select_one("a.row-m2m-total")) == (
+        '<a class="row-m2m-total" href="/data/movie_actors?movie_id=1">3+ total</a>'
     )
 
 
@@ -3649,15 +3653,15 @@ async def test_foreign_key_tables_timeout(movies_ds, monkeypatch):
         (item["other_table"], item["other_column"])
         for item in data["foreign_key_details"]
     ] == [(item["other_table"], item["other_column"]) for item in items]
-    # The row page lists the tables as links, with no number
-    response = await movies_ds.client.get("/data/movies/1")
-    section = Soup(response.text, "html.parser").select_one(".row-referenced-by")
-    assert len(section.select("li")) == 8
-    actors = next(li for li in section.select("li") if "movie_actors" in li.text)
-    assert str(actors.select_one("a")) == (
-        '<a href="/data/movie_actors?movie_id=1">movie_actors rows</a>'
+    # The row page lists the tables, with no number
+    response = await movies_ds.client.get("/data/movies/1?_nom2m=1")
+    section = Soup(response.text, "html.parser").select_one(".row-m2m")
+    assert len(section.select(".row-m2m-reference")) == 8
+    actors = section.select_one('.row-m2m-reference[data-referenced-by="movie_actors"]')
+    assert str(actors.select_one("a.row-m2m-total")) == (
+        '<a class="row-m2m-total" href="/data/movie_actors?movie_id=1">all rows</a>'
     )
-    assert actors.text == "movie_actors rows via movie_id"
+    assert " ".join(actors.h3.text.split()) == "movie_actors where movie_id = this all rows"
 
 
 async def test_foreign_key_details_runs_no_data_queries(movies_ds, monkeypatch):
@@ -5001,8 +5005,11 @@ async def test_m2m_pills_nom2m():
     ds = await _pill_ds()
     html = (await ds.client.get("/data/films?_nom2m=1")).text
     assert "m2m-item" not in html
-    html = (await ds.client.get("/data/films/1?_nom2m=1")).text
-    assert "m2m-item" not in html
+    soup = Soup((await ds.client.get("/data/films/1?_nom2m=1")).text, "html.parser")
+    # No many-to-many relationship: film_actors is shown as a table that
+    # points at the row instead
+    assert not soup.select("[data-m2m]")
+    assert soup.select_one('.row-m2m-reference[data-referenced-by="film_actors"]')
 
 
 async def test_m2m_pills_one_query_per_relationship(monkeypatch):

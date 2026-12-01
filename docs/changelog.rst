@@ -5,6 +5,14 @@ Changelog
 =========
 
 
+Unreleased
+----------
+
+Bug fixes
+~~~~~~~~~
+
+- Negative ``?_m2m.`` filters no longer omit rows whose linking column is ``null``. ``?_m2m.table__not=`` and ``__notin=`` used ``column not in (subquery)``, which is unknown when the column is null, so those rows were dropped even though they have no relationship to the filtered value. (:issue:`3153`)
+
 .. _v1_0_a45:
 
 1.0a45 (2026-11-30)

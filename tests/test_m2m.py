@@ -96,6 +96,37 @@ async def test_m2m_filters(ds_client, qs, expected_pks, expected_description):
     assert description == expected_description
 
 
+async def test_m2m_negative_filters_include_null_linking_values():
+    # A NULL value in the table column used to join to the junction table
+    # is not a match for a related row. Negative filters should keep it.
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("m2m_null_" + uuid.uuid4().hex, name="data")
+    await db.execute_write_script("""
+        create table posts(id integer primary key, slug text unique);
+        create table tags(id integer primary key, name text);
+        create table post_tags(
+            post_slug text references posts(slug),
+            tag_id integer references tags(id),
+            primary key(post_slug, tag_id)
+        );
+        insert into posts values
+            (1, 'linked'), (2, 'unlinked'), (3, null);
+        insert into tags values (1, 'one');
+        insert into post_tags values ('linked', 1);
+        """)
+    await ds.invoke_startup()
+    cases = (
+        ("_m2m.post_tags=1", [1]),
+        ("_m2m.post_tags__not=1", [2, 3]),
+        ("_m2m.post_tags__notin=1", [2, 3]),
+        ("_m2m.post_tags__not=999", [1, 2, 3]),
+    )
+    for query, expected_ids in cases:
+        response = await ds.client.get("/data/posts.json?" + query + "&_sort=id")
+        assert response.status_code == 200, response.text
+        assert [row["id"] for row in response.json()["rows"]] == expected_ids, query
+
+
 async def test_m2m_filter_combined_with_column_filter(ds_client):
     # The m2m filter's parameters must not clash with the column filter's :p0
     response = await ds_client.get(

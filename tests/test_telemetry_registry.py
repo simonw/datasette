@@ -402,11 +402,14 @@ async def emitted_metrics(otel_metrics):
     ds = await exercise()
 
     # datasette.sql.queries.interrupted ignores custom_time_limit timeouts, so
-    # this needs an instance with a low sql_time_limit_ms.
+    # this needs an instance with a low sql_time_limit_ms. It is lowered after
+    # startup: with the setting at 5ms a slow CI runner could interrupt the
+    # schema refresh that startup runs.
     slow_name = _unique("registry_metrics_slow")
-    slow = Datasette(memory=True, settings={"sql_time_limit_ms": 5})
+    slow = Datasette(memory=True)
     slow.add_memory_database(slow_name)
     await slow.invoke_startup()
+    slow.sql_time_limit_ms = 5
     slow_db = slow.get_database(slow_name)
     with pytest.raises(QueryInterrupted):
         await slow_db.execute(

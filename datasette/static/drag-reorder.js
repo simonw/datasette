@@ -3,7 +3,17 @@
 //
 // DatasetteDragReorder.attach(list, options) makes the items of a list
 // reorderable, and DatasetteDragReorder.createHandle() returns the button
-// that an item is dragged by. See docs/javascript_plugins.rst.
+// that an item is dragged by.
+//
+// This is not yet a documented API for plugins: it may change.
+//
+// The items are the children of list, or those matching itemSelector.
+// Each needs a handle inside it, matched by handleSelector. An item with a
+// disabled handle, or none, stays where it is, and other items cannot be
+// moved past it. scrollContainer is the element to scroll while dragging
+// near its top or bottom: by default the nearest scrolling ancestor of the
+// list. onReorder({ item, from, to }) is called after an item has moved,
+// with its old and new positions among the items.
 (() => {
   // Dragging within this many pixels of the top or bottom of the scrolling
   // element scrolls it

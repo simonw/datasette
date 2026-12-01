@@ -1646,17 +1646,18 @@ function parseJsonCreateTableRows(text) {
   };
 }
 
+// A number with a leading zero, such as the ZIP code 01234, is text: stored
+// as a number it would lose the zero
 function createTableDelimitedValueIsInteger(value) {
-  return /^[-+]?\d+$/.test(String(value).trim());
+  return /^[-+]?(0|[1-9]\d*)$/.test(String(value).trim());
 }
 
+// Decimal numbers only. Number() would also accept 0x1A, 0b11 and 0o17,
+// and store them as 26, 3 and 15.
 function createTableDelimitedValueIsFloat(value) {
-  var trimmed = String(value).trim();
-  if (!trimmed) {
-    return false;
-  }
-  var numberValue = Number(trimmed);
-  return Number.isFinite(numberValue);
+  return /^[-+]?((0|[1-9]\d*)(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(
+    String(value).trim(),
+  );
 }
 
 function inferCreateTableDelimitedColumnType(values) {

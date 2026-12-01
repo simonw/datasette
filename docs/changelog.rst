@@ -20,6 +20,7 @@ Unreleased
 - Creating a table from pasted or uploaded CSV or TSV no longer loses the leading zeros of values such as the ZIP code ``01234``, or stores ``0x1A`` as ``26``: a column with a value like those is now a text column.
 - **Breaking change**: the :ref:`create table API <TableCreateView_example>` now applies the :ref:`setting_max_insert_rows` limit to its ``rows``, as the insert API does. A request with more than 100 rows, by default, is a ``400`` error and no table is created. Previously the only limit was the size of the request body.
 - The create table and alter table dialogs now have a drag handle on each column for reordering them, like the column chooser, in place of their four move buttons. The handles work with touch, and from the keyboard: with a handle focused the up and down arrow keys move its column, and ``Home`` and ``End`` move it as far as it can go. The column chooser's handles can be used from the keyboard in the same way. (:pr:`3157`)
+- Negative ``?_m2m.`` filters no longer omit rows whose linking column is ``null``. ``?_m2m.table__not=`` and ``__notin=`` used ``column not in (subquery)``, which is unknown when the column is null, so those rows were dropped even though they have no relationship to the filtered value. (:issue:`3153`)
 
 .. _v1_0_a45:
 

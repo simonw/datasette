@@ -177,15 +177,19 @@ def m2m_filters(request, database, table, datasette):
                         relation.value_placeholders(param, individual_value)
                     )
                 negate = lookup in ("not", "notin")
-                where_clauses.append(
-                    "{table_column} {op} ({subquery})".format(
-                        table_column=escape_sqlite(relation.table_column),
-                        op="not in" if negate else "in",
-                        subquery=relation.subquery(
-                            "in ({})".format(", ".join(placeholders))
-                        ),
-                    )
+                table_column = escape_sqlite(relation.table_column)
+                clause = "{table_column} {op} ({subquery})".format(
+                    table_column=table_column,
+                    op="not in" if negate else "in",
+                    subquery=relation.subquery(
+                        "in ({})".format(", ".join(placeholders))
+                    ),
                 )
+                if negate:
+                    # NULL NOT IN (non-empty list) is unknown, so those rows
+                    # would be dropped. They have no link to the value either.
+                    clause = f"({clause} or {table_column} is null)"
+                where_clauses.append(clause)
                 labels = await m2m_value_labels(
                     datasette, request, database, relation, values
                 )

@@ -2588,6 +2588,16 @@ Pass ``"ignore": true`` to ignore these errors and insert the other rows:
         "ignore": true
     }
 
+The response then says how many of the rows were inserted and how many were ignored:
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "inserted": 1,
+        "ignored": 1
+    }
+
 Or you can pass ``"replace": true`` to replace any rows with conflicting primary keys with the new values. This requires the :ref:`actions_update_row` permission.
 
 Pass ``"alter: true`` to automatically add any missing columns to the table. This requires the :ref:`actions_alter_table` permission.

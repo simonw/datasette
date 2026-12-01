@@ -367,7 +367,8 @@ function importErrorMessage(response, data) {
   return message.length > 500 ? message.slice(0, 500) + "…" : message;
 }
 
-// Sends one batch. Resolves if it was saved. Otherwise it throws an Error
+// Sends one batch. Resolves to the response if it was saved, which says
+// how many rows were ignored if "ignore" was used. Otherwise it throws an Error
 // with a saved property: false if the server said that nothing was saved,
 // or null if there is no telling - the connection failed, or something
 // between here and Datasette returned an error.
@@ -398,7 +399,7 @@ async function postImportBatch(url, columns, rows, extraBody) {
     data = null;
   }
   if (response.ok && !(data && data.ok === false)) {
-    return;
+    return data;
   }
   var error = new Error(importErrorMessage(response, data));
   error.status = response.status;
@@ -411,7 +412,13 @@ async function postImportBatch(url, columns, rows, extraBody) {
 // Reads rows from a source and sends them in batches. Resolves to its
 // stats once every row has been sent, or the import has been stopped:
 //
-//   {status, rowsSent, rowsSkipped, rowsRead, bytesRead, totalBytes, error}
+//   {status, rowsSent, rowsIgnored, rowsSkipped, rowsRead, bytesRead,
+//    totalBytes, error}
+//
+// rowsSent is the rows that were sent and saved. rowsIgnored is how many
+// of those the server ignored because they exist already, which it only
+// does with "ignore": true. rowsSkipped is the rows that were not sent,
+// or were sent and rejected.
 //
 // status is "complete", "stopped" (by an answer to a question, or by
 // isCancelled) or "failed" (the file could not be read or parsed, with
@@ -444,6 +451,7 @@ async function runRowImport(options) {
   var stats = {
     status: "running",
     rowsSent: 0,
+    rowsIgnored: 0,
     rowsSkipped: 0,
     rowsRead: 0,
     bytesRead: 0,
@@ -540,13 +548,25 @@ async function runRowImport(options) {
   // if the import should stop.
   async function send(rows, rowNumbers) {
     var resendBody = null;
+    // True once an attempt to send these rows may have saved them
+    var maybeSaved = false;
     while (true) {
       if (cancelled()) {
         return false;
       }
       try {
-        await postImportBatch(options.url, columns, rows, resendBody || body);
+        var saved = await postImportBatch(
+          options.url,
+          columns,
+          rows,
+          resendBody || body,
+        );
         stats.rowsSent += rows.length;
+        // Rows ignored when sending them for a second time are most
+        // likely the rows that the first attempt saved
+        if (saved && typeof saved.ignored === "number" && !maybeSaved) {
+          stats.rowsIgnored += saved.ignored;
+        }
         progress();
         return true;
       } catch (error) {
@@ -613,8 +633,11 @@ async function runRowImport(options) {
           stats.rowsSkipped += rows.length;
           return true;
         }
-        if (error.saved === null && options.ignoreWhenResending) {
-          resendBody = Object.assign({}, body, { ignore: true });
+        if (error.saved === null) {
+          maybeSaved = true;
+          if (options.ignoreWhenResending) {
+            resendBody = Object.assign({}, body, { ignore: true });
+          }
         }
       }
     }
@@ -709,11 +732,22 @@ async function runRowImport(options) {
 }
 
 // The progress of an import, and the questions that it asks. Returns
-// {element, update(stats), ask(question), setStatus(text), reset()}.
-// verb is the past tense for what happens to rows, such as "imported".
-function createImportProgressPanel(verb) {
-  var bar = _E("progress", { class: "import-progress-bar", max: 1, value: 0 });
-  var status = _E("p", { class: "import-progress-status" });
+// {element, verb, update(stats), ask(question), reset()}. verb is the
+// past tense for what happens to rows, such as "imported", and can be
+// changed. classes can have more class names for the element, bar and
+// status.
+function createImportProgressPanel(verb, classes) {
+  function className(name, key) {
+    return name + (classes && classes[key] ? " " + classes[key] : "");
+  }
+  var bar = _E("progress", {
+    class: className("import-progress-bar", "bar"),
+    max: 1,
+    value: 0,
+  });
+  var status = _E("p", {
+    class: className("import-progress-status", "status"),
+  });
   var message = _E("p", { class: "import-progress-message" });
   var detail = _E("p", { class: "import-progress-detail" });
   var choices = _E("div", { class: "import-progress-choices" });
@@ -730,7 +764,7 @@ function createImportProgressPanel(verb) {
   );
   var element = _E(
     "div",
-    { class: "import-progress", hidden: true },
+    { class: className("import-progress", "element"), hidden: true },
     bar,
     status,
     question,
@@ -738,7 +772,11 @@ function createImportProgressPanel(verb) {
   var lastUpdate = 0;
 
   function statusText(stats) {
-    var parts = [importRowsText(stats.rowsSent) + " " + verb];
+    var ignored = stats.rowsIgnored || 0;
+    var parts = [importRowsText(stats.rowsSent - ignored) + " " + panel.verb];
+    if (ignored) {
+      parts.push(importNumberText(ignored) + " already existed");
+    }
     if (stats.rowsSkipped) {
       parts.push(importNumberText(stats.rowsSkipped) + " skipped");
     }
@@ -751,11 +789,19 @@ function createImportProgressPanel(verb) {
               importBytesText(stats.totalBytes),
       );
     }
-    return parts.join(", ") + (stats.status === "running" ? "…" : ".");
+    var text = parts.join(", ") + (stats.status === "running" ? "…" : ".");
+    if (stats.status === "stopped") {
+      return "Import stopped. " + text;
+    }
+    if (stats.status === "failed") {
+      return stats.error + " " + text;
+    }
+    return text;
   }
 
-  return {
+  var panel = {
     element: element,
+    verb: verb,
     update: function (stats) {
       element.hidden = false;
       bar.max = stats.totalBytes || 1;
@@ -769,10 +815,6 @@ function createImportProgressPanel(verb) {
         lastUpdate = now;
         status.textContent = statusText(stats);
       }
-    },
-    setStatus: function (text) {
-      element.hidden = false;
-      status.textContent = text;
     },
     // Shows a question with a button for each choice, and resolves to the
     // value of the one that is chosen
@@ -819,6 +861,7 @@ function createImportProgressPanel(verb) {
       lastUpdate = 0;
     },
   };
+  return panel;
 }
 
 // Asks before the page is left while an import is running. Returns a

@@ -622,6 +622,9 @@ def open_bulk_insert_dialog(page, url):
     dialog = page.locator("#row-edit-dialog")
     dialog.wait_for()
     dialog.locator(".row-edit-bulk-insert").click()
+    # The import tools are fetched when the dialog is switched to multiple
+    # rows. What is typed before they arrive is checked once they have.
+    page.wait_for_function("typeof runRowImport === 'function'")
     return dialog
 
 
@@ -1150,6 +1153,134 @@ def test_create_table_from_large_csv_file_skips_bad_rows(page, datasette_server)
     with page.expect_navigation():
         dialog.locator(".table-create-cancel").click()
     expect(page.locator('a[href$="/data/bad_rows"]').first).to_be_visible()
+
+
+@pytest.mark.playwright
+def test_create_table_from_csv_skip_all_duplicates(page, datasette_server):
+    from playwright.sync_api import expect
+
+    dialog = _open_create_table_from_data(page, datasette_server)
+    dialog.locator(".table-create-table-name").fill("with_duplicates")
+    dialog.locator(".table-create-data-textarea").fill(
+        "code,name\n" + "\n".join(f"c{i % 40},Name {i}" for i in range(50))
+    )
+    dialog.locator(".table-create-save").click()
+    # name is unique in the rows, but code is the shorter of the two
+    dialog.locator(".table-create-data-primary-key").select_option("code")
+    dialog.locator(".table-create-save").click()
+
+    question = dialog.locator(".import-progress-question")
+    expect(dialog.locator(".import-progress-message")).to_have_text(
+        "Row 41 was rejected: UNIQUE constraint failed: with_duplicates.code"
+    )
+    question.get_by_text("Skip all duplicates").click()
+
+    # The server says how many rows it left out
+    expect(dialog.locator(".table-create-save")).to_have_text("View table")
+    assert dialog.locator(".table-create-data-import-result").inner_text() == (
+        "Imported 40 rows into with_duplicates. " "10 rows were left out as duplicates."
+    )
+    assert dialog.locator(".import-progress-status").inner_text() == (
+        "40 rows imported, 10 already existed."
+    )
+    assert _data_query(
+        datasette_server, "select count(*), max(name) from with_duplicates"
+    ) == [[40, "Name 9"]]
+
+
+@pytest.mark.playwright
+def test_create_table_from_csv_retries_after_lost_response(page, datasette_server):
+    from playwright.sync_api import expect
+
+    dialog = _open_create_table_from_data(page, datasette_server)
+    page.evaluate("IMPORT_BATCH_ROWS = 10")
+    dialog.locator(".table-create-table-name").fill("lost_response")
+    dialog.locator(".table-create-data-textarea").fill(
+        "name,score\n" + "\n".join(f"Name {i},{i}" for i in range(1, 36))
+    )
+    dialog.locator(".table-create-save").click()
+    dialog.locator(".table-create-data-primary-key").select_option(
+        "__datasette_automatic_pk__"
+    )
+
+    # The second batch is saved, but its response never arrives
+    requests = []
+
+    def handle(route):
+        requests.append(route.request.post_data_json)
+        if len(requests) == 2:
+            route.fetch()
+            route.abort()
+        else:
+            route.continue_()
+
+    page.route("**/data/lost_response/-/insert", handle)
+    dialog.locator(".table-create-save").click()
+
+    question = dialog.locator(".import-progress-question")
+    expect(dialog.locator(".import-progress-message")).to_have_text(
+        "Could not save rows 11 to 20: The connection failed."
+    )
+    assert dialog.locator(".import-progress-detail").inner_text() == (
+        "They may or may not have been saved. Trying again will not add them twice."
+    )
+    assert question.locator("button").all_inner_texts() == [
+        "Try again",
+        "Skip these rows",
+        "Stop import",
+    ]
+    question.get_by_text("Try again").click()
+
+    # Nothing to report, so it goes straight to the table
+    page.wait_for_url("**/data/lost_response")
+    assert _data_query(
+        datasette_server, "select count(*), min(id), max(id) from lost_response"
+    ) == [[35, 1, 35]]
+    assert [len(request["rows"]) for request in requests] == [10, 10, 10, 10, 5]
+    assert requests[0]["columns"] == ["id", "name", "score"]
+    # Numbers are sent as their text, for SQLite to convert
+    assert requests[0]["rows"][0] == [1, "Name 1", "1"]
+
+
+@pytest.mark.playwright
+def test_create_table_from_csv_stop_import_button(page, datasette_server):
+    from playwright.sync_api import expect
+
+    dialog = _open_create_table_from_data(page, datasette_server)
+    page.evaluate("IMPORT_BATCH_ROWS = 10")
+    dialog.locator(".table-create-table-name").fill("stopped_early")
+    dialog.locator(".table-create-data-textarea").fill(
+        "name,score\n" + "\n".join(f"Name {i},{i}" for i in range(1, 501))
+    )
+    dialog.locator(".table-create-save").click()
+
+    def handle(route):
+        time.sleep(0.05)
+        route.continue_()
+
+    page.route("**/data/stopped_early/-/insert", handle)
+    dialog.locator(".table-create-save").click()
+    cancel = dialog.locator(".table-create-cancel")
+    expect(cancel).to_have_text("Stop import")
+    assert dialog.locator(".table-create-save").is_disabled()
+    assert dialog.locator(".table-create-save").inner_text() == "Importing..."
+    cancel.click()
+
+    expect(dialog.locator(".table-create-save")).to_have_text("View table")
+    result = dialog.locator(".table-create-data-import-result").inner_text()
+    match = re.match(
+        r"^Import stopped\. (\d+) rows were imported into stopped_early "
+        r"before it stopped\.$",
+        result,
+    )
+    assert match, result
+    imported = int(match.group(1))
+    # It stopped at the end of a batch, part of the way through
+    assert 0 < imported < 500
+    assert imported % 10 == 0
+    assert _data_query(datasette_server, "select count(*) from stopped_early") == [
+        [imported]
+    ]
 
 
 @pytest.mark.playwright
@@ -2173,6 +2304,147 @@ def test_bulk_insert_upsert_option_updates_existing_and_inserts_new(
         "Updated by upsert"
     )
     assert upsert_item_row(datasette_server, "new")["title"] == "Inserted by upsert"
+
+
+@pytest.mark.playwright
+def test_bulk_insert_large_csv_file_upserts(page, datasette_server):
+    from playwright.sync_api import expect
+
+    page.goto(f"{datasette_server}data/upsert_items")
+    page.locator('button[data-table-action="insert-row"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    dialog.wait_for()
+    # The import tools are only fetched for inserting multiple rows
+    assert page.evaluate("typeof runRowImport") == "undefined"
+    dialog.locator(".row-edit-bulk-insert").click()
+    page.wait_for_function("typeof runRowImport === 'function'")
+    # Several batches, without needing a file of many megabytes
+    page.evaluate("IMPORT_BATCH_ROWS = 2500")
+
+    def rows(padding):
+        return [f"existing,Updated by file,{padding}"] + [
+            f"new-{i},Title {i},{padding}" for i in range(1, 12001)
+        ]
+
+    dialog.locator(".row-edit-bulk-file-input").set_input_files(
+        {
+            "name": "items.csv",
+            "mimeType": "text/csv",
+            "buffer": _large_csv(rows, header="id,title,metadata"),
+        }
+    )
+    # The file takes the place of the textarea, which stays empty
+    expect(dialog.locator(".row-edit-bulk-file")).to_be_visible()
+    assert (
+        dialog.locator(".row-edit-bulk-file-name")
+        .inner_text()
+        .startswith("items.csv (1.")
+    )
+    assert dialog.locator(".row-edit-bulk-textarea").is_hidden()
+    assert dialog.locator(".row-edit-bulk-textarea").input_value() == ""
+    # Its header has the primary key, so what to do about existing rows
+    conflict_select = dialog.locator(".row-edit-bulk-conflict-mode")
+    assert dialog.locator(".row-edit-bulk-conflict").is_visible()
+    conflict_select.select_option("upsert")
+
+    dialog.locator(".row-edit-save").click()
+    assert dialog.locator(".row-edit-save").inner_text() == "Update or insert rows"
+    summary = dialog.locator(".row-edit-bulk-preview-summary").inner_text()
+    assert summary.startswith("Previewing the first 100 rows of this 1.")
+    assert summary.endswith(" MB file.")
+    assert dialog.locator(".row-edit-bulk-preview-table tbody tr").count() == 100
+
+    # Back shows the file again
+    dialog.locator(".row-edit-cancel").click()
+    assert dialog.locator(".row-edit-bulk-file").is_visible()
+    dialog.locator(".row-edit-save").click()
+
+    dialog.locator(".row-edit-save").click()
+    dialog.locator(
+        ".row-edit-bulk-progress-status", has_text="12,001 rows upserted."
+    ).wait_for()
+    assert dialog.locator(".row-edit-cancel").inner_text() == "Close and view table"
+    assert dialog.locator(".row-edit-save").is_disabled()
+    assert _data_query(
+        datasette_server,
+        "select count(*), sum(title = 'Updated by file') from upsert_items "
+        "where id = 'existing' or id like 'new-%'",
+    ) == [[12001, 1]]
+
+    with page.expect_navigation():
+        dialog.locator(".row-edit-cancel").click()
+
+
+@pytest.mark.playwright
+def test_bulk_insert_large_csv_file_bad_rows(page, datasette_server):
+    from playwright.sync_api import expect
+
+    dialog = open_bulk_insert_dialog(page, f"{datasette_server}data/bulk_defaults")
+    before = _data_query(datasette_server, "select count(*) from bulk_defaults")[0][0]
+
+    def rows(padding):
+        result = []
+        for i in range(1, 12001):
+            score = "lots" if i == 3000 else i
+            extra = ",extra" if i == 8000 else ""
+            result.append(f"{padding} {i},{score}{extra}")
+        return result
+
+    dialog.locator(".row-edit-bulk-file-input").set_input_files(
+        {
+            "name": "defaults.csv",
+            "mimeType": "text/csv",
+            "buffer": _large_csv(rows, header="title,score"),
+        }
+    )
+    expect(dialog.locator(".row-edit-bulk-file")).to_be_visible()
+    # No primary key in the file, so nothing to ask about existing rows
+    assert dialog.locator(".row-edit-bulk-conflict").is_hidden()
+    dialog.locator(".row-edit-save").click()
+    assert dialog.locator(".row-edit-save").inner_text() == "Insert these rows"
+    dialog.locator(".row-edit-save").click()
+
+    question = dialog.locator(".import-progress-question")
+    expect(question).to_be_visible()
+    assert dialog.locator(".import-progress-message").inner_text() == (
+        "Row 3,000, on line 3,001, score must be a number"
+    )
+    assert dialog.locator(".row-edit-cancel").is_disabled()
+    question.get_by_text("Skip this row").click()
+
+    expect(dialog.locator(".import-progress-message")).to_have_text(
+        "Row 8,000, on line 8,001, has 3 values, but only 2 columns were provided."
+    )
+    question.get_by_text("Stop import").click()
+
+    dialog.locator(
+        ".row-edit-bulk-progress-status",
+        has_text="Import stopped. 7,998 rows inserted, 1 skipped.",
+    ).wait_for()
+    assert dialog.locator(".row-edit-cancel").inner_text() == "Close and view table"
+    # status was not in the file, so its default was used
+    assert _data_query(
+        datasette_server,
+        "select count(*), sum(status = 'todo'), max(score) from bulk_defaults",
+    ) == [[before + 7998, before + 7998, 7999]]
+
+
+@pytest.mark.playwright
+def test_bulk_insert_skip_existing_rows_reports_counts(page, datasette_server):
+    dialog = open_bulk_insert_dialog(page, f"{datasette_server}data/upsert_items")
+    dialog.locator(".row-edit-bulk-textarea").fill(
+        "id,title\nexisting,Not used\nnew-1,One\nnew-2,Two\nnew-1,One again"
+    )
+    assert dialog.locator(".row-edit-bulk-conflict-mode").input_value() == "ignore"
+    dialog.locator(".row-edit-save").click()
+    dialog.locator(".row-edit-save").click()
+    # How many were inserted, and how many were skipped as existing
+    dialog.locator(
+        ".row-edit-bulk-progress-status",
+        has_text="2 rows inserted, 2 already existed.",
+    ).wait_for()
+    assert upsert_item_row(datasette_server, "existing")["title"] != "Not used"
+    assert upsert_item_row(datasette_server, "new-1")["title"] == "One"
 
 
 @pytest.mark.playwright

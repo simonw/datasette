@@ -4297,3 +4297,52 @@ async def test_insert_compact_form_errors(ds_write, body, expected_errors):
     assert response.json()["errors"] == expected_errors
     db = ds_write.get_database("data")
     assert (await db.execute("select count(*) from docs")).single_value() == 0
+
+
+@pytest.mark.parametrize("with_trigger", (False, True))
+@pytest.mark.parametrize("compact", (False, True))
+async def test_insert_ignore_counts_inserted_and_ignored(
+    ds_write, with_trigger, compact
+):
+    token = write_token(ds_write)
+    db = ds_write.get_database("data")
+    await db.execute_write("insert into docs (id, title) values (1, 'One')")
+    if with_trigger:
+        # A trigger's changes must not be counted as inserted rows
+        await db.execute_write_script("""
+            create table log (id integer primary key, doc_id integer);
+            create trigger docs_log after insert on docs begin
+                insert into log (doc_id) values (new.id);
+                insert into log (doc_id) values (new.id);
+            end;
+            """)
+    if compact:
+        body = {"columns": ["id", "title"], "rows": [[1, "Dupe"], [2, "Two"], [3, "3"]]}
+    else:
+        body = {
+            "rows": [
+                {"id": 1, "title": "Dupe"},
+                {"id": 2, "title": "Two"},
+                {"id": 3, "title": "3"},
+            ]
+        }
+    response = await ds_write.client.post(
+        "/data/docs/-/insert", json={**body, "ignore": True}, headers=_headers(token)
+    )
+    assert response.status_code == 201
+    assert response.json() == {"ok": True, "inserted": 2, "ignored": 1}
+    # Again: this time they all exist
+    response = await ds_write.client.post(
+        "/data/docs/-/insert", json={**body, "ignore": True}, headers=_headers(token)
+    )
+    assert response.json() == {"ok": True, "inserted": 0, "ignored": 3}
+    # Without ignore there are no counts
+    response = await ds_write.client.post(
+        "/data/docs/-/insert",
+        json={"rows": [{"id": 4, "title": "Four"}]},
+        headers=_headers(token),
+    )
+    assert response.json() == {"ok": True}
+    assert [
+        tuple(row) for row in await db.execute("select id, title from docs order by id")
+    ] == [(1, "One"), (2, "Two"), (3, "3"), (4, "Four")]

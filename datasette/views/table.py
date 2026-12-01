@@ -1087,6 +1087,27 @@ async def display_columns_and_rows(
     return columns, cell_rows
 
 
+def _count_inserted_rows(conn, table_name, insert):
+    """
+    Calls insert() and returns (its result, the number of rows it added to
+    the table), for telling how many rows "ignore" ignored
+    """
+    has_triggers = conn.execute(
+        "select 1 from sqlite_master where type = 'trigger' and tbl_name = ? limit 1",
+        [table_name],
+    ).fetchone()
+    if has_triggers:
+        # total_changes would include the changes made by triggers, so
+        # count the rows instead, which is slower
+        count_sql = f"select count(*) from {escape_sqlite(table_name)}"
+        before = conn.execute(count_sql).fetchone()[0]
+        result = insert()
+        return result, conn.execute(count_sql).fetchone()[0] - before
+    before = conn.total_changes
+    result = insert()
+    return result, conn.total_changes - before
+
+
 def _rows_from_columns_and_lists(data):
     """
     The rows of an insert or upsert request in the compact form, as a list of
@@ -1366,6 +1387,12 @@ class TableInsertView(BaseView):
             row_pk_values_for_later = [tuple(row[pk] for pk in pks) for row in rows]
 
         def insert_or_upsert_rows(conn):
+            if ignore and not upsert:
+                # How many of the rows were inserted, not ignored
+                return _count_inserted_rows(conn, table_name, lambda: write_rows(conn))
+            return write_rows(conn), None
+
+        def write_rows(conn):
             check_structured_write_table(conn, table_name)
             table = sqlite_utils.Database(conn)[table_name]
             kwargs = {}
@@ -1420,7 +1447,9 @@ class TableInsertView(BaseView):
                 method_all(rows, **kwargs)
 
         try:
-            written = await db.execute_write_fn(insert_or_upsert_rows, request=request)
+            written, inserted_count = await db.execute_write_fn(
+                insert_or_upsert_rows, request=request
+            )
         except M2MWriteError as e:
             return Response.error(e.errors, e.status)
         except Exception as e:  # noqa: BLE001
@@ -1428,6 +1457,9 @@ class TableInsertView(BaseView):
             return Response.error([str(e)])
         rows, m2m_done = written if written is not None else (None, [])
         result = {"ok": True}
+        if inserted_count is not None:
+            result["inserted"] = inserted_count
+            result["ignored"] = num_rows - inserted_count
         # Only read back and disclose stored rows if the actor is also
         # allowed to view this table - insert-row/update-row alone must
         # not be usable to read data the actor cannot otherwise see.

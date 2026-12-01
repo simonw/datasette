@@ -2369,7 +2369,9 @@ function renderTableCreateDataImportSummary(state, stats, mismatches) {
   var summary = state.dataImportSummary;
   var preview = state.dataPreviewData;
   summary.textContent = "";
-  var rows = importRowsText(stats.rowsSent);
+  var ignored = stats.rowsIgnored || 0;
+  var rows = importRowsText(stats.rowsSent - ignored);
+  var were = stats.rowsSent - ignored === 1 ? " was" : " were";
   var text;
   if (stats.status === "complete") {
     text = "Imported " + rows + " into " + dataImport.table + ".";
@@ -2378,19 +2380,32 @@ function renderTableCreateDataImportSummary(state, stats, mismatches) {
       stats.error +
       " " +
       rows +
-      " were imported into " +
+      were +
+      " imported into " +
       dataImport.table +
       " before that.";
   } else {
     text =
       "Import stopped. " +
       rows +
-      " were imported into " +
+      were +
+      " imported into " +
       dataImport.table +
       " before it stopped.";
   }
+  if (ignored) {
+    text +=
+      " " +
+      importRowsText(ignored) +
+      (ignored === 1 ? " was" : " were") +
+      " left out as " +
+      (ignored === 1 ? "a duplicate." : "duplicates.");
+  }
   if (stats.rowsSkipped) {
-    text += " " + importRowsText(stats.rowsSkipped) + " were skipped.";
+    text +=
+      " " +
+      importRowsText(stats.rowsSkipped) +
+      (stats.rowsSkipped === 1 ? " was skipped." : " were skipped.");
   }
   summary.appendChild(
     _E("p", { class: "table-create-data-import-result", text: text }),
@@ -2620,7 +2635,12 @@ async function createTableFromDataPreview(state) {
   var hasMismatches = mismatches.some(function (count) {
     return count > 0;
   });
-  if (stats.status === "complete" && !stats.rowsSkipped && !hasMismatches) {
+  if (
+    stats.status === "complete" &&
+    !stats.rowsSkipped &&
+    !stats.rowsIgnored &&
+    !hasMismatches
+  ) {
     viewTableCreateDataTable(state);
     return;
   }
@@ -2967,11 +2987,10 @@ function bindTableCreateDialogEditor(state, modal) {
     ev.preventDefault();
     showTableCreateDataMode(state);
   });
-  // Start fetching the import tools as the link is about to be used
-  ["pointerover", "focus"].forEach(function (name) {
-    state.createFromDataLink.addEventListener(name, function () {
-      loadImportTools().catch(function () {});
-    });
+  // Start fetching the import tools as the link is about to be used. Not
+  // on focus: opening the dialog can focus the link.
+  state.createFromDataLink.addEventListener("pointerover", function () {
+    loadImportTools().catch(function () {});
   });
 
   state.manualCreateLink.addEventListener("click", function (ev) {

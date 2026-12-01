@@ -8510,3 +8510,25 @@ select.m2m-schema-input {
     flex-wrap: wrap;
     gap: 8px;
 }
+
+/* The file that rows are being inserted from, in place of the textarea */
+.row-edit-bulk-file {
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    background: var(--paper);
+    color: var(--ink);
+    font-size: 0.9rem;
+    margin: 0;
+    overflow-wrap: anywhere;
+    padding: 12px;
+}
+
+.row-edit-bulk-file[hidden],
+.row-edit-bulk-textarea[hidden] {
+    display: none;
+}
+
+.row-edit-bulk-file .button-as-link {
+    font: inherit;
+    margin-left: 0.5em;
+}

@@ -388,6 +388,13 @@ async def _create_table_ui_context(
             resource=DatabaseResource(database=database_name),
             actor=request.actor,
         ),
+        # For offering to drop a table after importing data into it failed
+        "canDropTable": await datasette.allowed(
+            action="drop-table",
+            resource=TableResource(database=database_name, table="__new_table__"),
+            actor=request.actor,
+        ),
+        "maxPostBodyBytes": datasette.setting("max_post_body_bytes"),
     }
     can_set_column_type = await datasette.allowed(
         action="set-column-type",
@@ -1034,6 +1041,14 @@ class TableCreateView(BaseView):
         ignore = create_request.ignore
         replace = create_request.replace
 
+        # Checked before anything else, so that nothing is created for a
+        # request with too many rows
+        max_insert_rows = self.ds.setting("max_insert_rows")
+        if len(create_request.rows or []) > max_insert_rows:
+            return Response.error(
+                [f"Too many rows, maximum allowed is {max_insert_rows}"]
+            )
+
         table_name = create_request.table
         table_exists = await db.table_exists(table_name)
 
@@ -1231,6 +1246,9 @@ class TableCreateView(BaseView):
             details["row_count"] = len(rows)
 
         if not table_exists:
+            # So that the new table is listed straight away: schema
+            # refreshes are otherwise throttled to one a second
+            await self.ds.refresh_schemas(force=True)
             # Only log creation if we created a table
             await self.ds.track_event(
                 CreateTableEvent(

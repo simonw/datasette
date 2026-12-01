@@ -942,32 +942,17 @@ def _column_is_indexed(conn, table_name, column):
     return False
 
 
-def _foreign_key_identity(fk, rename=None):
+def _index_foreign_key_columns(conn, table_name, columns):
     """
-    ``(column, other table)`` for a foreign key from
-    ``get_outbound_foreign_keys()``, with ``column`` renamed by ``rename``.
-    The other column is left out: a foreign key declared without one gets
-    one when sqlite-utils rewrites the table, but is the same foreign key.
-    """
-    column = fk["column"]
-    if rename:
-        column = rename.get(column, column)
-    return (column, fk["other_table"].lower())
-
-
-def _index_foreign_key_columns(conn, table_name, columns=None):
-    """
-    Create an index on each foreign key column of ``table_name`` that does
-    not already have one, named ``idx_<table>_<column>`` as sqlite-utils
-    names them. ``columns`` limits this to those columns. Returns the names
-    of the indexes created.
+    Create an index on each of ``columns``, the columns that this request
+    has just made into foreign keys, named ``idx_<table>_<column>`` as
+    sqlite-utils names them. Columns that are already indexed are skipped.
+    Other foreign keys on the table, such as ones created outside
+    Datasette, are never touched. Returns the names of the indexes created.
     """
     created = []
     names_in_use = _names_in_use(conn)
-    for fk in get_outbound_foreign_keys(conn, table_name):
-        column = fk["column"]
-        if columns is not None and column not in columns:
-            continue
+    for column in dict.fromkeys(columns):
         if _column_is_indexed(conn, table_name, column):
             continue
         index_name = _free_name(f"idx_{table_name}_{column}", names_in_use)
@@ -1195,7 +1180,11 @@ class TableCreateView(BaseView):
                     defaults=defaults or None,
                 )
                 if create_request.foreign_keys:
-                    _index_foreign_key_columns(conn, table.name)
+                    _index_foreign_key_columns(
+                        conn,
+                        table.name,
+                        [fk[0] for fk in create_request.foreign_keys],
+                    )
             m2m_created = []
             for index, m2m_create in enumerate(m2m_creates):
                 try:
@@ -1602,16 +1591,26 @@ class TableAlterView(BaseView):
                     elif operation.op == "set_foreign_keys":
                         foreign_keys = [fk.tuple for fk in args.foreign_keys]
 
-                # Foreign keys from before this request, under the column
-                # names this request gives them. Only foreign keys that are
-                # not in here get an index, not ones made outside Datasette
-                # that set_foreign_keys lists again unchanged
-                foreign_keys_before = set()
-                if add_foreign_keys or foreign_keys is not None:
-                    foreign_keys_before = {
-                        _foreign_key_identity(fk, rename)
+                # The foreign keys that this request creates: the ones that
+                # add_foreign_key or set_foreign_keys name and that the table
+                # did not already have. set_foreign_keys lists every foreign
+                # key on the table, including ones created outside Datasette,
+                # and those are left as they are
+                new_foreign_key_columns = []
+                requested_foreign_keys = add_foreign_keys + (foreign_keys or [])
+                if requested_foreign_keys:
+                    existing_foreign_keys = {
+                        (
+                            rename.get(fk["column"], fk["column"]),
+                            fk["other_table"].lower(),
+                        )
                         for fk in get_outbound_foreign_keys(operation_conn, table_name)
                     }
+                    new_foreign_key_columns = [
+                        fk[0]
+                        for fk in requested_foreign_keys
+                        if (fk[0], fk[1].lower()) not in existing_foreign_keys
+                    ]
 
                 # Use a savepoint inside execute_write_fn's transaction so
                 # write_wrapper hooks can still reject and roll back the write.
@@ -1660,20 +1659,10 @@ class TableAlterView(BaseView):
                             drop_foreign_keys=drop_foreign_keys or None,
                             foreign_keys=foreign_keys,
                         )
-                    if add_foreign_keys or foreign_keys is not None:
-                        new_foreign_key_columns = {
-                            fk["column"]
-                            for fk in get_outbound_foreign_keys(
-                                operation_conn, current_table_name
-                            )
-                            if _foreign_key_identity(fk) not in foreign_keys_before
-                        }
-                        if new_foreign_key_columns:
-                            _index_foreign_key_columns(
-                                operation_conn,
-                                current_table_name,
-                                new_foreign_key_columns,
-                            )
+                    if new_foreign_key_columns:
+                        _index_foreign_key_columns(
+                            operation_conn, current_table_name, new_foreign_key_columns
+                        )
                     if (
                         rename_table_to is not None
                         and rename_table_to != current_table_name

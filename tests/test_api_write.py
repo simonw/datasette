@@ -2868,20 +2868,25 @@ async def test_create_table_with_foreign_key(ds_write):
 
 async def _index_first_columns(db, table):
     "{index_name: first column} for each index on the table"
-    # Read sqlite_master, not PRAGMA index_list, which can miss indexes
-    # created by another connection, the write connection
-    names = [
-        row["name"]
-        for row in await db.execute(
-            "select name from sqlite_master where type = 'index' and tbl_name = ?",
-            [table],
-        )
-    ]
-    indexes = {}
-    for name in names:
-        info = (await db.execute(f"PRAGMA index_info([{name}])")).rows
-        indexes[name] = info[0]["name"]
-    return indexes
+
+    def read(conn):
+        # Everything on one connection: reading sqlite_master reloads a
+        # schema the write connection changed, which PRAGMA does not do,
+        # and another read connection could still have the old schema
+        names = [
+            row[0]
+            for row in conn.execute(
+                "select name from sqlite_master "
+                "where type = 'index' and tbl_name = ?",
+                [table],
+            )
+        ]
+        return {
+            name: conn.execute(f"PRAGMA index_info([{name}])").fetchone()[2]
+            for name in names
+        }
+
+    return await db.execute_fn(read)
 
 
 async def test_create_table_indexes_foreign_key_columns(ds_write):

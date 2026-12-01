@@ -11,6 +11,9 @@
 // using data-edit-tools-src (edit-tools.js) and data-edit-tools-NAME-src
 // (edit-tools-NAME.js) attributes on the <script> tag that loads this file,
 // see _edit_tools_loader.html.
+//
+// A dialog can also use files that are not part of the editing tools, see
+// SHARED_FILES below.
 (function () {
   var currentScript = document.currentScript;
   var scriptPromises = {};
@@ -24,14 +27,21 @@
     return window._datasetteDatabaseData || {};
   }
 
+  // Files the dialogs use which other parts of Datasette use too, mapped
+  // to the global each one defines. One that the page has already loaded
+  // is not fetched again: the table page loads drag-reorder.js for its
+  // column chooser. The URL of NAME.js is passed as data-NAME-src.
+  var SHARED_FILES = { "drag-reorder": "DatasetteDragReorder" };
+
   // Each action maps a button selector to the function that opens the
-  // corresponding dialog, and the files besides edit-tools.js that define
-  // it.
+  // corresponding dialog, the files besides edit-tools.js that define
+  // it, and the shared files it uses.
   var ACTIONS = [
     {
       selector: 'button[data-database-action="create-table"]',
       open: "openTableCreateDialog",
       files: ["table"],
+      shared: ["drag-reorder"],
       enabled: function () {
         return !!databasePageData().createTable;
       },
@@ -40,6 +50,7 @@
       selector: 'button[data-table-action="alter-table"]',
       open: "openTableAlterDialog",
       files: ["table"],
+      shared: ["drag-reorder"],
       enabled: function () {
         return !!tablePageData().alterTable;
       },
@@ -64,22 +75,16 @@
     },
   ];
 
-  // name is "" for edit-tools.js, or NAME for edit-tools-NAME.js
-  function loadScript(name) {
-    if (scriptPromises[name]) {
-      return scriptPromises[name];
+  // Fetches the file whose URL is in attribute, once. label names the file
+  // in errors.
+  function loadScriptFrom(attribute, label) {
+    if (scriptPromises[attribute]) {
+      return scriptPromises[attribute];
     }
-    var attribute = name
-      ? "data-edit-tools-" + name + "-src"
-      : "data-edit-tools-src";
     var src = currentScript && currentScript.getAttribute(attribute);
-    scriptPromises[name] = new Promise(function (resolve, reject) {
+    scriptPromises[attribute] = new Promise(function (resolve, reject) {
       if (!src) {
-        reject(
-          new Error(
-            "edit-tools" + (name ? "-" + name : "") + ".js URL not configured",
-          ),
-        );
+        reject(new Error(label + " URL not configured"));
         return;
       }
       var script = document.createElement("script");
@@ -93,10 +98,26 @@
       document.head.appendChild(script);
     }).catch(function (error) {
       // Allow a later click to retry
-      delete scriptPromises[name];
+      delete scriptPromises[attribute];
       throw error;
     });
-    return scriptPromises[name];
+    return scriptPromises[attribute];
+  }
+
+  // name is "" for edit-tools.js, or NAME for edit-tools-NAME.js
+  function loadScript(name) {
+    return loadScriptFrom(
+      name ? "data-edit-tools-" + name + "-src" : "data-edit-tools-src",
+      "edit-tools" + (name ? "-" + name : "") + ".js",
+    );
+  }
+
+  // name is a key of SHARED_FILES
+  function loadSharedScript(name) {
+    if (window[SHARED_FILES[name]]) {
+      return Promise.resolve();
+    }
+    return loadScriptFrom("data-" + name + "-src", name + ".js");
   }
 
   function isLoaded(tools, action) {
@@ -110,16 +131,19 @@
   // Resolves to window.datasetteEditTools once all of the files action
   // needs have run, which adds action.open to it
   function loadEditTools(action) {
-    return Promise.all([""].concat(action.files).map(loadScript)).then(
-      function () {
-        var tools = window.datasetteEditTools;
-        if (!isLoaded(tools, action)) {
-          throw new Error("edit-tools.js did not initialize");
-        }
-        addLoadingOpeners(tools);
-        return tools;
-      },
-    );
+    return Promise.all(
+      [""]
+        .concat(action.files)
+        .map(loadScript)
+        .concat((action.shared || []).map(loadSharedScript)),
+    ).then(function () {
+      var tools = window.datasetteEditTools;
+      if (!isLoaded(tools, action)) {
+        throw new Error("edit-tools.js did not initialize");
+      }
+      addLoadingOpeners(tools);
+      return tools;
+    });
   }
 
   // window.datasetteEditTools has every open function once any of the

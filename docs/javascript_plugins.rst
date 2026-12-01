@@ -721,6 +721,65 @@ You can customize layout and sizing without adding extra classes. For example, t
         width: min(720px, calc(100vw - 32px));
     }
 
+.. _javascript_plugins_drag_reorder:
+
+Lists reordered by dragging
+---------------------------
+
+``DatasetteDragReorder`` lets the user reorder the items of a list by dragging a handle on each item. Datasette uses it for the column chooser on the table page and for the columns of the create table and alter table dialogs.
+
+While an item is dragged a copy of it follows the pointer, and a line shows where it will be dropped. Dragging near the top or bottom of a scrolling list scrolls it. It works with a mouse, a pen or a finger. Each handle is a button: with a handle focused, the up and down arrow keys move its item by one place, and ``Home`` and ``End`` move it as far as it can go. ``Escape`` cancels a drag.
+
+It is defined in ``drag-reorder.js``. The table page includes that file, and the create table and alter table dialogs load it when they are first opened. A plugin that uses it on other pages should add it using the :ref:`plugin_hook_extra_js_urls` plugin hook:
+
+.. code-block:: python
+
+    from datasette import hookimpl
+
+
+    @hookimpl
+    def extra_js_urls(datasette):
+        return [datasette.urls.static("drag-reorder.js")]
+
+This example makes the items of a list reorderable:
+
+.. code-block:: javascript
+
+    const list = document.querySelector("ul.my-plugin-list");
+    list.querySelectorAll("li").forEach((item) => {
+        item.prepend(
+            DatasetteDragReorder.createHandle({
+                label: `Reorder ${item.textContent}`,
+            }),
+        );
+    });
+    DatasetteDragReorder.attach(list, {
+        onReorder({ item, from, to }) {
+            console.log(`Moved from position ${from} to ${to}`);
+        },
+    });
+
+``DatasetteDragReorder.createHandle(options)``
+    Returns a ``<button type="button" class="drag-reorder-handle">`` showing a grid of six dots, to be placed anywhere inside an item. ``options`` is an optional object:
+
+    - ``label`` (string): The accessible name of the button. Defaults to ``"Reorder"``.
+
+``DatasetteDragReorder.attach(list, options)``
+    Makes the items of ``list``, a DOM element, reorderable. The items are its child elements. Items can be added to and removed from the list at any time. ``options`` is an optional object with these optional properties:
+
+    - ``itemSelector`` (string): Only children of the list that match this selector are items. Defaults to every child element.
+    - ``handleSelector`` (string): Matches the handle inside each item. Defaults to ``".drag-reorder-handle"``.
+    - ``scrollContainer`` (DOM element): The element to scroll while dragging near its top or bottom. Defaults to the nearest ancestor of the list with ``overflow-y`` set to ``auto`` or ``scroll``, or the page itself.
+    - ``onReorder`` (function): Called after an item has been moved, with an object with three properties: ``item`` is the element that moved, and ``from`` and ``to`` are its old and new positions among the items, counting from zero. It is not called if the item is dropped where it started.
+
+    The item is moved within the list before ``onReorder`` is called, so code that keeps its own copy of the order only needs to update that copy.
+
+    Returns an object with a ``destroy()`` method, which stops the list from being reorderable.
+
+An item with a handle that is ``disabled``, and an item with no handle, cannot be moved, and no other item can be moved past it. The alter table dialog uses this to keep primary key columns at the top of the list.
+
+The copy of the item that follows the pointer is placed inside an element with the class ``drag-reorder-ghost``, which is added to the ``<dialog>`` that contains the list, or to the ``<body>`` if the list is not in a dialog. The item being dragged has the class ``drag-reorder-dragging`` until it has been dropped.
+
 .. _javascript_plugins_row_values:
 
 Replacing values on the row page

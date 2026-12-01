@@ -1082,6 +1082,8 @@ def test_alter_table_flow(page, datasette_server):
 
 @pytest.mark.playwright
 def test_alter_table_primary_key_columns_stay_at_top(page, datasette_server):
+    from playwright.sync_api import expect
+
     page.goto(f"{datasette_server}data/projects")
     page.locator("details.actions-menu-links summary").click()
     page.locator('button[data-table-action="alter-table"]').click()
@@ -1090,26 +1092,133 @@ def test_alter_table_primary_key_columns_stay_at_top(page, datasette_server):
     dialog.wait_for()
     rows = dialog.locator(".table-alter-column-row")
     assert rows.nth(0).locator(".table-alter-column-name").input_value() == "id"
-    first_row_move_buttons = rows.nth(0).locator(".table-alter-move-controls button")
-    for i in range(first_row_move_buttons.count()):
-        assert first_row_move_buttons.nth(i).is_disabled()
-        assert (
-            first_row_move_buttons.nth(i).get_attribute("title")
-            == "Primary key columns are always listed first"
-        )
+    # Not the copy of a row that is shown while it is dragged
+    column_list = dialog.locator(".table-alter-column-list")
+    names = column_list.locator(".table-alter-column-name")
+    handles = column_list.locator(".table-alter-drag-handle")
+    # The move buttons were replaced by a drag handle
+    assert dialog.locator(".table-alter-move-controls").count() == 0
+    assert handles.count() == rows.count()
+    assert handles.nth(0).is_disabled()
+    assert (
+        handles.nth(0).get_attribute("title")
+        == "Primary key columns are always listed first"
+    )
+    assert handles.nth(1).is_enabled()
+    assert handles.nth(1).get_attribute("aria-label") == "Reorder column"
 
-    assert rows.nth(1).locator(".table-alter-move-up").is_disabled()
-    assert rows.nth(1).locator(".table-alter-move-top").get_attribute("title") == (
-        "Primary key columns are always listed first"
+    def column_names():
+        return names.evaluate_all("inputs => inputs.map(input => input.value)")
+
+    assert column_names() == ["id", "title", "metadata", "logo", "notes", "score"]
+    assert dialog.locator(".table-alter-save").is_disabled()
+
+    # Dragging the last column above the primary key leaves it just below
+    handle = handles.nth(5).bounding_box()
+    first_row = rows.nth(0).bounding_box()
+    page.mouse.move(
+        handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2
     )
-    assert rows.nth(1).locator(".table-alter-move-up").get_attribute("title") == (
-        "Primary key columns are always listed first"
+    page.mouse.down()
+    page.mouse.move(first_row["x"] + 40, first_row["y"] + 2, steps=5)
+    expect(dialog.locator(".drag-reorder-ghost")).to_be_visible()
+    expect(dialog.locator(".drag-reorder-indicator")).to_be_visible()
+    page.mouse.up()
+    assert column_names() == ["id", "score", "title", "metadata", "logo", "notes"]
+    expect(dialog.locator(".drag-reorder-ghost")).to_have_count(0)
+    assert dialog.locator(".table-alter-save").is_enabled()
+
+    # Escape cancels a drag, without closing the dialog
+    handle = handles.nth(1).bounding_box()
+    last_row = rows.nth(5).bounding_box()
+    page.mouse.move(
+        handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2
     )
-    last_row = rows.nth(rows.count() - 1)
-    assert last_row.locator(".table-alter-column-name").input_value() == "score"
-    last_row.locator(".table-alter-move-top").click()
-    assert rows.nth(0).locator(".table-alter-column-name").input_value() == "id"
-    assert rows.nth(1).locator(".table-alter-column-name").input_value() == "score"
+    page.mouse.down()
+    page.mouse.move(last_row["x"] + 40, last_row["y"] + 2, steps=5)
+    expect(dialog.locator(".drag-reorder-ghost")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(dialog.locator(".drag-reorder-ghost")).to_have_count(0)
+    page.mouse.up()
+    expect(dialog).to_be_visible()
+    assert column_names() == ["id", "score", "title", "metadata", "logo", "notes"]
+
+    # The arrow keys move the column of the focused handle
+    handles.nth(1).focus()
+    page.keyboard.press("ArrowUp")
+    assert column_names() == ["id", "score", "title", "metadata", "logo", "notes"]
+    page.keyboard.press("ArrowDown")
+    assert column_names() == ["id", "title", "score", "metadata", "logo", "notes"]
+    expect(handles.nth(2)).to_be_focused()
+    expect(dialog.locator(".drag-reorder-status")).to_have_text(
+        "Moved to position 3 of 6"
+    )
+    page.keyboard.press("End")
+    assert column_names() == ["id", "title", "metadata", "logo", "notes", "score"]
+    page.keyboard.press("Home")
+    assert column_names() == ["id", "score", "title", "metadata", "logo", "notes"]
+
+    # A column made a primary key joins the others at the top and is locked
+    rows.nth(3).locator(".table-alter-more-options").click()
+    rows.nth(3).locator(".table-alter-primary-key-input").check()
+    assert column_names() == ["id", "metadata", "score", "title", "logo", "notes"]
+    assert handles.nth(1).is_disabled()
+    assert handles.nth(2).is_enabled()
+
+
+@pytest.mark.playwright
+def test_create_table_columns_reordered_with_drag_handles(page, datasette_server):
+    from playwright.sync_api import expect
+
+    requested = []
+    page.on(
+        "request",
+        lambda request: (
+            requested.append(request.url) if "/drag-reorder.js" in request.url else None
+        ),
+    )
+    page.goto(f"{datasette_server}data")
+    page.wait_for_load_state("networkidle")
+    # Loaded on demand, with the rest of the dialog's code
+    assert requested == []
+    page.locator("details.actions-menu-links summary").click()
+    page.locator('button[data-database-action="create-table"]').click()
+
+    dialog = page.locator("#table-create-dialog")
+    dialog.wait_for()
+    assert len(requested) == 1
+    column_list = dialog.locator(".table-create-column-list")
+    names = column_list.locator(".table-create-column-name")
+    handles = column_list.locator(".table-create-drag-handle")
+    assert dialog.locator(".table-create-move-controls").count() == 0
+
+    def column_names():
+        return names.evaluate_all("inputs => inputs.map(input => input.value)")
+
+    # The primary key column the dialog starts with stays first
+    assert names.nth(0).input_value() == "id"
+    assert handles.nth(0).is_disabled()
+    dialog.locator(".table-create-add-column").click()
+    assert names.count() == 3
+    names.nth(1).fill("title")
+    names.nth(2).fill("body")
+
+    handles.nth(2).focus()
+    page.keyboard.press("ArrowUp")
+    assert column_names() == ["id", "body", "title"]
+    page.keyboard.press("ArrowUp")
+    assert column_names() == ["id", "body", "title"]
+
+    handle = handles.nth(1).bounding_box()
+    last_row = dialog.locator(".table-create-column-row").nth(2).bounding_box()
+    page.mouse.move(
+        handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2
+    )
+    page.mouse.down()
+    page.mouse.move(last_row["x"] + 40, last_row["y"] + last_row["height"] - 2, steps=5)
+    expect(dialog.locator(".drag-reorder-ghost")).to_be_visible()
+    page.mouse.up()
+    assert column_names() == ["id", "title", "body"]
 
 
 @pytest.mark.playwright
@@ -1413,9 +1522,20 @@ def test_column_chooser_selection_and_drag_in_document(page, datasette_server):
     page.mouse.move(handle["x"] + handle["width"] / 2, handle["y"] + 24)
     page.mouse.down()
     page.mouse.move(target["x"] + 24, target["y"] + target["height"] - 4, steps=5)
-    expect(dialog.locator(".drag-ghost")).to_be_visible()
+    expect(dialog.locator(".drag-reorder-ghost")).to_be_visible()
     page.mouse.up()
-    expect(dialog.locator(".drag-item-label")).to_have_text(["notes", "score", "title"])
+    labels = dialog.locator(".drag-list .drag-item-label")
+    expect(labels).to_have_text(["notes", "score", "title"])
+    # The handles are buttons, which the arrow keys move
+    handle = dialog.locator(".drag-list").get_by_role(
+        "button", name="Reorder title", exact=True
+    )
+    handle.focus()
+    page.keyboard.press("ArrowUp")
+    expect(labels).to_have_text(["notes", "title", "score"])
+    expect(handle).to_be_focused()
+    page.keyboard.press("ArrowDown")
+    expect(labels).to_have_text(["notes", "score", "title"])
     dialog.get_by_role("button", name="Apply", exact=True).click()
     expect(dialog).not_to_be_visible()
     assert page.evaluate("appliedColumns") == ["notes", "score", "title"]

@@ -5,10 +5,11 @@ table, with ``?_col=`` and ``?_nocol=``, like the table's own columns.
 
 A relationship column is ``m2m:NAME`` for a many-to-many relationship, such
 as ``m2m:movie_actors``, or ``ref:TABLE.COLUMN`` for a table that points
-here, such as ``ref:reviews.movie_id``. If ``?_col=`` lists any, it lists
-all of the relationship columns to show, in place among the table's own
-columns. Otherwise the default ones follow the table's own columns.
-``?_nocol=`` hides relationship columns too. A column of the table whose
+here, such as ``ref:reviews.movie_id``. ``?_col=`` is the complete list of
+columns to show, in order: with it, only the relationship columns it lists
+are shown, in place among the table's own columns. Without it the default
+ones follow the table's own columns. ``?_nocol=`` hides relationship
+columns too. A column of the table whose
 name looks like a relationship column is a column of the table.
 """
 
@@ -31,7 +32,7 @@ KINDS = (M2M, REF)
 
 @dataclass
 class RelSelection:
-    # [(kind, name)] listed in ?_col=, in order, or None if it lists none
+    # [(kind, name)] listed in ?_col=, in order, or None without ?_col=
     explicit: list | None = None
     # {(kind, name)} from ?_nocol=
     hidden: set = field(default_factory=set)
@@ -60,7 +61,9 @@ def rel_selection(request, table_columns=()):
     The relationship columns that ``?_col=`` and ``?_nocol=`` choose. Values
     in ``table_columns`` are columns of the table, not relationships.
     """
-    explicit = _relationship_values(request, "_col", table_columns) or None
+    explicit = None
+    if "_col" in request.args:
+        explicit = _relationship_values(request, "_col", table_columns)
     hidden = set(_relationship_values(request, "_nocol", table_columns))
     return RelSelection(explicit, hidden)
 
@@ -68,8 +71,8 @@ def rel_selection(request, table_columns=()):
 def choose(kind, available, default, selection):
     """
     The names of the ``kind`` columns to show, in order, from ``available``
-    (every name that can be shown) and ``default`` (those shown unless
-    ``?_col=`` lists some). Raises ``BadRequest`` for a name that is not
+    (every name that can be shown) and ``default`` (those shown without
+    ``?_col=``). Raises ``BadRequest`` for a name that is not
     available.
     """
     if selection.explicit is not None:
@@ -145,7 +148,7 @@ async def m2m_junction_names(datasette, request, db, table):
 async def selected_m2m(datasette, request, database, table):
     """
     The many-to-many relationships to show as columns, in order, or None
-    for the default ones when ``?_col=`` and ``?_nocol=`` choose none.
+    for the default ones when there is no ``?_col=`` or ``?_nocol=``.
     """
     db = datasette.get_database(database)
     selection = rel_selection(request, await db.table_columns(table))

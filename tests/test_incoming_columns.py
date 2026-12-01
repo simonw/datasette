@@ -282,8 +282,9 @@ async def test_relationship_columns_m2m_extra(ds):
     assert await m2m_keys("_nocol=m2m:author_tags") == []
     assert await m2m_keys("_col=name&_col=ref:books.author_id") == []
     assert await m2m_keys("_nocol=ref:books.author_id") == ["author_tags"]
-    # ?_col= with no relationship columns does not change them
-    assert await m2m_keys("_col=name") == ["author_tags"]
+    # ?_col= is the complete list, for the m2m extra too
+    assert await m2m_keys("_col=name") == []
+    assert await m2m_keys("_col=name&_col=m2m:author_tags") == ["author_tags"]
 
 
 async def test_relationship_choices_for_the_dialog(ds):
@@ -369,24 +370,10 @@ async def _column_order(ds, query):
             ["id", "ref:books.author_id", "name", "m2m:author_tags"],
         ),
         ("?_col=ref:books.author_id", ["id", "ref:books.author_id"]),
-        # Without any, the default relationship columns go at the end
-        (
-            "?_col=name",
-            [
-                "id",
-                "name",
-                "m2m:author_tags",
-                "ref:books.author_id",
-                "ref:reviews.author_id",
-            ],
-        ),
-        (
-            (
-                "?_col=name&_nocol=m2m:author_tags&_nocol=ref:books.author_id"
-                "&_nocol=ref:reviews.author_id"
-            ),
-            ["id", "name"],
-        ),
+        # ?_col= is the complete list: no relationship columns unless listed
+        ("?_col=name", ["id", "name"]),
+        # A single empty ?_col= is just the primary key
+        ("?_col=", ["id"]),
         # ?_nocol= hides those listed in ?_col= too
         (
             (
@@ -445,3 +432,25 @@ async def test_column_named_like_a_relationship():
     assert response.json()["rows"] == [{"id": 1, "m2m:x": "a"}]
     response = await ds.client.get("/data/t.json?_nocol=m2m:x")
     assert response.json()["rows"] == [{"id": 1, "other": "b"}]
+
+
+async def test_headings_have_their_col_value(ds):
+    # data-col-value is what ?_col= takes to show that column. The primary
+    # key has one too, though it is always shown
+    soup = await _soup(ds, "/data/authors")
+    assert [
+        th.get("data-col-value") for th in soup.select("table.rows-and-columns th")
+    ] == [
+        "id",
+        "name",
+        "m2m:author_tags",
+        "ref:books.author_id",
+        "ref:reviews.author_id",
+    ]
+    # The Link column of a table without a primary key is not a column
+    await ds.get_database("data").execute_write("create table nopk (a text)")
+    await ds.get_database("data").execute_write("insert into nopk values ('x')")
+    soup = await _soup(ds, "/data/nopk")
+    assert [
+        th.get("data-col-value") for th in soup.select("table.rows-and-columns th")
+    ] == [None, "rowid", "a"]

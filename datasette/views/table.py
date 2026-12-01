@@ -2130,10 +2130,11 @@ async def _columns_to_select(table_columns, pks, request):
         columns = list(pks)
         # Relationship columns, such as m2m:movie_actors, can be listed in
         # ?_col= too, see relationship_columns.py
+        # A single empty ?_col= shows the primary keys alone
         _cols = [
             column
             for column in request.args.getlist("_col")
-            if column in table_columns or not is_relationship_value(column)
+            if column and (column in table_columns or not is_relationship_value(column))
         ]
         bad_columns = [column for column in _cols if column not in table_columns]
         if bad_columns:

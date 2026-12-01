@@ -8,7 +8,7 @@
                 {% for item in ordered_columns %}
                 {% if item.kind == "col" %}
                 {% set column = item.column %}
-                    <th {% if column.description %}data-column-description="{{ column.description }}" {% endif %}class="col-{{ column.name|to_css_class }}" scope="col" data-column="{{ column.name }}" data-column-type="{{ column.type.lower() }}" data-column-not-null="{{ column.notnull }}" data-is-pk="{% if column.is_pk %}1{% else %}0{% endif %}"{% if column.is_special_link_column %} data-is-link-column="1"{% endif %}{% if column.has_fks %} data-has-fks="1"{% endif %}>
+                    <th {% if column.description %}data-column-description="{{ column.description }}" {% endif %}class="col-{{ column.name|to_css_class }}" scope="col" data-column="{{ column.name }}"{% if not column.is_special_link_column %} data-col-value="{{ column.name }}"{% endif %} data-column-type="{{ column.type.lower() }}" data-column-not-null="{{ column.notnull }}" data-is-pk="{% if column.is_pk %}1{% else %}0{% endif %}"{% if column.is_special_link_column %} data-is-link-column="1"{% endif %}{% if column.has_fks %} data-has-fks="1"{% endif %}>
                         {% if not column.sortable %}
                             {{ column.name }}
                         {% else %}
@@ -23,9 +23,9 @@
                 {% set column = item %}
                     {% set header = column.header %}
                     {% if column.kind == "m2m" %}
-                    <th class="m2m-col {{ header.css_class }}" scope="col" data-m2m="{{ header.name }}" data-m2m-table="{{ header.table }}" data-m2m-junction="{{ header.junction }}" data-m2m-can-add="{{ 1 if header.can_add else 0 }}" data-m2m-can-remove="{{ 1 if header.can_remove else 0 }}" data-m2m-can-update="{{ 1 if header.can_update else 0 }}" title="{{ header.title }}"><span class="m2m-header-label">{{ header.label }}</span> {% if header.junction_url %}<a class="m2m-via" href="{{ header.junction_url }}">via {{ header.junction }}</a>{% else %}<span class="m2m-via">via {{ header.junction }}</span>{% endif %}</th>
+                    <th class="m2m-col {{ header.css_class }}" scope="col" data-col-value="{{ column.value }}" data-m2m="{{ header.name }}" data-m2m-table="{{ header.table }}" data-m2m-junction="{{ header.junction }}" data-m2m-can-add="{{ 1 if header.can_add else 0 }}" data-m2m-can-remove="{{ 1 if header.can_remove else 0 }}" data-m2m-can-update="{{ 1 if header.can_update else 0 }}" title="{{ header.title }}"><span class="m2m-header-label">{{ header.label }}</span> {% if header.junction_url %}<a class="m2m-via" href="{{ header.junction_url }}">via {{ header.junction }}</a>{% else %}<span class="m2m-via">via {{ header.junction }}</span>{% endif %}</th>
                     {% else %}
-                    <th class="incoming-col {{ header.css_class }}" scope="col" data-incoming="{{ header.name }}" title="{{ header.title }}"><span class="m2m-header-label">{{ header.table }}</span> <span class="m2m-via">where {{ header.column }} = this</span></th>
+                    <th class="incoming-col {{ header.css_class }}" scope="col" data-col-value="{{ column.value }}" data-incoming="{{ header.name }}" title="{{ header.title }}"><span class="m2m-header-label">{{ header.table }}</span> <span class="m2m-via">where {{ header.column }} = this</span></th>
                     {% endif %}
                 {% endif %}
                 {% endfor %}

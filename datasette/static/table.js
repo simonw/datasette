@@ -1244,6 +1244,57 @@ function initM2MFilterRows(manager) {
   });
 }
 
+/** The ?_col= value of a table heading, or null for a primary key or the
+    Link column, which cannot be moved or hidden */
+function columnValueForHeader(th) {
+  if (th.dataset.isPk === "1") return null;
+  return th.dataset.colValue || null;
+}
+
+/** The columns the table shows, in order, as ?_col= values: its own columns
+    and its relationship columns, without primary keys */
+function shownColumnValues() {
+  var shown = [];
+  document
+    .querySelectorAll("table.rows-and-columns thead th")
+    .forEach(function (th) {
+      var value = columnValueForHeader(th);
+      if (value !== null) shown.push(value);
+    });
+  return shown;
+}
+
+/** Go to this page showing exactly cols, in order: ?_col= values for the
+    table's own columns and its relationship columns. ?_col= is the complete
+    list of columns to show, so there is none for the default columns in
+    their default order, and a single empty one for no columns */
+function applyColumnOrder(cols) {
+  var data = window._columnChooserData;
+  if (!data) return;
+  var relationships = data.relationships || { choices: [], default: [] };
+  var defaultOrder = data.allColumns
+    .filter(function (col) {
+      return data.primaryKeys.indexOf(col) === -1;
+    })
+    .concat(relationships.default);
+  var params = new URLSearchParams(location.search);
+  ["_col", "_nocol", "_next"].forEach(function (key) {
+    params.delete(key);
+  });
+  var isDefault =
+    cols.length === defaultOrder.length &&
+    cols.every(function (col, i) {
+      return col === defaultOrder[i];
+    });
+  if (!isDefault) {
+    (cols.length ? cols : [""]).forEach(function (col) {
+      params.append("_col", col);
+    });
+  }
+  var qs = params.toString();
+  location.href = qs ? "?" + qs : location.pathname;
+}
+
 /** Open the column-chooser web component */
 function openColumnChooser() {
   var chooser = document.querySelector("column-chooser");
@@ -1253,23 +1304,11 @@ function openColumnChooser() {
   var nonPkColumns = data.allColumns.filter(function (col) {
     return data.primaryKeys.indexOf(col) === -1;
   });
-  var selected = data.selectedColumns.filter(function (col) {
-    return data.primaryKeys.indexOf(col) === -1;
-  });
-
   var relationships = data.relationships || { choices: [], default: [] };
 
   // One list, the table's own columns and its relationship columns mixed,
   // in the order the table shows them, then the hidden ones
-  var shown = [];
-  document
-    .querySelectorAll("table.rows-and-columns thead th")
-    .forEach(function (th) {
-      if (th.dataset.isPk === "1" || th.dataset.isLinkColumn === "1") return;
-      if (th.dataset.column) shown.push(th.dataset.column);
-      else if (th.dataset.m2m) shown.push("m2m:" + th.dataset.m2m);
-      else if (th.dataset.incoming) shown.push("ref:" + th.dataset.incoming);
-    });
+  var shown = shownColumnValues();
   var items = shown.slice();
   nonPkColumns.forEach(function (col) {
     if (items.indexOf(col) === -1) items.push(col);
@@ -1277,42 +1316,12 @@ function openColumnChooser() {
   relationships.choices.forEach(function (choice) {
     if (items.indexOf(choice.value) === -1) items.push(choice.value);
   });
-  var isRelationship = function (value) {
-    return relationships.choices.some(function (choice) {
-      return choice.value === value;
-    });
-  };
-  var defaultOrder = nonPkColumns.concat(relationships.default);
 
   chooser.open({
     columns: items,
     selected: shown,
     relationships: relationships.choices,
-    onApply: function (cols) {
-      var params = new URLSearchParams(location.search);
-      ["_col", "_nocol", "_next"].forEach(function (key) {
-        params.delete(key);
-      });
-      var isDefault =
-        cols.length === defaultOrder.length &&
-        cols.every(function (col, i) {
-          return col === defaultOrder[i];
-        });
-      if (!isDefault) {
-        cols.forEach(function (col) {
-          params.append("_col", col);
-        });
-        // ?_col= without relationship columns shows the default ones, so
-        // hide those
-        if (!cols.some(isRelationship)) {
-          relationships.default.forEach(function (value) {
-            params.append("_nocol", value);
-          });
-        }
-      }
-      var qs = params.toString();
-      location.href = qs ? "?" + qs : location.pathname;
-    },
+    onApply: applyColumnOrder,
   });
 }
 

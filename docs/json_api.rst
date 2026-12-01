@@ -1684,7 +1684,7 @@ These :ref:`special table arguments <json_api_table_arguments>` change what the 
 - ``?_m2m_size=N`` sets how many related rows are returned for each row, up to 100. The default is 5 for table JSON and 20 for row JSON. It counts related rows, not the links between them.
 - ``?_m2m_truncate=0`` returns the text values of extra columns in full, rather than cut to 100 characters, see :ref:`json_api_m2m_truncated`.
 - ``?_nom2m=1`` makes the ``m2m`` extra return ``{}``. It does not affect the ``m2m_through`` extra.
-- Relationship columns listed in ``?_col=`` or ``?_nocol=``, such as ``?_nocol=m2m:movie_actors``, choose which relationships the ``m2m`` extra returns for table JSON, the same as the many-to-many columns of the table page: see :ref:`json_api_table_arguments`.
+- ``?_col=`` and ``?_nocol=`` choose which relationships the ``m2m`` extra returns for table JSON, the same as the many-to-many columns of the table page: with any ``?_col=``, only those it lists, such as ``?_col=title&_col=m2m:movie_actors``, and never those in ``?_nocol=``. See :ref:`json_api_table_arguments`.
 
 These extras are ignored by :ref:`CSV and TSV exports <csv_export>`, which only include the table's own columns.
 
@@ -2169,9 +2169,11 @@ Special table arguments
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 ``?_col=COLUMN1&_col=COLUMN2``
-    List specific columns to display. These will be shown along with any primary keys.
+    List specific columns to display. These will be shown along with any primary keys. A single empty ``?_col=`` shows the primary keys alone.
 
-    On the table page this can list relationship columns too, among the table's own columns, to show them in that order: ``m2m:`` and the name of a :ref:`many-to-many relationship <many_to_many>`, such as ``m2m:movie_actors``, or ``ref:`` and a table and column with a foreign key that points at this table, such as ``ref:reviews.movie_id``. For example ``?_col=title&_col=m2m:movie_actors&_col=year``. If ``?_col=`` lists any relationship columns, those are the only ones shown. If it lists none, the default relationship columns follow the table's own columns. Any relationship that can be shown can be listed, including many-to-many relationships beyond the first ten, and an unknown one is a ``400`` error. A column of the table whose name looks like a relationship column, such as ``m2m:x``, is still a column of the table. The "Choose columns" dialog sets this. The ``m2m`` extra returns the many-to-many relationships it lists, and relationship columns do not change the columns returned for each row.
+    This is the complete list of columns for the table page, including its relationship columns, in the order to show them. A relationship column is ``m2m:`` and the name of a :ref:`many-to-many relationship <many_to_many>`, such as ``m2m:movie_actors``, or ``ref:`` and a table and column with a foreign key that points at this table, such as ``ref:reviews.movie_id``. For example ``?_col=title&_col=m2m:movie_actors&_col=year``. With ``?_col=``, relationship columns it does not list are not shown. Without it, the default relationship columns follow the table's own columns. Any relationship that can be shown can be listed, including many-to-many relationships beyond the first ten, and an unknown one is a ``400`` error. A column of the table whose name looks like a relationship column, such as ``m2m:x``, is still a column of the table.
+
+    The "Choose columns" dialog sets this, and each heading of the HTML table has its value as a ``data-col-value`` attribute. With ``?_col=``, the ``m2m`` extra returns only the many-to-many relationships it lists. Relationship columns do not change the columns returned for each row.
 
 ``?_nocol=COLUMN1&_nocol=COLUMN2``
     List specific columns to hide - any column not listed will be displayed. Primary keys cannot be hidden. This hides relationship columns too, such as ``?_nocol=m2m:movie_actors``.

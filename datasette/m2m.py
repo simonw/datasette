@@ -2225,7 +2225,7 @@ async def m2m_data_for_rows(
                 displayed,
                 list(keys_by_path.values()),
                 size,
-                time_limit_ms=datasette.setting("facet_time_limit_ms"),
+                time_limit_ms=datasette.relationship_time_limit_ms(),
                 full=full,
             )
         except QueryInterrupted:
@@ -2366,7 +2366,7 @@ async def m2m_through_for_rows(datasette, request, db, table, rows, pks):
                     "m2m_value": value,
                     "m2m_limit": 1 if unique_pair else M2M_LINKS_LIMIT + 1,
                 },
-                custom_time_limit=datasette.setting("facet_time_limit_ms"),
+                custom_time_limit=datasette.relationship_time_limit_ms(),
             )
         except QueryInterrupted:
             return M2MThroughUnavailable(

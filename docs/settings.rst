@@ -269,6 +269,23 @@ The time limit in milliseconds Datasette allows for calculating a facet. You can
 
     datasette mydatabase.db --setting facet_time_limit_ms 1000
 
+.. _setting_relationship_time_limit_ms:
+
+relationship_time_limit_ms
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. [[[cog
+    setting_default(cog, "relationship_time_limit_ms")
+.. ]]]
+
+Default: ``500``
+
+.. [[[end]]]
+
+The time limit in milliseconds for each query that fetches the related rows shown on table and row pages: one query for each :ref:`many-to-many relationship <many_to_many>` and for each table with a foreign key that points at the table. A relationship whose query takes longer than this shows "timed out" and the rest of the page is shown as normal. It cannot be more than :ref:`setting_sql_time_limit_ms`. You can customize it like this::
+
+    datasette mydatabase.db --setting relationship_time_limit_ms 1000
+
 .. _setting_facet_suggest_time_limit_ms:
 
 facet_suggest_time_limit_ms

@@ -145,9 +145,7 @@ async def _pills(ds, db, database, fk, pk_value):
         results = await db.execute(
             sql,
             {"id": pk_value},
-            custom_time_limit=ds.capped_time_limit_ms(
-                ds.setting("facet_time_limit_ms")
-            ),
+            custom_time_limit=ds.relationship_time_limit_ms(),
         )
     except QueryInterrupted:
         return None

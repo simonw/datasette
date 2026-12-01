@@ -491,7 +491,7 @@ async def test_m2m_through_timeout_or_error(monkeypatch, exception, message):
     assert data["m2m_through"] == {}
     (row,) = data["rows"]
     assert not any(key.startswith("_m2m.") for key in row)
-    assert limits == [ds.setting("facet_time_limit_ms")]
+    assert limits == [ds.relationship_time_limit_ms()]
     # The HTML page is fine too
     response = await ds.client.get("/data/posts?_m2m.post_reviews=2&_extra=m2m_through")
     assert response.status_code == 200

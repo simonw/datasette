@@ -50,7 +50,7 @@ The ``role`` column is one of the junction table's :ref:`extra columns <many_to_
 Which tables are junction tables
 --------------------------------
 
-A table is a junction table if it has exactly two foreign keys, each on a single column. Every junction table is one of three kinds:
+A table is a junction table if it has exactly two foreign keys, each on a single column, and no more than three other columns. A table with four or more, such as an ``assets`` table with an ``uploader``, a ``release`` and its own ``name``, ``url`` and ``size``, holds things in its own right and is not treated as one. Every junction table is one of three kinds:
 
 - A **plain junction table** has nothing but its two foreign keys, such as ``movie_genres``.
 - A **junction table with extra columns** has columns that describe each link, such as ``role`` in ``movie_actors``, and each pair of rows can only appear in it once.
@@ -237,7 +237,7 @@ The sections below describe each part of the many-to-many features in full.
 How relationships are detected
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A table is treated as a junction table for another table if it has exactly two foreign keys, each on a single column, and at least one of them points at that other table.
+A table is treated as a junction table for another table if it has exactly two foreign keys, each on a single column, at least one of them points at that other table, and it has no more than three :ref:`extra columns <many_to_many_extra_columns>`. A table with four or more extra columns is a table of things in its own right, such as an ``assets (id, uploader, release, name, url, size, content_type)`` table: its rows are shown on the row page of each row they point to, as a table that points at the row, and not as a relationship. A relationship through such a table can still be listed in the :ref:`m2m configuration <many_to_many_guide_configuration>`.
 
 Kinds of junction table
 ^^^^^^^^^^^^^^^^^^^^^^^

@@ -1123,6 +1123,61 @@ async def test_m2m_detection_heuristic(movies_ds):
     assert await _displayed_names(movies_ds, "reviews") == []
 
 
+EXTRA_COLUMNS_SCHEMA = """
+create table people (id integer primary key, name text);
+create table releases (id integer primary key, name text);
+-- Three extra columns: still a junction table
+create table credits (
+    id integer primary key,
+    person_id integer references people(id),
+    release_id integer references releases(id),
+    job text, department text, credited integer
+);
+-- Four: a table of assets in its own right, with an uploader and a release
+create table assets (
+    id integer primary key,
+    uploader integer references people(id),
+    release integer references releases(id),
+    name text, url text, size integer, content_type text
+);
+create unique index credits_pair on credits (person_id, release_id);
+create unique index assets_pair on assets (uploader, release);
+insert into people values (1, 'Ada');
+insert into releases values (1, 'v1.0');
+insert into credits values (1, 1, 1, 'Author', 'Code', 1);
+insert into assets values (1, 1, 1, 'app.tar.gz', 'https://example.com/a', 10, 'x');
+"""
+
+
+async def test_m2m_detection_skips_tables_with_four_extra_columns():
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_m2m_extra_columns_cutoff", name="data")
+    await db.execute_write_script(EXTRA_COLUMNS_SCHEMA)
+    await ds.invoke_startup()
+    assert await _displayed_names(ds, "people") == ["credits"]
+    assert await _displayed_names(ds, "releases") == ["credits"]
+    # On the row page assets is a table that points at the row instead
+    soup = Soup((await ds.client.get("/data/people/1")).text, "html.parser")
+    assert [d["data-m2m"] for d in soup.select("[data-m2m-junction]")] == ["credits"]
+    assets = soup.select_one('.row-m2m-reference[data-referenced-by="assets"]')
+    assert " ".join(assets.h3.text.split()) == "assets where uploader = this 1 total"
+    assert [a.text for a in assets.select("a.m2m-item")] == ["app.tar.gz"]
+
+
+async def test_m2m_configured_table_with_four_extra_columns():
+    # Configuration can still name a table with more extra columns
+    ds = Datasette(
+        memory=True,
+        config={
+            "databases": {"data": {"tables": {"people": {"m2m": ["assets"]}}}}
+        },
+    )
+    db = ds.add_memory_database("test_m2m_extra_columns_configured", name="data")
+    await db.execute_write_script(EXTRA_COLUMNS_SCHEMA)
+    await ds.invoke_startup()
+    assert await _displayed_names(ds, "people") == ["assets"]
+
+
 async def test_m2m_detection_config():
     ds = Datasette(
         memory=True,
@@ -4414,7 +4469,8 @@ PILL_SCHEMA = """
     );
     -- So that it is detected, read-only
     create index film_credits_film on film_credits(film_id);
-    -- Five, one of them a blob
+    -- Five, one of them a blob: too many to be detected, so it is only shown
+    -- when configured
     create table film_notes (
         film_id integer not null references films(id),
         person_id integer not null references people(id),
@@ -4515,7 +4571,8 @@ def _pills(html, name, row="1"):
 
 
 async def test_m2m_pill_columns_default_rule():
-    ds = await _pill_ds()
+    # Configured: film_notes has five extra columns, too many to be detected
+    ds = await _pill_ds(PILL_JUNCTIONS)
     m2m = await _m2m_extra(ds, "/data/films.json?_extra=m2m")
     assert {
         name: (m2m[name]["pill_columns"], m2m[name]["pill_columns_more"])
@@ -4546,7 +4603,8 @@ async def test_m2m_pill_columns_default_rule():
 
 
 async def test_m2m_pill_html_table_page():
-    ds = await _pill_ds()
+    # Configured: film_notes has five extra columns, too many to be detected
+    ds = await _pill_ds(PILL_JUNCTIONS)
     html = (await ds.client.get("/data/films")).text
     # Highest key first. An empty string or null adds nothing, so those
     # links get a plain pill, since there are no other columns to count
@@ -5013,7 +5071,8 @@ async def test_m2m_pills_nom2m():
 
 
 async def test_m2m_pills_one_query_per_relationship(monkeypatch):
-    ds = await _pill_ds()
+    # Configured: film_notes has five extra columns, too many to be detected
+    ds = await _pill_ds(PILL_JUNCTIONS)
     db = ds.get_database("data")
     queries = []
     original = db.execute

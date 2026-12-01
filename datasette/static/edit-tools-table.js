@@ -217,15 +217,8 @@ function syncSchemaDialogDefaultControls(row, prefix) {
   updateSelectPlaceholder(defaultExprSelect, prefix + "-input-placeholder");
 }
 
-var COLUMN_MOVE_ICONS = {
-  top: '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 17-6-6-6 6"></path><path d="m18 11-6-6-6 6"></path></svg>',
-  up: '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"></path></svg>',
-  down: '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>',
-  bottom:
-    '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 7 6 6 6-6"></path><path d="m6 13 6 6 6-6"></path></svg>',
-  remove:
-    '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg>',
-};
+var COLUMN_REMOVE_ICON =
+  '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg>';
 
 function createSchemaDialogIconButton(prefix, modifier, ariaLabel, title, svg) {
   var button = _E("button", {
@@ -239,50 +232,12 @@ function createSchemaDialogIconButton(prefix, modifier, ariaLabel, title, svg) {
   return button;
 }
 
-function createSchemaDialogMoveControls(prefix) {
-  var moveControls = _E("div", { class: prefix + "-move-controls" });
-
-  var moveTopButton = createSchemaDialogIconButton(
-    prefix,
-    "move-top",
-    "Move column to top",
-    "Move column to top",
-    COLUMN_MOVE_ICONS.top,
-  );
-  var moveUpButton = createSchemaDialogIconButton(
-    prefix,
-    "move-up",
-    "Move column up",
-    "Move column up",
-    COLUMN_MOVE_ICONS.up,
-  );
-  var moveDownButton = createSchemaDialogIconButton(
-    prefix,
-    "move-down",
-    "Move column down",
-    "Move column down",
-    COLUMN_MOVE_ICONS.down,
-  );
-  var moveBottomButton = createSchemaDialogIconButton(
-    prefix,
-    "move-bottom",
-    "Move column to bottom",
-    "Move column to bottom",
-    COLUMN_MOVE_ICONS.bottom,
-  );
-
-  moveControls.appendChild(moveTopButton);
-  moveControls.appendChild(moveUpButton);
-  moveControls.appendChild(moveDownButton);
-  moveControls.appendChild(moveBottomButton);
-
-  return {
-    controls: moveControls,
-    topButton: moveTopButton,
-    upButton: moveUpButton,
-    downButton: moveDownButton,
-    bottomButton: moveBottomButton,
-  };
+// The handle a column row is dragged by to reorder it, see drag-reorder.js
+function createSchemaDialogDragHandle(prefix) {
+  var handle = DatasetteDragReorder.createHandle({ label: "Reorder column" });
+  handle.classList.add(prefix + "-drag-handle");
+  handle.dataset.defaultTitle = handle.title;
+  return handle;
 }
 
 function createSchemaDialogMoreOptionsButton(prefix, details) {
@@ -323,57 +278,32 @@ function schemaDialogRowIsPrimaryKey(row, prefix) {
   return !!(input && input.checked);
 }
 
-function schemaDialogFirstNonPrimaryRow(state, prefix) {
-  var rows = schemaDialogRows(state, prefix);
-  for (var i = 0; i < rows.length; i += 1) {
-    if (!schemaDialogRowIsPrimaryKey(rows[i], prefix)) {
-      return rows[i];
-    }
-  }
-  return null;
-}
-
-function updateSchemaDialogMoveButtons(state, prefix) {
+// Primary key columns are listed first and cannot be reordered, and other
+// columns cannot be dragged above them: drag-reorder.js keeps a row with a
+// disabled handle where it is
+function updateSchemaDialogDragHandles(state, prefix) {
   if (!state || !state.columnList) {
     return;
   }
-  var firstNonPrimary = schemaDialogFirstNonPrimaryRow(state, prefix);
-  var rows = schemaDialogRows(state, prefix);
-  var hasPrimaryKeys = rows.some(function (row) {
-    return schemaDialogRowIsPrimaryKey(row, prefix);
-  });
-  var primaryKeyMoveTitle = "Primary key columns are always listed first";
-  rows.forEach(function (row) {
+  schemaDialogRows(state, prefix).forEach(function (row) {
     var isPrimaryKey = schemaDialogRowIsPrimaryKey(row, prefix);
-    var previous = row.previousElementSibling;
-    var next = row.nextElementSibling;
-    row
-      .querySelectorAll("." + prefix + "-move-controls button")
-      .forEach(function (button) {
-        button.title = button.dataset.defaultTitle || button.title;
-        button.disabled = state.isSaving || isPrimaryKey;
-        if (isPrimaryKey) {
-          button.title = primaryKeyMoveTitle;
-        }
-      });
-    if (!isPrimaryKey) {
-      var topButton = row.querySelector("." + prefix + "-move-top");
-      var upButton = row.querySelector("." + prefix + "-move-up");
-      var downButton = row.querySelector("." + prefix + "-move-down");
-      var bottomButton = row.querySelector("." + prefix + "-move-bottom");
-      topButton.disabled =
-        state.isSaving || !firstNonPrimary || row === firstNonPrimary;
-      upButton.disabled =
-        state.isSaving ||
-        !previous ||
-        schemaDialogRowIsPrimaryKey(previous, prefix);
-      downButton.disabled = state.isSaving || !next;
-      bottomButton.disabled = state.isSaving || !next;
-      if (hasPrimaryKeys && row === firstNonPrimary) {
-        topButton.title = primaryKeyMoveTitle;
-        upButton.title = primaryKeyMoveTitle;
-      }
-    }
+    var handle = row.querySelector("." + prefix + "-drag-handle");
+    handle.disabled = state.isSaving || isPrimaryKey;
+    handle.title = isPrimaryKey
+      ? "Primary key columns are always listed first"
+      : handle.dataset.defaultTitle;
+  });
+}
+
+// Dragging a column row's handle, or pressing the arrow keys with it
+// focused, moves the row
+function bindSchemaDialogColumnReorder(state, prefix) {
+  DatasetteDragReorder.attach(state.columnList, {
+    itemSelector: "." + prefix + "-column-row",
+    onReorder: function () {
+      clearSchemaDialogError(state);
+      schemaDialogRowsChanged(state, prefix);
+    },
   });
 }
 
@@ -738,7 +668,7 @@ function updateTableCreateColumnRules(state) {
     syncSchemaDialogCustomTypeAndForeignKey(row, state, "table-create");
     syncSchemaDialogDefaultControls(row, "table-create");
   });
-  updateSchemaDialogMoveButtons(state, "table-create");
+  updateSchemaDialogDragHandles(state, "table-create");
 }
 
 async function loadTableCreateForeignKeyTargets(state) {
@@ -754,11 +684,42 @@ function tableCreateIsDataMode(state) {
   return state && state.mode === "data";
 }
 
+// The create from data mode goes through these phases, as state.dataPhase:
+// "edit" (the textarea or file), "preview", "import" (the table has been
+// created and its rows are being inserted) and "done" (an import that
+// stopped early, or left something to say, showing what happened)
+function tableCreateDataPhase(state) {
+  return tableCreateIsDataMode(state) ? state.dataPhase || "edit" : null;
+}
+
 function tableCreateSaveButtonText(state) {
-  if (tableCreateIsDataMode(state)) {
-    return state.dataPreviewReady ? "Create table" : "Preview rows";
+  var phase = tableCreateDataPhase(state);
+  if (phase === "edit") {
+    return "Preview rows";
+  }
+  if (phase === "import") {
+    return "Importing...";
+  }
+  if (phase === "done") {
+    return "View table";
   }
   return "Create table";
+}
+
+function tableCreateCancelButtonText(state) {
+  var phase = tableCreateDataPhase(state);
+  if (phase === "preview") {
+    return "Back";
+  }
+  if (phase === "import") {
+    return state.dataImport && state.dataImport.stopping
+      ? "Stopping..."
+      : "Stop import";
+  }
+  if (phase === "done") {
+    return "Close";
+  }
+  return "Cancel";
 }
 
 function tableCreateCanInsertRows() {
@@ -773,10 +734,13 @@ function syncTableCreateModeUi(state) {
   var isDataMode = tableCreateIsDataMode(state);
   state.columnsPanel.hidden = isDataMode;
   state.dataPanel.hidden = !isDataMode;
-  state.dataEditor.hidden = !isDataMode || state.dataPreviewReady;
-  state.dataPreview.hidden = !isDataMode || !state.dataPreviewReady;
+  var phase = tableCreateDataPhase(state);
+  var importing = phase === "import" || phase === "done";
+  state.dataEditor.hidden = phase !== "edit";
+  state.dataPreview.hidden = phase !== "preview";
+  state.dataImportElement.hidden = !importing;
   state.createFromDataLink.hidden = isDataMode || !tableCreateCanInsertRows();
-  state.manualCreateLink.hidden = !isDataMode;
+  state.manualCreateLink.hidden = !isDataMode || importing;
   if (state.m2mSection) {
     // Relationships can only be added to a table created manually
     state.m2mSection.element.hidden = isDataMode;
@@ -788,14 +752,23 @@ function updateTableCreateDialogButtons(state) {
     return;
   }
   syncTableCreateModeUi(state);
-  state.cancelButton.disabled = state.isSaving;
+  var dataImport = state.dataImport;
+  var importRunning = !!(dataImport && dataImport.running);
+  // A running import can be stopped, unless it is waiting for an answer
+  // to a question, which has its own button for that
+  state.cancelButton.disabled = importRunning
+    ? dataImport.stopping || dataImport.asking
+    : state.isSaving;
   state.saveButton.disabled = state.isSaving;
   state.addColumnButton.disabled = state.isSaving;
-  state.cancelButton.textContent =
-    tableCreateIsDataMode(state) && state.dataPreviewReady ? "Back" : "Cancel";
-  state.saveButton.textContent = state.isSaving
-    ? "Creating..."
-    : tableCreateSaveButtonText(state);
+  state.cancelButton.textContent = tableCreateCancelButtonText(state);
+  state.saveButton.textContent =
+    state.isSaving && !importRunning
+      ? "Creating..."
+      : tableCreateSaveButtonText(state);
+  // The name of a table that has been created cannot be changed here
+  state.tableName.disabled =
+    state.isSaving || tableCreateDataPhase(state) === "done";
 }
 
 function tableCreateDialogSignature(state) {
@@ -804,7 +777,17 @@ function tableCreateDialogSignature(state) {
   }
   var signature = {
     table: state.tableName.value,
-    data: state.dataTextarea ? state.dataTextarea.value : "",
+    // A file is not read to see if it has changed
+    data: state.dataFile
+      ? [
+          "file",
+          state.dataFile.name,
+          state.dataFile.size,
+          state.dataFile.lastModified,
+        ]
+      : state.dataTextarea
+        ? state.dataTextarea.value
+        : "",
     dataPrimaryKey: state.dataPkSelect
       ? state.dataPkSelect.value
       : TABLE_CREATE_AUTOMATIC_PK,
@@ -870,7 +853,7 @@ function setTableCreateDialogSaving(state, isSaving) {
     updateTableCreateColumnRules(state);
   }
   updateTableCreateDialogButtons(state);
-  updateSchemaDialogMoveButtons(state, "table-create");
+  updateSchemaDialogDragHandles(state, "table-create");
 }
 
 function clearSchemaDialogError(state) {
@@ -1012,8 +995,8 @@ function schemaColumnRowDataset(column, values) {
   };
 }
 
-// One column of the create table or alter table dialog: name, type, move
-// and remove buttons, and "Advanced options" with the custom type, default,
+// One column of the create table or alter table dialog: drag handle, name,
+// type, remove button, and "Advanced options" with the custom type, default,
 // not null, primary key and foreign key. prefix is "table-create" or
 // "table-alter"; see schemaColumnRowValues() for column.
 //
@@ -1030,7 +1013,6 @@ function createSchemaColumnRow(state, column, prefix) {
   bindSchemaColumnRowClearError(state, parts);
   bindSchemaColumnRowDefaults(state, prefix, parts);
   bindSchemaColumnRowTypeAndKeys(state, prefix, parts);
-  bindSchemaColumnRowMoves(state, prefix, parts);
   bindSchemaColumnRowRemove(state, prefix, parts);
 
   syncSchemaDialogDefaultControls(parts.row, prefix);
@@ -1090,7 +1072,7 @@ function buildSchemaColumnRow(state, column, prefix) {
 
   buildSchemaColumnRowOptions(column, prefix, parts);
 
-  parts.moveControls = createSchemaDialogMoveControls(prefix);
+  parts.dragHandle = createSchemaDialogDragHandle(prefix);
   var removeLabel =
     alter && parts.values.existing ? "Drop column" : "Remove column";
   parts.removeButton = createSchemaDialogIconButton(
@@ -1098,7 +1080,7 @@ function buildSchemaColumnRow(state, column, prefix) {
     "remove-column",
     removeLabel,
     removeLabel,
-    COLUMN_MOVE_ICONS.remove,
+    COLUMN_REMOVE_ICON,
   );
 
   appendSchemaColumnRowParts(prefix, parts);
@@ -1240,9 +1222,9 @@ function appendSchemaColumnRowParts(prefix, parts) {
         attrs: { for: parts.nameInput.id },
         text: "Column",
       }),
+      parts.dragHandle,
       parts.nameInput,
       parts.typeSelect,
-      parts.moveControls.controls,
       parts.removeButton,
       parts.expandButton,
     ),
@@ -1259,9 +1241,9 @@ function schemaColumnRowChanged(state, parts) {
 }
 
 // After a change that can move column rows or change which are primary keys
-function schemaColumnRowRowsChanged(state, prefix, parts) {
-  if (parts.alter) {
-    updateSchemaDialogMoveButtons(state, prefix);
+function schemaDialogRowsChanged(state, prefix) {
+  if (prefix === "table-alter") {
+    updateSchemaDialogDragHandles(state, prefix);
     updateTableAlterSaveButtonState(state);
   } else {
     updateTableCreateColumnRules(state);
@@ -1338,7 +1320,7 @@ function bindSchemaColumnRowTypeAndKeys(state, prefix, parts) {
     if (parts.alter) {
       normalizeSchemaDialogPrimaryKeyRows(state, prefix);
     }
-    schemaColumnRowRowsChanged(state, prefix, parts);
+    schemaDialogRowsChanged(state, prefix);
   });
   parts.expandButton.addEventListener("click", function () {
     toggleSchemaDialogMoreOptions(parts.expandButton, parts.details);
@@ -1378,69 +1360,6 @@ function bindSchemaColumnRowTypeAndKeys(state, prefix, parts) {
   });
 }
 
-// Moves a column row within the non-primary-key rows, which come after the
-// primary key rows
-function moveSchemaColumnRow(state, prefix, parts, canMove, move) {
-  if (
-    state.isSaving ||
-    schemaDialogRowIsPrimaryKey(parts.row, prefix) ||
-    !canMove
-  ) {
-    return;
-  }
-  move();
-  clearSchemaDialogError(state);
-  schemaColumnRowRowsChanged(state, prefix, parts);
-  parts.nameInput.focus();
-}
-
-function bindSchemaColumnRowMoves(state, prefix, parts) {
-  var row = parts.row;
-  var moveControls = parts.moveControls;
-  moveControls.topButton.addEventListener("click", function () {
-    var first = schemaDialogFirstNonPrimaryRow(state, prefix);
-    moveSchemaColumnRow(
-      state,
-      prefix,
-      parts,
-      first && first !== row,
-      function () {
-        state.columnList.insertBefore(row, first);
-      },
-    );
-  });
-  moveControls.upButton.addEventListener("click", function () {
-    var previous = row.previousElementSibling;
-    moveSchemaColumnRow(
-      state,
-      prefix,
-      parts,
-      previous && !schemaDialogRowIsPrimaryKey(previous, prefix),
-      function () {
-        state.columnList.insertBefore(row, previous);
-      },
-    );
-  });
-  moveControls.downButton.addEventListener("click", function () {
-    var next = row.nextElementSibling;
-    moveSchemaColumnRow(state, prefix, parts, next, function () {
-      state.columnList.insertBefore(next, row);
-    });
-  });
-  moveControls.bottomButton.addEventListener("click", function () {
-    var last = state.columnList.lastElementChild;
-    moveSchemaColumnRow(
-      state,
-      prefix,
-      parts,
-      last && last !== row,
-      function () {
-        state.columnList.appendChild(row);
-      },
-    );
-  });
-}
-
 function bindSchemaColumnRowRemove(state, prefix, parts) {
   var row = parts.row;
   parts.removeButton.addEventListener("click", function () {
@@ -1452,7 +1371,7 @@ function bindSchemaColumnRowRemove(state, prefix, parts) {
     }
     row.remove();
     clearSchemaDialogError(state);
-    schemaColumnRowRowsChanged(state, prefix, parts);
+    schemaDialogRowsChanged(state, prefix);
     var nextInput = state.columnList.querySelector(
       "." + prefix + "-column-name",
     );
@@ -1527,6 +1446,8 @@ function resetTableCreateDialog(state) {
   state.nextColumnIndex = 0;
   state.tableName.value = "";
   state.dataTextarea.value = "";
+  state.dataFile = null;
+  syncTableCreateDataFileUi(state);
   resetTableCreateDataPreview(state);
   state.columnList.textContent = "";
   addTableCreateColumn(state, {
@@ -1552,10 +1473,14 @@ function showTableCreateDataMode(state) {
     return;
   }
   state.mode = "data";
+  // Fetched now, to be ready by the time there is data to preview
+  loadImportTools().catch(function () {});
   clearSchemaDialogError(state);
   updateTableCreateDialogButtons(state);
   if (state.dataPreviewReady && state.dataPkSelect) {
     state.dataPkSelect.focus();
+  } else if (state.dataFile) {
+    state.dataFileRemoveButton.focus();
   } else {
     state.dataTextarea.focus();
   }
@@ -1780,17 +1705,18 @@ function parseJsonCreateTableRows(text) {
   };
 }
 
+// A number with a leading zero, such as the ZIP code 01234, is text: stored
+// as a number it would lose the zero
 function createTableDelimitedValueIsInteger(value) {
-  return /^[-+]?\d+$/.test(String(value).trim());
+  return /^[-+]?(0|[1-9]\d*)$/.test(String(value).trim());
 }
 
+// Decimal numbers only. Number() would also accept 0x1A, 0b11 and 0o17,
+// and store them as 26, 3 and 15.
 function createTableDelimitedValueIsFloat(value) {
-  var trimmed = String(value).trim();
-  if (!trimmed) {
-    return false;
-  }
-  var numberValue = Number(trimmed);
-  return Number.isFinite(numberValue);
+  return /^[-+]?((0|[1-9]\d*)(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/.test(
+    String(value).trim(),
+  );
 }
 
 function inferCreateTableDelimitedColumnType(values) {
@@ -1807,20 +1733,6 @@ function inferCreateTableDelimitedColumnType(values) {
     return "float";
   }
   return "text";
-}
-
-function coerceCreateTableDelimitedValue(value, type) {
-  var trimmed = String(value).trim();
-  if (trimmed === "") {
-    return type === "integer" || type === "float" ? null : "";
-  }
-  if (type === "integer") {
-    return parseInt(trimmed, 10);
-  }
-  if (type === "float") {
-    return Number(trimmed);
-  }
-  return value;
 }
 
 function detectCreateTableDataDelimiter(text) {
@@ -1848,24 +1760,86 @@ function detectCreateTableDataDelimiter(text) {
   return null;
 }
 
-function parseDelimitedCreateTableRows(text) {
-  var delimiter = detectCreateTableDataDelimiter(text);
-  var rows = (
-    delimiter === null
-      ? splitSingleColumnRows(text)
-      : splitDelimitedRows(text, delimiter)
-  ).filter(function (row) {
-    return !bulkInsertDelimitedRowIsBlank(row);
+// The type of a JSON column, from all of its values
+function inferCreateTableJsonColumnType(values) {
+  var type = null;
+  for (var i = 0; i < values.length; i += 1) {
+    var value = values[i];
+    if (value === null) {
+      continue;
+    }
+    var valueType;
+    if (
+      typeof value === "boolean" ||
+      (typeof value === "number" && Number.isInteger(value))
+    ) {
+      valueType = "integer";
+    } else if (typeof value === "number") {
+      valueType = "float";
+    } else {
+      return "text";
+    }
+    type = type === null || type === valueType ? valueType : "float";
+  }
+  return type || "text";
+}
+
+// What the create table dialog is creating a table from: the text in its
+// textarea, or the file that was opened if it was too large to put there
+function tableCreateDataBlob(state) {
+  return state.dataFile || new Blob([state.dataTextarea.value]);
+}
+
+function tableCreateMaxPostBodyBytes() {
+  return (databaseCreateTableData() || {}).maxPostBodyBytes || 0;
+}
+
+// The preview of JSON text: every row, as its columns and lists of values
+function tableCreateJsonPreview(text) {
+  var parsed = parseJsonCreateTableRows(text.trim());
+  var names = parsed.columns.map(function (column) {
+    return column.name;
   });
-  if (!rows.length) {
+  var rows = parsed.rows.map(function (row) {
+    return names.map(function (name) {
+      return row[name];
+    });
+  });
+  return {
+    kind: "json",
+    columns: names.map(function (name, index) {
+      return {
+        name: name,
+        type: inferCreateTableJsonColumnType(
+          rows.map(function (row) {
+            return row[index];
+          }),
+        ),
+      };
+    }),
+    rows: rows,
+    complete: true,
+  };
+}
+
+// The preview of CSV or TSV, from a sample of it: {text, complete}, see
+// readImportSample(). Column types are detected from the sample's rows.
+function tableCreateDelimitedPreview(sample) {
+  var delimiter = detectCreateTableDataDelimiter(sample.text);
+  var parsed = parseImportSample(sample, delimiter, {
+    maxRowChars: importMaxRowChars(tableCreateMaxPostBodyBytes()),
+    // One more for the header row
+    limit: IMPORT_SAMPLE_ROWS + 1,
+  });
+  if (!parsed.rows.length) {
     throw new Error("No rows found to preview.");
   }
 
-  var headers = rows[0].map(function (value) {
+  var headers = parsed.rows[0].map(function (value) {
     return value.trim();
   });
   validateCreateTableDataHeaders(headers);
-  var dataRows = rows.slice(1);
+  var dataRows = parsed.rows.slice(1);
   if (!dataRows.length) {
     throw new Error("No data rows found to preview.");
   }
@@ -1884,43 +1858,95 @@ function parseDelimitedCreateTableRows(text) {
     }
   });
 
-  var columnTypes = headers.map(function (_name, columnIndex) {
-    return inferCreateTableDelimitedColumnType(
-      dataRows.map(function (row) {
-        return row[columnIndex] || "";
-      }),
-    );
-  });
-
   return {
-    columns: createTableDataColumnObjects(headers),
-    rows: dataRows.map(function (row) {
-      var rowObject = {};
-      headers.forEach(function (name, columnIndex) {
-        rowObject[name] = coerceCreateTableDelimitedValue(
-          row[columnIndex] || "",
-          columnTypes[columnIndex],
-        );
-      });
-      return rowObject;
+    kind: "delimited",
+    delimiter: delimiter,
+    columns: headers.map(function (name, columnIndex) {
+      return {
+        name: name,
+        type: inferCreateTableDelimitedColumnType(
+          dataRows.map(function (row) {
+            return row[columnIndex] || "";
+          }),
+        ),
+      };
     }),
+    rows: dataRows,
+    complete: parsed.complete,
   };
 }
 
-function parseCreateTableDataRows(text) {
-  var trimmed = text.trim();
-  if (!trimmed) {
+// The preview of text that is all in memory
+function tableCreateTextPreview(text) {
+  if (!text.trim()) {
     throw new Error("Paste rows before previewing.");
   }
-  if (trimmed[0] === "[" || trimmed[0] === "{") {
-    return parseJsonCreateTableRows(trimmed);
+  if (importTextLooksLikeJson(text)) {
+    return tableCreateJsonPreview(text);
   }
-  return parseDelimitedCreateTableRows(trimmed);
+  var complete = text.length <= IMPORT_SAMPLE_BYTES;
+  return tableCreateDelimitedPreview({
+    text: complete ? text : text.slice(0, IMPORT_SAMPLE_BYTES),
+    complete: complete,
+  });
 }
 
-function tableCreateDataRecommendedPrimaryKey(columns, rows) {
+// The preview of a file, which reads only the start of it unless it is JSON
+async function tableCreateFilePreview(file) {
+  var sample = await readImportSample(file);
+  if (sample.complete) {
+    if (!sample.text.trim()) {
+      throw new Error("That file is empty.");
+    }
+    return tableCreateTextPreview(sample.text);
+  }
+  if (importTextLooksLikeJson(sample.text)) {
+    if (file.size > IMPORT_JSON_MAX_BYTES) {
+      throw new Error(
+        "JSON files larger than " +
+          importBytesText(IMPORT_JSON_MAX_BYTES) +
+          " cannot be imported. CSV and TSV files can be any size.",
+      );
+    }
+    return tableCreateJsonPreview(await readTextFile(file));
+  }
+  return tableCreateDelimitedPreview(sample);
+}
+
+// The value that will be stored for a value from a CSV or TSV file, in a
+// column of this type. SQLite converts the text of a number to a number
+// when it is stored in an integer or float column, so numbers are sent
+// as their text: this keeps integers too large for JavaScript intact.
+function tableCreateDelimitedValue(raw, type) {
+  if (type === "text") {
+    return raw;
+  }
+  var trimmed = raw.trim();
+  return trimmed === "" ? null : trimmed;
+}
+
+function tableCreateDelimitedValueMatchesType(trimmed, type) {
+  return type === "integer"
+    ? createTableDelimitedValueIsInteger(trimmed)
+    : createTableDelimitedValueIsFloat(trimmed);
+}
+
+// The preview's rows as lists of the values that will be stored
+function tableCreatePreviewValues(preview, limit) {
+  return preview.rows.slice(0, limit).map(function (row) {
+    return preview.columns.map(function (column, index) {
+      if (preview.kind === "json") {
+        return row[index];
+      }
+      return tableCreateDelimitedValue(row[index] || "", column.type);
+    });
+  });
+}
+
+function tableCreateDataRecommendedPrimaryKey(preview) {
+  var rows = tableCreatePreviewValues(preview, IMPORT_SAMPLE_ROWS);
   var candidates = [];
-  columns.forEach(function (column, columnIndex) {
+  preview.columns.forEach(function (column, columnIndex) {
     var distinctValues = {};
     var maxLength = 0;
     var valid = rows.length > 0;
@@ -1928,7 +1954,7 @@ function tableCreateDataRecommendedPrimaryKey(columns, rows) {
       if (!valid) {
         return;
       }
-      var value = row[column.name];
+      var value = row[columnIndex];
       if (value === null || typeof value === "undefined") {
         valid = false;
         return;
@@ -1962,16 +1988,59 @@ function tableCreateDataRecommendedPrimaryKey(columns, rows) {
   return candidates.length ? candidates[0].name : TABLE_CREATE_AUTOMATIC_PK;
 }
 
+function tableCreateDataPreviewSummary(state, preview) {
+  var shown = Math.min(preview.rows.length, IMPORT_PREVIEW_ROWS);
+  if (preview.complete) {
+    if (shown === preview.rows.length) {
+      return "Previewing " + shown + " row" + (shown === 1 ? "." : "s.");
+    }
+    return (
+      "Previewing the first " +
+      shown +
+      " of " +
+      importRowsText(preview.rows.length) +
+      "."
+    );
+  }
+  return (
+    "Previewing the first " +
+    shown +
+    " rows of " +
+    (state.dataFile
+      ? "this " + importBytesText(state.dataFile.size) + " file."
+      : "this data.") +
+    " Column types are detected from the first " +
+    importRowsText(preview.rows.length) +
+    "."
+  );
+}
+
+function renderTableCreateDataPreviewRows(tbody, preview) {
+  tbody.textContent = "";
+  tableCreatePreviewValues(preview, IMPORT_PREVIEW_ROWS).forEach(
+    function (row) {
+      var tr = _E("tr");
+      row.forEach(function (value) {
+        var td = _E("td");
+        td.textContent = bulkInsertPreviewValue(
+          typeof value === "undefined" ? null : value,
+        );
+        if (value === null || typeof value === "undefined") {
+          td.className = "table-create-data-preview-null";
+        }
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    },
+  );
+}
+
 function renderTableCreateDataPreview(state, preview) {
   state.dataPreview.textContent = "";
 
   var summary = _E("p", {
     class: "table-create-data-preview-summary",
-    text:
-      "Previewing " +
-      preview.rows.length +
-      " row" +
-      (preview.rows.length === 1 ? "." : "s."),
+    text: tableCreateDataPreviewSummary(state, preview),
   });
   state.dataPreview.appendChild(summary);
 
@@ -1994,10 +2063,7 @@ function renderTableCreateDataPreview(state, preview) {
     var option = _E("option", { value: column.name, text: column.name });
     pkSelect.appendChild(option);
   });
-  pkSelect.value = tableCreateDataRecommendedPrimaryKey(
-    preview.columns,
-    preview.rows,
-  );
+  pkSelect.value = tableCreateDataRecommendedPrimaryKey(preview);
   pkSelect.addEventListener("change", function () {
     clearSchemaDialogError(state);
   });
@@ -2010,27 +2076,36 @@ function renderTableCreateDataPreview(state, preview) {
   var table = _E("table", { class: "table-create-data-preview-table" });
   var thead = _E("thead");
   var headerRow = _E("tr");
+  var tbody = _E("tbody");
   preview.columns.forEach(function (column) {
-    var th = _E("th", { scope: "col", text: column.name });
+    // The detected type, which can be changed
+    var typeSelect = _E("select", {
+      class: "table-create-data-preview-type",
+      attrs: { "aria-label": "Type of column " + column.name },
+    });
+    ["text", "integer", "float"].forEach(function (type) {
+      typeSelect.appendChild(_E("option", { value: type, text: type }));
+    });
+    typeSelect.value = column.type;
+    typeSelect.addEventListener("change", function () {
+      column.type = typeSelect.value;
+      clearSchemaDialogError(state);
+      renderTableCreateDataPreviewRows(tbody, preview);
+    });
+    var th = _E(
+      "th",
+      { scope: "col" },
+      _E("span", {
+        class: "table-create-data-preview-column-name",
+        text: column.name,
+      }),
+      typeSelect,
+    );
     headerRow.appendChild(th);
   });
   thead.appendChild(headerRow);
   table.appendChild(thead);
-
-  var tbody = _E("tbody");
-  preview.rows.forEach(function (row) {
-    var tr = _E("tr");
-    preview.columns.forEach(function (column) {
-      var td = _E("td");
-      var value = row[column.name];
-      td.textContent = bulkInsertPreviewValue(value);
-      if (value === null) {
-        td.className = "table-create-data-preview-null";
-      }
-      tr.appendChild(td);
-    });
-    tbody.appendChild(tr);
-  });
+  renderTableCreateDataPreviewRows(tbody, preview);
   table.appendChild(tbody);
   tableWrap.appendChild(table);
   state.dataPreview.appendChild(tableWrap);
@@ -2038,12 +2113,17 @@ function renderTableCreateDataPreview(state, preview) {
 }
 
 function resetTableCreateDataPreview(state) {
-  state.dataPreviewRows = null;
-  state.dataPreviewColumns = [];
+  state.dataPreviewData = null;
   state.dataPreviewReady = false;
+  state.dataPhase = "edit";
+  state.dataImport = null;
   state.dataPkSelect = null;
   state.dataPreview.hidden = true;
   state.dataPreview.textContent = "";
+  if (state.dataImportPanel) {
+    state.dataImportPanel.reset();
+    state.dataImportSummary.textContent = "";
+  }
   syncTableCreateModeUi(state);
 }
 
@@ -2057,53 +2137,138 @@ function tableCreateTableNameFromFileName(fileName) {
     .replace(/[^a-z0-9_]/g, "");
 }
 
+// Shows the file that the table will be created from, in place of the
+// textarea, if it was too large to put there
+function syncTableCreateDataFileUi(state) {
+  var file = state.dataFile;
+  state.dataTextarea.hidden = !!file;
+  state.dataFileInfo.hidden = !file;
+  state.dataFileName.textContent = file
+    ? file.name + " (" + importBytesText(file.size) + ")"
+    : "";
+}
+
+function removeTableCreateDataFile(state) {
+  state.dataFile = null;
+  syncTableCreateDataFileUi(state);
+  resetTableCreateDataPreview(state);
+  clearSchemaDialogError(state);
+  updateTableCreateDialogButtons(state);
+  state.dataTextarea.focus();
+}
+
+// A small file is put in the textarea, where it can be edited. A larger
+// one is kept as a file, and only ever read a piece at a time.
 async function loadTableCreateDataTextFile(state, file) {
   if (!file) {
     return;
   }
   try {
-    var text = await readTextFile(file);
+    await loadImportTools();
+  } catch (_error) {
+    showSchemaDialogError(state, IMPORT_TOOLS_LOAD_ERROR);
+    return;
+  }
+  try {
+    var text = null;
+    if (file.size <= IMPORT_TEXTAREA_MAX_BYTES) {
+      text = await readTextFile(file);
+    }
     var tableName = tableCreateTableNameFromFileName(file.name);
     if (tableName) {
       state.tableName.value = tableName;
       state.tableName.dispatchEvent(new Event("input", { bubbles: true }));
     }
-    state.dataTextarea.value = text;
-    state.dataTextarea.dispatchEvent(new Event("input", { bubbles: true }));
     clearSchemaDialogError(state);
-    state.dataTextarea.focus();
+    if (text !== null) {
+      state.dataFile = null;
+      syncTableCreateDataFileUi(state);
+      state.dataTextarea.value = text;
+      state.dataTextarea.dispatchEvent(new Event("input", { bubbles: true }));
+      state.dataTextarea.focus();
+      return;
+    }
+    state.dataTextarea.value = "";
+    state.dataFile = file;
+    syncTableCreateDataFileUi(state);
+    // There is nothing to edit, so go straight to the preview
+    await previewTableCreateDataRows(state);
   } catch (_error) {
     showSchemaDialogError(state, "Could not read that text file.");
   }
 }
 
+function showTableCreateDataPreview(state, preview) {
+  state.dataPreviewData = preview;
+  state.dataPreviewReady = true;
+  state.dataPhase = "preview";
+  renderTableCreateDataPreview(state, preview);
+  updateTableCreateDialogButtons(state);
+}
+
+// Shows the preview. Text in the textarea is previewed straight away, if
+// edit-tools-import.js has loaded, which it usually has: switching to
+// this mode loads it. A file has to be read first, so this returns a
+// promise for that.
 function previewTableCreateDataRows(state) {
   clearSchemaDialogError(state);
   resetTableCreateDataPreview(state);
-  try {
-    var preview = parseCreateTableDataRows(state.dataTextarea.value);
-    state.dataPreviewRows = preview.rows;
-    state.dataPreviewColumns = preview.columns;
-    state.dataPreviewReady = true;
-    renderTableCreateDataPreview(state, preview);
-    updateTableCreateDialogButtons(state);
-  } catch (error) {
+  if (!importToolsLoaded()) {
+    return loadImportTools().then(
+      function () {
+        return previewTableCreateDataRows(state);
+      },
+      function () {
+        showSchemaDialogError(state, IMPORT_TOOLS_LOAD_ERROR);
+        updateTableCreateDialogButtons(state);
+      },
+    );
+  }
+  function failed(error) {
     showSchemaDialogError(state, error.message || "Could not preview rows.");
     updateTableCreateDialogButtons(state);
   }
+  if (state.dataFile) {
+    var file = state.dataFile;
+    return tableCreateFilePreview(file).then(function (preview) {
+      if (state.dataFile === file) {
+        showTableCreateDataPreview(state, preview);
+      }
+    }, failed);
+  }
+  try {
+    showTableCreateDataPreview(
+      state,
+      tableCreateTextPreview(state.dataTextarea.value),
+    );
+  } catch (error) {
+    failed(error);
+  }
+  return Promise.resolve();
 }
 
+function tableCreateDataUsesAutomaticId(state) {
+  return (
+    !state.dataPkSelect ||
+    state.dataPkSelect.value === TABLE_CREATE_AUTOMATIC_PK
+  );
+}
+
+// The create table request for the previewed data: the table with its
+// columns, and no rows. Those are inserted afterwards.
 function collectTableCreateDataPayload(state) {
-  var payload = {
+  var automaticId = tableCreateDataUsesAutomaticId(state);
+  var columns = state.dataPreviewData.columns.map(function (column) {
+    return { name: column.name, type: column.type };
+  });
+  if (automaticId) {
+    columns.unshift({ name: "id", type: "integer" });
+  }
+  return {
     table: state.tableName.value.trim(),
-    rows: state.dataPreviewRows || [],
+    columns: columns,
+    pk: automaticId ? "id" : state.dataPkSelect.value,
   };
-  var primaryKey = state.dataPkSelect
-    ? state.dataPkSelect.value
-    : TABLE_CREATE_AUTOMATIC_PK;
-  payload.pk =
-    primaryKey === TABLE_CREATE_AUTOMATIC_PK ? "id" : primaryKey || undefined;
-  return payload;
 }
 
 function validateTableCreateDataPayload(payload, state) {
@@ -2111,14 +2276,13 @@ function validateTableCreateDataPayload(payload, state) {
   if (tableNameError) {
     return tableNameError;
   }
-  if (!payload.rows.length) {
+  if (!state.dataPreviewData.rows.length) {
     return "No rows found to create.";
   }
   if (
-    state.dataPkSelect &&
-    state.dataPkSelect.value === TABLE_CREATE_AUTOMATIC_PK &&
-    payload.rows.some(function (row) {
-      return Object.prototype.hasOwnProperty.call(row, "id");
+    tableCreateDataUsesAutomaticId(state) &&
+    state.dataPreviewData.columns.some(function (column) {
+      return column.name.toLowerCase() === "id";
     })
   ) {
     return (
@@ -2137,7 +2301,8 @@ function fallbackTableUrl(tableName) {
   return data.path.replace(/\/-\/create$/, "/" + encodeURIComponent(tableName));
 }
 
-function tableCreateSetColumnTypeUrl(responseData, payload) {
+// The URL of an API of the table that was just created
+function tableCreateTableApiUrl(responseData, payload, path) {
   var tableUrl =
     responseData.table_url ||
     fallbackTableUrl(responseData.table || payload.table);
@@ -2147,32 +2312,166 @@ function tableCreateSetColumnTypeUrl(responseData, payload) {
   var url = new URL(tableUrl, location.href);
   url.hash = "";
   url.search = "";
-  url.pathname = url.pathname.replace(/\/$/, "") + "/-/set-column-type";
+  url.pathname = url.pathname.replace(/\/$/, "") + path;
   return url.toString();
 }
 
-async function createTableFromDataPreview(state) {
-  var data = databaseCreateTableData();
-  if (!data || !data.path) {
-    showSchemaDialogError(state, "Could not find the create table URL.");
-    return;
+function tableCreateSetColumnTypeUrl(responseData, payload) {
+  return tableCreateTableApiUrl(responseData, payload, "/-/set-column-type");
+}
+
+// The function that turns each row of the previewed data into the values
+// to insert. An automatic ID is the number of the row, so that sending
+// rows a second time cannot add them twice. mismatches counts, for each
+// column, the values that are not of the column's type.
+function tableCreateDataRowMapper(preview, automaticId, mismatches) {
+  var types = preview.columns.map(function (column) {
+    return column.type;
+  });
+  var count = types.length;
+  if (preview.kind === "json") {
+    return function (row, rowNumber) {
+      return automaticId ? [rowNumber].concat(row) : row;
+    };
   }
-  var payload = collectTableCreateDataPayload(state);
-  var validationError = validateTableCreateDataPayload(payload, state);
-  if (validationError) {
-    showSchemaDialogError(state, validationError);
+  return function (row, rowNumber) {
+    if (row.length > count) {
+      throw new Error(
+        "has " +
+          row.length +
+          " values, but only " +
+          count +
+          " columns were provided.",
+      );
+    }
+    var values = automaticId ? [rowNumber] : [];
+    for (var i = 0; i < count; i += 1) {
+      var raw = i < row.length ? row[i] : "";
+      var type = types[i];
+      var value = tableCreateDelimitedValue(raw, type);
+      if (
+        type !== "text" &&
+        value !== null &&
+        !tableCreateDelimitedValueMatchesType(value, type)
+      ) {
+        mismatches[i] += 1;
+        value = raw;
+      }
+      values.push(value);
+    }
+    return values;
+  };
+}
+
+// What happened to an import, for the end of the create table dialog
+function renderTableCreateDataImportSummary(state, stats, mismatches) {
+  var dataImport = state.dataImport;
+  var summary = state.dataImportSummary;
+  var preview = state.dataPreviewData;
+  summary.textContent = "";
+  var ignored = stats.rowsIgnored || 0;
+  var rows = importRowsText(stats.rowsSent - ignored);
+  var were = stats.rowsSent - ignored === 1 ? " was" : " were";
+  var text;
+  if (stats.status === "complete") {
+    text = "Imported " + rows + " into " + dataImport.table + ".";
+  } else if (stats.status === "failed") {
+    text =
+      stats.error +
+      " " +
+      rows +
+      were +
+      " imported into " +
+      dataImport.table +
+      " before that.";
+  } else {
+    text =
+      "Import stopped. " +
+      rows +
+      were +
+      " imported into " +
+      dataImport.table +
+      " before it stopped.";
+  }
+  if (ignored) {
+    text +=
+      " " +
+      importRowsText(ignored) +
+      (ignored === 1 ? " was" : " were") +
+      " left out as " +
+      (ignored === 1 ? "a duplicate." : "duplicates.");
+  }
+  if (stats.rowsSkipped) {
+    text +=
+      " " +
+      importRowsText(stats.rowsSkipped) +
+      (stats.rowsSkipped === 1 ? " was skipped." : " were skipped.");
+  }
+  summary.appendChild(
+    _E("p", { class: "table-create-data-import-result", text: text }),
+  );
+
+  var mismatched = preview.columns.filter(function (_column, index) {
+    return mismatches[index] > 0;
+  });
+  if (mismatched.length) {
+    summary.appendChild(
+      _E("p", {
+        text: "Some values did not match the type of their column, and were stored as they are:",
+      }),
+    );
+    var list = _E("ul", { class: "table-create-data-import-mismatches" });
+    preview.columns.forEach(function (column, index) {
+      if (mismatches[index] > 0) {
+        list.appendChild(
+          _E("li", {
+            text:
+              column.name +
+              ": " +
+              importNumberText(mismatches[index]) +
+              (mismatches[index] === 1 ? " value is" : " values are") +
+              " not " +
+              (column.type === "integer" ? "an integer" : "a number"),
+          }),
+        );
+      }
+    });
+    summary.appendChild(list);
+  }
+
+  if (stats.status !== "complete" && dataImport.dropUrl) {
+    summary.appendChild(
+      _E("button", {
+        type: "button",
+        class: "modal-btn modal-btn-ghost table-create-data-drop-table",
+        text: "Drop table " + dataImport.table,
+        on: {
+          click: function () {
+            dropTableCreateDataTable(state);
+          },
+        },
+      }),
+    );
+  }
+}
+
+// Drops the table that an import which did not finish created, and goes
+// back to the preview so that it can be tried again
+async function dropTableCreateDataTable(state) {
+  var dataImport = state.dataImport;
+  if (!dataImport || !dataImport.dropUrl || state.isSaving) {
     return;
   }
   clearSchemaDialogError(state);
   setTableCreateDialogSaving(state, true);
   try {
-    var response = await fetch(data.path, {
+    var response = await fetch(dataImport.dropUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ confirm: true }),
     });
     var responseData = null;
     try {
@@ -2183,19 +2482,173 @@ async function createTableFromDataPreview(state) {
     if (!response.ok || (responseData && responseData.ok === false)) {
       throw rowMutationRequestError(response, responseData);
     }
-    var tableUrl =
-      responseData.table_url ||
-      fallbackTableUrl(responseData.table || payload.table);
-    state.modal.close({ restoreFocus: false });
-    if (tableUrl) {
-      location.href = tableUrl;
-    } else {
-      location.reload();
+    state.dataImport = null;
+    state.dataPhase = "preview";
+    state.dataImportPanel.reset();
+    state.dataImportSummary.textContent = "";
+    setTableCreateDialogSaving(state, false);
+    state.saveButton.focus();
+  } catch (error) {
+    setTableCreateDialogSaving(state, false);
+    showSchemaDialogError(state, error.message || "Could not drop table");
+  }
+}
+
+// Goes to the table that the import created
+function viewTableCreateDataTable(state) {
+  var tableUrl = state.dataImport && state.dataImport.tableUrl;
+  state.modal.close({ restoreFocus: false });
+  if (tableUrl) {
+    location.href = tableUrl;
+  } else {
+    location.reload();
+  }
+}
+
+// Creates the table for the previewed data, then imports its rows
+async function createTableFromDataPreview(state) {
+  var data = databaseCreateTableData();
+  if (!data || !data.path) {
+    showSchemaDialogError(state, "Could not find the create table URL.");
+    return;
+  }
+  var preview = state.dataPreviewData;
+  var payload = collectTableCreateDataPayload(state);
+  var validationError = validateTableCreateDataPayload(payload, state);
+  if (validationError) {
+    showSchemaDialogError(state, validationError);
+    return;
+  }
+  var automaticId = tableCreateDataUsesAutomaticId(state);
+  clearSchemaDialogError(state);
+  setTableCreateDialogSaving(state, true);
+  var responseData = null;
+  try {
+    var response = await fetch(data.path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+    try {
+      responseData = await response.json();
+    } catch (_error) {
+      responseData = null;
+    }
+    if (!response.ok || !responseData || responseData.ok === false) {
+      throw rowMutationRequestError(response, responseData);
     }
   } catch (error) {
     setTableCreateDialogSaving(state, false);
     showSchemaDialogError(state, error.message || "Could not create table");
+    return;
   }
+
+  var dataImport = {
+    table: responseData.table || payload.table,
+    tableUrl:
+      responseData.table_url ||
+      fallbackTableUrl(responseData.table || payload.table),
+    dropUrl: data.canDropTable
+      ? tableCreateTableApiUrl(responseData, payload, "/-/drop")
+      : null,
+    running: true,
+    stopping: false,
+    asking: false,
+  };
+  state.dataImport = dataImport;
+  state.dataPhase = "import";
+  if (!state.dataImportPanel) {
+    // The progress of an import, then what happened to it
+    state.dataImportPanel = createImportProgressPanel("imported");
+    state.dataImportSummary = _E("div", {
+      class: "table-create-data-import-summary",
+      attrs: { role: "status" },
+    });
+    state.dataImportElement.appendChild(state.dataImportPanel.element);
+    state.dataImportElement.appendChild(state.dataImportSummary);
+  }
+  var panel = state.dataImportPanel;
+  panel.reset();
+  state.dataImportSummary.textContent = "";
+  updateTableCreateDialogButtons(state);
+
+  var mismatches = preview.columns.map(function () {
+    return 0;
+  });
+  var columns = payload.columns.map(function (column) {
+    return column.name;
+  });
+  var stopWarning = warnBeforeLeavingDuringImport();
+  var stats;
+  try {
+    stats = await runRowImport({
+      source:
+        preview.kind === "json"
+          ? arrayImportSource(preview.rows)
+          : delimitedImportSource(
+              tableCreateDataBlob(state),
+              preview.delimiter,
+              {
+                maxRowChars: importMaxRowChars(data.maxPostBodyBytes),
+                skipRows: 1,
+              },
+            ),
+      mapRow: tableCreateDataRowMapper(preview, automaticId, mismatches),
+      columns: columns,
+      url: tableCreateTableApiUrl(responseData, payload, "/-/insert"),
+      // Rows with an automatic ID cannot be duplicates of each other
+      body: automaticId ? { ignore: true } : {},
+      ignoreWhenResending: true,
+      canIgnore: true,
+      maxPostBodyBytes: data.maxPostBodyBytes,
+      isCancelled: function () {
+        return dataImport.stopping;
+      },
+      onProgress: function (progress) {
+        panel.update(progress);
+      },
+      ask: async function (question) {
+        dataImport.asking = true;
+        updateTableCreateDialogButtons(state);
+        var answer = await panel.ask(question);
+        dataImport.asking = false;
+        updateTableCreateDialogButtons(state);
+        return answer;
+      },
+    });
+  } catch (error) {
+    stats = {
+      status: "failed",
+      error: error.message || "The import failed.",
+      rowsSent: 0,
+      rowsSkipped: 0,
+      bytesRead: 0,
+      totalBytes: 1,
+    };
+  }
+  stopWarning();
+  dataImport.running = false;
+  dataImport.stats = stats;
+  var hasMismatches = mismatches.some(function (count) {
+    return count > 0;
+  });
+  if (
+    stats.status === "complete" &&
+    !stats.rowsSkipped &&
+    !stats.rowsIgnored &&
+    !hasMismatches
+  ) {
+    viewTableCreateDataTable(state);
+    return;
+  }
+  state.dataPhase = "done";
+  panel.update(stats);
+  renderTableCreateDataImportSummary(state, stats, mismatches);
+  setTableCreateDialogSaving(state, false);
+  state.saveButton.focus();
 }
 
 async function saveTableCreateDialog(state) {
@@ -2208,10 +2661,13 @@ async function saveTableCreateDialog(state) {
     return;
   }
   if (tableCreateIsDataMode(state)) {
-    if (!state.dataPreviewReady) {
-      previewTableCreateDataRows(state);
-    } else {
+    var phase = tableCreateDataPhase(state);
+    if (phase === "edit") {
+      await previewTableCreateDataRows(state);
+    } else if (phase === "preview") {
       await createTableFromDataPreview(state);
+    } else if (phase === "done") {
+      viewTableCreateDataTable(state);
     }
     return;
   }
@@ -2331,6 +2787,7 @@ function ensureTableCreateDialog(manager) {
     createM2MSection,
   );
   bindTableCreateDialogEditor(tableCreateDialogState, modal);
+  bindSchemaDialogColumnReorder(tableCreateDialogState, "table-create");
   bindTableCreateDataFile(tableCreateDialogState);
   bindTableCreateDataDrop(tableCreateDialogState);
 
@@ -2341,6 +2798,11 @@ function ensureTableCreateDialog(manager) {
   });
 
   modal.beforeClose = function (source) {
+    if (tableCreateDataPhase(tableCreateDialogState) === "done") {
+      // The table has been created: show it in the list of tables
+      location.reload();
+      return true;
+    }
     return confirmDiscardSchemaDialogChanges(
       tableCreateDialogHasChanges(tableCreateDialogState),
       "Discard this new table?",
@@ -2376,9 +2838,9 @@ function buildTableCreateDialog(modal) {
         </div>
         <div class="table-create-columns">
           <div class="table-create-column-headings" aria-hidden="true">
+            <span></span>
             <span>Column</span>
             <span>Type</span>
-            <span>Move</span>
             <span></span>
           </div>
           <div class="table-create-column-list"></div>
@@ -2389,8 +2851,10 @@ function buildTableCreateDialog(modal) {
             <p class="table-create-data-note"><label for="table-create-data-textarea">Paste TSV, CSV, or JSON</label>. You can also <button type="button" class="button-as-link table-create-data-open-file">open a file</button> or drop it onto this textarea</p>
             <input class="table-create-data-file-input" type="file" accept=".csv,.tsv,.json,.txt,text/csv,text/tab-separated-values,application/json,text/plain" hidden>
             <textarea class="table-create-input table-create-data-textarea" id="table-create-data-textarea" name="_create_rows" rows="12" spellcheck="false"></textarea>
+            <p class="table-create-data-file" hidden><span class="table-create-data-file-name"></span> <button type="button" class="button-as-link table-create-data-file-remove">Remove</button></p>
           </div>
           <div class="table-create-data-preview" hidden></div>
+          <div class="table-create-data-import" hidden></div>
         </div>
       </div>
       <div class="modal-footer">
@@ -2442,8 +2906,19 @@ function tableCreateDialogInitialState(modal, manager, createM2MSection) {
     saveButton: dialog.querySelector(".table-create-save"),
     isSaving: false,
     mode: "manual",
-    dataPreviewRows: null,
-    dataPreviewColumns: [],
+    dataFileInfo: dialog.querySelector(".table-create-data-file"),
+    dataFileName: dialog.querySelector(".table-create-data-file-name"),
+    dataFileRemoveButton: dialog.querySelector(
+      ".table-create-data-file-remove",
+    ),
+    dataImportElement: dialog.querySelector(".table-create-data-import"),
+    // The file to create the table from, if it is too large for the textarea
+    dataFile: null,
+    dataPhase: "edit",
+    // The preview of the data, see tableCreateDelimitedPreview()
+    dataPreviewData: null,
+    // The table that has been created and is being imported into
+    dataImport: null,
     dataPreviewReady: false,
     dataPkSelect: null,
     initialSignature: "",
@@ -2480,14 +2955,29 @@ function bindTableCreateDialogEditor(state, modal) {
   });
 
   state.cancelButton.addEventListener("click", function () {
-    if (
-      tableCreateIsDataMode(state) &&
-      state.dataPreviewReady &&
-      !state.isSaving
-    ) {
+    var phase = tableCreateDataPhase(state);
+    if (phase === "import") {
+      // Stops once the rows being sent have been saved
+      if (state.dataImport && state.dataImport.running) {
+        state.dataImport.stopping = true;
+        updateTableCreateDialogButtons(state);
+      }
+      return;
+    }
+    if (phase === "done") {
+      // The table exists now, so show it in the list of tables
+      state.modal.close({ restoreFocus: false });
+      location.reload();
+      return;
+    }
+    if (phase === "preview" && !state.isSaving) {
       resetTableCreateDataPreview(state);
       updateTableCreateDialogButtons(state);
-      state.dataTextarea.focus();
+      if (state.dataFile) {
+        state.dataFileRemoveButton.focus();
+      } else {
+        state.dataTextarea.focus();
+      }
       return;
     }
     modal.requestClose("cancel");
@@ -2496,6 +2986,11 @@ function bindTableCreateDialogEditor(state, modal) {
   state.createFromDataLink.addEventListener("click", function (ev) {
     ev.preventDefault();
     showTableCreateDataMode(state);
+  });
+  // Start fetching the import tools as the link is about to be used. Not
+  // on focus: opening the dialog can focus the link.
+  state.createFromDataLink.addEventListener("pointerover", function () {
+    loadImportTools().catch(function () {});
   });
 
   state.manualCreateLink.addEventListener("click", function (ev) {
@@ -2528,26 +3023,32 @@ function bindTableCreateDataFile(state) {
     );
     ev.target.value = "";
   });
+
+  state.dataFileRemoveButton.addEventListener("click", function () {
+    removeTableCreateDataFile(state);
+  });
 }
 
-// Dropping a file onto the data textarea
+// Dropping a file onto the data textarea, or onto the file that has
+// taken its place
 function bindTableCreateDataDrop(state) {
+  var target = state.dataEditor;
   var textarea = state.dataTextarea;
-  textarea.addEventListener("dragenter", function (ev) {
+  target.addEventListener("dragenter", function (ev) {
     ev.preventDefault();
     textarea.classList.add("table-create-data-drop-target");
   });
 
-  textarea.addEventListener("dragover", function (ev) {
+  target.addEventListener("dragover", function (ev) {
     ev.preventDefault();
     textarea.classList.add("table-create-data-drop-target");
   });
 
-  textarea.addEventListener("dragleave", function () {
+  target.addEventListener("dragleave", function () {
     textarea.classList.remove("table-create-data-drop-target");
   });
 
-  textarea.addEventListener("drop", async function (ev) {
+  target.addEventListener("drop", async function (ev) {
     ev.preventDefault();
     textarea.classList.remove("table-create-data-drop-target");
     var files = ev.dataTransfer && ev.dataTransfer.files;
@@ -2557,7 +3058,7 @@ function bindTableCreateDataDrop(state) {
     await loadTableCreateDataTextFile(state, files[0]);
   });
 
-  textarea.addEventListener("dragend", function () {
+  target.addEventListener("dragend", function () {
     textarea.classList.remove("table-create-data-drop-target");
   });
 }
@@ -2702,7 +3203,7 @@ function setTableAlterDialogSaving(state, isSaving) {
       });
     refreshSchemaDialogForeignKeyControls(state, "table-alter");
   }
-  updateSchemaDialogMoveButtons(state, "table-alter");
+  updateSchemaDialogDragHandles(state, "table-alter");
   updateTableAlterSaveButtonState(state);
 }
 
@@ -3320,7 +3821,7 @@ function showTableAlterEditor(state) {
   state.dropConfirmButton.hidden = true;
   state.saveButton.hidden = false;
   state.saveButton.textContent = tableAlterSaveButtonText(state);
-  updateSchemaDialogMoveButtons(state, "table-alter");
+  updateSchemaDialogDragHandles(state, "table-alter");
   updateTableAlterSaveButtonState(state);
 }
 
@@ -3580,6 +4081,7 @@ function ensureTableAlterDialog(manager) {
     alterM2MSection,
   );
   bindTableAlterDialogEditor(tableAlterDialogState);
+  bindSchemaDialogColumnReorder(tableAlterDialogState, "table-alter");
   bindTableAlterDialogFooter(tableAlterDialogState, modal);
 
   modal.beforeClose = function (source) {
@@ -3617,9 +4119,9 @@ function buildTableAlterDialog(modal) {
       <div class="modal-body table-alter-fields">
         <div class="table-alter-columns">
           <div class="table-alter-column-headings" aria-hidden="true">
+            <span></span>
             <span>Column</span>
             <span>Type</span>
-            <span>Move</span>
             <span></span>
           </div>
           <div class="table-alter-column-list"></div>
@@ -3737,7 +4239,7 @@ function bindTableAlterDialogEditor(state) {
       expanded: true,
     });
     clearSchemaDialogError(state);
-    updateSchemaDialogMoveButtons(state, "table-alter");
+    updateSchemaDialogDragHandles(state, "table-alter");
     updateTableAlterSaveButtonState(state);
     row.querySelector(".table-alter-column-name").focus();
   });

@@ -50,7 +50,7 @@ The ``role`` column is one of the junction table's :ref:`extra columns <many_to_
 Which tables are junction tables
 --------------------------------
 
-A table is a junction table if it has exactly two foreign keys, each on a single column. Every junction table is one of three kinds:
+A table is a junction table if it has exactly two foreign keys, each on a single column, and no more than three other columns. A table with four or more, such as an ``assets`` table with an ``uploader``, a ``release`` and its own ``name``, ``url`` and ``size``, holds things in its own right and is not treated as one. Every junction table is one of three kinds:
 
 - A **plain junction table** has nothing but its two foreign keys, such as ``movie_genres``.
 - A **junction table with extra columns** has columns that describe each link, such as ``role`` in ``movie_actors``, and each pair of rows can only appear in it once.
@@ -237,7 +237,7 @@ The sections below describe each part of the many-to-many features in full.
 How relationships are detected
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A table is treated as a junction table for another table if it has exactly two foreign keys, each on a single column, and at least one of them points at that other table.
+A table is treated as a junction table for another table if it has exactly two foreign keys, each on a single column, at least one of them points at that other table, and it has no more than three :ref:`extra columns <many_to_many_extra_columns>`. A table with four or more extra columns is a table of things in its own right, such as an ``assets (id, uploader, release, name, url, size, content_type)`` table: its rows are shown on the row page of each row they point to, as a table that points at the row, and not as a relationship. A relationship through such a table can still be listed in the :ref:`m2m configuration <many_to_many_guide_configuration>`.
 
 Kinds of junction table
 ^^^^^^^^^^^^^^^^^^^^^^^
@@ -455,9 +455,11 @@ Related rows are counted up to 10,000: a row with more than that shows "10,000+ 
 On the row page
 ~~~~~~~~~~~~~~~
 
-The row page has a "Related rows" section, before the "Referenced by" section, with a heading for each relationship, such as "people via movie_actors". Each heading is followed by up to 20 related rows, shown as pills in the same way as on the table page, or "None" if there are none. If there are any, the heading includes an "N total" link to the full list of related rows. The :ref:`screenshot above <many_to_many_guide_viewing>` shows an example.
+The row page has a "Related rows" section, before the "Referenced by" section, with a heading for each relationship, such as "people through movie_actors". Each heading is followed by up to 20 related rows, shown as pills in the same way as on the table page, or "None" if there are none. If there are any, the heading includes an "N total" link to the full list of related rows. The :ref:`screenshot above <many_to_many_guide_viewing>` shows an example.
 
-The "via movie_actors" part of the heading links to the junction table filtered to the links of this row, such as ``/m2m/movie_actors?movie_id=40``. If the junction table's foreign key points at a column other than the primary key, such as a ``slug``, the filter uses this row's value of that column.
+The same section then lists the other tables with a foreign key that points at the row, each under a heading such as "reviews where movie_id = this", with an "N total" link to those rows and pills for up to 20 of them, most recent first by primary key. A pill shows the row's :ref:`label column <table_configuration_label_column>`. For a table without one, such as a junction table whose relationship is not shown, it shows the label of the row that table's other foreign key points to, if that row has one, and otherwise the row's primary key. The junction tables of the relationships shown above are not repeated. Tables with no rows that point at this one are listed together in a single sentence at the end.
+
+The "through movie_actors" part of the heading links to the junction table filtered to the links of this row, such as ``/m2m/movie_actors?movie_id=40``. If the junction table's foreign key points at a column other than the primary key, such as a ``slug``, the filter uses this row's value of that column.
 
 .. _many_to_many_pill_columns:
 

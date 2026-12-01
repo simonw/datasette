@@ -2588,9 +2588,46 @@ Pass ``"ignore": true`` to ignore these errors and insert the other rows:
         "ignore": true
     }
 
+The response then says how many of the rows were inserted and how many were ignored:
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "inserted": 1,
+        "ignored": 1
+    }
+
 Or you can pass ``"replace": true`` to replace any rows with conflicting primary keys with the new values. This requires the :ref:`actions_update_row` permission.
 
 Pass ``"alter: true`` to automatically add any missing columns to the table. This requires the :ref:`actions_alter_table` permission.
+
+.. _TableInsertView_compact:
+
+Inserting many rows in a compact form
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Larger batches of rows can name their columns once, in a ``columns`` list, with each of the ``rows`` as a list of values in the same order:
+
+.. code-block:: json
+
+    {
+        "columns": ["id", "column1", "column2"],
+        "rows": [
+            [1, "value1", "value2"],
+            [2, "value3", "value4"]
+        ]
+    }
+
+- The :ref:`setting_max_insert_rows` limit does not apply to this form. The number of rows is limited by the size of the request body, 10MB unless the :ref:`setting_max_post_body_bytes` setting has changed it.
+- All of the rows in a request are inserted in one transaction: if any of them fails, none are inserted.
+- Every row must have exactly one value for each of the ``columns``. Use ``null`` for a missing value.
+- ``"ignore"``, ``"replace"``, ``"alter"`` and ``"return"`` work as they do for a list of objects. ``"row"`` cannot be used with ``"columns"``.
+- Values can use the :ref:`binary value JSON format <binary_json_format>`.
+
+The :ref:`upsert API <TableUpsertView>` accepts the same form. The ``columns`` must include the table's primary key columns.
+
+Datasette's own dialogs for importing CSV and TSV files use this form.
 
 .. _TableInsertView_m2m:
 
@@ -2681,6 +2718,8 @@ The above example will:
 - Insert a new row with ``id`` of ``3`` and both ``title`` and ``description`` set to the new values
 
 Similar to ``/-/insert``, a ``row`` key with an object can be used instead of a ``rows`` array to upsert a single row.
+
+The :ref:`compact form <TableInsertView_compact>`, a ``columns`` list with each of the ``rows`` as a list of values, can be used here too.
 
 If successful, this will return a ``200`` status code and a ``{"ok": true}`` response body. This is deliberately different from the ``201`` returned by :ref:`insert <TableInsertView>`: an upsert may update existing rows without creating anything, so it does not claim resource creation.
 
@@ -3197,7 +3236,7 @@ The JSON here describes the table that will be created:
   - ``not_null`` can be set to ``true`` to create this column with a ``NOT NULL`` constraint.
   - ``default`` can be used to set a literal default value for this column.
   - ``default_expr`` can be used instead of ``default`` to set a SQLite default expression. See :ref:`default_expr values <json_api_default_expr_values>`.
-  - ``fk_table`` can be used to create a single-column foreign key constraint referencing another table. ``fk_column`` is optional and can be used to specify the referenced column - if omitted, Datasette will use the single primary key of ``fk_table``.
+  - ``fk_table`` can be used to create a single-column foreign key constraint referencing another table. ``fk_column`` is optional and can be used to specify the referenced column - if omitted, Datasette will use the single primary key of ``fk_table``. Datasette creates an index on each foreign key column, named ``idx_<table>_<column>``, unless the column is the table's primary key or already starts an index.
 
 * ``pk`` is the primary key for the table. This is optional - if not provided, Datasette will create a SQLite table with a hidden ``rowid`` column.
 
@@ -3309,6 +3348,8 @@ Datasette will create a table with a schema that matches those rows and insert t
     }
 
 Example rows can use the :ref:`binary value JSON format <binary_json_format>`, allowing Datasette to infer ``BLOB`` columns.
+
+The maximum number of ``rows`` that can be submitted at once defaults to 100, the same limit as the :ref:`insert API <TableInsertView>`, and can be changed using the :ref:`setting_max_insert_rows` setting. A request with more rows than that is a ``400`` error, and no table is created. To create a table with more rows, create it and then add the remaining rows using the insert API.
 
 Doing this requires both the :ref:`actions_create_table` and :ref:`actions_insert_row` permissions.
 
@@ -3552,6 +3593,9 @@ Supported operations:
 * ``add_foreign_key`` adds a single-column foreign key constraint. ``args`` accepts ``column``, ``fk_table`` and optional ``fk_column``. If ``fk_column`` is omitted, Datasette will use the single primary key of ``fk_table``.
 * ``drop_foreign_key`` removes the foreign key constraint for a column. ``args`` accepts ``column``.
 * ``set_foreign_keys`` replaces all foreign key constraints on the table. ``args`` accepts ``foreign_keys``, a list of objects that each have ``column``, ``fk_table`` and optional ``fk_column``. An empty list removes all foreign key constraints.
+
+  Each new foreign key that ``add_foreign_key`` or ``set_foreign_keys`` adds gets an index on its column named ``idx_<table>_<column>``, unless the column is the table's primary key or already starts an index, as with the :ref:`create table API <TableCreateView>`. Foreign keys the table already had are left as they are, even if ``set_foreign_keys`` lists them again. Removing a foreign key constraint keeps the column, and any index on it.
+
 * ``reorder_columns`` reorders columns. ``args`` accepts ``columns``, a list of one or more column names. Columns omitted from this list will appear afterwards in their existing order.
 * ``add_m2m`` creates a :ref:`many-to-many relationship <many_to_many>` between this table and another table, by creating a junction table. ``args`` accepts ``other_table`` or ``new_table``, and an optional junction table ``name``. See :ref:`TableAlterView_m2m`.
 * ``drop_m2m`` removes a many-to-many relationship by dropping its junction table. ``args`` accepts ``junction``, the name of a plain junction table or a junction table with extra columns (:ref:`many_to_many_detection`) of this table.

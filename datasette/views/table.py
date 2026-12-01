@@ -252,7 +252,7 @@ class TableContext(Context):
     )
     table_insert_ui: dict = field(
         metadata={
-            "help": "Information needed to enable the row insertion UI, or ``None`` if row insertion is not available to the current actor. When present it has ``path``, ``tableName``, ``columns``, ``bulkColumns``, ``primaryKeys`` and ``maxInsertRows`` keys, plus optional ``upsertPath`` if the current actor has permission to update rows. ``columns`` lists columns for the single-row insert form, while ``bulkColumns`` lists columns for the bulk insert form. Each column includes ``name``, ``sqlite_type``, ``notnull``, ``default``, ``has_default``, ``is_pk``, ``is_auto_pk``, ``value_kind`` and ``column_type`` keys."
+            "help": "Information needed to enable the row insertion UI, or ``None`` if row insertion is not available to the current actor. When present it has ``path``, ``tableName``, ``columns``, ``bulkColumns``, ``primaryKeys``, ``maxInsertRows`` and ``maxPostBodyBytes`` keys, plus optional ``upsertPath`` if the current actor has permission to update rows. ``columns`` lists columns for the single-row insert form, while ``bulkColumns`` lists columns for the bulk insert form. Each column includes ``name``, ``sqlite_type``, ``notnull``, ``default``, ``has_default``, ``is_pk``, ``is_auto_pk``, ``value_kind`` and ``column_type`` keys."
         }
     )
     row_mutation_ui: bool = field(
@@ -594,6 +594,7 @@ async def _table_insert_ui(
         "bulkColumns": bulk_columns,
         "primaryKeys": pks,
         "maxInsertRows": datasette.setting("max_insert_rows"),
+        "maxPostBodyBytes": datasette.setting("max_post_body_bytes"),
     }
     if can_update:
         data["upsertPath"] = (
@@ -1086,6 +1087,60 @@ async def display_columns_and_rows(
     return columns, cell_rows
 
 
+def _count_inserted_rows(conn, table_name, insert):
+    """
+    Calls insert() and returns (its result, the number of rows it added to
+    the table), for telling how many rows "ignore" ignored
+    """
+    has_triggers = conn.execute(
+        "select 1 from sqlite_master where type = 'trigger' and tbl_name = ? limit 1",
+        [table_name],
+    ).fetchone()
+    if has_triggers:
+        # total_changes would include the changes made by triggers, so
+        # count the rows instead, which is slower
+        count_sql = f"select count(*) from {escape_sqlite(table_name)}"
+        before = conn.execute(count_sql).fetchone()[0]
+        result = insert()
+        return result, conn.execute(count_sql).fetchone()[0] - before
+    before = conn.total_changes
+    result = insert()
+    return result, conn.total_changes - before
+
+
+def _rows_from_columns_and_lists(data):
+    """
+    The rows of an insert or upsert request in the compact form, as a list of
+    dictionaries, and a list of errors: {"columns": ["id", "title"], "rows":
+    [[1, "One"], [2, "Two"]]}
+    """
+    columns = data["columns"]
+    if "row" in data:
+        return None, ['Cannot use "row" and "columns" at the same time']
+    if (
+        not isinstance(columns, list)
+        or not columns
+        or not all(isinstance(column, str) for column in columns)
+    ):
+        return None, ['"columns" must be a list of column names']
+    if len(set(columns)) != len(columns):
+        return None, ['"columns" must not repeat a column name']
+    rows = data.get("rows")
+    if not isinstance(rows, list):
+        return None, ['"rows" must be a list']
+    num_columns = len(columns)
+    for i, row in enumerate(rows):
+        if not isinstance(row, list):
+            return None, ['"rows" must be a list of lists when "columns" is used']
+        if len(row) != num_columns:
+            return None, [
+                "Row {} has {} value{}, expected {}".format(
+                    i, len(row), "" if len(row) == 1 else "s", num_columns
+                )
+            ]
+    return [dict(zip(columns, row)) for row in rows], []
+
+
 class TableInsertView(BaseView):
     name = "table-insert"
 
@@ -1116,11 +1171,17 @@ class TableInsertView(BaseView):
             return _errors(["JSON must be a dictionary"])
         keys = data.keys()
 
-        # keys must contain "row" or "rows"
-        if "row" not in keys and "rows" not in keys:
-            return _errors(['JSON must have one or other of "row" or "rows"'])
+        # "columns" with "rows" as a list of lists is the compact form
+        compact = "columns" in keys
         rows = []
-        if "row" in keys:
+        if compact:
+            rows, compact_errors = _rows_from_columns_and_lists(data)
+            if compact_errors:
+                return _errors(compact_errors)
+        # otherwise keys must contain "row" or "rows"
+        elif "row" not in keys and "rows" not in keys:
+            return _errors(['JSON must have one or other of "row" or "rows"'])
+        elif "row" in keys:
             if "rows" in keys:
                 return _errors(['Cannot use "row" and "rows" at the same time'])
             row = data["row"]
@@ -1136,14 +1197,17 @@ class TableInsertView(BaseView):
             if not isinstance(row, dict):
                 return _errors(['"rows" must be a list of dictionaries'])
 
-        # Does this exceed max_insert_rows?
+        # Does this exceed max_insert_rows? The compact form is limited by
+        # the size of the request body instead.
         max_insert_rows = self.ds.setting("max_insert_rows")
-        if len(rows) > max_insert_rows:
+        if not compact and len(rows) > max_insert_rows:
             return _errors([f"Too many rows, maximum allowed is {max_insert_rows}"])
 
         # Validate other parameters
         extras = {
-            key: value for key, value in data.items() if key not in ("row", "rows")
+            key: value
+            for key, value in data.items()
+            if key not in ("row", "rows", "columns")
         }
         valid_extras = {"return", "ignore", "replace", "alter", "m2m"}
         invalid_extras = extras.keys() - valid_extras
@@ -1323,6 +1387,12 @@ class TableInsertView(BaseView):
             row_pk_values_for_later = [tuple(row[pk] for pk in pks) for row in rows]
 
         def insert_or_upsert_rows(conn):
+            if ignore and not upsert:
+                # How many of the rows were inserted, not ignored
+                return _count_inserted_rows(conn, table_name, lambda: write_rows(conn))
+            return write_rows(conn), None
+
+        def write_rows(conn):
             check_structured_write_table(conn, table_name)
             table = sqlite_utils.Database(conn)[table_name]
             kwargs = {}
@@ -1377,7 +1447,9 @@ class TableInsertView(BaseView):
                 method_all(rows, **kwargs)
 
         try:
-            written = await db.execute_write_fn(insert_or_upsert_rows, request=request)
+            written, inserted_count = await db.execute_write_fn(
+                insert_or_upsert_rows, request=request
+            )
         except M2MWriteError as e:
             return Response.error(e.errors, e.status)
         except Exception as e:  # noqa: BLE001
@@ -1385,6 +1457,9 @@ class TableInsertView(BaseView):
             return Response.error([str(e)])
         rows, m2m_done = written if written is not None else (None, [])
         result = {"ok": True}
+        if inserted_count is not None:
+            result["inserted"] = inserted_count
+            result["ignored"] = num_rows - inserted_count
         # Only read back and disclose stored rows if the actor is also
         # allowed to view this table - insert-row/update-row alone must
         # not be usable to read data the actor cannot otherwise see.

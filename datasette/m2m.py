@@ -1335,10 +1335,38 @@ async def _column_is_indexed(db, table, column):
     return column in first_columns
 
 
+# A table with two foreign keys and this many extra columns or more is a
+# table of things in its own right, such as an assets table with an
+# uploader and a release, not a junction table: it is not detected as one
+M2M_DETECTED_MAX_EXTRA_COLUMNS = 3
+
+
+async def _extra_column_count(db, junction, fk_columns):
+    """
+    The number of extra columns ``junction`` has besides the foreign keys
+    ``fk_columns``, counted as for ``junction_extra_columns()``.
+    """
+    pks = await db.primary_keys(junction)
+    return len(
+        [
+            column
+            for column in await db.table_column_details(junction)
+            if column.name not in fk_columns
+            and not column.hidden
+            and not column.generated
+            and not (
+                pks == [column.name]
+                and (column.type or "").strip().upper() == "INTEGER"
+            )
+        ]
+    )
+
+
 async def _junction_candidates(db, table):
     """
     ``[(junction, [ForeignKey, ForeignKey])]`` for every table with exactly
-    two single-column foreign keys, at least one of them to ``table``.
+    two single-column foreign keys, at least one of them to ``table``, and
+    no more than ``M2M_DETECTED_MAX_EXTRA_COLUMNS`` extra columns.
     Repeatable junction tables (see ``junction_kind()``) are included too,
     but are skipped if one of their foreign keys points at the table itself
     (a tree, not a junction).
@@ -1353,6 +1381,11 @@ async def _junction_candidates(db, table):
         if fks is None:
             continue
         if not any(_same_table(fk.other_table, table) for fk in fks):
+            continue
+        if (
+            await _extra_column_count(db, junction, {fk.column for fk in fks})
+            > M2M_DETECTED_MAX_EXTRA_COLUMNS
+        ):
             continue
         points_at_itself = any(_same_table(fk.other_table, junction) for fk in fks)
         if points_at_itself and not links_editable_by_default(
@@ -1499,7 +1532,8 @@ async def _displayed_m2m_relations_for_table(
     row pages for ``table``.
 
     Without configuration these are the tables with exactly two
-    single-column foreign keys, see ``_junction_candidates()``, up to the
+    single-column foreign keys and at most ``M2M_DETECTED_MAX_EXTRA_COLUMNS``
+    other columns, see ``_junction_candidates()``, up to the
     first ``M2M_DETECTED_DISPLAY_LIMIT`` of them.
     Repeatable junction tables (``junction_kind()``) are only shown
     if the foreign key column pointing at ``table`` is indexed, and their

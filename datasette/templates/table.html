@@ -5,6 +5,8 @@
 {% block extra_head %}
 {{- super() -}}
 <script>window._datasetteTableData = {{ table_page_data|tojson }};</script>
+{#- The column chooser's list is reordered by dragging, as are the columns of the alter table dialog #}
+<script src="{{ static('drag-reorder.js') }}" defer></script>
 <script src="{{ static('column-chooser.js') }}" defer></script>
 {#- The row edit and insert dialogs search the other table to add many-to-many links #}
 {#- The filter form searches the other table for many-to-many filters #}

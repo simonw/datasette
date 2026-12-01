@@ -1453,12 +1453,20 @@ function updateRowEditDialogButtons(state) {
     (rowEditIsMultipleInsert(state) &&
       !state.bulkInsertPreviewReady &&
       !!state.bulkInsertLiveValidationError);
-  state.cancelButton.disabled = state.isSaving;
+  var running = state.bulkInsertRunning;
+  // A running import can be stopped, unless it is waiting for an answer
+  // to a question, which has its own button for that
+  state.cancelButton.disabled = running
+    ? running.stopping || running.asking
+    : state.isSaving;
   syncRowEditInsertModeUi(state);
-  state.cancelButton.textContent =
-    rowEditIsMultipleInsert(state) &&
-    state.bulkInsertPreviewReady &&
-    !state.bulkInsertInserted
+  state.cancelButton.textContent = running
+    ? running.stopping
+      ? "Stopping..."
+      : "Stop import"
+    : rowEditIsMultipleInsert(state) &&
+        state.bulkInsertPreviewReady &&
+        !state.bulkInsertInserted
       ? "Back"
       : state.bulkInsertInserted
         ? "Close and view table"
@@ -1692,11 +1700,7 @@ function rowEditDialogHasChanges(state) {
   if (state.bulkInsertInserted) {
     return false;
   }
-  if (
-    state.mode === "insert" &&
-    state.bulkInsertTextarea &&
-    state.bulkInsertTextarea.value.trim()
-  ) {
+  if (state.mode === "insert" && bulkInsertHasInput(state)) {
     return true;
   }
   var fields = state.fields.querySelectorAll(".row-edit-field");
@@ -1736,6 +1740,21 @@ function showMultipleRowInsert(state) {
     return;
   }
   state.insertMode = "multiple";
+  if (!importToolsLoaded()) {
+    // Fetched now, to be ready by the time there are rows to preview.
+    // The input is checked again once it has arrived.
+    loadImportTools().then(
+      function () {
+        if (rowEditIsMultipleInsert(state) && !state.bulkInsertPreviewReady) {
+          syncBulkInsertFileUi(state);
+          syncBulkInsertConflictUi(state);
+          syncBulkInsertTextareaValidation(state);
+          updateRowEditDialogButtons(state);
+        }
+      },
+      function () {},
+    );
+  }
   if (state.bulkInsertPreviewReady || state.bulkInsertInserted) {
     resetBulkInsertPreview(state);
   }
@@ -1744,7 +1763,11 @@ function showMultipleRowInsert(state) {
   syncBulkInsertConflictUi(state);
   syncBulkInsertTextareaValidation(state);
   updateRowEditDialogButtons(state);
-  state.bulkInsertTextarea.focus();
+  if (state.bulkInsertFile) {
+    state.bulkInsertFileRemoveButton.focus();
+  } else {
+    state.bulkInsertTextarea.focus();
+  }
 }
 
 function showSingleRowInsert(state) {
@@ -1776,11 +1799,7 @@ function syncBulkInsertConflictUi(state) {
   var hasPrimaryKeys = primaryKeys.length > 0;
   var hasPrimaryKeyColumns =
     hasPrimaryKeys &&
-    bulkInsertTextIncludesPrimaryKeyColumns(
-      state.bulkInsertTextarea.value,
-      state.bulkInsertColumnDetails,
-      primaryKeys,
-    );
+    bulkInsertInputIncludesPrimaryKeyColumns(state, primaryKeys);
   state.bulkInsertHasPrimaryKeyColumns = hasPrimaryKeyColumns;
   var canUpsert = hasPrimaryKeyColumns && !!state.currentUpsertUrl;
   var upsertOption = state.bulkInsertConflictSelect.querySelector(
@@ -1821,16 +1840,88 @@ function bulkInsertSaveLabel(state) {
   return "Insert these rows";
 }
 
+// The rows to insert come from the text in the textarea, or from the file
+// that was opened if it was too large to put there
+function bulkInsertHasInput(state) {
+  return !!(
+    state.bulkInsertFile ||
+    (state.bulkInsertTextarea && state.bulkInsertTextarea.value.trim())
+  );
+}
+
+function bulkInsertBlob(state) {
+  return state.bulkInsertFile || new Blob([state.bulkInsertTextarea.value]);
+}
+
+// Shows the file that rows will be inserted from, in place of the textarea
+function syncBulkInsertFileUi(state) {
+  var file = state.bulkInsertFile;
+  state.bulkInsertTextarea.hidden = !!file;
+  state.bulkInsertFileInfo.hidden = !file;
+  state.bulkInsertFileName.textContent =
+    file && importToolsLoaded()
+      ? file.name + " (" + importBytesText(file.size) + ")"
+      : file
+        ? file.name
+        : "";
+}
+
+function clearBulkInsertFile(state) {
+  state.bulkInsertFile = null;
+  state.bulkInsertFileSample = null;
+  state.bulkInsertFileText = null;
+  state.bulkInsertPlanCache = null;
+  syncBulkInsertFileUi(state);
+}
+
+// A small file is put in the textarea, where it can be edited. A larger
+// one is kept as a file: only the start of it is read here, for the
+// preview, unless it is JSON, which has to be read whole.
 async function loadBulkInsertTextFile(state, file) {
   if (!file) {
     return;
   }
   try {
-    state.bulkInsertTextarea.value = await readTextFile(file);
-    state.bulkInsertTextarea.dispatchEvent(
-      new Event("input", { bubbles: true }),
-    );
-    state.bulkInsertTextarea.focus();
+    await loadImportTools();
+  } catch (_error) {
+    showRowEditDialogError(state, IMPORT_TOOLS_LOAD_ERROR);
+    return;
+  }
+  try {
+    if (file.size <= IMPORT_TEXTAREA_MAX_BYTES) {
+      var text = await readTextFile(file);
+      clearBulkInsertFile(state);
+      state.bulkInsertTextarea.value = text;
+      state.bulkInsertTextarea.dispatchEvent(
+        new Event("input", { bubbles: true }),
+      );
+      state.bulkInsertTextarea.focus();
+      return;
+    }
+    var sample = await readImportSample(file);
+    var fileText = null;
+    if (importTextLooksLikeJson(sample.text)) {
+      if (file.size > IMPORT_JSON_MAX_BYTES) {
+        showRowEditDialogError(
+          state,
+          "JSON files larger than " +
+            importBytesText(IMPORT_JSON_MAX_BYTES) +
+            " cannot be imported. CSV and TSV files can be any size.",
+        );
+        return;
+      }
+      fileText = await readTextFile(file);
+    }
+    state.bulkInsertTextarea.value = "";
+    state.bulkInsertFile = file;
+    state.bulkInsertFileSample = sample;
+    state.bulkInsertFileText = fileText;
+    state.bulkInsertPlanCache = null;
+    syncBulkInsertFileUi(state);
+    resetBulkInsertPreview(state);
+    syncBulkInsertTextareaValidation(state);
+    updateRowEditDialogButtons(state);
+    state.bulkInsertFileRemoveButton.focus();
   } catch (_error) {
     showRowEditDialogError(state, "Could not read that text file.");
   }
@@ -1881,16 +1972,15 @@ function setBulkInsertCopyButtonCopied(state) {
 }
 
 function resetBulkInsertPreview(state) {
-  state.bulkInsertPreviewRows = null;
+  state.bulkInsertPlan = null;
   state.bulkInsertPreviewReady = false;
   state.bulkInsertInserted = false;
-  state.bulkInsertInsertedCount = 0;
   state.bulkInsertPreview.hidden = true;
   state.bulkInsertPreview.textContent = "";
   state.bulkInsertProgress.hidden = true;
-  state.bulkInsertProgressBar.value = 0;
-  state.bulkInsertProgressBar.max = 1;
-  state.bulkInsertProgressStatus.textContent = "";
+  if (state.bulkInsertProgressPanel) {
+    state.bulkInsertProgressPanel.reset();
+  }
   syncBulkInsertConflictUi(state);
   syncRowEditInsertModeUi(state);
 }
@@ -1906,7 +1996,17 @@ function normalizeBulkInsertCell(column, value) {
     return "";
   }
   if (column.value_kind === "number" && typeof value === "string") {
-    return valueFromRowEditText(column.name, value, "number");
+    var number = valueFromRowEditText(column.name, value, "number");
+    // An integer too large for JavaScript is sent as its digits, which
+    // SQLite turns back into the integer when it stores it
+    if (
+      typeof number === "number" &&
+      !Number.isSafeInteger(number) &&
+      /^[-+]?\d+$/.test(value.trim())
+    ) {
+      return value.trim();
+    }
+    return number;
   }
   return value;
 }
@@ -1965,145 +2065,49 @@ function bulkInsertColumnMap(columns) {
   return map;
 }
 
-function bulkInsertTextIncludesPrimaryKeyColumns(text, columns, primaryKeys) {
-  if (!primaryKeys.length || !text.trim()) {
-    return false;
-  }
-  var trimmed = text.trim();
-  try {
-    if (trimmed[0] === "[" || trimmed[0] === "{") {
-      return jsonBulkInsertTextIncludesPrimaryKeyColumns(trimmed, primaryKeys);
-    }
-    return delimitedBulkInsertTextIncludesPrimaryKeyColumns(
-      trimmed,
-      columns,
-      primaryKeys,
-    );
-  } catch (_error) {
-    return false;
-  }
-}
-
-function jsonBulkInsertTextIncludesPrimaryKeyColumns(text, primaryKeys) {
-  var rows = parseJsonObjectRows(text);
-  var seenKeys = {};
-  rows.forEach(function (row) {
-    Object.keys(row).forEach(function (key) {
-      seenKeys[key] = true;
+// How JSON rows will be inserted: {kind, sendColumns, rows, complete}.
+// rows has every row, as a list of values in the order of sendColumns,
+// the columns of the table that any of the rows has a value for.
+function bulkInsertJsonPlan(text, columns) {
+  var parsed = parseJsonBulkInsertRows(text.trim(), columns);
+  var used = {};
+  parsed.forEach(function (row) {
+    Object.keys(row).forEach(function (name) {
+      used[name] = true;
     });
   });
-  return primaryKeys.every(function (key) {
-    return !!seenKeys[key];
+  var sendColumns = columns.filter(function (column) {
+    return used[column.name];
   });
+  return {
+    kind: "json",
+    sendColumns: sendColumns.map(function (column) {
+      return column.name;
+    }),
+    rows: parsed.map(function (row) {
+      return sendColumns.map(function (column) {
+        return Object.prototype.hasOwnProperty.call(row, column.name)
+          ? row[column.name]
+          : normalizeBulkInsertCell(column);
+      });
+    }),
+    complete: true,
+  };
 }
 
-function delimitedBulkInsertTextIncludesPrimaryKeyColumns(
-  text,
-  columns,
-  primaryKeys,
-) {
-  var delimiter = detectBulkInsertDelimiter(text, columns);
-  var rows = (
-    delimiter === null
-      ? splitSingleColumnRows(text)
-      : splitDelimitedRows(text, delimiter)
-  ).filter(function (row) {
-    return !bulkInsertDelimitedRowIsBlank(row);
+// How CSV or TSV will be inserted, worked out from a sample of it, see
+// readImportSample(): {kind, delimiter, hasHeader, headers, sendColumns,
+// rows, complete}. headers has the name of the column each value of a
+// row is for, sendColumns the columns that are inserted and rows the
+// sample's rows, without the header.
+function bulkInsertDelimitedPlan(sample, columns, maxPostBodyBytes) {
+  var delimiter = detectBulkInsertDelimiter(sample.text, columns);
+  var parsed = parseImportSample(sample, delimiter, {
+    maxRowChars: importMaxRowChars(maxPostBodyBytes),
+    // One more for a header row
+    limit: IMPORT_SAMPLE_ROWS + 1,
   });
-  if (!rows.length) {
-    return false;
-  }
-
-  var columnMap = bulkInsertColumnMap(columns);
-  var header = rows[0].map(function (value) {
-    return value.trim();
-  });
-  var headerMatches = header.filter(function (name) {
-    return !!columnMap[name];
-  }).length;
-  if (headerMatches > 0) {
-    return primaryKeys.every(function (key) {
-      return header.indexOf(key) !== -1;
-    });
-  }
-
-  var headers = columns.map(function (column) {
-    return column.name;
-  });
-  var suppliedColumnCount = rows.reduce(function (count, row) {
-    return Math.max(count, row.length);
-  }, 0);
-  return primaryKeys.every(function (key) {
-    var index = headers.indexOf(key);
-    return index !== -1 && index < suppliedColumnCount;
-  });
-}
-
-function bulkInsertLiveValidationShouldWait(message) {
-  return (
-    message === "Paste rows before previewing." ||
-    message === "No data rows found to preview." ||
-    message.indexOf("Invalid JSON:") === 0
-  );
-}
-
-function bulkInsertLiveValidationError(state) {
-  var text = state.bulkInsertTextarea.value;
-  if (!text.trim()) {
-    return null;
-  }
-  try {
-    parseBulkInsertRows(text, state.bulkInsertColumnDetails);
-  } catch (error) {
-    var message = error.message || "Could not preview rows.";
-    return bulkInsertLiveValidationShouldWait(message) ? null : message;
-  }
-  return null;
-}
-
-function syncBulkInsertTextareaValidation(state) {
-  if (!rowEditIsMultipleInsert(state) || state.bulkInsertPreviewReady) {
-    state.bulkInsertLiveValidationError = null;
-    return;
-  }
-  state.bulkInsertLiveValidationError = bulkInsertLiveValidationError(state);
-  if (state.bulkInsertLiveValidationError) {
-    showRowEditDialogError(state, state.bulkInsertLiveValidationError, {
-      focus: false,
-    });
-  } else {
-    clearRowEditDialogError(state);
-  }
-}
-
-function parseJsonBulkInsertRows(text, columns) {
-  var parsed = parseJsonObjectRows(text);
-
-  var columnMap = bulkInsertColumnMap(columns);
-  return parsed.map(function (item, index) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) {
-      throw new Error("JSON row " + (index + 1) + " must be an object.");
-    }
-    Object.keys(item).forEach(function (key) {
-      if (!columnMap[key]) {
-        throw new Error(
-          "JSON row " + (index + 1) + " has unknown column " + key + ".",
-        );
-      }
-    });
-    return rowObjectForBulkInsert(item, columns);
-  });
-}
-
-function parseDelimitedBulkInsertRows(text, columns) {
-  var delimiter = detectBulkInsertDelimiter(text, columns);
-  var rows = (
-    delimiter === null
-      ? splitSingleColumnRows(text)
-      : splitDelimitedRows(text, delimiter)
-  ).filter(function (row) {
-    return !bulkInsertDelimitedRowIsBlank(row);
-  });
+  var rows = parsed.rows;
   if (!rows.length) {
     throw new Error("No rows found to preview.");
   }
@@ -2143,38 +2147,250 @@ function parseDelimitedBulkInsertRows(text, columns) {
     throw new Error("No data rows found to preview.");
   }
 
-  return dataRows.map(function (row, rowIndex) {
+  var sendColumns;
+  if (hasHeader) {
+    sendColumns = headers.filter(function (name) {
+      return !!name;
+    });
+  } else {
+    // Without a header values are for the table's columns in order. The
+    // columns after the last value that any row has are left to their
+    // defaults.
+    var supplied = dataRows.reduce(function (count, row) {
+      return Math.max(count, row.length);
+    }, 0);
+    sendColumns = headers.slice(0, supplied);
+  }
+
+  return {
+    kind: "delimited",
+    delimiter: delimiter,
+    hasHeader: hasHeader,
+    headers: headers,
+    sendColumns: sendColumns,
+    rows: dataRows,
+    complete: parsed.complete,
+  };
+}
+
+// The function that turns each row of the input into the list of values
+// to insert, in the order of plan.sendColumns. It throws an Error for a
+// row that cannot be inserted: its message follows the number of the row,
+// unless the error has a standalone property.
+function bulkInsertRowMapper(plan, columns, upsertPrimaryKeys) {
+  var columnMap = bulkInsertColumnMap(columns);
+  var sendColumns = plan.sendColumns.map(function (name) {
+    return columnMap[name];
+  });
+  var keyIndexes = (upsertPrimaryKeys || []).map(function (key) {
+    return plan.sendColumns.indexOf(key);
+  });
+
+  function checkPrimaryKeys(values) {
+    var missing = (upsertPrimaryKeys || []).filter(function (_key, index) {
+      var value = keyIndexes[index] === -1 ? null : values[keyIndexes[index]];
+      return value === null || typeof value === "undefined";
+    });
+    if (missing.length) {
+      throw new Error(
+        "is missing primary key " +
+          missing.join(", ") +
+          ". Upsert requires primary key values for every row.",
+      );
+    }
+    return values;
+  }
+
+  if (plan.kind === "json") {
+    return checkPrimaryKeys;
+  }
+
+  var headers = plan.headers;
+  var headerColumns = headers.map(function (name) {
+    return columnMap[name] || null;
+  });
+  var positions = sendColumns.map(function (column) {
+    return headers.indexOf(column.name);
+  });
+  return function (row) {
     if (row.length > headers.length) {
       throw new Error(
-        "Row " +
-          (rowIndex + 1) +
-          " has " +
+        "has " +
           row.length +
           " values, but only " +
           headers.length +
           " columns were provided.",
       );
     }
-    var valuesByColumn = {};
-    row.forEach(function (value, index) {
-      var columnName = headers[index];
-      if (columnMap[columnName]) {
-        valuesByColumn[columnName] = value;
+    if (!plan.hasHeader && row.length > sendColumns.length) {
+      throw new Error(
+        "has " +
+          row.length +
+          " values, but the rows before it had " +
+          sendColumns.length +
+          " at most.",
+      );
+    }
+    var values = [];
+    for (var i = 0; i < sendColumns.length; i += 1) {
+      var position = positions[i];
+      try {
+        values.push(
+          normalizeBulkInsertCell(
+            sendColumns[i],
+            position < row.length ? row[position] : undefined,
+          ),
+        );
+      } catch (error) {
+        // "score must be a number"
+        error.standalone = true;
+        throw error;
+      }
+    }
+    return checkPrimaryKeys(values);
+  };
+}
+
+// Works out how the dialog's input will be inserted, or throws an Error
+// that says why it cannot be. The input's sample rows are all checked.
+function buildBulkInsertPlan(state) {
+  var columns = state.bulkInsertColumnDetails;
+  var insertData = state.context.insertData() || {};
+  var plan;
+  if (state.bulkInsertFile) {
+    plan =
+      state.bulkInsertFileText !== null
+        ? bulkInsertJsonPlan(state.bulkInsertFileText, columns)
+        : bulkInsertDelimitedPlan(
+            state.bulkInsertFileSample,
+            columns,
+            insertData.maxPostBodyBytes,
+          );
+  } else {
+    var text = state.bulkInsertTextarea.value;
+    if (!text.trim()) {
+      throw new Error("Paste rows before previewing.");
+    }
+    if (importTextLooksLikeJson(text)) {
+      plan = bulkInsertJsonPlan(text, columns);
+    } else {
+      var complete = text.length <= IMPORT_SAMPLE_BYTES;
+      plan = bulkInsertDelimitedPlan(
+        {
+          text: complete ? text : text.slice(0, IMPORT_SAMPLE_BYTES),
+          complete: complete,
+        },
+        columns,
+        insertData.maxPostBodyBytes,
+      );
+    }
+  }
+  if (plan.kind === "delimited") {
+    var mapRow = bulkInsertRowMapper(plan, columns, null);
+    plan.rows.forEach(function (row, index) {
+      try {
+        mapRow(row);
+      } catch (error) {
+        if (error.standalone) {
+          throw error;
+        }
+        throw new Error("Row " + (index + 1) + " " + error.message);
       }
     });
-    return rowObjectForBulkInsert(valuesByColumn, columns);
+  }
+  return plan;
+}
+
+// The plan for the dialog's input as {plan} or {error}, or null if
+// edit-tools-import.js has not loaded yet. It is worked out again only
+// when the input has changed.
+function bulkInsertPlanResult(state) {
+  if (!importToolsLoaded()) {
+    return null;
+  }
+  var text = state.bulkInsertTextarea.value;
+  var cache = state.bulkInsertPlanCache;
+  if (cache && cache.file === state.bulkInsertFile && cache.text === text) {
+    return cache.result;
+  }
+  var result;
+  try {
+    result = { plan: buildBulkInsertPlan(state) };
+  } catch (error) {
+    result = { error: error.message || "Could not preview rows." };
+  }
+  state.bulkInsertPlanCache = {
+    file: state.bulkInsertFile,
+    text: text,
+    result: result,
+  };
+  return result;
+}
+
+function bulkInsertInputIncludesPrimaryKeyColumns(state, primaryKeys) {
+  if (!primaryKeys.length || !bulkInsertHasInput(state)) {
+    return false;
+  }
+  var result = bulkInsertPlanResult(state);
+  if (!result || !result.plan) {
+    return false;
+  }
+  return primaryKeys.every(function (key) {
+    return result.plan.sendColumns.indexOf(key) !== -1;
   });
 }
 
-function parseBulkInsertRows(text, columns) {
-  var trimmed = text.trim();
-  if (!trimmed) {
-    throw new Error("Paste rows before previewing.");
+function bulkInsertLiveValidationShouldWait(message) {
+  return (
+    message === "Paste rows before previewing." ||
+    message === "No data rows found to preview." ||
+    message.indexOf("Invalid JSON:") === 0
+  );
+}
+
+function bulkInsertLiveValidationError(state) {
+  if (!bulkInsertHasInput(state)) {
+    return null;
   }
-  if (trimmed[0] === "[" || trimmed[0] === "{") {
-    return parseJsonBulkInsertRows(trimmed, columns);
+  var result = bulkInsertPlanResult(state);
+  if (!result || !result.error) {
+    return null;
   }
-  return parseDelimitedBulkInsertRows(trimmed, columns);
+  return bulkInsertLiveValidationShouldWait(result.error) ? null : result.error;
+}
+
+function syncBulkInsertTextareaValidation(state) {
+  if (!rowEditIsMultipleInsert(state) || state.bulkInsertPreviewReady) {
+    state.bulkInsertLiveValidationError = null;
+    return;
+  }
+  state.bulkInsertLiveValidationError = bulkInsertLiveValidationError(state);
+  if (state.bulkInsertLiveValidationError) {
+    showRowEditDialogError(state, state.bulkInsertLiveValidationError, {
+      focus: false,
+    });
+  } else {
+    clearRowEditDialogError(state);
+  }
+}
+
+function parseJsonBulkInsertRows(text, columns) {
+  var parsed = parseJsonObjectRows(text);
+
+  var columnMap = bulkInsertColumnMap(columns);
+  return parsed.map(function (item, index) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new Error("JSON row " + (index + 1) + " must be an object.");
+    }
+    Object.keys(item).forEach(function (key) {
+      if (!columnMap[key]) {
+        throw new Error(
+          "JSON row " + (index + 1) + " has unknown column " + key + ".",
+        );
+      }
+    });
+    return rowObjectForBulkInsert(item, columns);
+  });
 }
 
 function bulkInsertPreviewCell(column, hasValue, value) {
@@ -2196,12 +2412,49 @@ function bulkInsertPreviewCell(column, hasValue, value) {
   };
 }
 
-function renderBulkInsertPreview(state, rows) {
+// The rows of the plan that the preview shows, as objects
+function bulkInsertPreviewRowObjects(state, plan) {
+  var mapRow = bulkInsertRowMapper(plan, state.bulkInsertColumnDetails, null);
+  return plan.rows.slice(0, IMPORT_PREVIEW_ROWS).map(function (row) {
+    var values = mapRow(row);
+    var object = {};
+    plan.sendColumns.forEach(function (name, index) {
+      object[name] = values[index];
+    });
+    return object;
+  });
+}
+
+function bulkInsertPreviewSummary(state, plan) {
+  var shown = Math.min(plan.rows.length, IMPORT_PREVIEW_ROWS);
+  if (plan.complete) {
+    if (shown === plan.rows.length) {
+      return "Previewing " + shown + " row" + (shown === 1 ? "." : "s.");
+    }
+    return (
+      "Previewing the first " +
+      shown +
+      " of " +
+      importRowsText(plan.rows.length) +
+      "."
+    );
+  }
+  return (
+    "Previewing the first " +
+    shown +
+    " rows of " +
+    (state.bulkInsertFile
+      ? "this " + importBytesText(state.bulkInsertFile.size) + " file."
+      : "this data.")
+  );
+}
+
+function renderBulkInsertPreview(state, plan) {
+  var rows = bulkInsertPreviewRowObjects(state, plan);
   state.bulkInsertPreview.textContent = "";
   var summary = _E("p", {
     class: "row-edit-bulk-preview-summary",
-    text:
-      "Previewing " + rows.length + " row" + (rows.length === 1 ? "." : "s."),
+    text: bulkInsertPreviewSummary(state, plan),
   });
   state.bulkInsertPreview.appendChild(summary);
 
@@ -2238,78 +2491,33 @@ function renderBulkInsertPreview(state, rows) {
   state.bulkInsertPreview.hidden = false;
 }
 
+// Shows the preview. If edit-tools-import.js has not loaded yet, which
+// switching to this mode starts, this waits for it first.
 function previewBulkInsertRows(state) {
   clearRowEditDialogError(state);
   resetBulkInsertPreview(state);
-  syncBulkInsertConflictUi(state);
-  try {
-    var rows = parseBulkInsertRows(
-      state.bulkInsertTextarea.value,
-      state.bulkInsertColumnDetails,
+  if (!importToolsLoaded()) {
+    return loadImportTools().then(
+      function () {
+        return previewBulkInsertRows(state);
+      },
+      function () {
+        showRowEditDialogError(state, IMPORT_TOOLS_LOAD_ERROR);
+        updateRowEditDialogButtons(state);
+      },
     );
-    state.bulkInsertPreviewRows = rows;
+  }
+  syncBulkInsertConflictUi(state);
+  var result = bulkInsertPlanResult(state);
+  if (result.plan) {
+    state.bulkInsertPlan = result.plan;
     state.bulkInsertPreviewReady = true;
-    renderBulkInsertPreview(state, rows);
-    updateRowEditDialogButtons(state);
-  } catch (error) {
-    showRowEditDialogError(state, error.message || "Could not preview rows.");
-    updateRowEditDialogButtons(state);
+    renderBulkInsertPreview(state, result.plan);
+  } else {
+    showRowEditDialogError(state, result.error);
   }
-}
-
-function updateBulkInsertProgress(state, inserted, total) {
-  var words = bulkInsertProgressWords(state);
-  state.bulkInsertProgress.hidden = false;
-  state.bulkInsertProgressBar.max = total || 1;
-  state.bulkInsertProgressBar.value = inserted;
-  state.bulkInsertProgressStatus.textContent =
-    inserted >= total
-      ? total + " row" + (total === 1 ? " " : "s ") + words.complete + "."
-      : words.active + " " + inserted + " of " + total + " rows...";
-}
-
-function bulkInsertBatches(rows, batchSize) {
-  var batches = [];
-  var size = Math.max(1, batchSize || 1);
-  for (var index = 0; index < rows.length; index += size) {
-    batches.push(rows.slice(index, index + size));
-  }
-  return batches;
-}
-
-function animateBulkInsertProgress(state, from, to, total, duration) {
-  state.bulkInsertProgress.hidden = false;
-  state.bulkInsertProgressBar.max = total || 1;
-  if (duration <= 0 || !window.requestAnimationFrame) {
-    updateBulkInsertProgress(state, to, total);
-    return Promise.resolve();
-  }
-
-  return new Promise(function (resolve) {
-    var startTime = null;
-    var step = function (timestamp) {
-      if (startTime === null) {
-        startTime = timestamp;
-      }
-      var progress = Math.min((timestamp - startTime) / duration, 1);
-      var easedProgress = 1 - Math.pow(1 - progress, 3);
-      var value = from + (to - from) * easedProgress;
-      var displayValue = progress === 1 ? to : Math.floor(value);
-      var words = bulkInsertProgressWords(state);
-      state.bulkInsertProgressBar.value = value;
-      state.bulkInsertProgressStatus.textContent =
-        displayValue >= total
-          ? total + " row" + (total === 1 ? " " : "s ") + words.complete + "."
-          : words.active + " " + displayValue + " of " + total + " rows...";
-      if (progress < 1) {
-        window.requestAnimationFrame(step);
-      } else {
-        updateBulkInsertProgress(state, to, total);
-        resolve();
-      }
-    };
-    window.requestAnimationFrame(step);
-  });
+  updateRowEditDialogButtons(state);
+  return Promise.resolve();
 }
 
 function bulkInsertProgressWords(state) {
@@ -2320,48 +2528,16 @@ function bulkInsertProgressWords(state) {
       complete: "upserted",
     };
   }
-  if (mode === "ignore") {
-    return {
-      active: "Processing",
-      complete: "processed",
-    };
-  }
   return {
     active: "Inserting",
     complete: "inserted",
   };
 }
 
-function validateBulkInsertConflictRows(state, rows) {
-  if (bulkInsertConflictMode(state) !== "upsert") {
-    return null;
-  }
-  var insertData = state.context.insertData() || {};
-  var primaryKeys = insertData.primaryKeys || [];
-  for (var index = 0; index < rows.length; index += 1) {
-    var row = rows[index];
-    var missing = primaryKeys.filter(function (key) {
-      return (
-        !Object.prototype.hasOwnProperty.call(row, key) ||
-        row[key] === null ||
-        typeof row[key] === "undefined"
-      );
-    });
-    if (missing.length) {
-      return (
-        "Row " +
-        (index + 1) +
-        " is missing primary key " +
-        missing.join(", ") +
-        ". Upsert requires primary key values for every row."
-      );
-    }
-  }
-  return null;
-}
-
+// Inserts the rows that were previewed, and all of the rows after them
 async function insertBulkPreviewRows(state) {
-  if (!state.bulkInsertPreviewRows || state.bulkInsertInserted) {
+  var plan = state.bulkInsertPlan;
+  if (!plan || state.bulkInsertInserted) {
     return;
   }
   var conflictMode = bulkInsertConflictMode(state);
@@ -2376,68 +2552,89 @@ async function insertBulkPreviewRows(state) {
     );
     return;
   }
-
-  var rows = state.bulkInsertPreviewRows;
-  var validationError = validateBulkInsertConflictRows(state, rows);
-  if (validationError) {
-    showRowEditDialogError(state, validationError);
-    return;
-  }
-  var total = rows.length;
-  var inserted = state.bulkInsertInsertedCount || 0;
-  var batches = bulkInsertBatches(
-    rows.slice(inserted),
-    state.bulkInsertMaxRows,
+  var insertData = state.context.insertData() || {};
+  var columns = state.bulkInsertColumnDetails;
+  var mapRow = bulkInsertRowMapper(
+    plan,
+    columns,
+    conflictMode === "upsert" ? insertData.primaryKeys || [] : null,
   );
-  var progressAnimationDuration = 500 / Math.max(batches.length, 1);
 
-  clearRowEditDialogError(state);
-  updateBulkInsertProgress(state, inserted, total);
-  setRowEditDialogSaving(state, true);
-  try {
-    for (var batchIndex = 0; batchIndex < batches.length; batchIndex += 1) {
-      var batch = batches[batchIndex];
-      var payload = { rows: batch };
-      if (conflictMode === "ignore") {
-        payload.ignore = true;
-      }
-      var response = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify(payload),
-      });
-      var data = null;
-      try {
-        data = await response.json();
-      } catch (_error) {
-        data = null;
-      }
-      if (!response.ok || (data && data.ok === false)) {
-        throw rowMutationRequestError(response, data);
-      }
-      var previousInserted = inserted;
-      inserted += batch.length;
-      state.bulkInsertInsertedCount = inserted;
-      await animateBulkInsertProgress(
-        state,
-        previousInserted,
-        inserted,
-        total,
-        progressAnimationDuration,
-      );
-    }
-    state.bulkInsertInserted = true;
-    state.shouldReloadOnClose = true;
-    state.redirectOnCloseUrl = state.context.tableUrl();
-    updateBulkInsertProgress(state, inserted, total);
-  } catch (error) {
-    showRowEditDialogError(state, error.message || "Could not insert rows.");
-  } finally {
-    setRowEditDialogSaving(state, false);
+  if (!state.bulkInsertProgressPanel) {
+    state.bulkInsertProgressPanel = createImportProgressPanel("inserted", {
+      element: "row-edit-bulk-progress-panel",
+      bar: "row-edit-bulk-progress-bar",
+      status: "row-edit-bulk-progress-status",
+    });
+    state.bulkInsertProgress.textContent = "";
+    state.bulkInsertProgress.appendChild(state.bulkInsertProgressPanel.element);
   }
+  var panel = state.bulkInsertProgressPanel;
+  panel.reset();
+  panel.verb = bulkInsertProgressWords(state).complete;
+  state.bulkInsertProgress.hidden = false;
+
+  var running = { stopping: false, asking: false };
+  state.bulkInsertRunning = running;
+  clearRowEditDialogError(state);
+  setRowEditDialogSaving(state, true);
+  var stopWarning = warnBeforeLeavingDuringImport();
+  var stats;
+  try {
+    stats = await runRowImport({
+      source:
+        plan.kind === "json"
+          ? arrayImportSource(plan.rows)
+          : delimitedImportSource(bulkInsertBlob(state), plan.delimiter, {
+              maxRowChars: importMaxRowChars(insertData.maxPostBodyBytes),
+              skipRows: plan.hasHeader ? 1 : 0,
+            }),
+      mapRow: mapRow,
+      columns: plan.sendColumns,
+      url: url,
+      body: conflictMode === "ignore" ? { ignore: true } : {},
+      // Rows that are skipped or updated if they exist already cannot
+      // be added twice
+      safeToResend: conflictMode !== "insert",
+      canIgnore: conflictMode === "insert",
+      maxPostBodyBytes: insertData.maxPostBodyBytes,
+      isCancelled: function () {
+        return running.stopping;
+      },
+      onProgress: function (progress) {
+        panel.update(progress);
+      },
+      ask: async function (question) {
+        running.asking = true;
+        updateRowEditDialogButtons(state);
+        var answer = await panel.ask(question);
+        running.asking = false;
+        updateRowEditDialogButtons(state);
+        return answer;
+      },
+    });
+  } catch (error) {
+    stats = {
+      status: "failed",
+      error: error.message || "Could not insert rows.",
+      rowsSent: 0,
+      rowsSkipped: 0,
+      bytesRead: 0,
+      totalBytes: 1,
+    };
+  }
+  stopWarning();
+  state.bulkInsertRunning = null;
+  panel.update(stats);
+  if (stats.rowsSent > 0 || stats.status === "complete") {
+    // Some rows are in the table now, so this is as far as the dialog goes
+    state.bulkInsertInserted = true;
+    state.shouldReloadOnClose = stats.rowsSent > 0;
+    state.redirectOnCloseUrl = state.context.tableUrl();
+  } else if (stats.status === "failed") {
+    showRowEditDialogError(state, stats.error);
+  }
+  setRowEditDialogSaving(state, false);
 }
 
 function findDataRowElement(root, rowId) {
@@ -2492,7 +2689,7 @@ async function saveRowEditDialog(state) {
   }
   if (rowEditIsMultipleInsert(state)) {
     if (!state.bulkInsertPreviewReady) {
-      previewBulkInsertRows(state);
+      await previewBulkInsertRows(state);
     } else if (!state.bulkInsertInserted) {
       await insertBulkPreviewRows(state);
     }
@@ -2793,7 +2990,6 @@ function renderRowInsertFields(state, data) {
 
   state.insertMode = "single";
   state.bulkInsertColumnDetails = bulkColumns.slice();
-  state.bulkInsertMaxRows = data.maxInsertRows || 100;
   state.bulkInsertColumns = bulkColumns.map(function (column) {
     return column.name;
   });
@@ -2913,6 +3109,7 @@ function rowEditDialogHtml() {
           <p class="row-edit-bulk-note"><label for="row-edit-bulk-textarea">Paste TSV, CSV, or JSON</label>. You can also <button type="button" class="button-as-link row-edit-bulk-open-file">open a file</button> or drop it onto this textarea</p>
           <input class="row-edit-bulk-file-input" type="file" accept=".csv,.tsv,.json,.txt,text/csv,text/tab-separated-values,application/json,text/plain" hidden>
           <textarea class="row-edit-input row-edit-bulk-textarea" id="row-edit-bulk-textarea" name="_bulk_rows" rows="12" spellcheck="false"></textarea>
+          <p class="row-edit-bulk-file" hidden><span class="row-edit-bulk-file-name"></span> <button type="button" class="button-as-link row-edit-bulk-file-remove">Remove</button></p>
           <div class="row-edit-bulk-conflict" hidden>
             <label class="row-edit-bulk-conflict-label" for="row-edit-bulk-conflict-mode">If the row exists already</label>
             <div class="row-edit-bulk-conflict-control">
@@ -2931,8 +3128,6 @@ function rowEditDialogHtml() {
         </div>
         <div class="row-edit-bulk-preview" hidden></div>
         <div class="row-edit-bulk-progress" hidden>
-          <progress class="row-edit-bulk-progress-bar" value="0" max="1"></progress>
-          <p class="row-edit-bulk-progress-status" role="status" aria-live="polite"></p>
         </div>
       </div>
       <div class="modal-footer">
@@ -2961,10 +3156,23 @@ function createRowEditDialogState(modal, dialog, manager) {
     bulkInsertTextarea: dialog.querySelector(".row-edit-bulk-textarea"),
     bulkInsertPreview: dialog.querySelector(".row-edit-bulk-preview"),
     bulkInsertProgress: dialog.querySelector(".row-edit-bulk-progress"),
-    bulkInsertProgressBar: dialog.querySelector(".row-edit-bulk-progress-bar"),
-    bulkInsertProgressStatus: dialog.querySelector(
-      ".row-edit-bulk-progress-status",
+    // The progress of an import, see createImportProgressPanel()
+    bulkInsertProgressPanel: null,
+    bulkInsertFileInfo: dialog.querySelector(".row-edit-bulk-file"),
+    bulkInsertFileName: dialog.querySelector(".row-edit-bulk-file-name"),
+    bulkInsertFileRemoveButton: dialog.querySelector(
+      ".row-edit-bulk-file-remove",
     ),
+    // The file to insert rows from, if it is too large for the textarea,
+    // with the start of it and, for JSON, all of its text
+    bulkInsertFile: null,
+    bulkInsertFileSample: null,
+    bulkInsertFileText: null,
+    bulkInsertPlanCache: null,
+    // How the previewed input will be inserted, see buildBulkInsertPlan()
+    bulkInsertPlan: null,
+    // Set while rows are being inserted: {stopping, asking}
+    bulkInsertRunning: null,
     bulkInsertConflictField: dialog.querySelector(".row-edit-bulk-conflict"),
     bulkInsertConflictSelect: dialog.querySelector(
       ".row-edit-bulk-conflict-mode",
@@ -2994,11 +3202,8 @@ function createRowEditDialogState(modal, dialog, manager) {
     bulkInsertColumns: [],
     bulkInsertTemplateColumns: [],
     bulkInsertColumnDetails: [],
-    bulkInsertPreviewRows: null,
     bulkInsertPreviewReady: false,
     bulkInsertInserted: false,
-    bulkInsertInsertedCount: 0,
-    bulkInsertMaxRows: 100,
     shouldReloadOnClose: false,
     redirectOnCloseUrl: null,
     copyTemplateResetTimer: null,
@@ -3022,6 +3227,12 @@ function bindRowEditDialogFormEvents(modal) {
   });
 
   rowEditDialogState.cancelButton.addEventListener("click", function () {
+    if (rowEditDialogState.bulkInsertRunning) {
+      // Stops once the rows being sent have been saved
+      rowEditDialogState.bulkInsertRunning.stopping = true;
+      updateRowEditDialogButtons(rowEditDialogState);
+      return;
+    }
     if (
       rowEditIsMultipleInsert(rowEditDialogState) &&
       rowEditDialogState.bulkInsertPreviewReady &&
@@ -3030,7 +3241,11 @@ function bindRowEditDialogFormEvents(modal) {
     ) {
       resetBulkInsertPreview(rowEditDialogState);
       updateRowEditDialogButtons(rowEditDialogState);
-      rowEditDialogState.bulkInsertTextarea.focus();
+      if (rowEditDialogState.bulkInsertFile) {
+        rowEditDialogState.bulkInsertFileRemoveButton.focus();
+      } else {
+        rowEditDialogState.bulkInsertTextarea.focus();
+      }
       return;
     }
     modal.requestClose("cancel");
@@ -3083,12 +3298,35 @@ function bindRowEditBulkInsertFileEvents() {
       ev.target.value = "";
     },
   );
+
+  rowEditDialogState.bulkInsertFileRemoveButton.addEventListener(
+    "click",
+    function () {
+      clearBulkInsertFile(rowEditDialogState);
+      resetBulkInsertPreview(rowEditDialogState);
+      clearRowEditDialogError(rowEditDialogState);
+      syncBulkInsertTextareaValidation(rowEditDialogState);
+      updateRowEditDialogButtons(rowEditDialogState);
+      rowEditDialogState.bulkInsertTextarea.focus();
+    },
+  );
+
+  // Start fetching the import tools as the link is about to be used. Not
+  // on focus: opening the dialog can focus the link.
+  rowEditDialogState.bulkInsertLink.addEventListener(
+    "pointerover",
+    function () {
+      loadImportTools().catch(function () {});
+    },
+  );
 }
 
 // Bulk insert: dropping a file onto the textarea, editing it, and the
 // conflict mode select
 function bindRowEditBulkInsertInputEvents() {
-  rowEditDialogState.bulkInsertTextarea.addEventListener(
+  // On the editor, so that a file can also be dropped onto the file that
+  // has taken the textarea's place
+  rowEditDialogState.bulkInsertEditor.addEventListener(
     "dragenter",
     function (ev) {
       ev.preventDefault();
@@ -3098,7 +3336,7 @@ function bindRowEditBulkInsertInputEvents() {
     },
   );
 
-  rowEditDialogState.bulkInsertTextarea.addEventListener(
+  rowEditDialogState.bulkInsertEditor.addEventListener(
     "dragover",
     function (ev) {
       ev.preventDefault();
@@ -3108,7 +3346,7 @@ function bindRowEditBulkInsertInputEvents() {
     },
   );
 
-  rowEditDialogState.bulkInsertTextarea.addEventListener(
+  rowEditDialogState.bulkInsertEditor.addEventListener(
     "dragleave",
     function () {
       rowEditDialogState.bulkInsertTextarea.classList.remove(
@@ -3117,7 +3355,7 @@ function bindRowEditBulkInsertInputEvents() {
     },
   );
 
-  rowEditDialogState.bulkInsertTextarea.addEventListener(
+  rowEditDialogState.bulkInsertEditor.addEventListener(
     "drop",
     async function (ev) {
       ev.preventDefault();
@@ -3132,14 +3370,11 @@ function bindRowEditBulkInsertInputEvents() {
     },
   );
 
-  rowEditDialogState.bulkInsertTextarea.addEventListener(
-    "dragend",
-    function () {
-      rowEditDialogState.bulkInsertTextarea.classList.remove(
-        "row-edit-bulk-drop-target",
-      );
-    },
-  );
+  rowEditDialogState.bulkInsertEditor.addEventListener("dragend", function () {
+    rowEditDialogState.bulkInsertTextarea.classList.remove(
+      "row-edit-bulk-drop-target",
+    );
+  });
 
   rowEditDialogState.bulkInsertTextarea.addEventListener("input", function () {
     resetBulkInsertPreview(rowEditDialogState);
@@ -3291,6 +3526,7 @@ function openRowInsertDialog(button, manager) {
   state.bulkInsertConflictMode = "ignore";
   state.bulkInsertLiveValidationError = null;
   state.bulkInsertTextarea.value = "";
+  clearBulkInsertFile(state);
   state.shouldReloadOnClose = false;
   state.redirectOnCloseUrl = null;
   resetBulkInsertPreview(state);

@@ -8698,3 +8698,130 @@ select.m2m-schema-input {
     font: inherit;
     margin-left: 0.5em;
 }
+
+/* SPIKE: dragging a table heading by its handle moves the whole column,
+   see column-drag.js */
+table.rows-and-columns th .column-drag-handle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    /* At the right end of the heading, whatever else is added to it */
+    float: right;
+    width: 16px;
+    height: 20px;
+    margin: 0 -4px 0 6px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: #9aa7b8;
+    cursor: grab;
+    vertical-align: middle;
+    touch-action: none;
+}
+table.rows-and-columns th .column-drag-handle:hover,
+table.rows-and-columns th .column-drag-handle:focus-visible {
+    color: #1a56db;
+    background: rgba(26, 86, 219, 0.1);
+}
+@media (max-width: 576px) {
+    /* Stacked cards have no columns to drag */
+    table.rows-and-columns th .column-drag-handle {
+        display: none;
+    }
+}
+body.column-drag-active,
+body.column-drag-active * {
+    cursor: grabbing !important;
+    user-select: none;
+    -webkit-user-select: none;
+}
+/* The other columns slide aside as the dragged one passes them */
+table.rows-and-columns.is-column-dragging > * > tr > * {
+    transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* The dragged column follows the pointer, above the rest */
+table.rows-and-columns.is-column-dragging > * > tr > .column-drag-cell {
+    position: relative;
+    z-index: 5;
+    transition: opacity 0.12s;
+    box-shadow:
+        -1px 0 0 #7fa8dc,
+        1px 0 0 #7fa8dc,
+        0 0 18px rgba(20, 40, 80, 0.22);
+}
+table.rows-and-columns.is-column-dragging > tbody > tr > td.column-drag-cell {
+    background: #fff;
+}
+table.rows-and-columns.is-column-dragging > thead > tr > th.column-drag-cell {
+    background: #c9dcf5;
+}
+/* Let go: it slides into its new place, or back */
+table.rows-and-columns.is-column-settling > * > tr > .column-drag-cell {
+    transition:
+        transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1),
+        opacity 0.12s;
+}
+/* Over the remove strip */
+table.rows-and-columns.is-column-removing > * > tr > .column-drag-cell {
+    opacity: 0.35;
+    box-shadow:
+        -1px 0 0 #d92d20,
+        1px 0 0 #d92d20;
+}
+table.rows-and-columns.is-column-removing > tbody > tr > td.column-drag-cell,
+table.rows-and-columns.is-column-removing > thead > tr > th.column-drag-cell {
+    background: #fde7e5;
+}
+.column-remove-zone {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 1000;
+    width: 96px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px;
+    border-right: 2px dashed #d92d20;
+    background: rgba(217, 45, 32, 0.14);
+    color: #b42318;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-align: center;
+    pointer-events: none;
+    transform: translateX(-100%);
+    transition:
+        transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1),
+        background 0.12s;
+}
+.column-remove-zone.is-shown {
+    transform: translateX(0);
+}
+.column-remove-zone.is-active {
+    border-right-style: solid;
+    background: #d92d20;
+    color: #fff;
+}
+.column-remove-zone-name {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 400;
+    opacity: 0;
+}
+.column-remove-zone.is-active .column-remove-zone-name {
+    opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+    table.rows-and-columns.is-column-dragging > * > tr > *,
+    table.rows-and-columns.is-column-settling > * > tr > .column-drag-cell,
+    .column-remove-zone {
+        transition: none;
+    }
+}

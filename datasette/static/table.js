@@ -444,20 +444,6 @@ function buildColumnActionItems(manager, th, options) {
     });
   }
 
-  if (options.includeChooseColumns && canChooseColumns()) {
-    columnActions.push({
-      label: "Choose columns",
-      menuGroupStart: true,
-      href: "#",
-      onClick:
-        options.onChooseColumns ||
-        function (ev) {
-          ev.preventDefault();
-          openColumnChooser();
-        },
-    });
-  }
-
   if (canSetColumnType() && getSetColumnTypeConfig(column)) {
     columnActions.push({
       label: setColumnTypeActionLabel(column),
@@ -587,13 +573,7 @@ const initDatasetteTable = function (manager) {
     heading.textContent = th.dataset.column;
     menu.setAttribute("aria-label", "Actions for column " + th.dataset.column);
     var actionState = manager.columnActions.buildColumnActionState(th, {
-      includeChooseColumns: true,
       includeShowAllColumns: true,
-      onChooseColumns: function (ev) {
-        ev.preventDefault();
-        closeMenu();
-        openColumnChooser();
-      },
       onSetColumnType: function (ev) {
         ev.preventDefault();
         closeMenu();
@@ -1506,6 +1486,7 @@ function showColumnsInPlace(cols) {
   rememberShownColumnParams();
   columnsChangedInPlace = true;
   updatePageColumns();
+  updateColumnsButton();
   table.dispatchEvent(
     new CustomEvent("datasette-columns-changed", {
       bubbles: true,
@@ -1513,6 +1494,45 @@ function showColumnsInPlace(cols) {
     }),
   );
   return true;
+}
+
+/** The "Columns" button above the table says how many columns are shown
+    when they are not the default ones, and where that choice came from:
+    "saved", the columns remembered in this browser, or "from link", the
+    columns of the link that was followed */
+function updateColumnsButton() {
+  var button = document.querySelector(".columns-button");
+  if (!button) return;
+  var params = new URLSearchParams(location.search);
+  var custom = params.has("_col") || params.has("_nocol");
+  var shown = shownColumnValues();
+  var total = button.dataset.columnsTotal;
+  var count = button.querySelector(".columns-button-count");
+  var source = button.querySelector(".columns-button-source");
+  count.textContent = shown.length + " of " + total;
+  count.hidden = !custom;
+  var saved = savedColumnLayout();
+  var isSaved =
+    custom &&
+    saved &&
+    saved.length === shown.length &&
+    saved.every(function (value, i) {
+      return value === shown[i];
+    });
+  source.textContent = isSaved ? "saved" : "from link";
+  source.hidden = !custom;
+  button.classList.toggle("is-custom", custom);
+  button.title = custom
+    ? "Showing " +
+      shown.length +
+      " of " +
+      total +
+      " columns, " +
+      (isSaved
+        ? "as saved in this browser for this table"
+        : "chosen by the link you followed") +
+      ". Click to change them or reset to the default."
+    : "Choose which columns to show, and in what order";
 }
 
 /** Show exactly cols, in order, in place if possible, otherwise by going to
@@ -1715,3 +1735,9 @@ document.addEventListener("datasette_init", function (evt) {
   addButtonsToFilterRows(manager);
   initAutocompleteForFilterValues(manager);
 });
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", updateColumnsButton);
+} else {
+  updateColumnsButton();
+}

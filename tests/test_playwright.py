@@ -3684,15 +3684,19 @@ def test_column_menu_actions_and_dialog_focus(page, datasette_server):
 
     page.goto(datasette_server + "data/projects")
     trigger = page.locator('th[data-column="title"] .column-menu-trigger')
-    trigger.click()
     panel = page.locator("#column-actions-menu")
-    panel.get_by_role("menuitem", name="Choose columns", exact=True).click()
+    # Choosing columns is the "Columns" button above the table, not an item
+    # in each column's menu
+    trigger.click()
+    expect(panel.get_by_role("menuitem", name="Choose columns")).to_have_count(0)
+    page.keyboard.press("Escape")
+    columns_button = page.locator(".table-tools .columns-button")
+    columns_button.click()
     dialog = page.locator("column-chooser dialog")
     expect(dialog).to_be_visible()
-    expect(panel).not_to_be_visible()
     page.keyboard.press("Escape")
     expect(dialog).not_to_be_visible()
-    expect(trigger).to_be_focused()
+    expect(columns_button).to_be_focused()
     trigger.click()
     panel.get_by_role("menuitem", name="Sort descending", exact=True).click()
     expect(page).to_have_url(datasette_server + "data/projects?_sort_desc=title")

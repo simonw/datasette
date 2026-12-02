@@ -169,7 +169,6 @@ function initMobileColumnActions(manager) {
     headers.forEach((th, index) => {
       var sectionId = `mobile-column-actions-${index}`;
       var actionState = manager.columnActions.buildColumnActionState(th, {
-        includeChooseColumns: false,
         includeShowAllColumns: false,
       });
       var section = document.createElement("section");

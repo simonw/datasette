@@ -2100,6 +2100,33 @@ a.quiet-button:visited {
     transition: color 0.12s;
 }
 
+/* "Columns": highlighted when a custom set of columns is shown */
+.columns-button-count {
+    font-variant-numeric: tabular-nums;
+}
+.columns-button-count::before {
+    content: "·";
+    margin-right: 0.35rem;
+    color: #8a9bb0;
+}
+.columns-button-source {
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    background: #dbe7fb;
+    color: #1949b8;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1.5;
+}
+.quiet-button.columns-button.is-custom {
+    border-color: #9cbcef;
+    background: #f1f6fe;
+    color: #1949b8;
+}
+.quiet-button.columns-button.is-custom svg {
+    color: #1949b8;
+}
+
 .quiet-button:hover,
 a.quiet-button:hover,
 .quiet-button:focus-visible {

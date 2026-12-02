@@ -361,6 +361,8 @@
     templateInput.placeholder = "{first_name} {last_name}";
     templateInput.spellcheck = false;
     templateInput.autocomplete = "off";
+    // Not a login field, so 1Password should not offer to fill it
+    templateInput.setAttribute("data-1p-ignore", "");
     var templateError = document.createElement("p");
     templateError.className = "set-label-column-template-error";
     templateError.hidden = true;

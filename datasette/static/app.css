@@ -6566,7 +6566,9 @@ button.column-menu-trigger[aria-expanded="true"] {
     textarea.row-edit-input,
     .row-edit-bulk-textarea,
     :where(dialog.table-create-dialog) .table-create-data-textarea,
-    datasette-autocomplete input[type="text"] {
+    datasette-autocomplete input[type="text"],
+    .set-label-column-select,
+    .set-label-column-template {
         font-size: 16px;
     }
 }

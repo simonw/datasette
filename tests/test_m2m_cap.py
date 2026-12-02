@@ -231,3 +231,13 @@ async def test_relationships_beyond_the_limit_cost_nothing(monkeypatch):
     large = await measure(30, "/data/hub/1")
     assert small["displayed"] == large["displayed"] == 10
     assert large["allowed"] - small["allowed"] == 30 - 12
+    # A URL that chooses columns, as a remembered layout does, resolves the
+    # relationships it names and no others
+    for path in (
+        "/data/hub?_col=id",
+        "/data/hub?_col=id&_col=m2m:j11",
+        "/data/hub.json?_col=id&_col=m2m:j11&_extra=m2m",
+    ):
+        small = await measure(12, path)
+        large = await measure(30, path)
+        assert small["displayed"] == large["displayed"] <= 11, path

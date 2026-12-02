@@ -45,6 +45,10 @@ class RelSelection:
     def active(self):
         return self.explicit is not None or bool(self.hidden)
 
+    def listed(self):
+        "Every ``(kind, name)`` that ``?_col=`` or ``?_nocol=`` names"
+        return list(self.explicit or []) + sorted(self.hidden)
+
 
 def is_relationship_value(value):
     "True for a ``?_col=`` or ``?_nocol=`` value that names a relationship column"
@@ -151,27 +155,26 @@ class TableRelationships:
 
         return list(await self._once("default_m2m", fn))
 
-    async def available_m2m(self):
+    async def named_m2m(self, names):
         """
-        Every many-to-many relationship that can be shown: those in the
-        ``m2m`` configuration list if there is one, otherwise every one
-        detected, including those beyond the first
-        ``M2M_DETECTED_DISPLAY_LIMIT``.
+        ``{name: relationship}`` for those of ``names`` that can be shown:
+        the default ones, and without an ``m2m`` configuration list any
+        other detected relationship, including those beyond the first
+        ``M2M_DETECTED_DISPLAY_LIMIT``. Only the relationships named are
+        resolved, so a ``?_col=`` URL costs no more than the default page
+        however many junction tables there are.
         """
-
-        async def fn():
-            if not self.m2m_on:
-                return []
-            m2m_config = await self._m2m_config()
-            if m2m_config is False:
-                return []
-            if isinstance(m2m_config, list):
-                return await self.default_m2m()
-            return await detected_m2m_relations_for_table(
-                self.datasette, self.request, self.db.name, self.table
-            )
-
-        return list(await self._once("available_m2m", fn))
+        by_name = {displayed.name: displayed for displayed in await self.default_m2m()}
+        m2m_config = await self._m2m_config() if self.m2m_on else False
+        if m2m_config is False or isinstance(m2m_config, list):
+            return by_name
+        for name in dict.fromkeys(names):
+            if name not in by_name:
+                for displayed in await detected_m2m_relations_for_table(
+                    self.datasette, self.request, self.db.name, self.table, name
+                ):
+                    by_name[displayed.name] = displayed
+        return by_name
 
     async def junction_names(self):
         """
@@ -265,9 +268,9 @@ class TableRelationships:
         selection = await self.selection()
         if not selection.active:
             return None
-        by_name = {
-            displayed.name: displayed for displayed in await self.available_m2m()
-        }
+        by_name = await self.named_m2m(
+            [name for kind, name in selection.listed() if kind == M2M]
+        )
         default = [displayed.name for displayed in await self.default_m2m()]
         return [by_name[name] for name in choose(M2M, by_name, default, selection)]
 

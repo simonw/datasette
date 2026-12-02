@@ -8731,7 +8731,7 @@ select.m2m-schema-input {
     margin-left: 0.5em;
 }
 
-/* SPIKE: dragging a table heading by its handle moves the whole column,
+/* Dragging a table heading by its handle moves the whole column,
    see column-drag.js */
 table.rows-and-columns th .column-drag-handle {
     display: inline-flex;
@@ -8885,7 +8885,7 @@ table.rows-and-columns.is-column-removing > thead > tr > th.column-drag-cell {
     }
 }
 
-/* SPIKE: "Saved for this table", shown after columns change, which flies
+/* "Saved for this table", shown after columns change, which flies
    into the "Columns" button, see announceColumnsSaved() in table.js */
 .columns-saved-note {
     position: fixed;

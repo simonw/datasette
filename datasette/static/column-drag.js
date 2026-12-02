@@ -1,4 +1,4 @@
-/* SPIKE: drag a table heading by its handle to move the whole column. The
+/* Drag a table heading by its handle to move the whole column. The
    other columns slide aside as it passes them, and a red strip on the left
    of the screen hides the column. Dropping moves or removes the column's
    cells without loading the page again, see showColumns() in table.js. */

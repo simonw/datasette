@@ -1722,7 +1722,7 @@ class Datasette:
 
         Datasette's own files are available as ``datasette/NAME.js``. A
         plugin's files are available as ``PLUGIN-NAME/PATH`` and at their
-        ``/-/static-plugins/`` URL, so relative imports between them work
+        ``/-/static-plugins/`` URLs, so relative imports between them work
         too. Each one maps to its URL from static(), including the hash.
         """
         if self.cache_headers and self._import_map is not None:
@@ -1734,10 +1734,16 @@ class Datasette:
         for plugin in get_plugins():
             if not plugin["static_path"]:
                 continue
+            # Plugin static files are served with the plugin's name as it
+            # is and with underscores for hyphens, see add_route() calls
+            url_names = dict.fromkeys(
+                (plugin["name"], plugin["name"].replace("-", "_"))
+            )
             for path in _import_map_files(plugin["static_path"]):
                 url = self.static(path, plugin=plugin["name"])
                 imports[f"{plugin['name']}/{path}"] = url
-                imports[self.urls.static_plugins(plugin["name"], path)] = url
+                for url_name in url_names:
+                    imports[self.urls.static_plugins(url_name, path)] = url
         import_map = {"imports": imports}
         if self.cache_headers:
             self._import_map = import_map

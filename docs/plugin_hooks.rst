@@ -2078,13 +2078,15 @@ Plugins can also return button actions for JavaScript-backed interactions:
         "description": "Show a dialog without leaving this page.",
         "attrs": {
             "aria-label": "Open custom dialog",
-            "data-plugin-action": "open-custom-dialog",
+            "data-ds-module": "datasette-custom-dialog/dialog.js",
         },
     }
 
-These are rendered as ``<button type="button" class="button-as-link action-menu-button" role="menuitem" tabindex="-1">``. The optional ``attrs`` dictionary is added to the button, and is useful for ``data-*`` attributes that your plugin's JavaScript can use to attach event handlers.
+These are rendered as ``<button type="button" class="button-as-link action-menu-button" role="menuitem" tabindex="-1">``. The optional ``attrs`` dictionary is added to the button, and is useful for ``data-*`` attributes that your plugin's JavaScript can use.
 
-Here is a minimal plugin example that adds a button to a table page and loads JavaScript to handle clicks on that button:
+A ``data-ds-module`` attribute names a JavaScript module from your plugin's ``static/`` directory that Datasette loads the first time the button is clicked, then calls with the button - see :ref:`javascript_data_ds_module`. Your plugin does not need to load any JavaScript up front.
+
+Here is a minimal plugin example that adds a button to a table page, with JavaScript to handle clicks on that button:
 
 .. code-block:: python
 
@@ -2100,35 +2102,24 @@ Here is a minimal plugin example that adds a button to a table page and loads Ja
                 "description": "Open a JavaScript-powered plugin action.",
                 "attrs": {
                     "aria-label": "Show table name",
-                    "data-plugin-action": "show-table-name",
+                    "data-ds-module": "datasette-show-table/show-table.js",
                     "data-database": database,
                     "data-table": table,
                 },
             }
         ]
 
-
-    @hookimpl
-    def extra_js_urls(datasette):
-        return [
-            datasette.static(
-                "show-table.js", plugin="datasette_show_table"
-            )
-        ]
-
-The ``static/show-table.js`` file in that plugin could look like this:
+The ``static/show-table.js`` file in that ``datasette-show-table`` plugin could look like this:
 
 .. code-block:: javascript
 
-    document.addEventListener("click", (event) => {
-      const button = event.target.closest(
-        "button[data-plugin-action='show-table-name']"
-      );
-      if (!button) {
-        return;
-      }
-      alert(`${button.dataset.database}.${button.dataset.table}`);
-    });
+    import { DatasetteModal } from "datasette/modal.js";
+
+    export default function showTableName(button) {
+      DatasetteModal.alert({
+        message: `${button.dataset.database}.${button.dataset.table}`,
+      });
+    }
 
 They can alternatively return an ``async def`` awaitable function which, when called, returns a list of those menu items.
 

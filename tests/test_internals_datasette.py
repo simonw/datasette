@@ -184,6 +184,7 @@ def test_import_map(tmp_path, monkeypatch):
     ds = Datasette()
     ds._settings["base_url"] = "/prefix/"
     plugin_urls = "/prefix/-/static-plugins/datasette-cluster-map/"
+    underscore_urls = "/prefix/-/static-plugins/datasette_cluster_map/"
     map_js = plugin_urls + "map.js?_hash=" + _sha(b"import './lib/util.js';")
     util_js = plugin_urls + "lib/util.js?_hash=" + _sha(b"export {};")
     assert ds.import_map() == {
@@ -193,8 +194,10 @@ def test_import_map(tmp_path, monkeypatch):
             + _sha(b"export {};"),
             "datasette-cluster-map/lib/util.js": util_js,
             plugin_urls + "lib/util.js": util_js,
+            underscore_urls + "lib/util.js": util_js,
             "datasette-cluster-map/map.js": map_js,
             plugin_urls + "map.js": map_js,
+            underscore_urls + "map.js": map_js,
         }
     }
 

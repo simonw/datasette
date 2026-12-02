@@ -561,7 +561,7 @@ Returns the `import map <https://developer.mozilla.org/en-US/docs/Web/HTML/Refer
 It maps a name for each ``.js``, ``.mjs`` and ``.css`` file in Datasette's static directory and in each plugin's ``static/`` directory to that file's :ref:`cache-busted URL <datasette_static>`:
 
 - Datasette's own files are named ``datasette/FILENAME``, for example ``datasette/modal.js``.
-- A plugin's files are named ``PLUGIN-NAME/PATH``, for example ``datasette-cluster-map/map.js``. They are also mapped from their ``/-/static-plugins/PLUGIN-NAME/PATH`` URL, so a relative ``import`` from one of a plugin's modules to another gets the cache-busted URL too.
+- A plugin's files are named ``PLUGIN-NAME/PATH``, using the plugin's name as listed by ``/-/plugins``, for example ``datasette-cluster-map/map.js``. They are also mapped from their ``/-/static-plugins/PLUGIN-NAME/PATH`` URLs, with hyphens or underscores, so a relative ``import`` from one of a plugin's modules to another gets the cache-busted URL too.
 
 See :ref:`javascript_modules` for how to use it.
 

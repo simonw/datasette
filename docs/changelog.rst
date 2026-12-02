@@ -4,8 +4,10 @@
 Changelog
 =========
 
-Unreleased
-----------
+.. _v1_0_a47:
+
+1.0a47 (2026-12-02)
+-------------------
 
 Choosing and moving table columns
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -505,3 +505,33 @@ async def test_label_sql_for_table(ds):
         (2, "blog: entry"),
         (3, "blog: tag"),
     ]
+
+
+async def test_label_template_cannot_inject_sql():
+    # Literal text and column names in a template are escaped in the label's
+    # SQL, so neither can break out of it. The text is shown as it is.
+    ds = Datasette()
+    db = ds.add_memory_database("label_templates_injection", name="data")
+    await db.execute_write_script("""
+        create table "we""ird] name" (
+            id integer primary key, "a""b" text, "c]d" text
+        );
+        insert into "we""ird] name" values (1, 'x', 'y');
+        create table canary (id integer primary key);
+    """)
+    await ds.invoke_startup()
+    template = "{a\"b}') ; drop table canary; -- \" ] {c]d} 'quoted'"
+    await ds.set_label_column("data", 'we"ird] name', template)
+    label_sql = await db.label_sql_for_table('we"ird] name', alias="t")
+    results = await db.execute(f'select {label_sql} from "we""ird] name" t')
+    expected = "x') ; drop table canary; -- \" ] y 'quoted'"
+    assert results.single_value() == expected
+    # The same label through autocomplete, where the search text is a
+    # parameter and the label expression is used in where and order by
+    response = await ds.client.get(
+        "/data/we~22ird~5D~20name/-/autocomplete?q=drop table"
+    )
+    assert response.json()["rows"] == [
+        {"pks": {"id": 1}, "path": "1", "label": expected}
+    ]
+    assert await db.table_exists("canary")

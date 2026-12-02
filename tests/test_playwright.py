@@ -9857,69 +9857,6 @@ def test_m2m_edit_dialog_unique_pair_junction_with_its_own_id(
     ]
 
 
-@pytest.fixture
-def m2m_capped_server(tmp_path):
-    # hub has 12 junction tables, more than M2M_DETECTED_DISPLAY_LIMIT
-    from .test_m2m_cap import _schema
-
-    db_path = tmp_path / "capped.db"
-    conn = sqlite3.connect(db_path)
-    try:
-        conn.executescript(_schema(12))
-        conn.commit()
-    finally:
-        conn.close()
-    port = find_free_port()
-    process = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "datasette",
-            str(db_path),
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    url = f"http://127.0.0.1:{port}/"
-    try:
-        wait_for_server(process, url)
-        yield url
-    finally:
-        process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-
-
-@pytest.mark.playwright
-def test_m2m_capped_notice_on_table_page(page, m2m_capped_server):
-    page.goto(f"{m2m_capped_server}capped/hub")
-    notice = page.locator("p.m2m-capped")
-    expect(notice).to_be_visible()
-    assert " ".join(notice.inner_text().split()) == (
-        "Showing at most 10 of the 12 many-to-many relationships detected for "
-        "this table. To choose which are shown, list them in the table's m2m "
-        "configuration."
-    )
-    headers = page.locator("th[data-m2m]")
-    expect(headers).to_have_count(10)
-    assert headers.first.get_attribute("data-m2m") == "j00"
-    assert headers.last.get_attribute("data-m2m") == "j09"
-    # The notice comes before the table
-    assert page.evaluate("""() => {
-        const notice = document.querySelector("p.m2m-capped");
-        const table = document.querySelector("table.rows-and-columns");
-        return !!(notice.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING);
-    }""")
-
-
 @pytest.mark.playwright
 def test_set_label_column_dialog(page, datasette_server_set_label_column):
     from playwright.sync_api import expect

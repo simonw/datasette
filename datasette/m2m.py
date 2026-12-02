@@ -289,20 +289,6 @@ class M2MUnavailable(dict):
         self.error = error
 
 
-class M2MCapped(dict):
-    """
-    The value of the ``m2m`` extra for a table that has more relationships
-    than ``M2M_DETECTED_DISPLAY_LIMIT`` and no ``m2m`` configuration list,
-    so that only the first ones are included. ``capped`` is the number of
-    relationships detected, see ``m2m_detected_count()``. Responses report
-    it as a top-level ``m2m_capped`` key.
-    """
-
-    def __init__(self, data, capped):
-        super().__init__(data)
-        self.capped = capped
-
-
 def m2m_failed(exc, what="detect many-to-many relationships"):
     """
     Log ``exc``, raised while finding relationships for a page that should
@@ -1649,30 +1635,6 @@ async def _candidate_relationships(db, table):
         else:
             candidates.append((junction, None, False))
     return candidates
-
-
-async def m2m_detected_count(datasette, database, table):
-    """
-    The number of relationships detected for ``table``, if it has no ``m2m``
-    configuration list and more than ``M2M_DETECTED_DISPLAY_LIMIT`` of them,
-    so that only the first ones are shown. Otherwise None.
-
-    This counts candidates in the cached foreign key index, without
-    permission checks, so it can include relationships that the actor
-    cannot see or that are not shown for another reason, such as an
-    unindexed repeatable junction table.
-    """
-    db = datasette.get_database(database)
-    if not await db.table_exists(table):
-        return None
-    if len(await db.primary_keys(table)) != 1:
-        return None
-    config = (await datasette.table_config(database, table)) or {}
-    m2m_config = config.get("m2m")
-    if m2m_config is False or isinstance(m2m_config, list):
-        return None
-    count = len(await _candidate_relationships(db, table))
-    return count if count > M2M_DETECTED_DISPLAY_LIMIT else None
 
 
 async def detected_m2m_relations_for_table(

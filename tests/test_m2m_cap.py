@@ -66,25 +66,18 @@ def _headers(ds):
 
 
 EXPECTED = [f"j{i:02d}" for i in range(10)]
-NOTICE = (
-    "Showing at most 10 of the 12 many-to-many relationships detected for "
-    "this table. To choose which are shown, list them in the table's m2m "
-    "configuration."
-)
 
 
 def test_limit_is_ten():
     assert M2M_DETECTED_DISPLAY_LIMIT == 10
 
 
-async def test_table_page_shows_first_ten_with_notice():
+async def test_table_page_shows_first_ten():
     ds = await _ds()
     response = await ds.client.get("/data/hub")
     assert response.status_code == 200
     soup = Soup(response.text, "html.parser")
     assert [th["data-m2m"] for th in soup.select("th[data-m2m]")] == EXPECTED
-    notice = soup.select_one("p.m2m-capped")
-    assert " ".join(notice.text.split()) == NOTICE
     # The filter form still offers the relationships that are not shown, as
     # it does for relationships a configuration list leaves out
     values = {option.get("value") for option in soup.select("option")}
@@ -95,36 +88,35 @@ async def test_json_m2m_extra_is_capped():
     ds = await _ds()
     data = (await ds.client.get("/data/hub.json?_extra=m2m")).json()
     assert list(data["m2m"]) == EXPECTED
-    assert data["m2m_capped"] == 12
     data = (await ds.client.get("/data/hub/1.json?_extra=m2m")).json()
     assert list(data["m2m"]) == EXPECTED
-    assert data["m2m_capped"] == 12
-    # Not without the m2m extra
-    data = (await ds.client.get("/data/hub.json")).json()
-    assert "m2m_capped" not in data
 
 
-async def test_row_page_shows_first_ten_with_notice():
+async def test_row_page_shows_first_ten():
     ds = await _ds()
     response = await ds.client.get("/data/hub/1")
     soup = Soup(response.text, "html.parser")
     assert [
         div["data-m2m"] for div in soup.select("div.row-m2m-relationship[data-m2m]")
     ] == EXPECTED
-    notice = soup.select_one(".row-m2m p.m2m-capped")
-    assert " ".join(notice.text.split()) == NOTICE
+
+
+async def test_col_shows_relationships_beyond_the_limit():
+    ds = await _ds()
+    response = await ds.client.get("/data/hub?_col=id&_col=m2m:j11")
+    assert response.status_code == 200
+    soup = Soup(response.text, "html.parser")
+    assert [th["data-m2m"] for th in soup.select("th[data-m2m]")] == ["j11"]
 
 
 @pytest.mark.parametrize("count", (9, 10))
-async def test_no_notice_up_to_the_limit(count):
+async def test_all_shown_up_to_the_limit(count):
     ds = await _ds(count)
     response = await ds.client.get("/data/hub")
     soup = Soup(response.text, "html.parser")
     assert len(soup.select("th[data-m2m]")) == count
-    assert soup.select_one("p.m2m-capped") is None
     data = (await ds.client.get("/data/hub.json?_extra=m2m")).json()
     assert len(data["m2m"]) == count
-    assert "m2m_capped" not in data
 
 
 async def test_relationships_beyond_the_limit_still_work():
@@ -178,21 +170,17 @@ async def test_configured_list_is_not_capped():
     ds = await _ds(m2m=list(reversed(names)))
     data = (await ds.client.get("/data/hub.json?_extra=m2m")).json()
     assert list(data["m2m"]) == list(reversed(names))
-    assert "m2m_capped" not in data
     response = await ds.client.get("/data/hub")
     soup = Soup(response.text, "html.parser")
     assert len(soup.select("th[data-m2m]")) == 12
-    assert soup.select_one("p.m2m-capped") is None
 
 
 async def test_m2m_false_shows_none():
     ds = await _ds(m2m=False)
     data = (await ds.client.get("/data/hub.json?_extra=m2m")).json()
     assert data["m2m"] == {}
-    assert "m2m_capped" not in data
     soup = Soup((await ds.client.get("/data/hub")).text, "html.parser")
     assert soup.select("th[data-m2m]") == []
-    assert soup.select_one("p.m2m-capped") is None
 
 
 async def test_relationships_beyond_the_limit_cost_nothing(monkeypatch):

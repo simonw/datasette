@@ -8594,11 +8594,6 @@ select.m2m-schema-input {
     line-height: 1.4;
     margin: 4px 0 0;
 }
-.m2m-capped {
-    color: var(--muted);
-    font-size: 0.875rem;
-    margin: 0.5em 0;
-}
 
 /* The file that a table is being created from, in place of the textarea */
 :where(dialog.table-create-dialog) .table-create-data-file {

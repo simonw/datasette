@@ -12,13 +12,11 @@ from datasette.m2m import (
     M2M_PREFIX,
     M2M_ROW_DEFAULT_SIZE,
     M2M_TABLE_DEFAULT_SIZE,
-    M2MCapped,
     M2MUnavailable,
     detected_m2m_relations_for_table,
     displayed_m2m_relations_for_table,
     incoming_foreign_key_details,
     m2m_data_for_rows,
-    m2m_detected_count,
     m2m_display_available,
     m2m_failed,
     m2m_filter_ui,
@@ -1632,16 +1630,7 @@ class M2MExtra(Extra):
                 displayed_relations=selected,
                 full=full,
             )
-            if isinstance(data, M2MUnavailable) or selected is not None:
-                return data
-            # Only the first relationships were included, see m2m_capped
-            if relationships is not None:
-                capped = await relationships.capped()
-            else:
-                capped = await m2m_detected_count(
-                    context.datasette, context.db.name, context.table_name
-                )
-            return M2MCapped(data, capped) if capped else data
+            return data
         except BadRequest:
             raise
         except Exception as e:  # noqa: BLE001
@@ -1752,8 +1741,6 @@ class TableColumnsExtra(Extra):
             incoming_headers,
             incoming_cells,
         )
-        # For the table page's note, as m2m_capped
-        columns.capped = getattr(m2m, "capped", None)
         return columns
 
 
@@ -1952,19 +1939,11 @@ table_extra_registry = ExtraRegistry(TABLE_EXTRA_CLASSES)
 
 def _with_m2m_error(resolved):
     # A failed m2m extra is {}, with the reason as a top-level m2m_error,
-    # and the same for m2m_through as m2m_through_error. An m2m extra that
-    # has only the first of the table's relationships has the number
-    # detected as a top-level m2m_capped, which the table page also gets
-    # from the table_columns extra
+    # and the same for m2m_through as m2m_through_error
     for name in ("m2m", "m2m_through"):
         error = getattr(resolved.get(name), "error", None)
         if error:
             resolved[f"{name}_error"] = error
-    capped = getattr(resolved.get("m2m"), "capped", None) or getattr(
-        resolved.get("table_columns"), "capped", None
-    )
-    if capped:
-        resolved["m2m_capped"] = capped
     return resolved
 
 

@@ -393,9 +393,6 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 ``is_view`` - ``bool``
     Whether this resource is a view instead of a table
 
-``m2m_capped`` - ``int | None``
-    The number of many-to-many relationships detected for the table, if it has more than 10 and no ``m2m`` configuration list, so that only the first 10 are shown as columns, or None
-
 ``m2m_filters`` - ``dict``
     Many-to-many relationships for the HTML filter form: ``relations`` lists the relationships that can be chosen in its column select, each with ``name``, ``value`` (``_m2m.NAME``), ``label``, ``junction``, ``table`` and ``autocomplete_url`` keys, ``rows`` has one ``relation``, ``lookup``, ``value`` and ``label`` for each ``?_m2m.`` filter in the URL, and ``lookups`` lists the ``(lookup, display)`` operators.
 
@@ -537,9 +534,6 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 
 ``foreign_key_tables`` - ``list``
     List of tables that link to this row using foreign keys. Each item includes the foreign key fields plus ``count`` for matching rows, ``count_capped`` and ``link`` for the filtered table URL. Each ``count`` stops at 10,000, with ``count_capped`` set to ``true`` if there are more. The counts are subject to the :ref:`setting_facet_time_limit_ms` time limit: if that is exceeded every ``count`` is ``null``.
-
-``m2m_capped`` - ``int | None``
-    The number of many-to-many relationships detected for the table, if it has more than 10 and no ``m2m`` configuration list, so that only the first 10 are shown, or None
 
 ``metadata`` - ``dict``
     Metadata dictionary for the table, database or stored query. Table and row metadata include a ``columns`` dictionary mapping column names to descriptions; stored query metadata returns the stored query configuration.

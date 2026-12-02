@@ -23,7 +23,6 @@ from datasette.m2m import (
     detected_m2m_relations_for_table,
     displayed_m2m_relations_for_table,
     incoming_foreign_keys_for_table,
-    m2m_detected_count,
     m2m_display_available,
     parse_m2m_name,
 )
@@ -281,19 +280,6 @@ class TableRelationships:
             for name in choose(REF, by_name, default, await self.selection())
         ]
 
-    async def capped(self):
-        """
-        The number of many-to-many relationships detected, if only the first
-        ``M2M_DETECTED_DISPLAY_LIMIT`` are shown by default, otherwise None
-        """
-
-        async def fn():
-            if not self.m2m_on or (await self.selection()).active:
-                return None
-            return await m2m_detected_count(self.datasette, self.db.name, self.table)
-
-        return await self._once("capped", fn)
-
 
 async def table_relationships(datasette, request, db, table):
     "The ``TableRelationships`` for ``table``, one for each request"
@@ -302,15 +288,6 @@ async def table_relationships(datasette, request, db, table):
         return TableRelationships(datasette, request, db, table)
 
     return await _memoized(datasette, request, db.name, ("relationships", table), make)
-
-
-class TableColumns(list):
-    """
-    The ``table_columns`` of the table page, with the number of many-to-many
-    relationships detected as ``capped`` when only the first ones are shown
-    """
-
-    capped = None
 
 
 def table_columns(
@@ -323,7 +300,7 @@ def table_columns(
     incoming_cells,
 ):
     """
-    Every column of the table page, in order, as one ``TableColumns`` list,
+    Every column of the table page, in order, as one list,
     and a matching ``table_cells`` list for each of ``display_rows``.
 
     Each column is ``{"kind", "value", "label", "via", "header"}``: ``kind``
@@ -378,7 +355,7 @@ def table_columns(
             placed.setdefault(after[column["value"]], []).append(column)
         else:
             at_end.append(column)
-    columns = TableColumns()
+    columns = []
     for column in display_columns:
         if column["name"] == first_listed:
             columns.extend(placed.pop(None, []))

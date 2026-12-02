@@ -2438,20 +2438,20 @@ ORDER BY allowed.parent, allowed.child
             return None
         other_table, other_column = target
         db = self.databases[database]
-        label_column = await db.label_column_for_table(other_table)
-        if not label_column:
+        label_sql = await db.label_sql_for_table(other_table)
+        if not label_sql:
             return other_table, None
         labels: dict[Any, Any] = {}
         distinct_values = list({value for value in values if value is not None})
         if not distinct_values:
             return other_table, labels
         sql = """
-            select {other_column}, {label_column}
+            select {other_column}, {label}
             from {other_table}
             where {other_column} in ({placeholders})
         """.format(
             other_column=escape_sqlite(other_column),
-            label_column=escape_sqlite(label_column),
+            label=label_sql,
             other_table=escape_sqlite(other_table),
             placeholders=", ".join(["?"] * len(distinct_values)),
         )

@@ -946,6 +946,58 @@ You can override this automatic detection by specifying which column should be u
         }
 .. [[[end]]]
 
+.. _table_configuration_label_template:
+
+Label templates
+"""""""""""""""
+
+A label can combine several columns. Set ``label_column`` to a template, where ``{column}`` is replaced by the value of that column. For a Django ``django_content_type`` table, with ``app_label`` and ``model`` columns:
+
+.. [[[cog
+    config_example(cog, textwrap.dedent(
+      """
+        databases:
+          mydatabase:
+            tables:
+              django_content_type:
+                label_column: "{app_label}: {model}"
+      """).strip()
+    )
+.. ]]]
+
+.. tab:: datasette.yaml
+
+    .. code-block:: yaml
+
+        databases:
+          mydatabase:
+            tables:
+              django_content_type:
+                label_column: "{app_label}: {model}"
+
+.. tab:: datasette.json
+
+    .. code-block:: json
+
+        {
+          "databases": {
+            "mydatabase": {
+              "tables": {
+                "django_content_type": {
+                  "label_column": "{app_label}: {model}"
+                }
+              }
+            }
+          }
+        }
+.. [[[end]]]
+
+A row with ``auth`` and ``user`` in those columns is then labelled ``auth: user``. Replacing columns is all a template can do. Use ``{{`` and ``}}`` for a literal ``{`` or ``}``. A ``null`` value is replaced by an empty string, and a row whose columns in the template are all ``null`` or empty has no label, so its primary key is shown instead.
+
+``label_column`` can also be a list of columns, which are shown separated by spaces. ``["first_name", "last_name"]`` is the same as ``"{first_name} {last_name}"``.
+
+A label template cannot be used to create a new related row from just a label in the :ref:`many-to-many <many_to_many>` editor, since that needs a single column for the label. The editor's filter for linked rows searches their primary key instead of their label.
+
 .. _table_configuration_hidden:
 
 ``hidden``

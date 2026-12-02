@@ -9,6 +9,7 @@ create their own.
 """
 
 import re
+import sqlite3
 
 import pytest
 from bs4 import BeautifulSoup as Soup
@@ -336,12 +337,14 @@ async def test_autocomplete_binary_primary_key(ds_client, qs):
 def test_autocomplete_path_is_null_for_null_primary_key():
     from datasette.views.table import _autocomplete_response_rows
 
-    rows = [
-        {"id": None, "name": "n"},
-        {"id": "None", "name": "s"},
-        {"id": "", "name": "e"},
-    ]
-    assert _autocomplete_response_rows(rows, ["id"], "name") == [
+    # Rows have the primary key columns, then the label
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute(
+        "select null as id, 'n' union all select 'None', 's' "
+        "union all select '', 'e'"
+    ).fetchall()
+    assert _autocomplete_response_rows(rows, ["id"], True) == [
         {"pks": {"id": None}, "path": None, "label": "n"},
         {"pks": {"id": "None"}, "path": "None", "label": "s"},
         {"pks": {"id": ""}, "path": "$empty", "label": "e"},

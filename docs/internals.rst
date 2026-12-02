@@ -2659,7 +2659,43 @@ The ``Database`` class also provides properties and methods for introspecting th
     The name of the FTS table associated with this table, if one exists.
 
 ``await db.label_column_for_table(table)`` - string or None
-    The label column that is associated with this table - either automatically detected or using the ``"label_column"`` key in configuration, see :ref:`table_configuration_label_column`.
+    The label column that is associated with this table - either set using the ``"label_column"`` key in configuration or automatically detected, see :ref:`table_configuration_label_column`. ``None`` if the table has no label column, or if its label is a :ref:`label template <table_configuration_label_template>` that combines several columns - use ``table_label()`` for those.
+
+.. _database_table_label:
+
+``await db.table_label(table)`` - ``TableLabel`` or None
+    How the rows of this table are labelled, or ``None`` if they have no label. A ``datasette.labels.TableLabel`` has these properties and methods:
+
+    ``.column`` - string or None
+        The label column, or ``None`` if the label is a template.
+    ``.template`` - string or None
+        The label template, such as ``"{app_label}: {model}"``, or ``None`` if the label is a single column.
+    ``.columns`` - list of strings
+        The columns the label uses.
+    ``.source`` - string
+        ``"configured"`` or ``"detected"``.
+    ``.sql(alias=None)`` - string
+        A SQL expression for the label, which can be used in a ``select`` against the table. ``alias`` is the table alias to qualify its columns with.
+    ``.render(row)`` - string or None
+        The label of a row, which can be a dictionary, as text. ``None`` if the row has no label.
+
+``await db.label_sql_for_table(table, alias=None)`` - string or None
+    A SQL expression for the label of each row of this table, or ``None`` if it has no label. For a single column label that is the escaped column name, and for a :ref:`label template <table_configuration_label_template>` it builds the label text from the template's columns. Use it as it is in a ``select`` against the table, without quoting it as a column name. ``alias`` is the table alias to qualify its columns with:
+
+    .. code-block:: python
+
+        label_sql = await db.label_sql_for_table(
+            "django_content_type", alias="t"
+        )
+        if label_sql:
+            results = await db.execute(
+                f"select t.id, {label_sql} as label "
+                "from django_content_type t where t.id = ?",
+                [3],
+            )
+
+``await db.detected_label_column(table)`` - string or None
+    The label column that Datasette detects for this table, ignoring any configured label column.
 
 ``await db.foreign_keys_for_table(table)`` - list of dictionaries
     Details of columns in this table which are foreign keys to other tables. A list of dictionaries where each dictionary is shaped like this: ``{"column": string, "other_table": string, "other_column": string}``.

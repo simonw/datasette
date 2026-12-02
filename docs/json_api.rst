@@ -897,7 +897,7 @@ The available table extras are listed below.
         false
 
 ``expandable_columns``
-    List of foreign key columns that can be expanded with labels. Each item is a ``(foreign_key, label_column)`` pair where ``foreign_key`` is the SQLite foreign key dictionary and ``label_column`` is the label column in the referenced table, or ``None``. (See :ref:`expand_foreign_keys` for how to expand these labels.)
+    List of foreign key columns that can be expanded with labels. Each item is a ``(foreign_key, label_column)`` pair where ``foreign_key`` is the SQLite foreign key dictionary and ``label_column`` is the label column in the referenced table, its label template if the label combines several columns, or ``None``. (See :ref:`expand_foreign_keys` for how to expand these labels.)
 
     ``GET /fixtures/facetable.json?_extra=expandable_columns``
 
@@ -967,6 +967,7 @@ The available table extras are listed below.
             "other_column": "pk",
             "near_column": "attraction_id",
             "label_column": "name",
+            "label_template": null,
             "can_add": false,
             "can_remove": false,
             "can_update": false,
@@ -1407,6 +1408,7 @@ The following extras are available for row JSON responses.
             "other_column": "pk",
             "near_column": "attraction_id",
             "label_column": "name",
+            "label_template": null,
             "can_add": false,
             "can_remove": false,
             "can_update": false,
@@ -1675,6 +1677,7 @@ The m2m extra
           "other_column": "id",
           "near_column": "movie_id",
           "label_column": "tag",
+          "label_template": null,
           "can_add": true,
           "can_remove": true,
           "can_update": true,
@@ -1756,14 +1759,14 @@ Each relationship is keyed by its :ref:`name <many_to_many_names>` and has the f
     The column in the related table that ``column`` refers to.
 ``other_column_is_pk``
     ``true`` if ``other_column`` is the primary key of the related table.
-``label_column``
-    The :ref:`label column <table_configuration_label_column>` of the related table, or ``null`` if it does not have one.
+``label_column`` and ``label_template``
+    The :ref:`label column <table_configuration_label_column>` of the related table, or ``null`` if it does not have one. If its label is a template that combines several columns, ``label_column`` is ``null`` and ``label_template`` is the template, such as ``"{app_label}: {model}"``, otherwise ``label_template`` is ``null``.
 ``autocomplete_url``
     The :ref:`autocomplete endpoint <TableAutocompleteView>` for searching the related table for rows to link, or ``null`` if ``other_column`` is not its primary key.
 ``can_add``, ``can_remove`` and ``can_update``
     Whether the current actor can add links, remove them, or change their extra columns, which requires the :ref:`actions_insert_row`, :ref:`actions_delete_row` or :ref:`actions_update_row` permission on the junction table. All three are ``false`` in an immutable database, and for a relationship through a :ref:`repeatable junction table <many_to_many_repeatable>` (``junction_kind`` is ``repeatable``) unless the relationship is listed in the :ref:`m2m table configuration <table_configuration_m2m>`.
 ``can_create`` and ``create_label_column``
-    ``can_create`` is ``true`` if the current actor can create a new row of the related table from just a label, and link it, using a :ref:`create item <M2MWriteView_create>` in the link API. ``create_label_column`` is the column that the label is for, the related table's :ref:`label column <table_configuration_label_column>`, if rows can be created from a label, otherwise ``null``. Creating needs ``can_add``, the :ref:`actions_insert_row` permission on the related table, and a related table that a row can be made for from its label alone: it has a label column, its primary key is the single column ``other_column``, which is either an ``INTEGER`` primary key that SQLite assigns or the label column itself (such as a ``slug text primary key``), and every other column can be null, has a default or is generated. :ref:`Extra columns <many_to_many_extra_columns>` of the junction table that are required do not stop it, since they are set for the new link.
+    ``can_create`` is ``true`` if the current actor can create a new row of the related table from just a label, and link it, using a :ref:`create item <M2MWriteView_create>` in the link API. ``create_label_column`` is the column that the label is for, the related table's :ref:`label column <table_configuration_label_column>`, if rows can be created from a label, otherwise ``null``. Creating needs ``can_add``, the :ref:`actions_insert_row` permission on the related table, and a related table that a row can be made for from its label alone: it has a label column, not a label template, its primary key is the single column ``other_column``, which is either an ``INTEGER`` primary key that SQLite assigns or the label column itself (such as a ``slug text primary key``), and every other column can be null, has a default or is generated. :ref:`Extra columns <many_to_many_extra_columns>` of the junction table that are required do not stop it, since they are set for the new link.
 ``extra_columns``
     The junction table's :ref:`extra columns <many_to_many_extra_columns>`, such as a ``role``, or an empty list if it has none. Each one is an object with the column's ``name``, its declared ``type`` (an empty string if it has none), ``notnull`` (``true`` if the column is ``NOT NULL``), ``has_default`` (``true`` if it has a default value), ``default`` (the default as a SQL expression, or ``null``), ``sqlite_type`` (the type affinity, such as ``TEXT``), ``column_type`` (an assigned :ref:`column type <table_configuration_column_types>` as ``{"type", "config"}``, or ``null``) and ``autocomplete_url`` (an :ref:`autocomplete endpoint <TableAutocompleteView>` if the column is a foreign key to a table with a single-column primary key, otherwise ``null``). A column that is ``notnull`` without a default must be given a value when a link is added.
 ``junction_kind``
@@ -3159,6 +3162,7 @@ Listing a table's many-to-many relationships
                         "other_column": "id",
                         "near_column": "movie_id",
                         "label_column": "tag",
+                        "label_template": null,
                         "can_add": true,
                         "can_remove": true,
                         "can_update": true,

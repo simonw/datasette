@@ -37,6 +37,91 @@ function m2mItemKey(item) {
     : m2mValueKey(item.value);
 }
 
+// The parts of a label template such as "{app_label}: {model}", as
+// {column: name} and {text: literal} objects. {{ and }} are literal braces.
+// The server has already checked the template, see datasette/labels.py
+function m2mLabelTemplateParts(template) {
+  var parts = [];
+  var text = "";
+  var i = 0;
+  while (i < template.length) {
+    var pair = template.slice(i, i + 2);
+    if (pair === "{{" || pair === "}}") {
+      text += pair[0];
+      i += 2;
+    } else if (template[i] === "{") {
+      var end = template.indexOf("}", i + 1);
+      if (text) {
+        parts.push({ text: text });
+        text = "";
+      }
+      parts.push({ column: template.slice(i + 1, end) });
+      i = end + 1;
+    } else {
+      text += template[i];
+      i += 1;
+    }
+  }
+  if (text) {
+    parts.push({ text: text });
+  }
+  return parts;
+}
+
+// The columns of the other table that its label uses
+function m2mLabelColumns(relation) {
+  if (relation.label_template) {
+    return m2mLabelTemplateParts(relation.label_template)
+      .filter(function (part) {
+        return part.column !== undefined;
+      })
+      .map(function (part) {
+        return part.column;
+      });
+  }
+  return relation.label_column ? [relation.label_column] : [];
+}
+
+function m2mLabelValueText(value) {
+  if (value === null || typeof value === "undefined") {
+    return "";
+  }
+  if (typeof value === "object" && value.$base64) {
+    // Binary, as "binary 0102" like the server's labels
+    var bytes = atob(value.encoded);
+    var hex = "";
+    for (var i = 0; i < bytes.length; i++) {
+      hex += bytes.charCodeAt(i).toString(16).padStart(2, "0");
+    }
+    return "binary " + hex;
+  }
+  return String(value);
+}
+
+// The label of a row of the other table, from its label column or label
+// template, or null if it has none
+function m2mRowLabel(relation, row) {
+  if (relation.label_template) {
+    var parts = m2mLabelTemplateParts(relation.label_template);
+    var empty = parts.every(function (part) {
+      return (
+        part.column === undefined || m2mLabelValueText(row[part.column]) === ""
+      );
+    });
+    if (empty) {
+      return null;
+    }
+    return parts
+      .map(function (part) {
+        return part.column === undefined
+          ? part.text
+          : m2mLabelValueText(row[part.column]);
+      })
+      .join("");
+  }
+  return relation.label_column ? row[relation.label_column] : null;
+}
+
 function m2mDisplayLabel(label, value) {
   if (label === null || typeof label === "undefined" || label === "") {
     return String(value);
@@ -286,9 +371,11 @@ function m2mLinkedRowsUrl(editor, options) {
   url.searchParams.set("_size", String(options.size || M2M_EDITOR_PAGE_SIZE));
   url.searchParams.set("_sort_desc", otherColumn);
   url.searchParams.append("_col", otherColumn);
-  if (relation.label_column && relation.label_column !== otherColumn) {
-    url.searchParams.append("_col", relation.label_column);
-  }
+  m2mLabelColumns(relation).forEach(function (column) {
+    if (column !== otherColumn) {
+      url.searchParams.append("_col", column);
+    }
+  });
   ["_nom2m", "_nocount", "_nofacet", "_nosuggest"].forEach(function (key) {
     url.searchParams.set(key, "1");
   });
@@ -298,6 +385,8 @@ function m2mLinkedRowsUrl(editor, options) {
     url.searchParams.set("_extra", "m2m_through,row_paths");
   }
   if (options.filter) {
+    // A label template combines several columns, which one filter cannot
+    // search, so the key is searched instead
     url.searchParams.set(
       (relation.label_column || otherColumn) + "__contains",
       options.filter,
@@ -347,10 +436,7 @@ function m2mItemFromTableRow(editor, row, entry) {
   );
   return {
     value: value,
-    label: m2mDisplayLabel(
-      relation.label_column ? row[relation.label_column] : null,
-      value,
-    ),
+    label: m2mDisplayLabel(m2mRowLabel(relation, row), value),
     url: m2mOtherRowUrl(editor, value),
     throughRows: through.throughRows,
     junctionRows: through.junctionRows,

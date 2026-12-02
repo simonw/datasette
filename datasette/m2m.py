@@ -23,7 +23,7 @@ import re
 import sqlite3
 import urllib.parse
 from dataclasses import dataclass, field
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import sqlite_utils
 
@@ -794,7 +794,8 @@ class DisplayedM2M:
     relation: M2MRelation
     # Text for the column header / section heading
     label: str
-    # Label column of the other table, or None to show the key values
+    # Label column of the other table, or None if it has no label or its
+    # label is a template that combines several columns
     label_column: str | None
     # Relationship name from the other table's point of view, used for the
     # /db/other?_m2m.<reverse_name>=<value> "see all" link
@@ -829,6 +830,9 @@ class DisplayedM2M:
     junction_kind: str = "plain"
     # True if the relationship is listed in the table's m2m configuration
     configured: bool = False
+    # How the other table's rows are labelled, or None to show the key
+    # values, see Database.table_label()
+    table_label: Any = None
     # The other table's label column, when a new row of the other table can
     # be created from just a label and linked, see other_table_create_rule()
     create_label_column: str | None = None
@@ -1054,13 +1058,14 @@ def _is_rowid_alias(column, without_rowid):
     return (column.type or "").strip().upper() == "INTEGER" and not without_rowid
 
 
-async def other_table_create_rule(db, relation, label_column):
+async def other_table_create_rule(db, relation, table_label):
     """
     ``(label_column, None)`` if a new row of the relationship's other table
     can be created from nothing but a value for its label column, otherwise
-    ``(None, reason)``. That needs:
+    ``(None, reason)``. ``table_label`` is the other table's
+    ``Database.table_label()``. That needs:
 
-    - a label column, see ``Database.label_column_for_table()``
+    - a label column, not a label template that combines several columns
     - a single-column primary key, which is the column the junction table
       points at, and which is either an ``INTEGER`` primary key that SQLite
       assigns, or the label column itself (a text key such as
@@ -1068,6 +1073,9 @@ async def other_table_create_rule(db, relation, label_column):
     - every other column to be nullable, have a default, or be generated
     """
     other = relation.other_table
+    if table_label and table_label.column is None:
+        return None, f"the label of {other} combines several columns"
+    label_column = table_label.column if table_label else None
     columns = [c for c in await db.table_column_details(other) if not c.hidden]
     by_name = {c.name: c for c in columns}
     if not label_column or label_column not in by_name:
@@ -1456,12 +1464,12 @@ async def _displayed_from_relation(
         can_add = bool(permissions.get("insert-row"))
         can_remove = bool(permissions.get("delete-row"))
         can_update = bool(permissions.get("update-row"))
-    label_column = await db.label_column_for_table(relation.other_table)
+    table_label = await db.table_label(relation.other_table)
     pill_columns, pill_columns_more, pill_columns_error = pill_columns_for(
         relation, extra_columns, pill_config
     )
     create_label_column, create_reason = await other_table_create_rule(
-        db, relation, label_column
+        db, relation, table_label
     )
     can_create = False
     if can_add and create_label_column:
@@ -1473,7 +1481,8 @@ async def _displayed_from_relation(
     return DisplayedM2M(
         relation=relation,
         label=label or relation.other_table,
-        label_column=label_column,
+        label_column=table_label.column if table_label else None,
+        table_label=table_label,
         reverse_name=reverse_name,
         other_column_is_pk=other_pks == [relation.other_column],
         other_column_typed=(other_column_type or "").strip().upper() in ("", "BLOB"),
@@ -1943,11 +1952,7 @@ async def fetch_m2m_items(
     keys = [key for key in dict.fromkeys(keys) if _json_key(key)]
     if not keys:
         return {}
-    label_select = (
-        f"O.{escape_sqlite(displayed.label_column)}"
-        if displayed.label_column
-        else "null"
-    )
+    label_select = displayed.table_label.sql("O") if displayed.table_label else "null"
     far = escape_sqlite(relation.far_column)
     near = escape_sqlite(relation.near_column)
     junction = escape_sqlite(relation.junction)
@@ -2110,6 +2115,11 @@ def m2m_relation_info(datasette, db, displayed):
         "other_column": relation.other_column,
         "near_column": relation.near_column,
         "label_column": displayed.label_column,
+        # The other table's label template, if its label combines several
+        # columns, in which case label_column is null
+        "label_template": (
+            displayed.table_label.template if displayed.table_label else None
+        ),
         "can_add": displayed.can_add,
         "can_remove": displayed.can_remove,
         "can_update": displayed.can_update,

@@ -20,6 +20,7 @@ import sqlite_utils
 from opentelemetry import context as otel_context_api
 from opentelemetry.trace import Status, StatusCode
 
+from .labels import LabelTemplateError, TableLabel, resolve_label
 from .permissions import _SQLITE_IDENTIFIER_CASE
 from .rows import (
     Column,
@@ -1153,12 +1154,47 @@ class Database:
 
         return await self._cached_schema_lookup(("fts_table", table), _fts_table, table)
 
-    async def label_column_for_table(self, table):
+    async def table_label(self, table) -> TableLabel | None:
+        """
+        How the rows of ``table`` are labelled, as a ``TableLabel``, or None
+        if they have no label. That is the first of:
+
+        - the ``label_column`` table configuration
+        - the label column that ``detected_label_column()`` finds
+
+        A configured label that names a column the table does not have is
+        ignored, with a warning in the log.
+        """
         configured = (await self.ds.table_config(self.name, table)).get("label_column")
-        if isinstance(configured, str) and configured:
-            column = await self._configured_label_column(table, configured)
-            if column:
-                return column
+        if configured:
+            label = await self._label_from_spec(table, configured, "configured")
+            if label:
+                return label
+        column = await self.detected_label_column(table)
+        if column:
+            return TableLabel.for_column(column, "detected")
+        return None
+
+    async def label_column_for_table(self, table):
+        """
+        The table's label column, or None if it has none or its label is a
+        template that combines several columns, see ``table_label()``
+        """
+        label = await self.table_label(table)
+        return label.column if label else None
+
+    async def label_sql_for_table(self, table, alias=None):
+        """
+        A SQL expression for the label of each row of ``table``, or None if
+        it has no label, see ``TableLabel.sql()``. Use it as it is in a
+        ``select``, without quoting it like a column name. ``alias`` is the
+        table alias to qualify its columns with.
+        """
+        label = await self.table_label(table)
+        return label.sql(alias) if label else None
+
+    async def detected_label_column(self, table):
+        "The label column Datasette detects for ``table``, or None"
 
         def column_details(conn):
             # Returns {column_name: (type, is_unique)}
@@ -1209,28 +1245,33 @@ class Database:
         # Couldn't find a label:
         return None
 
-    async def _configured_label_column(self, table, configured):
+    async def _label_from_spec(self, table, spec, source):
         """
-        The table's column named by its ``label_column`` configuration, or
-        None if it has no such column. SQLite column names are case
-        insensitive, so this returns the column's own spelling of the name.
+        The ``TableLabel`` for a ``label_column`` value, or None if it cannot
+        be used for this table
         """
         names = (await self.table_column_details(table)).names
-        for name in names:
-            if name.lower() == configured.lower():
-                return name
-        if names and (table, configured) not in self._warned_label_columns:
-            # Only once, since this is called for every page that shows the
-            # table's labels
-            self._warned_label_columns.add((table, configured))
-            logger.warning(
-                "label_column %r for table %r in database %r is not a column "
-                "of that table, so it is being ignored",
-                configured,
-                table,
-                self.name,
-            )
-        return None
+        if not names:
+            # No such table
+            return None
+        try:
+            return resolve_label(spec, names, source)
+        except LabelTemplateError as ex:
+            key = (table, repr(spec))
+            if key not in self._warned_label_columns:
+                # Only once, since this is called for every page that shows
+                # the table's labels
+                self._warned_label_columns.add(key)
+                logger.warning(
+                    "%s label_column %r for table %r in database %r is being "
+                    "ignored: %s",
+                    source,
+                    spec,
+                    table,
+                    self.name,
+                    ex,
+                )
+            return None
 
     async def foreign_keys_for_table(self, table):
         def _foreign_keys_for_table(conn):

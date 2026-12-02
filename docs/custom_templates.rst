@@ -363,7 +363,7 @@ Every column of the default table is in ``table_columns``, in the order it shows
         </div>
     {% endfor %}
 
-On the row page, the relationships are available as ``m2m_sections`` - see :ref:`template_context`.
+On the row page, the many-to-many relationships and the tables that point at the row are the ``sections`` of ``related_rows`` - see :ref:`template_context`.
 
 The stable hooks for styling or scripting this markup are the ``m2m-col`` and ``m2m-col-NAME`` classes, the ``data-m2m="NAME"`` attribute and the ``junction_url`` of each relationship. The rest of the markup and CSS for relationships is internal and may change in any release: the pill elements and their classes, the ``--m2m-*`` CSS custom properties, the functions on ``window.datasetteEditTools`` and the attributes and properties that relationship editing adds to ``<datasette-autocomplete>``.
 

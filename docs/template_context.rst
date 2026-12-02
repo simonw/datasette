@@ -541,9 +541,6 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 ``m2m_capped`` - ``int | None``
     The number of many-to-many relationships detected for the table, if it has more than 10 and no ``m2m`` configuration list, so that only the first 10 are shown, or None
 
-``m2m_sections`` - ``list``
-    Many-to-many relationships to show for this row, one dictionary per relationship with keys including ``name``, ``label``, ``junction``, ``table``, ``can_add``, ``can_remove``, ``can_update``, ``write_path_template``, ``row_path``, ``entry`` (the row's entry from the ``m2m`` extra, whose ``junction_rows_url`` the default heading links to from "via junction"), ``total_text`` and the rendered pills as ``html``.
-
 ``metadata`` - ``dict``
     Metadata dictionary for the table, database or stored query. Table and row metadata include a ``columns`` dictionary mapping column names to descriptions; stored query metadata returns the stored query configuration.
 
@@ -559,8 +556,8 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 ``query_ms`` - ``float``
     Time taken by the SQL queries for this page, in milliseconds
 
-``referenced_by`` - ``dict``
-    The ``foreign_key_tables`` shown after the many-to-many relationships in the "Related rows" section, leaving out the junction tables of those relationships: ``sections`` (tables with referencing rows, each with ``pills``, a list of ``label`` and ``url`` dictionaries for the first of those rows, or None if they could not be read in time), ``empty`` (tables with no referencing rows) and ``empty_names`` (those tables as names for a sentence, with ``(column)`` added for a table that points at this one through more than one column).
+``related_rows`` - ``dict``
+    The "Related rows" section: ``sections``, the many-to-many relationships and then the tables with rows that point at this one through a foreign key, leaving out the junction tables of those relationships, and ``empty_names``, the tables with no rows that point here, as names for a sentence, with ``(column)`` added for a table that points here through more than one column. Every section has ``kind`` (``m2m`` or ``ref``), ``label``, ``via``, ``via_url``, ``total_text``, ``total_url`` and the rendered pills as ``html``. A many-to-many section also has ``name``, ``junction``, ``table``, ``can_add``, ``can_remove``, ``can_update``, ``write_path_template``, ``row_path`` and ``entry`` (the row's entry from the ``m2m`` extra), and a table that points here has ``table`` and ``column``.
 
 ``renderer_options`` - ``dict``
     Dictionary mapping output format names to the ``label``, ``description``, ``is_binary`` and ``is_webpage`` options their :ref:`plugin_register_output_renderer` plugin hook set, used by the export dialog.

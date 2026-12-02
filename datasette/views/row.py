@@ -26,7 +26,7 @@ from datasette.m2m import (
 )
 from datasette.m2m_html import row_m2m_sections
 from datasette.plugins import pm
-from datasette.referenced_by import referenced_by_sections
+from datasette.referenced_by import related_rows
 from datasette.resources import TableResource
 from datasette.rows import label_rows
 from datasette.utils import (
@@ -128,19 +128,14 @@ class RowContext(Context):
             "help": "Custom template names that were considered for displaying this row's table, in lookup order."
         }
     )
-    m2m_sections: list = field(
+    related_rows: dict = field(
         metadata={
-            "help": 'Many-to-many relationships to show for this row, one dictionary per relationship with keys including ``name``, ``label``, ``junction``, ``table``, ``can_add``, ``can_remove``, ``can_update``, ``write_path_template``, ``row_path``, ``entry`` (the row\'s entry from the ``m2m`` extra, whose ``junction_rows_url`` the default heading links to from "via junction"), ``total_text`` and the rendered pills as ``html``.'
+            "help": 'The "Related rows" section: ``sections``, the many-to-many relationships and then the tables with rows that point at this one through a foreign key, leaving out the junction tables of those relationships, and ``empty_names``, the tables with no rows that point here, as names for a sentence, with ``(column)`` added for a table that points here through more than one column. Every section has ``kind`` (``m2m`` or ``ref``), ``label``, ``via``, ``via_url``, ``total_text``, ``total_url`` and the rendered pills as ``html``. A many-to-many section also has ``name``, ``junction``, ``table``, ``can_add``, ``can_remove``, ``can_update``, ``write_path_template``, ``row_path`` and ``entry`` (the row\'s entry from the ``m2m`` extra), and a table that points here has ``table`` and ``column``.'
         }
     )
     m2m_capped: int | None = field(
         metadata={
             "help": "The number of many-to-many relationships detected for the table, if it has more than 10 and no ``m2m`` configuration list, so that only the first 10 are shown, or None"
-        }
-    )
-    referenced_by: dict = field(
-        metadata={
-            "help": 'The ``foreign_key_tables`` shown after the many-to-many relationships in the "Related rows" section, leaving out the junction tables of those relationships: ``sections`` (tables with referencing rows, each with ``pills``, a list of ``label`` and ``url`` dictionaries for the first of those rows, or None if they could not be read in time), ``empty`` (tables with no referencing rows) and ``empty_names`` (those tables as names for a sentence, with ``(column)`` added for a table that points at this one through more than one column).'
         }
     )
     row_actions: list = field(
@@ -363,14 +358,13 @@ class RowView(BaseView):
                     database=context["database"],
                     database_color=context["database_color"],
                     foreign_key_tables=context["foreign_key_tables"],
-                    m2m_sections=context["m2m_sections"],
                     m2m_capped=context["m2m_capped"],
-                    referenced_by=await referenced_by_sections(
+                    related_rows=await related_rows(
                         self.ds,
                         context["database"],
                         context["primary_key_values"][0],
-                        context["foreign_key_tables"],
                         context["m2m_sections"],
+                        context["foreign_key_tables"],
                     ),
                     metadata=context["metadata"],
                     primary_keys=context["primary_keys"],

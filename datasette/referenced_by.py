@@ -1,51 +1,93 @@
 """
-Tables with foreign keys that point at a row, shown in the row page's
-"Related rows" section after its many-to-many relationships: one block per
-referencing table, with a pill for each of the first rows that point at
-this row.
+Rows of other tables that point at a row through a foreign key: the pills
+in the table page's columns for them and in the row page's "Related rows"
+section, which this also builds, see ``related_rows()``.
 """
 
+import json
+import urllib.parse
 from dataclasses import dataclass
 
 from datasette.database import QueryInterrupted
-from datasette.m2m import M2M_ROW_DEFAULT_SIZE
+from datasette.m2m import M2M_COUNT_CAP, M2M_ROW_DEFAULT_SIZE
+from datasette.m2m_html import m2m_items_html
 from datasette.utils import escape_sqlite, path_from_row_pks
 
-# Pills shown for each referencing table, the most recent by primary key:
-# the same number as each many-to-many section on the row page
+# Pills shown for each referencing table on the row page, the most recent by
+# primary key: the same number as each many-to-many section there
 REFERENCED_BY_PILLS = M2M_ROW_DEFAULT_SIZE
 
 
-async def referenced_by_sections(
-    ds, database, pk_value, foreign_key_tables, m2m_sections
-):
+async def related_rows(ds, database, pk_value, m2m_sections, foreign_key_tables):
     """
-    Split ``foreign_key_tables`` into:
+    The row page's "Related rows" section: ``{"sections", "empty_names"}``.
 
-    - ``sections``: tables with referencing rows, each with ``pills``, a list
-      of ``{"label", "url"}`` for the first REFERENCED_BY_PILLS of them,
-      newest first. ``pills`` is None if they could not be read in time.
-    - ``empty``: tables with no rows referencing this one
-    - ``empty_names``: those tables as names to list in a sentence, with the
-      column added, as ``table (column)``, for a table that points at this
-      one through more than one column - including one whose other column
-      has rows in ``sections``
+    ``sections`` has the many-to-many relationships, then the tables that
+    point at the row, each with the same keys: ``kind`` (``m2m`` or
+    ``ref``), ``label``, ``via``, ``via_url`` (where ``via`` links to, or
+    None), ``total_text`` and ``total_url`` (the "N total" link, or None) and
+    the rendered pills as ``html``. A many-to-many section also has the keys
+    of its entry in ``m2m_sections``, and a table that points here has its
+    ``table`` and ``column``.
 
-    The junction table of a many-to-many relationship in ``m2m_sections`` is
-    left out, since that relationship's heading links to its rows. A table
-    whose count timed out (``count`` is None) goes in ``sections``.
+    The junction table of a many-to-many relationship is not repeated as a
+    table that points here: its heading links to its rows. ``empty_names``
+    lists the tables with no rows that point here, as names for a sentence,
+    with ``(column)`` added for a table that points here through more than
+    one column - including one whose other column has rows.
     """
     db = ds.databases[database]
+    sections = []
+    for section in m2m_sections or []:
+        entry = section["entry"]
+        sections.append(
+            {
+                **section,
+                "kind": "m2m",
+                "via": "through {}".format(section["junction"]),
+                "via_url": entry.get("junction_rows_url") if entry else None,
+                "total_text": (
+                    section["total_text"] if entry and entry["total"] else None
+                ),
+                "total_url": entry["url"] if entry and entry["total"] else None,
+            }
+        )
     junctions = {section["junction"] for section in m2m_sections or []}
-    sections, empty = [], []
-    for fk in foreign_key_tables:
-        if fk["other_table"] in junctions:
-            continue
+    pointing = [fk for fk in foreign_key_tables if fk["other_table"] not in junctions]
+    empty = [fk for fk in pointing if fk["count"] == 0]
+    for fk in pointing:
         if fk["count"] == 0:
-            empty.append(fk)
             continue
-        sections.append({**fk, "pills": await _pills(ds, db, database, fk, pk_value)})
-    tables = [fk["other_table"] for fk in sections + empty]
+        if fk["count"] is None:
+            total_text = "all rows"
+        else:
+            total_text = "{:,}{} total".format(
+                fk["count"], "+" if fk["count_capped"] else ""
+            )
+        try:
+            entry = (
+                await rows_pointing_at(ds, db, fk, [pk_value], REFERENCED_BY_PILLS)
+            ).get(pk_value)
+        except QueryInterrupted:
+            entry = None
+        sections.append(
+            {
+                "kind": "ref",
+                "label": fk["other_table"],
+                "via": "where {} = this".format(fk["other_column"]),
+                "via_url": None,
+                "total_text": total_text,
+                "total_url": fk["link"],
+                "html": (
+                    m2m_items_html(entry, include_total=False)
+                    if entry and entry["items"]
+                    else ""
+                ),
+                "table": fk["other_table"],
+                "column": fk["other_column"],
+            }
+        )
+    tables = [fk["other_table"] for fk in pointing]
     empty_names = [
         (
             "{} ({})".format(fk["other_table"], fk["other_column"])
@@ -54,7 +96,7 @@ async def referenced_by_sections(
         )
         for fk in empty
     ]
-    return {"sections": sections, "empty": empty, "empty_names": empty_names}
+    return {"sections": sections, "empty_names": empty_names}
 
 
 async def _borrowed_label(db, table, filter_column):
@@ -131,22 +173,72 @@ def pill_for_row(ds, database, query, row):
     }
 
 
-async def _pills(ds, db, database, fk, pk_value):
-    query = await pill_query(db, fk["other_table"], fk["other_column"])
-    sql = "select {} from {} t{} where t.{} = :id order by {} limit {}".format(
-        ", ".join(query.select),
-        escape_sqlite(query.table),
-        query.join,
-        escape_sqlite(fk["other_column"]),
-        query.order,
-        REFERENCED_BY_PILLS,
+def _filter_url(ds, database, fk, value):
+    key = fk["other_column"]
+    if key.startswith("_"):
+        key += "__exact"
+    return "{}?{}".format(
+        ds.urls.table(database, fk["other_table"]),
+        urllib.parse.urlencode({key: value}),
     )
-    try:
-        results = await db.execute(
-            sql,
-            {"id": pk_value},
-            custom_time_limit=ds.setting("relationship_time_limit_ms"),
+
+
+async def rows_pointing_at(ds, db, fk, values, size):
+    """
+    ``{value: entry}`` for the rows of ``fk["other_table"]`` that point at
+    each of ``values``, with one query however many there are: the total,
+    counted up to ``M2M_COUNT_CAP``, and pills for the ``size`` most recent.
+    Each entry has the shape ``m2m_items_html()`` expects. Raises
+    ``QueryInterrupted`` if the query takes longer than
+    ``relationship_time_limit_ms``.
+    """
+    query = await pill_query(db, fk["other_table"], fk["other_column"])
+    column = escape_sqlite(fk["other_column"])
+    table = escape_sqlite(fk["other_table"])
+    item = "json_array({})".format(
+        ", ".join(
+            [f"shown.{escape_sqlite(c)}" for c in query.key_columns]
+            + (["shown._label"] if len(query.select) > len(query.key_columns) else [])
         )
-    except QueryInterrupted:
-        return None
-    return [pill_for_row(ds, database, query, dict(row)) for row in results.rows]
+    )
+    sql = f"""
+    with page(id) as (select value from json_each(:ids))
+    select page.id as id,
+      (select count(*) from (
+          select 1 from {table} t where t.{column} = page.id limit :count_cap
+      )) as total,
+      (select json_group_array({item}) from (
+          select {", ".join(query.select)} from {table} t{query.join}
+          where t.{column} = page.id order by {query.order} limit :size
+      ) shown) as items
+    from page
+    """
+    results = await db.execute(
+        sql,
+        {
+            "ids": json.dumps(values),
+            "count_cap": M2M_COUNT_CAP + 1,
+            "size": size,
+        },
+        custom_time_limit=ds.setting("relationship_time_limit_ms"),
+    )
+    entries = {}
+    for row in results.rows:
+        total = row["total"]
+        total_capped = total > M2M_COUNT_CAP
+        if total_capped:
+            total = M2M_COUNT_CAP
+        items = []
+        for raw in json.loads(row["items"] or "[]"):
+            fields = dict(zip(query.key_columns, raw))
+            if len(raw) > len(query.key_columns):
+                fields["_label"] = raw[-1]
+            items.append(pill_for_row(ds, db.name, query, fields))
+        entries[row["id"]] = {
+            "items": items,
+            "total": total,
+            "total_capped": total_capped,
+            "truncated": total > len(items),
+            "url": _filter_url(ds, db.name, fk, row["id"]),
+        }
+    return entries

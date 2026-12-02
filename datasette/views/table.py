@@ -21,6 +21,7 @@ from datasette.events import (
 )
 from datasette.extras import ExtraScope, extra_names_from_request
 from datasette.filters import Filters, column_type_has_no_affinity
+from datasette.labels import LabelTemplateError, label_info
 from datasette.m2m import M2M_PREFIX, through_redirect_query_string
 from datasette.plugins import pm
 from datasette.renderer import apply_column_type_transforms, row_as_dict
@@ -137,6 +138,7 @@ class TableContext(Context):
         }
     )
     set_column_type_ui: dict = from_extra()
+    set_label_column_ui: dict = from_extra()
     sorted_facet_results: list = from_extra()
     suggested_facets: list = from_extra()
     table: str = from_extra()
@@ -313,19 +315,11 @@ class Row:
         return json.dumps(d, default=repr, indent=2)
 
 
-def row_label_from_label_column(row, label_column):
-    if not label_column:
+def row_label_from_table_label(row, label):
+    "The label of a row, given its table's ``TableLabel`` or None"
+    if not label:
         return None
-    try:
-        value = row[label_column]
-    except KeyError:
-        return None
-    # If the label column is itself a foreign key, use the label it resolved
-    # to. The row can also be a plain dictionary, which has no labels.
-    value = getattr(row, "labels", {}).get(label_column, value)
-    if value is None or value == "":
-        return None
-    return key_value_display(value)
+    return label.render(row)
 
 
 async def run_sequential(*args):
@@ -797,9 +791,9 @@ async def display_columns_and_rows(
     pks_for_display = pks
     if not pks_for_display and not await db.view_exists(table_name):
         pks_for_display = ["rowid"]
-    label_column = None
+    table_label = None
     if link_column:
-        label_column = await db.label_column_for_table(table_name)
+        table_label = await db.table_label(table_name)
     row_action_permissions = {}
     if link_column and request is not None and db.is_mutable:
         row_action_permissions = await datasette.allowed_many(
@@ -863,7 +857,7 @@ async def display_columns_and_rows(
             if not null_pk:
                 pk_path = path_from_row_pks(row, pks, not pks, False)
                 row_path = path_from_row_pks(row, pks, not pks, typed_columns=typed_pks)
-                row_label = row_label_from_label_column(row, label_column)
+                row_label = row_label_from_table_label(row, table_label)
                 row_action_label = pk_path
                 if row_label and row_label != pk_path:
                     row_action_label = f"{pk_path} {row_label}"
@@ -1673,6 +1667,71 @@ class TableSetColumnTypeView(BaseView):
         )
 
 
+class TableSetLabelColumnView(BaseView):
+    name = "table-set-label-column"
+
+    def __init__(self, datasette):
+        self.ds = datasette
+
+    async def post(self, request):
+        try:
+            resolved = await self.ds.resolve_table(request)
+        except NotFound as e:
+            return Response.error([e.args[0]], 404)
+
+        database_name = resolved.db.name
+        table_name = resolved.table
+
+        if not await self.ds.allowed(
+            action="set-label-column",
+            resource=TableResource(database=database_name, table=table_name),
+            actor=request.actor,
+        ):
+            return Response.error(["Permission denied"], 403)
+
+        if resolved.is_view:
+            return Response.error(["A label column can only be set for a table"], 400)
+
+        try:
+            data = await request.json()
+        except json.JSONDecodeError as e:
+            return Response.error([f"Invalid JSON: {e}"], 400)
+        except PayloadTooLarge as e:
+            return Response.error([str(e)], 413)
+
+        if not isinstance(data, dict):
+            return Response.error(["JSON must be a dictionary"], 400)
+
+        invalid_keys = set(data.keys()) - {"label_column"}
+        if invalid_keys:
+            return Response.error(
+                ['Invalid parameter: "{}"'.format('", "'.join(sorted(invalid_keys)))],
+                400,
+            )
+        if "label_column" not in data:
+            return Response.error(['"label_column" is required'], 400)
+
+        try:
+            await self.ds.set_label_column(
+                database_name, table_name, data["label_column"]
+            )
+        except LabelTemplateError as e:
+            return Response.error([str(e)], 400)
+
+        return Response.json(
+            {
+                "ok": True,
+                "database": database_name,
+                "table": table_name,
+                "label_column": await self.ds.get_label_column(
+                    database_name, table_name
+                ),
+                "label": label_info(await resolved.db.table_label(table_name)),
+            },
+            status=200,
+        )
+
+
 class TableDropView(BaseView):
     name = "table-drop"
 
@@ -1886,26 +1945,28 @@ def _prefix_range_end(value):
     return None
 
 
-def _autocomplete_like(column):
-    return f"{escape_sqlite(column)} like :like escape char(92)"
+def _autocomplete_like(expression):
+    "``expression`` is a SQL expression, such as an escaped column name"
+    return f"{expression} like :like escape char(92)"
 
 
 def _autocomplete_prefix_like(column):
     return f"{escape_sqlite(column)} like :prefix escape char(92)"
 
 
-def _autocomplete_order_by(pks, label_column, exact_pk, label_matches_first=True):
+def _autocomplete_order_by(pks, label_sql, exact_pk, label_matches_first=True):
+    "``label_sql`` is the SQL expression for the table's label, or None"
     clauses = []
     if exact_pk:
         clauses.append(
             f"case when cast({escape_sqlite(pks[0])} as text) = :q then 0 else 1 end"
         )
-    if label_column:
-        label_like = _autocomplete_like(label_column)
+    if label_sql:
+        label_like = _autocomplete_like(label_sql)
         if label_matches_first:
             clauses.append(f"case when {label_like} then 0 else 1 end")
         clauses.append(
-            f"case when {label_like} then length(cast({escape_sqlite(label_column)} as text)) end"
+            f"case when {label_like} then length(cast({label_sql} as text)) end"
         )
     else:
         clauses.append(f"length(cast({escape_sqlite(pks[0])} as text))")
@@ -1923,7 +1984,10 @@ def _autocomplete_initial_order_by(pks):
     return ", ".join(order_by)
 
 
-def _autocomplete_response_rows(rows, pks, label_column, typed_columns=()):
+def _autocomplete_response_rows(rows, pks, has_label, typed_columns=()):
+    """
+    ``rows`` have the primary key columns, then the label if ``has_label``
+    """
     response_rows = []
     for row in rows:
         item = {
@@ -1936,8 +2000,8 @@ def _autocomplete_response_rows(rows, pks, label_column, typed_columns=()):
                 else path_from_row_pks(row, pks, False, typed_columns=typed_columns)
             ),
         }
-        if label_column:
-            item["label"] = row[label_column]
+        if has_label:
+            item["label"] = row[len(pks)]
         response_rows.append(item)
     return response_rows
 
@@ -1967,11 +2031,11 @@ class TableAutocompleteView(BaseView):
         pks = await db.primary_keys(table_name)
         if not pks:
             pks = ["rowid"]
-        label_column = await db.label_column_for_table(table_name)
-        select_columns = list(
-            dict.fromkeys(pks + ([label_column] if label_column else []))
+        label_sql = await db.label_sql_for_table(table_name)
+        # The primary key columns, then the label
+        select_sql = ", ".join(
+            [escape_sqlite(pk) for pk in pks] + ([label_sql] if label_sql else [])
         )
-        select_sql = ", ".join(escape_sqlite(column) for column in select_columns)
         q = request.args.get("q") or ""
         initial_arg = request.args.get("_initial")
         initial = (
@@ -1988,12 +2052,12 @@ class TableAutocompleteView(BaseView):
             "prefix": f"{_escape_like(q)}%",
         }
 
-        like_columns = pks[:]
-        if label_column and label_column not in like_columns:
-            like_columns.append(label_column)
-        where_sql = " or ".join(_autocomplete_like(column) for column in like_columns)
+        like_expressions = [escape_sqlite(pk) for pk in pks]
+        if label_sql and label_sql not in like_expressions:
+            like_expressions.append(label_sql)
+        where_sql = " or ".join(_autocomplete_like(e) for e in like_expressions)
         exact_pk = len(pks) == 1
-        order_by = _autocomplete_order_by(pks, label_column, exact_pk)
+        order_by = _autocomplete_order_by(pks, label_sql, exact_pk)
 
         if initial:
             where_sql = "1 = 1"
@@ -2043,7 +2107,7 @@ class TableAutocompleteView(BaseView):
                 "rows": _autocomplete_response_rows(
                     results.rows,
                     pks,
-                    label_column,
+                    bool(label_sql),
                     untyped_columns(await db.table_column_details(table_name)),
                 ),
             },
@@ -2327,6 +2391,7 @@ async def table_view_traced(datasette, request):
             renderers=data["renderers"],
             renderer_options=datasette._renderer_options,
             set_column_type_ui=data["set_column_type_ui"],
+            set_label_column_ui=data["set_label_column_ui"],
             sorted_facet_results=data["sorted_facet_results"],
             suggested_facets=data["suggested_facets"],
             table=data["table"],
@@ -2929,11 +2994,11 @@ async def table_view_data(
 
     # Expand labeled columns if requested
     expanded_columns = []
-    # List of (fk_dict, label_column-or-None) pairs for that table
+    # List of (fk_dict, label column or template, or None) pairs for that table
     expandable_columns = []
     for fk in foreign_keys:
-        label_column = await db.label_column_for_table(fk["other_table"])
-        expandable_columns.append((fk, label_column))
+        label = await db.table_label(fk["other_table"])
+        expandable_columns.append((fk, label.spec if label else None))
 
     columns_to_expand = None
     try:

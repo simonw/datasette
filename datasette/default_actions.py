@@ -112,6 +112,12 @@ def register_actions():
             resource_class=TableResource,
         ),
         Action(
+            name="set-label-column",
+            abbr="slc",
+            description="Set the label column of a table",
+            resource_class=TableResource,
+        ),
+        Action(
             name="drop-table",
             abbr="dt",
             description="Drop tables",

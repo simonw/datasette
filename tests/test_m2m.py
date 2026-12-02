@@ -1419,6 +1419,7 @@ async def test_m2m_extra_table_json(movies_ds):
         "other_column": "id",
         "near_column": "movie_id",
         "label_column": "name",
+        "label_template": None,
         "can_add": False,
         "can_remove": False,
         "can_update": False,

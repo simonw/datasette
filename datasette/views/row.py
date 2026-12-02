@@ -64,7 +64,7 @@ from .base import (
 from .table import (
     _table_page_data,
     display_columns_and_rows,
-    row_label_from_label_column,
+    row_label_from_table_label,
 )
 from .table_extras import (
     CANNOT_CLEAR_NOT_NULL,
@@ -528,7 +528,7 @@ class RowView(BaseView):
                             cell["value"]
                         )
 
-            label_column = await db.label_column_for_table(table) if is_table else None
+            table_label = await db.table_label(table) if is_table else None
             row_path = path_from_row_pks(
                 rows[0],
                 pks,
@@ -536,7 +536,7 @@ class RowView(BaseView):
                 typed_columns=untyped_columns(await db.table_column_details(table)),
             )
             pk_path = path_from_row_pks(rows[0], pks, False, False)
-            row_label = row_label_from_label_column(labeled_rows[0], label_column)
+            row_label = row_label_from_table_label(labeled_rows[0], table_label)
             for display_row in display_rows:
                 display_row.pk_path = pk_path
                 display_row.row_path = row_path
@@ -861,8 +861,8 @@ async def _row_flash_message(
             resolved.sql, resolved.params, truncate=True
         )
         row = results.first()
-    label_column = await resolved.db.label_column_for_table(resolved.table)
-    label = row_label_from_label_column(row or resolved.row, label_column)
+    table_label = await resolved.db.table_label(resolved.table)
+    label = row_label_from_table_label(row or resolved.row, table_label)
     if label:
         label = _truncated_row_flash_label(label)
     if label and label != pk_label:

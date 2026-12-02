@@ -158,6 +158,7 @@ async def test_add_m2m_response_and_schema(ds):
         "other_column": "id",
         "near_column": "movies_id",
         "label_column": "tag",
+        "label_template": None,
         "can_add": True,
         "can_remove": True,
         "can_update": True,

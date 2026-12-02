@@ -59,15 +59,16 @@ async def _borrowed_label(db, table, filter_column):
     """
     For a table with no label column, such as a junction table: the first
     of its other foreign keys whose table has one, as
-    ``(column, other_table, other_column, label_column)``, or None. Its rows
-    are then labelled by the row that foreign key points to.
+    ``(column, other_table, other_column, label_sql)``, or None, where
+    ``label_sql`` is that table's label with the alias ``j``. Its rows are
+    then labelled by the row that foreign key points to.
     """
     for fk in await db.foreign_keys_for_table(table):
         if fk["column"] == filter_column:
             continue
-        label_column = await db.label_column_for_table(fk["other_table"])
-        if label_column:
-            return fk["column"], fk["other_table"], fk["other_column"], label_column
+        label_sql = await db.label_sql_for_table(fk["other_table"], alias="j")
+        if label_sql:
+            return fk["column"], fk["other_table"], fk["other_column"], label_sql
     return None
 
 
@@ -78,14 +79,14 @@ async def _pills(ds, db, database, fk, pk_value):
     key_columns = pks or ["rowid"]
     select = [f"t.{escape_sqlite(c)} as {escape_sqlite(c)}" for c in key_columns]
     join = ""
-    label_column = await db.label_column_for_table(other_table)
-    if label_column:
-        select.append(f"t.{escape_sqlite(label_column)} as _label")
+    label_sql = await db.label_sql_for_table(other_table, alias="t")
+    if label_sql:
+        select.append(f"{label_sql} as _label")
     else:
         borrowed = await _borrowed_label(db, other_table, fk["other_column"])
         if borrowed:
-            column, joined_table, joined_column, joined_label = borrowed
-            select.append(f"j.{escape_sqlite(joined_label)} as _label")
+            column, joined_table, joined_column, joined_label_sql = borrowed
+            select.append(f"{joined_label_sql} as _label")
             joined = escape_sqlite(joined_table)
             on = f"j.{escape_sqlite(joined_column)} = t.{escape_sqlite(column)}"
             join = f" left join {joined} j on {on}"

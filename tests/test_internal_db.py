@@ -27,6 +27,7 @@ async def test_internal_migrations_recorded(ds_client):
     assert [tuple(row) for row in migrations.rows] == [
         ("datasette_internal", "0001_initial"),
         ("datasette_internal", "0002_catalog_tables_hidden"),
+        ("datasette_internal", "0003_label_columns"),
     ]
 
 
@@ -59,6 +60,7 @@ async def test_internal_migrations_adopt_existing_internal_db(tmp_path):
     assert [tuple(row) for row in migrations.rows] == [
         ("datasette_internal", "0001_initial"),
         ("datasette_internal", "0002_catalog_tables_hidden"),
+        ("datasette_internal", "0003_label_columns"),
     ]
 
     ds.close()

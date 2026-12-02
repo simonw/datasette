@@ -197,6 +197,7 @@ def m2m_column_header(name, info, table_url):
         "near_column": info["near_column"],
         "other_column": info["other_column"],
         "label_column": info["label_column"],
+        "label_template": info.get("label_template"),
         # The write endpoint for one row, see M2MWriteView
         "write_path_template": f"{table_url}/{{row_path}}/-/m2m/{name}",
         "css_class": "m2m-col-" + to_css_class(name),

@@ -207,7 +207,8 @@ class AutocompleteDebugView(BaseView):
                     if scanned >= 100:
                         break
                     continue
-                label_column = await db.label_column_for_table(table_name)
+                label = await db.table_label(table_name)
+                label_column = label.spec if label else None
                 if label_column:
                     suggestions.append(
                         {
@@ -258,10 +259,11 @@ class AutocompleteDebugView(BaseView):
                         ),
                         actor=request.actor,
                     )
+                    label = await db.table_label(table_name)
                     context.update(
                         {
                             "autocomplete_url": f"{self.ds.urls.table(database_name, table_name)}/-/autocomplete",
-                            "label_column": await db.label_column_for_table(table_name),
+                            "label_column": label.spec if label else None,
                         }
                     )
         else:

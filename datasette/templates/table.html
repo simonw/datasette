@@ -264,6 +264,12 @@ window._columnChooserData = {{ {"allColumns": all_columns, "selectedColumns": di
 window._setColumnTypeData = {{ set_column_type_ui|tojson }};
 </script>
 {% endif %}
+{% if set_label_column_ui %}
+<script>
+window._setLabelColumnData = {{ set_label_column_ui|tojson }};
+</script>
+<script src="{{ static('set-label-column.js') }}" defer></script>
+{% endif %}
 
 {% if table_insert_ui %}
 <div class="table-row-toolbar">

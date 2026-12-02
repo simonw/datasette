@@ -545,6 +545,8 @@ function renderActionLink(itemConfig) {
   var newLink = document.createElement("a");
   newLink.textContent = itemConfig.label;
   newLink.href = itemConfig.href || "#";
+  // Built from the address bar when the menu opens, so already right
+  newLink.dataset.keepColumns = "1";
   if (itemConfig.onClick) {
     newLink.addEventListener("click", itemConfig.onClick);
   }
@@ -1404,6 +1406,9 @@ function withCurrentColumns(href) {
 }
 
 function updateLinkColumns(a) {
+  // Links that ask for particular columns on purpose, such as "Show all
+  // columns", even ones that match a set of columns this page has shown
+  if (a.dataset.keepColumns) return;
   var href = withCurrentColumns(a.href);
   if (href) a.setAttribute("href", href);
 }

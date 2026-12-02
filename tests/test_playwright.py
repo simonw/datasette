@@ -10133,3 +10133,23 @@ def test_hiding_a_column_does_not_load_the_page(page, datasette_server):
     sort.click()
     expect(page.locator('th[data-column="notes"]')).to_have_count(0)
     expect(page.locator('th[data-column="title"]')).to_have_count(1)
+
+
+@pytest.mark.playwright
+def test_show_all_columns_after_hiding_one_in_place(page, datasette_server):
+    # Starting from the default columns, the "Show all columns" link has no
+    # columns in it, the same as the page as it loaded: it must not be given
+    # the columns from after the change
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.goto(table_url + "?_size=1")
+    panel = page.locator("#column-actions-menu")
+    page.locator('th[data-column="notes"] .column-menu-trigger').click()
+    panel.get_by_role("menuitem", name="Hide this column", exact=True).click()
+    expect(page.locator('th[data-column="notes"]')).to_have_count(0)
+    page.locator('th[data-column="title"] .column-menu-trigger').click()
+    panel.get_by_role("menuitem", name="Show all columns", exact=True).click()
+    expect(page).to_have_url(table_url + "?_size=1")
+    expect(page.locator('th[data-column="notes"]')).to_have_count(1)
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") is None

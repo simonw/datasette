@@ -5055,6 +5055,83 @@ def test_export_data_dialog_on_row_page(page, datasette_server):
     expect(trigger).to_be_focused()
 
 
+def data_module(source):
+    return "data:text/javascript," + urllib.parse.quote(source)
+
+
+# Counts how often it is imported and called
+COUNTING_MODULE = data_module("""
+window.imports = (window.imports || 0) + 1;
+export default function (element, event) {
+  window.calls = (window.calls || []).concat([[element.id, event.type]]);
+}
+""")
+
+
+def add_module_button(page, module, attrs=""):
+    page.evaluate(
+        """([module, attrs]) => {
+            document.querySelector("h1").insertAdjacentHTML(
+                "afterend",
+                `<button type="button" id="lazy" ${attrs}>Lazy</button>`
+            );
+            document.querySelector("#lazy").dataset.dsModule = module;
+        }""",
+        [module, attrs],
+    )
+    return page.locator("#lazy")
+
+
+@pytest.mark.playwright
+def test_ds_module_imports_on_click(page, datasette_server):
+    page.goto(datasette_server + "fixtures")
+    button = add_module_button(page, COUNTING_MODULE)
+    button.focus()
+    # Focusing it starts the import, without calling the module
+    page.wait_for_function("window.imports === 1")
+    assert page.evaluate("window.calls") is None
+    button.click()
+    page.wait_for_function("window.calls && window.calls.length === 1")
+    button.click()
+    page.wait_for_function("window.calls.length === 2")
+    assert page.evaluate("[window.imports, window.calls]") == [
+        1,
+        [["lazy", "click"], ["lazy", "click"]],
+    ]
+    assert button.get_attribute("aria-busy") is None
+
+
+@pytest.mark.playwright
+def test_ds_module_preloads_on_hover(page, datasette_server):
+    page.goto(datasette_server + "fixtures")
+    add_module_button(page, COUNTING_MODULE).hover()
+    page.wait_for_function("window.imports === 1")
+    assert page.evaluate("window.calls") is None
+
+
+@pytest.mark.playwright
+def test_ds_module_shows_an_error_if_it_cannot_load(page, datasette_server):
+    from playwright.sync_api import expect
+
+    page.goto(datasette_server + "fixtures")
+    add_module_button(page, "datasette/does-not-exist.js").click()
+    alert = page.get_by_role("alertdialog")
+    expect(alert).to_contain_text("Could not load this feature")
+
+
+@pytest.mark.playwright
+def test_ds_module_link_is_followed_if_it_cannot_load(page, datasette_server):
+    page.goto(datasette_server + "fixtures")
+    page.evaluate("""() => {
+        document.querySelector("h1").insertAdjacentHTML(
+            "afterend",
+            '<a id="lazy" href="/fixtures/facetable" data-ds-module="datasette/nope.js">Go</a>'
+        );
+    }""")
+    page.locator("#lazy").click()
+    page.wait_for_url(re.compile(r"/fixtures/facetable$"))
+
+
 @pytest.mark.playwright
 def test_export_data_dialog_loads_its_script_on_first_open(page, datasette_server):
     from playwright.sync_api import expect

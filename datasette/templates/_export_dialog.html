@@ -151,28 +151,9 @@
         <button type="button" class="modal-btn modal-btn-ghost export-dialog-close" commandfor="export-dialog" command="close">Close</button>
     </div>
 </dialog></datasette-modal>
-<script>
-// export-dialog.js is only needed once the dialog opens, so import it on the
-// first click of the Export data button, or straight away for a link to
-// #export. Then click again: the script opens the dialog, or if it failed to
-// load the button's commandfor opens it without.
-(() => {
-  const src = {{ static("export-dialog.js")|tojson }};
-  let state = "idle";
-  function load() {
-    state = "loading";
-    return import(src)
-      .catch(() => {})
-      .finally(() => {
-        state = "done";
-      });
-  }
-  document.addEventListener("click", (ev) => {
-    const button = ev.target.closest(".export-data-button");
-    if (!button || ev.defaultPrevented || state === "done") return;
-    ev.preventDefault();
-    if (state === "idle") load().then(() => button.click());
-  });
-  if (location.hash === "#export") load();
-})();
+<script type="module">
+// Links to the old "Advanced export" box used #export
+if (location.hash === "#export") {
+  document.querySelector(".export-data-button")?.click();
+}
 </script>

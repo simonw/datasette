@@ -31,6 +31,34 @@ Datasette's files are named ``datasette/FILENAME`` and a plugin's files are name
 
 Datasette sends files requested using those URLs with a ``Cache-Control`` header that lets browsers cache them indefinitely, so a module that is imported this way is only downloaded again once it has changed.
 
+.. _javascript_data_ds_module:
+
+Loading JavaScript when it is needed
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+JavaScript that is only used once someone clicks something, such as the code for a dialog, does not need to be loaded with the page. Add a ``data-ds-module`` attribute naming a module to the element that is clicked:
+
+.. code-block:: html
+
+    <button type="button" data-ds-module="datasette-your-plugin/dialog.js">
+      Open dialog
+    </button>
+
+The first time that element is clicked, Datasette imports the module and calls its default export, passing the element and the click event:
+
+.. code-block:: javascript
+
+    // datasette_your_plugin/static/dialog.js
+    import { helper } from "./helpers.js";
+
+    export default function open(button, event) {
+        // Show the dialog
+    }
+
+Later clicks call the same function again, without importing the module a second time. Datasette starts importing the module as soon as the pointer moves over the element or it gets the keyboard focus, so it has usually loaded by the time the click happens. Modules loaded this way should not do anything when they are imported apart from defining things, since they can be imported without being used.
+
+If the module cannot be loaded, a link with a ``data-ds-module`` attribute is followed and a button with a ``commandfor`` attribute runs its command, as they would if JavaScript was not available. Otherwise Datasette shows an error message.
+
 .. _javascript_datasette_init:
 
 The datasette_init event

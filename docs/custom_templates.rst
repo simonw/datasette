@@ -348,15 +348,17 @@ Here is an example of a custom ``_table.html`` template:
         </div>
     {% endfor %}
 
-The :ref:`many-to-many relationships <many_to_many>` that the default template shows as columns at the end of the table are available as ``m2m_columns``, a list with one dictionary per relationship including ``name``, ``label``, ``junction``, ``junction_url`` (the junction table's page, which the default heading links to from "via junction") and ``table`` keys. Each row in ``display_rows`` has a matching ``row.m2m_cells`` list, in the same order, where each cell has the rendered pills for the related rows as ``value`` and the number of related rows as ``total``. The default template gives relationship headers and cells the classes ``m2m-col`` and ``m2m-col-NAME`` and a ``data-m2m="NAME"`` attribute. Ordinary columns use ``col-NAME``, so a real column called ``m2m`` is never mistaken for one:
+Every column of the default table is in ``table_columns``, in the order it shows them: the table's own columns, its :ref:`many-to-many relationships <many_to_many>` and the tables with a foreign key that points at it, mixed in the order ``?_col=`` gives. Each has a ``kind`` - ``"col"``, ``"m2m"`` or ``"ref"`` - its ``?_col=`` ``value``, a ``label`` and ``via``, such as ``people`` and ``via movie_actors``, and its ``header``: the display column, or the relationship, with keys such as ``name``, ``junction``, ``junction_url`` (the junction table's page, which the default heading links to from "via junction") and ``table``. Each row in ``display_rows`` has a matching ``row.table_cells`` list, in the same order, of ``kind`` and ``cell``. A relationship's cell has the rendered pills for the related rows as ``value`` and the number of related rows as ``total``. The default template gives many-to-many headers and cells the classes ``m2m-col`` and ``m2m-col-NAME`` and a ``data-m2m="NAME"`` attribute. Ordinary columns use ``col-NAME``, so a real column called ``m2m`` is never mistaken for one:
 
 .. code-block:: jinja
 
     {% for row in display_rows %}
         <div data-row="{{ row.row_path }}">
             <h2>{{ row["title"] }}</h2>
-            {% for m2m_cell in row.m2m_cells %}
-                <p>{{ m2m_columns[loop.index0].label }}: {{ m2m_cell.value }}</p>
+            {% for table_cell in row.table_cells %}
+                {% if table_cell.kind != "col" %}
+                    <p>{{ table_columns[loop.index0].label }}: {{ table_cell.cell.value }}</p>
+                {% endif %}
             {% endfor %}
         </div>
     {% endfor %}

@@ -199,8 +199,12 @@ async def test_table_page_via_links(ds):
     assert th.select_one("a.m2m-via").get_text() == "via movie_actors"
     # The narrow card layout labels each value with generated CSS content,
     # which cannot be a link, so it keeps the plain text
+    position = [
+        th.get("data-m2m") or th.get("data-column")
+        for th in Soup(response.text, "html.parser").select("thead th")
+    ].index("movie_actors") + 1
     assert (
-        '.rows-and-columns td[data-m2m="movie_actors"]:before '
+        f".rows-and-columns td:nth-of-type({position}):before "
         '{ content: "people (via movie_actors)"; }'
     ) in response.text
 

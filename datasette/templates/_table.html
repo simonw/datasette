@@ -5,9 +5,9 @@
     <table class="rows-and-columns">
         <thead>
             <tr>
-                {% for item in ordered_columns %}
+                {% for item in table_columns %}
                 {% if item.kind == "col" %}
-                {% set column = item.column %}
+                {% set column = item.header %}
                     <th {% if column.description %}data-column-description="{{ column.description }}" {% endif %}class="col-{{ column.name|to_css_class }}" scope="col" data-column="{{ column.name }}"{% if not column.is_special_link_column %} data-col-value="{{ column.name }}"{% endif %} data-column-type="{{ column.type.lower() }}" data-column-not-null="{{ column.notnull }}" data-is-pk="{% if column.is_pk %}1{% else %}0{% endif %}"{% if column.is_special_link_column %} data-is-link-column="1"{% endif %}{% if column.has_fks %} data-has-fks="1"{% endif %}>
                         {% if not column.sortable %}
                             {{ column.name }}
@@ -20,12 +20,11 @@
                         {% endif %}
                     </th>
                 {% else %}
-                {% set column = item %}
-                    {% set header = column.header %}
-                    {% if column.kind == "m2m" %}
-                    <th class="m2m-col {{ header.css_class }}" scope="col" data-col-value="{{ column.value }}" data-m2m="{{ header.name }}" data-m2m-table="{{ header.table }}" data-m2m-junction="{{ header.junction }}" data-m2m-can-add="{{ 1 if header.can_add else 0 }}" data-m2m-can-remove="{{ 1 if header.can_remove else 0 }}" data-m2m-can-update="{{ 1 if header.can_update else 0 }}" title="{{ header.title }}"><span class="m2m-header-label">{{ header.label }}</span> {% if header.junction_url %}<a class="m2m-via" href="{{ header.junction_url }}">via {{ header.junction }}</a>{% else %}<span class="m2m-via">via {{ header.junction }}</span>{% endif %}</th>
+                    {% set header = item.header %}
+                    {% if item.kind == "m2m" %}
+                    <th class="m2m-col {{ header.css_class }}" scope="col" data-col-value="{{ item.value }}" data-m2m="{{ header.name }}" data-m2m-table="{{ header.table }}" data-m2m-junction="{{ header.junction }}" data-m2m-can-add="{{ 1 if header.can_add else 0 }}" data-m2m-can-remove="{{ 1 if header.can_remove else 0 }}" data-m2m-can-update="{{ 1 if header.can_update else 0 }}" title="{{ header.title }}"><span class="m2m-header-label">{{ header.label }}</span> {% if header.junction_url %}<a class="m2m-via" href="{{ header.junction_url }}">via {{ header.junction }}</a>{% else %}<span class="m2m-via">via {{ header.junction }}</span>{% endif %}</th>
                     {% else %}
-                    <th class="incoming-col {{ header.css_class }}" scope="col" data-col-value="{{ column.value }}" data-incoming="{{ header.name }}" title="{{ header.title }}"><span class="m2m-header-label">{{ header.table }}</span> <span class="m2m-via">where {{ header.column }} = this</span></th>
+                    <th class="incoming-col {{ header.css_class }}" scope="col" data-col-value="{{ item.value }}" data-incoming="{{ header.name }}" title="{{ header.title }}"><span class="m2m-header-label">{{ item.label }}</span> <span class="m2m-via">{{ item.via }}</span></th>
                     {% endif %}
                 {% endif %}
                 {% endfor %}
@@ -34,13 +33,12 @@
         <tbody>
         {% for row in display_rows %}
             <tr{% if row.pk_path is not none %} data-row="{{ row.row_path }}" data-row-display="{{ row.pk_path }}"{% if row.row_label %} data-row-label="{{ row.row_label }}"{% endif %}{% endif %}>
-                {% for relationship_cell in row.ordered_cells %}
-                {% if relationship_cell.kind == "col" %}
-                {% set cell = relationship_cell.cell %}
+                {% for table_cell in row.table_cells %}
+                {% set cell = table_cell.cell %}
+                {% if table_cell.kind == "col" %}
                     <td class="col-{{ cell.column|to_css_class }} type-{{ cell.value_type }}">{{ cell.value }}</td>
                 {% else %}
-                    {% set cell = relationship_cell.cell %}
-                    {% if relationship_cell.kind == "m2m" %}
+                    {% if table_cell.kind == "m2m" %}
                     <td class="m2m-col {{ cell.css_class }}" data-m2m="{{ cell.name }}" data-row-path="{{ cell.row_path or "" }}"{% if cell.total is not none %} data-m2m-total="{{ cell.total }}"{% if cell.total_capped %} data-m2m-total-capped="1"{% endif %}{% endif %}>{{ cell.value }}</td>
                     {% else %}
                     <td class="incoming-col {{ cell.css_class }}" data-incoming="{{ cell.name }}"{% if cell.total is not none %} data-incoming-total="{{ cell.total }}"{% endif %}>{{ cell.value }}</td>
@@ -51,7 +49,8 @@
         {% endfor %}
         </tbody>
     </table>
-    {% if m2m_columns %}<script type="application/json" class="datasette-m2m-columns">{{ m2m_columns|tojson }}</script>{% endif %}
+    {% set m2m_headers = (table_columns or [])|selectattr("kind", "equalto", "m2m")|map(attribute="header")|list %}
+    {% if m2m_headers %}<script type="application/json" class="datasette-m2m-columns">{{ m2m_headers|tojson }}</script>{% endif %}
 </div>
 {% endif %}
 {% if not display_rows %}

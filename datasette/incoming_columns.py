@@ -89,16 +89,18 @@ async def _cells_for_relation(ds, db, fk, values):
     return entries
 
 
-async def attach_incoming_cells(ds, request, db, table, rows, display_rows):
+async def incoming_cells_for_rows(ds, request, db, table, rows):
     """
-    Attach an ``incoming_cells`` list to each of ``display_rows`` (which
-    match ``rows``), one cell per column, and return the column headers.
+    ``(headers, cells)`` for the foreign keys from other tables to show as
+    columns: a column header for each, and for each of ``rows`` a list with
+    a cell for each.
     """
     relations = await (
         await table_relationships(ds, request, db, table)
     ).chosen_incoming()
+    rows_cells = [[] for _ in rows]
     if not relations:
-        return []
+        return [], rows_cells
     pk = (await db.primary_keys(table))[0]
     values = [row[pk] for row in rows]
     headers = []
@@ -120,7 +122,7 @@ async def attach_incoming_cells(ds, request, db, table, rows, display_rows):
             header["timed_out"] = True
             entries = {}
         headers.append(header)
-        for value, display_row in zip(values, display_rows):
+        for value, cells in zip(values, rows_cells):
             entry = entries.get(value)
             if header["timed_out"]:
                 html = markupsafe.Markup(
@@ -131,7 +133,7 @@ async def attach_incoming_cells(ds, request, db, table, rows, display_rows):
                 html = markupsafe.Markup("")
             else:
                 html = m2m_items_html(entry)
-            display_row.incoming_cells.append(
+            cells.append(
                 {
                     "name": name,
                     "css_class": header["css_class"],
@@ -139,4 +141,4 @@ async def attach_incoming_cells(ds, request, db, table, rows, display_rows):
                     "total": entry["total"] if entry else None,
                 }
             )
-    return headers
+    return headers, rows_cells

@@ -304,40 +304,116 @@ async def table_relationships(datasette, request, db, table):
     return await _memoized(datasette, request, db.name, ("relationships", table), make)
 
 
-def order_relationship_columns(request, m2m_columns, incoming_columns, display_rows):
+class TableColumns(list):
     """
-    The many-to-many columns and the columns for tables that point here, as
-    one list in the order ``?_col=`` gives, or many-to-many columns first
-    without it: ``[{"kind", "value", "header"}]``, where ``header`` is the
-    column's entry in ``m2m_columns`` or ``incoming_columns``. Each of
-    ``display_rows`` gets a matching ``relationship_cells`` list of
-    ``{"kind", "cell"}``.
+    The ``table_columns`` of the table page, with the number of many-to-many
+    relationships detected as ``capped`` when only the first ones are shown
     """
-    columns = [
-        {"kind": M2M, "value": f"{M2M}:{header['name']}", "header": header}
-        for header in m2m_columns or []
+
+    capped = None
+
+
+def table_columns(
+    request,
+    display_columns,
+    display_rows,
+    m2m_headers,
+    m2m_cells,
+    incoming_headers,
+    incoming_cells,
+):
+    """
+    Every column of the table page, in order, as one ``TableColumns`` list,
+    and a matching ``table_cells`` list for each of ``display_rows``.
+
+    Each column is ``{"kind", "value", "label", "via", "header"}``: ``kind``
+    is ``"col"`` for the table's own columns, ``"m2m"`` for a many-to-many
+    relationship or ``"ref"`` for a table that points here; ``value`` is its
+    ``?_col=`` value; ``label`` and ``via``, such as ``"people"`` and
+    ``"via movie_actors"``, describe it; ``header`` is the display column, or
+    the relationship's header. Each cell is ``{"kind", "cell"}``.
+
+    Relationship columns listed in ``?_col=`` go after the column listed
+    before them there, or before the first listed column. Without ``?_col=``
+    they follow the table's own columns, many-to-many relationships first.
+    ``m2m_cells`` and ``incoming_cells`` have a list of cells for each row.
+    """
+    relationships = [
+        {
+            "kind": M2M,
+            "value": f"{M2M}:{header['name']}",
+            "label": header["label"],
+            "via": f"via {header['junction']}",
+            "header": header,
+            "index": i,
+        }
+        for i, header in enumerate(m2m_headers)
     ] + [
-        {"kind": REF, "value": f"{REF}:{header['name']}", "header": header}
-        for header in incoming_columns or []
+        {
+            "kind": REF,
+            "value": f"{REF}:{header['name']}",
+            "label": header["table"],
+            "via": f"where {header['column']} = this",
+            "header": header,
+            "index": i,
+        }
+        for i, header in enumerate(incoming_headers)
     ]
-    selection = rel_selection(request)
-    if selection.explicit is not None:
-        position = {
-            f"{kind}:{name}": i for i, (kind, name) in enumerate(selection.explicit)
-        }
-        columns.sort(key=lambda column: position.get(column["value"], len(position)))
-    for row in display_rows:
-        cells = {
-            M2M: {cell["name"]: cell for cell in row.m2m_cells},
-            REF: {cell["name"]: cell for cell in row.incoming_cells},
-        }
-        row.relationship_cells = [
+    col_values = request.args.getlist("_col")
+    names = [column["name"] for column in display_columns]
+    position = {value: i for i, value in enumerate(col_values)}
+    relationships.sort(key=lambda column: position.get(column["value"], len(position)))
+    after = {}
+    last = None
+    for value in col_values:
+        if value in names:
+            last = value
+        elif is_relationship_value(value):
+            after.setdefault(value, last)
+    first_listed = next((value for value in col_values if value in names), None)
+    placed = {}
+    at_end = []
+    for column in relationships:
+        if column["value"] in after:
+            placed.setdefault(after[column["value"]], []).append(column)
+        else:
+            at_end.append(column)
+    columns = TableColumns()
+    for column in display_columns:
+        if column["name"] == first_listed:
+            columns.extend(placed.pop(None, []))
+        columns.append(
+            {
+                "kind": "col",
+                "value": (
+                    None if column.get("is_special_link_column") else column["name"]
+                ),
+                "label": column["name"],
+                "via": None,
+                "header": column,
+            }
+        )
+        columns.extend(placed.pop(column["name"], []))
+    for left in placed.values():
+        columns.extend(left)
+    columns.extend(at_end)
+    for i, row in enumerate(display_rows):
+        own = {cell["column"]: cell for cell in row.cells}
+        row.table_cells = [
             {
                 "kind": column["kind"],
-                "cell": cells[column["kind"]][column["header"]["name"]],
+                "cell": (
+                    own[column["header"]["name"]]
+                    if column["kind"] == "col"
+                    else (m2m_cells if column["kind"] == M2M else incoming_cells)[i][
+                        column["index"]
+                    ]
+                ),
             }
             for column in columns
         ]
+    for column in columns:
+        column.pop("index", None)
     return columns
 
 
@@ -345,22 +421,22 @@ async def relationship_column_choices(datasette, request, db, table, columns):
     """
     For the "Choose columns" dialog: ``{"choices": [...], "default": [...]}``.
     ``choices`` has every relationship column that can be shown, the shown
-    ones (``columns``, from ``order_relationship_columns()``) first in their
-    order, each as ``{"value", "label", "via", "checked"}``, where ``value``
-    is its ``?_col=`` value. ``default`` lists the values of the columns
-    shown without ``?_col=``, in order.
+    ones (from ``columns``, the ``table_columns``) first in their order, each
+    as ``{"value", "label", "via", "checked"}``, where ``value`` is its
+    ``?_col=`` value. ``default`` lists the values of the columns shown
+    without ``?_col=``, in order.
     """
     relationships = await table_relationships(datasette, request, db, table)
-    choices = []
-    for column in columns or []:
-        header = column["header"]
-        if column["kind"] == M2M:
-            label, via = header["label"], f"via {header['junction']}"
-        else:
-            label, via = header["table"], f"where {header['column']} = this"
-        choices.append(
-            {"value": column["value"], "label": label, "via": via, "checked": True}
-        )
+    choices = [
+        {
+            "value": column["value"],
+            "label": column["label"],
+            "via": column["via"],
+            "checked": True,
+        }
+        for column in columns or []
+        if column["kind"] != "col"
+    ]
     shown = {choice["value"] for choice in choices}
     # The default relationships that are hidden. Those beyond the first
     # M2M_DETECTED_DISPLAY_LIMIT can be listed in ?_col=, but working
@@ -393,55 +469,3 @@ async def relationship_column_choices(datasette, request, db, table, columns):
         f"{REF}:{incoming_name(fk)}" for fk in await relationships.default_incoming()
     ]
     return {"choices": choices, "default": default}
-
-
-def mixed_table_columns(request, display_columns, relationship_columns, display_rows):
-    """
-    Every column of the table page, in order: ``{"kind": "col", "column"}``
-    for the table's own columns and ``{"kind", "value", "header"}`` from
-    ``relationship_columns`` for the others. Relationship columns listed in
-    ``?_col=`` go after the column listed before them there, or before the
-    first listed column; the others go at the end. Each of
-    ``display_rows`` gets a matching ``ordered_cells`` list.
-    """
-    col_values = request.args.getlist("_col")
-    names = [column["name"] for column in display_columns]
-    after = {}
-    last = None
-    for value in col_values:
-        if value in names:
-            last = value
-        elif is_relationship_value(value):
-            after.setdefault(value, last)
-    first_listed = next((value for value in col_values if value in names), None)
-    placed = {}
-    at_end = []
-    for column in relationship_columns:
-        if column["value"] in after:
-            placed.setdefault(after[column["value"]], []).append(column)
-        else:
-            at_end.append(column)
-    ordered = []
-    for column in display_columns:
-        if column["name"] == first_listed:
-            ordered.extend(placed.pop(None, []))
-        ordered.append({"kind": "col", "column": column})
-        ordered.extend(placed.pop(column["name"], []))
-    for columns in placed.values():
-        ordered.extend(columns)
-    ordered.extend(at_end)
-    for row in display_rows:
-        cells = {cell["column"]: cell for cell in row.cells}
-        relationship_cells = {
-            column["value"]: cell
-            for column, cell in zip(relationship_columns, row.relationship_cells)
-        }
-        row.ordered_cells = [
-            (
-                {"kind": "col", "cell": cells[item["column"]["name"]]}
-                if item["kind"] == "col"
-                else relationship_cells[item["value"]]
-            )
-            for item in ordered
-        ]
-    return ordered

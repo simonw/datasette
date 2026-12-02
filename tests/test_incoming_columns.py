@@ -134,9 +134,10 @@ async def test_incoming_columns_borrowed_label(ds):
 
 
 async def test_incoming_columns_mobile_labels(ds):
+    # By position: id, name, author_tags, then books
     response = await ds.client.get("/data/authors")
     assert (
-        '.rows-and-columns td[data-incoming="books.author_id"]:before '
+        ".rows-and-columns td:nth-of-type(4):before "
         '{ content: "books (where author_id = this)"; }'
     ) in response.text
 

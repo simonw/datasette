@@ -387,9 +387,6 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 ``human_description_en`` - ``str``
     Human-readable description of the filters
 
-``incoming_columns`` - ``list``
-    Tables with an indexed foreign key that points at this table, shown as extra columns after the many-to-many columns, with pills for the most recent rows that point at each row. Each display row gets a matching ``incoming_cells`` list.
-
 ``is_sortable`` - ``bool``
     True if any of the displayed columns can be used to sort
 
@@ -398,9 +395,6 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 
 ``m2m_capped`` - ``int | None``
     The number of many-to-many relationships detected for the table, if it has more than 10 and no ``m2m`` configuration list, so that only the first 10 are shown as columns, or None
-
-``m2m_columns`` - ``list``
-    Many-to-many relationships shown as extra columns at the end of the HTML table. Each display row gets a matching ``m2m_cells`` list.
 
 ``m2m_filters`` - ``dict``
     Many-to-many relationships for the HTML filter form: ``relations`` lists the relationships that can be chosen in its column select, each with ``name``, ``value`` (``_m2m.NAME``), ``label``, ``junction``, ``table`` and ``autocomplete_url`` keys, ``rows`` has one ``relation``, ``lookup``, ``value`` and ``label`` for each ``?_m2m.`` filter in the URL, and ``lookups`` lists the ``(lookup, display)`` operators.
@@ -413,9 +407,6 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 
 ``next_url`` - ``str``
     Full URL for the next page of results, or None if there are no more pages. See :ref:`json_api_pagination`.
-
-``ordered_columns`` - ``list``
-    Every column of the table page in display order, the table's own columns and its relationship columns mixed as ``?_col=`` lists them. Each display row gets a matching ``ordered_cells`` list.
 
 ``page_position`` - ``dict``
     On pages after the first (``?_next=`` is set) a dictionary with ``first_url`` (this page without ``?_next=``), ``count_before_url`` (POST to count the rows before this page), ``after_column`` and ``after_value`` (a description of the pagination cursor). ``None`` on the first page.
@@ -485,6 +476,9 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 
 ``table_alter_ui`` - ``dict``
     Information needed to enable the alter table UI, or ``None`` if altering this table is not available to the current actor. When present it has ``path``, ``tableName``, ``columns``, ``primaryKeys``, ``columnTypes``, ``defaultExpressions`` and ``foreignKeyTargetsPath`` keys, plus ``m2mPath``, the :ref:`many-to-many relationships API <M2MRelationshipsView>` for the table, ``m2mTableSearchPath``, the :ref:`jump API <JumpView>` URL that the Relationships section searches the database's tables with, and optional ``customColumnTypes`` and ``dropPath`` keys.
+
+``table_columns`` - ``list``
+    Every column of the HTML table, in order: the table's own columns, its many-to-many relationships and the tables with an indexed foreign key that points at it, mixed in the order ``?_col=`` gives. Each column has a ``kind`` - ``col``, ``m2m`` or ``ref`` - its ``?_col=`` ``value``, a ``label`` and ``via``, such as ``people`` and ``via movie_actors``, and its ``header``: the display column, or the relationship. Each display row gets a matching ``table_cells`` list of ``kind`` and ``cell``.
 
 ``table_definition`` - ``str``
     SQL definition for this table

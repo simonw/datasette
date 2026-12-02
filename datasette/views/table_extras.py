@@ -6,7 +6,7 @@ from datasette.column_types import SQLiteType
 from datasette.database import QueryInterrupted
 from datasette.extras import Extra, ExtraExample, ExtraRegistry, ExtraScope, Provider
 from datasette.facets import M2MFacet, start_suggest_deadline
-from datasette.incoming_columns import attach_incoming_cells
+from datasette.incoming_columns import incoming_cells_for_rows
 from datasette.labels import label_info
 from datasette.m2m import (
     M2M_PREFIX,
@@ -27,12 +27,11 @@ from datasette.m2m import (
     m2m_through_for_rows,
     row_paths_for_rows,
 )
-from datasette.m2m_html import attach_m2m_cells
+from datasette.m2m_html import m2m_cells_for_rows
 from datasette.plugins import pm
 from datasette.relationship_columns import (
-    mixed_table_columns,
-    order_relationship_columns,
     relationship_column_choices,
+    table_columns,
     table_relationships,
 )
 from datasette.resources import DatabaseResource, TableResource
@@ -1706,101 +1705,56 @@ class M2MThroughExtra(Extra):
         )
 
 
-class M2MColumnsExtra(Extra):
-    name = "m2m_columns"
+class TableColumnsExtra(Extra):
+    name = "table_columns"
     description = (
-        "Many-to-many relationships shown as extra columns at the end of the "
-        "HTML table. Each display row gets a matching ``m2m_cells`` list."
+        "Every column of the HTML table, in order: the table's own columns, "
+        "its many-to-many relationships and the tables with an indexed foreign "
+        "key that points at it, mixed in the order ``?_col=`` gives. Each "
+        "column has a ``kind`` - ``col``, ``m2m`` or ``ref`` - its ``?_col=`` "
+        "``value``, a ``label`` and ``via``, such as ``people`` and ``via "
+        "movie_actors``, and its ``header``: the display column, or the "
+        "relationship. Each display row gets a matching ``table_cells`` list "
+        "of ``kind`` and ``cell``."
     )
     scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
     # Contains markupsafe values - not JSON serializable
     public = False
 
     async def resolve(self, context, m2m, display_columns_and_rows):
-        columns = _M2MColumns(
-            attach_m2m_cells(
-                m2m,
-                display_columns_and_rows["rows"],
-                str(
-                    context.datasette.urls.table(
-                        context.database_name, context.table_name
-                    )
+        display_rows = display_columns_and_rows["rows"]
+        m2m_headers, m2m_cells = m2m_cells_for_rows(
+            m2m,
+            display_rows,
+            str(
+                context.datasette.urls.table(context.database_name, context.table_name)
+            ),
+        )
+        incoming_headers, incoming_cells = [], [[] for _ in display_rows]
+        if not context.is_view:
+            incoming_headers, incoming_cells = await _or_on_failure(
+                incoming_cells_for_rows(
+                    context.datasette,
+                    context.request,
+                    context.db,
+                    context.table_name,
+                    context.rows,
                 ),
+                (incoming_headers, incoming_cells),
+                "find the tables that point at this one",
             )
+        columns = table_columns(
+            context.request,
+            display_columns_and_rows["columns"],
+            display_rows,
+            m2m_headers,
+            m2m_cells,
+            incoming_headers,
+            incoming_cells,
         )
         # For the table page's note, as m2m_capped
         columns.capped = getattr(m2m, "capped", None)
         return columns
-
-
-class IncomingColumnsExtra(Extra):
-    name = "incoming_columns"
-    description = (
-        "Tables with an indexed foreign key that points at this table, shown "
-        "as extra columns after the many-to-many columns, with pills for the "
-        "most recent rows that point at each row. Each display row gets a "
-        "matching ``incoming_cells`` list."
-    )
-    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
-    # Contains markupsafe values - not JSON serializable
-    public = False
-
-    async def resolve(self, context, display_columns_and_rows):
-        if context.is_view:
-            return []
-        return await _or_on_failure(
-            attach_incoming_cells(
-                context.datasette,
-                context.request,
-                context.db,
-                context.table_name,
-                context.rows,
-                display_columns_and_rows["rows"],
-            ),
-            [],
-            "find the tables that point at this one",
-        )
-
-
-class RelationshipColumnsExtra(Extra):
-    name = "relationship_columns"
-    description = (
-        "The ``m2m_columns`` and ``incoming_columns`` as one list, in the "
-        "order that ``?_col=`` gives, each as ``kind`` (``m2m`` or ``ref``), "
-        "its ``?_col=`` ``value`` and its ``header``. Each display row gets a "
-        "matching ``relationship_cells`` list."
-    )
-    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
-    public = False
-
-    async def resolve(
-        self, context, m2m_columns, incoming_columns, display_columns_and_rows
-    ):
-        return order_relationship_columns(
-            context.request,
-            m2m_columns,
-            incoming_columns,
-            display_columns_and_rows["rows"],
-        )
-
-
-class OrderedColumnsExtra(Extra):
-    name = "ordered_columns"
-    description = (
-        "Every column of the table page in display order, the table's own "
-        "columns and its relationship columns mixed as ``?_col=`` lists "
-        "them. Each display row gets a matching ``ordered_cells`` list."
-    )
-    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
-    public = False
-
-    async def resolve(self, context, relationship_columns, display_columns_and_rows):
-        return mixed_table_columns(
-            context.request,
-            display_columns_and_rows["columns"],
-            relationship_columns,
-            display_columns_and_rows["rows"],
-        )
 
 
 class RelationshipColumnChoicesExtra(Extra):
@@ -1815,7 +1769,7 @@ class RelationshipColumnChoicesExtra(Extra):
     scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
     public = False
 
-    async def resolve(self, context, relationship_columns):
+    async def resolve(self, context, table_columns):
         if context.is_view:
             return None
         return await _or_on_failure(
@@ -1824,7 +1778,7 @@ class RelationshipColumnChoicesExtra(Extra):
                 context.request,
                 context.db,
                 context.table_name,
-                relationship_columns,
+                table_columns,
             ),
             None,
             "list the relationship columns",
@@ -1844,12 +1798,6 @@ async def _or_on_failure(awaitable, default, what):
     except Exception as e:  # noqa: BLE001
         m2m_failed(e, what)
         return default
-
-
-class _M2MColumns(list):
-    "The m2m_columns extra, with the m2m extra's capped"
-
-    capped = None
 
 
 class ExtrasExtra(Extra):
@@ -1941,10 +1889,7 @@ TABLE_EXTRA_BUNDLES = {
         "form_hidden_args",
         "set_column_type_ui",
         "set_label_column_ui",
-        "m2m_columns",
-        "incoming_columns",
-        "relationship_columns",
-        "ordered_columns",
+        "table_columns",
         "relationship_column_choices",
         "m2m_filters",
     ]
@@ -1996,10 +1941,7 @@ TABLE_EXTRA_CLASSES = [
     FormHiddenArgsExtra,
     M2MExtra,
     M2MThroughExtra,
-    M2MColumnsExtra,
-    IncomingColumnsExtra,
-    RelationshipColumnsExtra,
-    OrderedColumnsExtra,
+    TableColumnsExtra,
     RelationshipColumnChoicesExtra,
     M2MFiltersExtra,
 ]
@@ -2013,13 +1955,13 @@ def _with_m2m_error(resolved):
     # and the same for m2m_through as m2m_through_error. An m2m extra that
     # has only the first of the table's relationships has the number
     # detected as a top-level m2m_capped, which the table page also gets
-    # from the m2m_columns extra
+    # from the table_columns extra
     for name in ("m2m", "m2m_through"):
         error = getattr(resolved.get(name), "error", None)
         if error:
             resolved[f"{name}_error"] = error
     capped = getattr(resolved.get("m2m"), "capped", None) or getattr(
-        resolved.get("m2m_columns"), "capped", None
+        resolved.get("table_columns"), "capped", None
     )
     if capped:
         resolved["m2m_capped"] = capped

@@ -48,7 +48,7 @@
 {#- The row edit and insert dialogs search the other table to add many-to-many links #}
 {#- The filter form searches the other table for many-to-many filters #}
 {#- The alter table dialog's Relationships section searches the database's tables #}
-{% if table_alter_ui or table_page_data.foreignKeys or ((table_insert_ui or row_mutation_ui) and (m2m_columns or [])|selectattr("can_add")|list) or ((m2m_filters or {}).relations or [])|selectattr("autocomplete_url")|list %}
+{% if table_alter_ui or table_page_data.foreignKeys or ((table_insert_ui or row_mutation_ui) and (table_columns or [])|selectattr("kind", "equalto", "m2m")|map(attribute="header")|selectattr("can_add")|list) or ((m2m_filters or {}).relations or [])|selectattr("autocomplete_url")|list %}
 <script src="{{ static('autocomplete.js') }}" defer></script>
 {% endif %}
 {% if table_insert_ui or table_alter_ui or row_mutation_ui %}
@@ -64,16 +64,8 @@
 <script>DATASETTE_ALLOW_FACET = {{ settings.default_allow_facet|tojson }};</script>
 <style>
 @media only screen and (max-width: 576px) {
-{% for item in ordered_columns or [] -%}
-{% if item.kind == "col" %}
-    .rows-and-columns td:nth-of-type({{ loop.index }}):before { content: "{{ item.column.name|escape_css_string }}"; }
-{% endif %}
-{% endfor %}
-{%- for m2m_column in m2m_columns or [] %}
-    .rows-and-columns td[data-m2m="{{ m2m_column.name|escape_css_string }}"]:before { content: "{{ m2m_column.label|escape_css_string }} (via {{ m2m_column.junction|escape_css_string }})"; }
-{% endfor %}
-{%- for column in incoming_columns or [] %}
-    .rows-and-columns td[data-incoming="{{ column.name|escape_css_string }}"]:before { content: "{{ column.table|escape_css_string }} (where {{ column.column|escape_css_string }} = this)"; }
+{% for item in table_columns or [] -%}
+    .rows-and-columns td:nth-of-type({{ loop.index }}):before { content: "{{ item.label|escape_css_string }}{% if item.via %} ({{ item.via|escape_css_string }}){% endif %}"; }
 {% endfor %}}
 </style>
 {% endblock %}
@@ -270,8 +262,8 @@
     {% set relationship_total = ((relationship_column_choices or {}).get("choices") or [])|length %}
     {% set columns_total = (all_columns|reject("in", primary_keys)|list|length) + relationship_total %}
     {% set shown_ns = namespace(count=0) %}
-    {% for item in ordered_columns or [] %}
-        {% if item.kind != "col" or not (item.column.is_pk or item.column.is_special_link_column) %}{% set shown_ns.count = shown_ns.count + 1 %}{% endif %}
+    {% for item in table_columns or [] %}
+        {% if item.kind != "col" or not (item.header.is_pk or item.header.is_special_link_column) %}{% set shown_ns.count = shown_ns.count + 1 %}{% endif %}
     {% endfor %}
     {% set columns_custom = "_col" in request.args or "_nocol" in request.args %}
     <button type="button" class="quiet-button columns-button{% if columns_custom %} is-custom{% endif %}" aria-haspopup="dialog" onclick="this.focus(); openColumnChooser()" data-columns-total="{{ columns_total }}">

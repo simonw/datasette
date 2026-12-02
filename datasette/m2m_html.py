@@ -234,13 +234,14 @@ def m2m_column_header(name, info, table_url):
     }
 
 
-def attach_m2m_cells(m2m, display_rows, table_url):
+def m2m_cells_for_rows(m2m, display_rows, table_url):
     """
-    Attach an ``m2m_cells`` list to each display row, one cell per
-    relationship in ``m2m`` (the ``m2m`` extra), and return the list of
-    column headers.
+    ``(headers, cells)`` for the relationships in ``m2m`` (the ``m2m``
+    extra): a column header for each, and for each of ``display_rows`` a
+    list with a cell for each.
     """
     headers = [m2m_column_header(name, info, table_url) for name, info in m2m.items()]
+    rows_cells = []
     for row in display_rows:
         cells = []
         for header in headers:
@@ -264,8 +265,8 @@ def attach_m2m_cells(m2m, display_rows, table_url):
                     "row_path": row.row_path,
                 }
             )
-        row.m2m_cells = cells
-    return headers
+        rows_cells.append(cells)
+    return headers, rows_cells
 
 
 def row_m2m_sections(m2m, row_path, table_url):

@@ -121,9 +121,7 @@ class TableContext(Context):
     form_hidden_args: list = from_extra()
     human_description_en: str = from_extra()
     is_view: bool = from_extra()
-    m2m_columns: list = from_extra()
-    incoming_columns: list = from_extra()
-    ordered_columns: list = from_extra()
+    table_columns: list = from_extra()
     relationship_column_choices: dict | None = from_extra()
     m2m_filters: dict = from_extra()
     m2m_capped: int | None = field(
@@ -291,12 +289,9 @@ class Row:
         self.pk_path = pk_path
         self.row_path = row_path
         self.row_label = row_label
-        # Cells for many-to-many relationship columns, see m2m_html.py
-        self.m2m_cells = []
-        # Cells for tables that point at this one, see incoming_columns.py
-        self.incoming_cells = []
-        # Both, in the order of the relationship_columns extra
-        self.relationship_cells = []
+        # Every cell of the row, matching the table_columns extra: the
+        # table's own and those of its relationship columns
+        self.table_cells = []
 
     def __iter__(self):
         return iter(self.cells)
@@ -2397,9 +2392,7 @@ async def table_view_traced(datasette, request):
             filter_description_en=data["filter_description_en"],
             sort_description_en=data["sort_description_en"],
             is_view=data["is_view"],
-            m2m_columns=data["m2m_columns"],
-            incoming_columns=data["incoming_columns"],
-            ordered_columns=data["ordered_columns"],
+            table_columns=data["table_columns"],
             relationship_column_choices=data["relationship_column_choices"],
             m2m_filters=data["m2m_filters"],
             m2m_capped=data.get("m2m_capped"),

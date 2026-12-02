@@ -983,8 +983,7 @@ async def test_query_page_column_statistics_data(ds_client):
         "/fixtures/-/query?" + urllib.parse.urlencode({"sql": sql, "skip": "world"})
     )
     assert response.status_code == 200
-    assert "/column-stats.js" in response.text
-    assert "/query-column-actions.js" in response.text
+    assert "/query-column-actions.js" in without_import_map(response.text)
     assert query_page_data(response) == {
         "database": "fixtures",
         "executeSql": {
@@ -1030,7 +1029,6 @@ async def test_query_page_column_statistics_not_available(ds_client, path):
     response = await ds_client.get(path)
     assert response.status_code == 200
     assert query_page_data(response) is None
-    assert "/column-stats.js" not in without_import_map(response.text)
     assert "/query-column-actions.js" not in without_import_map(response.text)
 
 

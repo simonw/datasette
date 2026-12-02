@@ -4182,13 +4182,13 @@ def test_column_statistics_percentiles_match_python(page, datasette_server):
     import statistics
 
     page.goto(datasette_server + "data/stats_demo")
-    # column-stats.js is only loaded on demand
-    page.evaluate("DatasetteColumnStats.load()")
-    sql = page.evaluate("""() => DatasetteColumnStats.sql.percentiles(
-        DatasetteColumnStats.sql.source("t", "v", null),
+    sql = page.evaluate("""async () => {
+        const { sql } = await import("datasette/column-stats.js");
+        return sql.percentiles(
+        sql.source("t", "v", null),
         '"v"',
         `typeof("v") in ('integer', 'real')`
-    )""")
+    )}""")
     rng = random.Random(0)
     values = [rng.gauss(50, 20) for _ in range(997)] + [
         rng.randint(0, 9) for _ in range(5)
@@ -4266,10 +4266,10 @@ def test_column_statistics_filter_links_and_typed_params(page, datasette_server)
 @pytest.mark.playwright
 def test_column_statistics_inline_params(page, datasette_server):
     page.goto(datasette_server + "data/stats_demo")
-    page.evaluate("DatasetteColumnStats.load()")
-    inline = """([sql, params]) => {
+    inline = """async ([sql, params]) => {
+        const stats = await import("datasette/column-stats.js");
         try {
-            return DatasetteColumnStats.sql.inlineParams(sql, params);
+            return stats.sql.inlineParams(sql, params);
         } catch (error) {
             return "Error: " + error.message;
         }
@@ -5501,7 +5501,6 @@ def test_column_statistics_script_loads_on_first_open(
     page.goto(datasette_server + path)
     page.wait_for_load_state("networkidle")
     # The column menus are ready, but the dialog's script is not loaded yet
-    assert page.evaluate("typeof DatasetteColumnStats.sql") == "undefined"
     assert script_requests == []
     trigger = page.locator(trigger_selector)
     trigger.click()

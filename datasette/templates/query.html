@@ -16,8 +16,7 @@
 {% endif %}
 {% if query_page_data %}
 <script>window._datasetteQueryData = {{ query_page_data|tojson }};</script>
-{% include "_column_stats_loader.html" %}
-<script src="{{ static('query-column-actions.js') }}" defer></script>
+<script type="module" src="{{ static('query-column-actions.js') }}"></script>
 {% endif %}
 {% include "_codemirror.html" %}
 {% include "_sql_parameter_styles.html" %}

@@ -344,16 +344,18 @@ function openSetColumnTypeDialog(th) {
   }
 }
 
+// The dialog builds SQL, so it needs permission to execute SQL
 function canShowColumnStatistics(th) {
+  var tableData = window._datasetteTableData;
   return !!(
-    window.DatasetteColumnStats &&
-    window.DatasetteColumnStats.isAvailable() &&
+    tableData &&
+    tableData.executeSql &&
     th.dataset.column &&
     th.dataset.isLinkColumn !== "1"
   );
 }
 
-function openColumnStatistics(th, returnFocusTo) {
+async function openColumnStatistics(th, returnFocusTo) {
   if (!returnFocusTo) {
     var active = document.activeElement;
     returnFocusTo =
@@ -362,7 +364,8 @@ function openColumnStatistics(th, returnFocusTo) {
         : document.querySelector(".column-actions-mobile") ||
           th.querySelector(".column-menu-trigger");
   }
-  window.DatasetteColumnStats.open({
+  var stats = await import("datasette/column-stats.js");
+  stats.open({
     column: th.dataset.column,
     columnType: th.dataset.columnType || null,
     returnFocusTo: returnFocusTo,
@@ -430,6 +433,8 @@ function buildColumnActionItems(manager, th, options) {
   }
 
   if (canShowColumnStatistics(th)) {
+    // Start loading the dialog while the menu is open
+    import("datasette/column-stats.js").catch(function () {});
     columnActions.push({
       label: "Column statistics",
       href: "#",

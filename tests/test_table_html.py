@@ -2046,20 +2046,16 @@ async def test_table_page_column_statistics_requires_execute_sql(allow_sql):
     assert response.status_code == 200
     soup = Soup(response.text, "html.parser")
     table_data = table_data_from_soup(soup)
-    # column-stats.js is never loaded up front: a small inline loader
-    # imports it the first time the dialog is opened
-    script_srcs = [script.get("src") or "" for script in soup.find_all("script")]
-    assert not any("/column-stats.js" in src for src in script_srcs)
-    has_script = "/column-stats.js" in without_import_map(response.text)
+    # column-stats.js is never loaded up front: table.js imports it the
+    # first time the dialog is opened, if executeSql says it can be used
+    assert "/column-stats.js" not in without_import_map(response.text)
     if allow_sql:
         execute_sql = table_data["executeSql"]
         assert execute_sql["queryUrl"] == "/fixtures/-/query.json"
         assert execute_sql["editorUrl"] == "/fixtures/-/query"
         assert "filter" not in execute_sql
-        assert has_script
     else:
         assert "executeSql" not in table_data
-        assert not has_script
 
 
 async def test_table_page_column_statistics_columns(ds_client):

@@ -18,9 +18,6 @@
 {% include "_edit_tools_loader.html" %}
 {% endif %}
 <script src="{{ static('table.js') }}" defer></script>
-{% if table_page_data.executeSql %}
-{% include "_column_stats_loader.html" %}
-{% endif %}
 <script src="{{ static('table-layout.js') }}" defer></script>
 <script src="{{ static('mobile-column-actions.js') }}" defer></script>
 <script>DATASETTE_ALLOW_FACET = {{ settings.default_allow_facet|tojson }};</script>

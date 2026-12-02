@@ -299,7 +299,7 @@ async def test_editor_gets_full_values():
     assert "truncated_columns" not in link
     # Its "Show more" pages use the m2m_through extra, which is never cut
     response = await ds.client.get(
-        "/data/people.json?_m2m.post_reviews=1&_extra=m2m_through&_nom2m=1",
+        "/data/people.json?_m2m.post_reviews=1&_extra=m2m_through",
         cookies=cookies,
     )
     (entry,) = response.json()["m2m_through"]["rows"].values()

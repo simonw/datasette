@@ -70,7 +70,6 @@ from .table_extras import (
     CANNOT_CLEAR_NOT_NULL,
     CANNOT_CLEAR_PRIMARY_KEY,
     RowExtraContext,
-    m2m_disabled,
     reference_clear_details,
     resolve_row_extras,
     table_extra_registry,
@@ -601,7 +600,7 @@ class RowView(BaseView):
 
             m2m = {}
             m2m_capped = None
-            if is_table and not m2m_disabled(request):
+            if is_table:
                 size = m2m_size_from_request(request, M2M_ROW_DEFAULT_SIZE)
                 full = m2m_full_from_request(request)
                 try:

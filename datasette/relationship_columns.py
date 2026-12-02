@@ -20,7 +20,6 @@ from datasette.m2m import (
     _candidate_relationships,
     _column_is_indexed,
     _memoized,
-    boolean_arg,
     detected_m2m_relations_for_table,
     displayed_m2m_relations_for_table,
     incoming_foreign_keys_for_table,
@@ -100,11 +99,6 @@ def choose(kind, available, default, selection):
     return [name for name in dict.fromkeys(names) if name not in hidden]
 
 
-def m2m_disabled(request):
-    "True if ?_nom2m=1 asks for no many-to-many relationships"
-    return boolean_arg(request, "_nom2m")
-
-
 def incoming_name(fk):
     "The name of an incoming foreign key's column, such as books.author_id"
     return "{}.{}".format(fk["other_table"], fk["other_column"])
@@ -139,8 +133,8 @@ class TableRelationships:
 
     @property
     def m2m_on(self):
-        "False for ?_nom2m=1, or without SQLite's JSON functions"
-        return not m2m_disabled(self.request) and m2m_display_available()
+        "False without SQLite's JSON functions"
+        return m2m_display_available()
 
     async def _m2m_config(self):
         config = (await self.datasette.table_config(self.db.name, self.table)) or {}

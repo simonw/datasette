@@ -1124,6 +1124,18 @@ async def movies_ds():
     return ds
 
 
+async def _movies_without_m2m():
+    "The movies_ds tables, with the m2m configuration of movies set to false"
+    ds = Datasette(
+        memory=True,
+        config={"databases": {"data": {"tables": {"movies": {"m2m": False}}}}},
+    )
+    db = ds.add_memory_database("test_m2m_display_no_m2m", name="data")
+    await db.execute_write_script(DISPLAY_SCHEMA)
+    await ds.invoke_startup()
+    return ds
+
+
 class _Request:
     actor = None
 
@@ -1511,13 +1523,9 @@ async def test_m2m_extra_table_json(movies_ds):
     # ?_m2m_size=
     m2m = await _m2m_extra(movies_ds, "/data/movies.json?_extra=m2m&_m2m_size=2")
     assert [i["value"] for i in m2m["movie_actors"]["rows"]["1"]["items"]] == [7, 6]
-    # ?_nom2m=1
-    assert await _m2m_extra(movies_ds, "/data/movies.json?_extra=m2m&_nom2m=1") == {}
-    # ?_nom2m=0 and values that are not booleans leave them on
-    for value in ("0", "false", "banana", ""):
-        assert await _m2m_extra(
-            movies_ds, f"/data/movies.json?_extra=m2m&_nom2m={value}"
-        ), value
+    # ?_col= is the complete list of columns, so it leaves them out unless
+    # it lists them
+    assert await _m2m_extra(movies_ds, "/data/movies.json?_extra=m2m&_col=title") == {}
     # Not included unless asked for
     response = await movies_ds.client.get("/data/movies.json")
     assert "m2m" not in response.json()
@@ -1665,7 +1673,7 @@ async def test_m2m_underscore_column_names():
     data = (await ds.client.get(item["url"].replace("?", ".json?"))).json()
     assert [row["name"] for row in data["rows"]] == ["Red"]
     response = await ds.client.get(
-        "/data/posts.json?_m2m.post_tags=red&_extra=m2m_through&_nom2m=1"
+        "/data/posts.json?_m2m.post_tags=red&_extra=m2m_through"
     )
     assert response.status_code == 200, response.text
     data = response.json()
@@ -1706,10 +1714,10 @@ async def test_m2m_table_html(movies_ds):
         in html
     )
     assert 'class="datasette-m2m-columns"' in html
-    # Not for views, or with ?_nom2m=1
+    # Not for views, or with a ?_col= that lists none
     response = await movies_ds.client.get("/data/movies_view")
     assert "m2m-col" not in response.text
-    response = await movies_ds.client.get("/data/movies?_nom2m=1")
+    response = await movies_ds.client.get("/data/movies?_col=title")
     assert "m2m-col" not in response.text
     # CSV is unchanged
     response = await movies_ds.client.get("/data/movies.csv")
@@ -2411,10 +2419,10 @@ async def test_m2m_extra_columns_links_limit(extra_ds, monkeypatch):
 
 async def test_m2m_extra_columns_editor_paging(extra_ds):
     # The URL the row edit dialog uses for "Show more" and "Filter linked",
-    # from the other table's side, with ?_nom2m=1
+    # from the other table's side
     response = await extra_ds.client.get(
         "/data/people.json?_m2m.film_crew=1&_extra=m2m_through&_shape=objects"
-        "&_sort_desc=id&_col=id&_col=name&_nom2m=1&_nocount=1&_size=1"
+        "&_sort_desc=id&_col=id&_col=name&_nocount=1&_size=1"
     )
     data = response.json()
     assert data["rows"] == [{"id": 3, "name": "Hedy"}]
@@ -2443,7 +2451,7 @@ async def test_m2m_extra_columns_editor_paging(extra_ds):
     # Not unique: a link for each junction row
     response = await extra_ds.client.get(
         "/data/users.json?_m2m.reviews=1&_extra=m2m_through&_shape=objects"
-        "&_sort_desc=id&_col=id&_nom2m=1&_nocount=1&name__contains=u1"
+        "&_sort_desc=id&_col=id&_nocount=1&name__contains=u1"
     )
     data = response.json()
     assert data["rows"] == [{"id": 1}]
@@ -3693,9 +3701,10 @@ async def test_foreign_key_tables_count_cap(movies_ds, monkeypatch):
     # Exactly the cap is not capped
     assert counts[("related_movies", "movie_id")] == (2, False)
     assert counts[("credits", "movie_id")] == (1, False)
-    # The row page says 3+: with ?_nom2m=1, so that movie_actors is shown
-    # as a table that points at the row, not as a many-to-many relationship
-    response = await movies_ds.client.get("/data/movies/1?_nom2m=1")
+    # The row page says 3+: with many-to-many relationships turned off, so
+    # that movie_actors is shown as a table that points at the row
+    no_m2m = await _movies_without_m2m()
+    response = await no_m2m.client.get("/data/movies/1")
     section = Soup(response.text, "html.parser").select_one(".row-m2m")
     totals = {
         block["data-referenced-by"]: block.select_one("a.row-m2m-total").text
@@ -3742,7 +3751,7 @@ async def test_foreign_key_tables_timeout(movies_ds, monkeypatch):
         for item in data["foreign_key_details"]
     ] == [(item["other_table"], item["other_column"]) for item in items]
     # The row page lists the tables, with no number
-    response = await movies_ds.client.get("/data/movies/1?_nom2m=1")
+    response = await (await _movies_without_m2m()).client.get("/data/movies/1")
     section = Soup(response.text, "html.parser").select_one(".row-m2m")
     assert len(section.select(".row-m2m-reference")) == 8
     actors = section.select_one('.row-m2m-reference[data-referenced-by="movie_actors"]')
@@ -5095,14 +5104,15 @@ async def test_m2m_pill_row_page_json_unchanged():
     ]
 
 
-async def test_m2m_pills_nom2m():
-    ds = await _pill_ds()
-    soup = Soup((await ds.client.get("/data/films?_nom2m=1")).text, "html.parser")
+async def test_m2m_pills_m2m_turned_off():
+    # With "m2m": false
+    ds = await _pill_ds(False)
+    soup = Soup((await ds.client.get("/data/films")).text, "html.parser")
     # No many-to-many columns: film_actors gets a column as a table that
     # points at this one instead
     assert not soup.select("[data-m2m]")
     assert soup.select_one('th[data-incoming="film_actors.film_id"]')
-    soup = Soup((await ds.client.get("/data/films/1?_nom2m=1")).text, "html.parser")
+    soup = Soup((await ds.client.get("/data/films/1")).text, "html.parser")
     # No many-to-many relationship: film_actors is shown as a table that
     # points at the row instead
     assert not soup.select("[data-m2m]")
@@ -5127,7 +5137,7 @@ async def test_m2m_pills_one_query_per_relationship(monkeypatch):
     assert len(queries) == len(PILL_JUNCTIONS)
 
 
-async def test_nom2m_scope(movies_ds, monkeypatch):
+async def test_m2m_queries_only_when_asked_for(movies_ds, monkeypatch):
     db = movies_ds.get_database("data")
     prefetches = []
     original = db.execute
@@ -5139,56 +5149,33 @@ async def test_nom2m_scope(movies_ds, monkeypatch):
         return await original(sql, *args, **kwargs)
 
     monkeypatch.setattr(db, "execute", execute)
-    # Plain JSON has no many-to-many data and runs no m2m queries, without
-    # needing ?_nom2m=1
+    # Plain JSON has no many-to-many data and runs no m2m queries
     for path in ("/data/movies.json", "/data/movies/1.json"):
         data = (await movies_ds.client.get(path)).json()
         assert "m2m" not in data
         rows = [data["row"]] if "row" in data else data["rows"]
         assert not any("movie_actors" in row for row in rows)
     assert prefetches == []
-    # ?_nom2m=1 empties the m2m extra
-    data = (
-        await movies_ds.client.get(
-            "/data/movies.json?_extra=m2m&_nom2m=1&_shape=objects"
-        )
-    ).json()
-    assert data["m2m"] == {}
-    assert list(data["rows"][0]) == ["id", "title"]
-    assert prefetches == []
-    # m2m_through is not affected
+    # Nor do m2m_through, ?_m2m. filters and ?_facet_m2m=
     data = (
         await movies_ds.client.get(
             "/data/actors.json?_m2m.movie_actors=1&_extra=m2m_through"
-            "&_nom2m=1&_sort=id&_size=1"
+            "&_sort=id&_size=1"
         )
     ).json()
     assert data["rows"] == [{"id": 1, "name": "Ann"}]
     assert data["m2m_through"]["rows"]["1"]["links"][0]["through"] == {"role": "lead"}
-    # Nor are ?_m2m. filters and ?_facet_m2m=
-    with_nom2m = (
-        await movies_ds.client.get(
-            "/data/actors.json?_m2m.movie_actors=1&_facet_m2m=movie_actors"
-            "&_nom2m=1&_extra=facet_results"
-        )
-    ).json()
-    without = (
+    data = (
         await movies_ds.client.get(
             "/data/actors.json?_m2m.movie_actors=1&_facet_m2m=movie_actors"
             "&_extra=facet_results"
         )
     ).json()
-    assert len(with_nom2m["rows"]) == 7
-    assert with_nom2m["rows"] == without["rows"]
-
-    def counts(data):
-        return [
-            (r["value"], r["count"])
-            for r in data["facet_results"]["results"]["movie_actors"]["results"]
-        ]
-
-    assert counts(with_nom2m) == counts(without)
-    assert counts(with_nom2m)
+    assert len(data["rows"]) == 7
+    assert [
+        (r["value"], r["count"])
+        for r in data["facet_results"]["results"]["movie_actors"]["results"]
+    ]
     assert prefetches == []
 
 

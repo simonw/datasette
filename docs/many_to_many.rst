@@ -79,7 +79,7 @@ On the row page, a "Related rows" section has a heading for each relationship, f
 
 Here ``movie_crew`` is a junction table with three extra columns, so its pills show two values and "+1", and ``reviews`` is a :ref:`repeatable junction table <many_to_many_repeatable>` in which popcorn_pat has reviewed Alien twice, so popcorn_pat has two pills but is counted once in "2 total".
 
-Add ``?_m2m_size=N`` to the URL to show a different number of related rows, or ``?_nom2m=1`` to hide them.
+Add ``?_m2m_size=N`` to the URL to show a different number of related rows. Choose which relationship columns a table page shows with :ref:`?_col= and ?_nocol= <json_api_table_arguments>`, or the "Columns" button.
 
 See :ref:`many_to_many_table_page`, :ref:`many_to_many_row_page`, :ref:`many_to_many_pill_columns` and :ref:`many_to_many_changing`.
 
@@ -564,7 +564,7 @@ Changing what is shown
 ~~~~~~~~~~~~~~~~~~~~~~
 
 - Add ``?_m2m_size=N`` to the URL of a table or row page to show a different number of related rows for each relationship, up to 100. ``?_m2m_size=0`` shows just the "N total" links.
-- Add ``?_nom2m=1`` to remove the relationship columns from the table page and the "Related rows" section from the row page, which also skips their queries. ``?_m2m.`` filters, the filter form and ``?_facet_m2m=`` facets still work with it.
+- Choose which relationship columns the table page shows, and where, with the "Columns" button, by dragging their headings, or with ``?_col=`` and ``?_nocol=``, such as ``?_nocol=m2m:movie_actors``. A column that is not shown runs no query.
 - Use the :ref:`m2m table configuration <table_configuration_m2m>` to turn relationships off for a table, or to choose which ones are shown.
 
 .. _many_to_many_filter_form:
@@ -697,7 +697,7 @@ Table and row JSON only include many-to-many data when it is asked for, using th
 - ``?_extra=m2m`` describes each relationship, with the related rows of every row on the page and their links. See :ref:`json_api_m2m_extra`.
 - ``?_extra=m2m_through`` returns the extra columns of the links of each row of a table filtered with ``?_m2m.NAME=value``, such as each actor's ``role`` in a movie, keyed by row path. See :ref:`json_api_m2m_through`.
 
-``?_m2m_size=``, ``?_m2m_truncate=0`` and ``?_nom2m=1`` work for JSON as they do for the HTML pages, see :ref:`json_api_table_arguments`.
+``?_m2m_size=``, ``?_m2m_truncate=0``, ``?_col=`` and ``?_nocol=`` work for JSON as they do for the HTML pages, see :ref:`json_api_table_arguments`.
 
 These APIs change links and relationships:
 

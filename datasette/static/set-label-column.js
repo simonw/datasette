@@ -450,7 +450,7 @@
     );
     url.searchParams.set("_shape", "objects");
     url.searchParams.set("_size", "5");
-    ["_nocount", "_nofacet", "_nosuggest", "_nom2m"].forEach(function (key) {
+    ["_nocount", "_nofacet", "_nosuggest"].forEach(function (key) {
       url.searchParams.set(key, "1");
     });
     try {

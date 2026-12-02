@@ -1683,7 +1683,6 @@ These :ref:`special table arguments <json_api_table_arguments>` change what the 
 
 - ``?_m2m_size=N`` sets how many related rows are returned for each row, up to 100. The default is 5 for table JSON and 20 for row JSON. It counts related rows, not the links between them.
 - ``?_m2m_truncate=0`` returns the text values of extra columns in full, rather than cut to 100 characters, see :ref:`json_api_m2m_truncated`.
-- ``?_nom2m=1`` makes the ``m2m`` extra return ``{}``. It does not affect the ``m2m_through`` extra.
 - ``?_col=`` and ``?_nocol=`` choose which relationships the ``m2m`` extra returns for table JSON, the same as the many-to-many columns of the table page: with any ``?_col=``, only those it lists, such as ``?_col=title&_col=m2m:movie_actors``, and never those in ``?_nocol=``. See :ref:`json_api_table_arguments`.
 
 These extras are ignored by :ref:`CSV and TSV exports <csv_export>`, which only include the table's own columns.
@@ -2284,9 +2283,6 @@ Special table arguments
 
 ``?_m2m_truncate=0``
     Return the text values of the extra columns of :ref:`many-to-many <many_to_many>` links in full, rather than cut to 100 characters, in the pills on the HTML table and row pages and in the ``m2m`` extra. See :ref:`json_api_m2m_truncated`.
-
-``?_nom2m=1``
-    Remove the :ref:`many-to-many relationship <many_to_many>` columns from the HTML table page and the "Related rows" section from the row page, skipping the queries used to fetch them. In JSON, the ``m2m`` extra returns ``{}``. ``?_extra=m2m_through``, ``?_m2m.`` filters and ``?_facet_m2m=`` are not affected.
 
 .. _expand_foreign_keys:
 

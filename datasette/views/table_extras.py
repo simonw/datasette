@@ -30,7 +30,6 @@ from datasette.m2m import (
 from datasette.m2m_html import attach_m2m_cells
 from datasette.plugins import pm
 from datasette.relationship_columns import (
-    m2m_disabled,
     mixed_table_columns,
     order_relationship_columns,
     relationship_column_choices,
@@ -1601,7 +1600,7 @@ class M2MExtra(Extra):
     expensive = True
 
     async def resolve(self, context):
-        if getattr(context, "is_view", False) or m2m_disabled(context.request):
+        if getattr(context, "is_view", False):
             return {}
         default_size = (
             M2M_ROW_DEFAULT_SIZE

@@ -21,6 +21,7 @@ import logging
 import math
 import re
 import sqlite3
+import time
 import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
@@ -37,7 +38,6 @@ from datasette.utils import (
     tilde_decode,
     tilde_encode,
     untyped_columns,
-    value_as_boolean,
 )
 from datasette.utils import sqlite as _sqlite
 from datasette.utils.asgi import BadRequest
@@ -277,6 +277,35 @@ def m2m_display_available():
     return _sqlite.supports_json()
 
 
+# Where a request keeps the deadline for its relationship queries
+_RELATIONSHIP_DEADLINE = "datasette.relationship_deadline"
+
+
+def relationship_time_left_ms(datasette, request):
+    """
+    The time limit for a query that fetches related rows for ``request``.
+
+    ``relationship_time_limit_ms`` is one budget shared by every such query
+    for a request - the many-to-many columns and sections, ``m2m_through``
+    and the rows that point here - starting with the first of them, so a
+    page with many relationship columns takes no longer than that in all.
+    This returns the milliseconds left, or raises ``QueryInterrupted`` if
+    none are, which callers report as that relationship having timed out.
+    Without a request each query gets the whole budget.
+    """
+    limit = datasette.setting("relationship_time_limit_ms")
+    if request is None:
+        return limit
+    now = time.monotonic()
+    deadline = request.scope.setdefault(_RELATIONSHIP_DEADLINE, now + limit / 1000)
+    left = int((deadline - now) * 1000)
+    if left <= 0:
+        raise QueryInterrupted(
+            "relationship_time_limit_ms used up by earlier queries", None, None
+        )
+    return left
+
+
 class M2MUnavailable(dict):
     """
     The value of the ``m2m`` extra when relationship detection failed: no
@@ -287,20 +316,6 @@ class M2MUnavailable(dict):
     def __init__(self, error):
         super().__init__()
         self.error = error
-
-
-class M2MCapped(dict):
-    """
-    The value of the ``m2m`` extra for a table that has more relationships
-    than ``M2M_DETECTED_DISPLAY_LIMIT`` and no ``m2m`` configuration list,
-    so that only the first ones are included. ``capped`` is the number of
-    relationships detected, see ``m2m_detected_count()``. Responses report
-    it as a top-level ``m2m_capped`` key.
-    """
-
-    def __init__(self, data, capped):
-        super().__init__(data)
-        self.capped = capped
 
 
 def m2m_failed(exc, what="detect many-to-many relationships"):
@@ -1651,30 +1666,6 @@ async def _candidate_relationships(db, table):
     return candidates
 
 
-async def m2m_detected_count(datasette, database, table):
-    """
-    The number of relationships detected for ``table``, if it has no ``m2m``
-    configuration list and more than ``M2M_DETECTED_DISPLAY_LIMIT`` of them,
-    so that only the first ones are shown. Otherwise None.
-
-    This counts candidates in the cached foreign key index, without
-    permission checks, so it can include relationships that the actor
-    cannot see or that are not shown for another reason, such as an
-    unindexed repeatable junction table.
-    """
-    db = datasette.get_database(database)
-    if not await db.table_exists(table):
-        return None
-    if len(await db.primary_keys(table)) != 1:
-        return None
-    config = (await datasette.table_config(database, table)) or {}
-    m2m_config = config.get("m2m")
-    if m2m_config is False or isinstance(m2m_config, list):
-        return None
-    count = len(await _candidate_relationships(db, table))
-    return count if count > M2M_DETECTED_DISPLAY_LIMIT else None
-
-
 async def detected_m2m_relations_for_table(
     datasette, request, database, table, only_name=None, limit=None
 ):
@@ -1805,20 +1796,6 @@ M2M_LINKS_LIMIT = 10
 # this length on the table and row pages and in the JSON extras, unless
 # ?_m2m_truncate=0 asks for them in full
 M2M_VALUE_DISPLAY_LENGTH = 100
-
-
-def boolean_arg(request, name):
-    """
-    True if the query string argument ``name`` is ``1``, ``true`` or ``on``
-    (see ``value_as_boolean()``). False for ``0``, ``false`` and ``off``,
-    if it is missing or empty, and for any other value.
-    """
-    if request is None:
-        return False
-    try:
-        return value_as_boolean(request.args.get(name) or "")
-    except ValueError:
-        return False
 
 
 def m2m_full_from_request(request):
@@ -2225,7 +2202,7 @@ async def m2m_data_for_rows(
                 displayed,
                 list(keys_by_path.values()),
                 size,
-                time_limit_ms=datasette.setting("facet_time_limit_ms"),
+                time_limit_ms=relationship_time_left_ms(datasette, request),
                 full=full,
             )
         except QueryInterrupted:
@@ -2366,7 +2343,7 @@ async def m2m_through_for_rows(datasette, request, db, table, rows, pks):
                     "m2m_value": value,
                     "m2m_limit": 1 if unique_pair else M2M_LINKS_LIMIT + 1,
                 },
-                custom_time_limit=datasette.setting("facet_time_limit_ms"),
+                custom_time_limit=relationship_time_left_ms(datasette, request),
             )
         except QueryInterrupted:
             return M2MThroughUnavailable(

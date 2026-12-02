@@ -336,6 +336,7 @@ async def test_sort_links(ds_client):
                 "class": ["col-pk1"],
                 "scope": "col",
                 "data-column": "pk1",
+                "data-col-value": "pk1",
                 "data-column-type": "varchar(30)",
                 "data-column-not-null": "0",
                 "data-is-pk": "1",
@@ -347,6 +348,7 @@ async def test_sort_links(ds_client):
                 "class": ["col-pk2"],
                 "scope": "col",
                 "data-column": "pk2",
+                "data-col-value": "pk2",
                 "data-column-type": "varchar(30)",
                 "data-column-not-null": "0",
                 "data-is-pk": "1",
@@ -358,6 +360,7 @@ async def test_sort_links(ds_client):
                 "class": ["col-content"],
                 "scope": "col",
                 "data-column": "content",
+                "data-col-value": "content",
                 "data-column-type": "text",
                 "data-column-not-null": "0",
                 "data-is-pk": "0",
@@ -369,6 +372,7 @@ async def test_sort_links(ds_client):
                 "class": ["col-sortable"],
                 "scope": "col",
                 "data-column": "sortable",
+                "data-col-value": "sortable",
                 "data-column-type": "integer",
                 "data-column-not-null": "0",
                 "data-is-pk": "0",
@@ -380,6 +384,7 @@ async def test_sort_links(ds_client):
                 "class": ["col-sortable_with_nulls"],
                 "scope": "col",
                 "data-column": "sortable_with_nulls",
+                "data-col-value": "sortable_with_nulls",
                 "data-column-type": "real",
                 "data-column-not-null": "0",
                 "data-is-pk": "0",
@@ -391,6 +396,7 @@ async def test_sort_links(ds_client):
                 "class": ["col-sortable_with_nulls_2"],
                 "scope": "col",
                 "data-column": "sortable_with_nulls_2",
+                "data-col-value": "sortable_with_nulls_2",
                 "data-column-type": "real",
                 "data-column-not-null": "0",
                 "data-is-pk": "0",
@@ -402,6 +408,7 @@ async def test_sort_links(ds_client):
                 "class": ["col-text"],
                 "scope": "col",
                 "data-column": "text",
+                "data-col-value": "text",
                 "data-column-type": "text",
                 "data-column-not-null": "0",
                 "data-is-pk": "0",
@@ -767,10 +774,13 @@ async def test_table_view_and_edit_sql_button(ds_client):
     response = await ds_client.get("/fixtures/simple_primary_key?id__gt=2")
     soup = Soup(response.text, "html.parser")
     tools = soup.select_one(".table-tools")
-    assert [el.text.strip() for el in tools.select(".quiet-button")] == [
+    assert [" ".join(el.text.split()) for el in tools.select(".quiet-button")] == [
         "View and edit SQL",
         "Export data",
+        # The count is hidden until the columns are not the default ones
+        "Columns 1 of 1",
     ]
+    assert tools.select_one(".columns-button-count").has_attr("hidden")
     link = tools.select_one("a.quiet-button.view-sql-button")
     assert link["href"].startswith("/fixtures/-/query?sql=select+id")
     assert link["title"].startswith("select id, content from simple_primary_key")

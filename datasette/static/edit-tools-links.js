@@ -376,7 +376,7 @@ function m2mLinkedRowsUrl(editor, options) {
       url.searchParams.append("_col", column);
     }
   });
-  ["_nom2m", "_nocount", "_nofacet", "_nosuggest"].forEach(function (key) {
+  ["_nocount", "_nofacet", "_nosuggest"].forEach(function (key) {
     url.searchParams.set(key, "1");
   });
   if (editor.extraColumns.length && !options.values) {

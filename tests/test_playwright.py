@@ -3807,15 +3807,19 @@ def test_column_menu_actions_and_dialog_focus(page, datasette_server):
 
     page.goto(datasette_server + "data/projects")
     trigger = page.locator('th[data-column="title"] .column-menu-trigger')
-    trigger.click()
     panel = page.locator("#column-actions-menu")
-    panel.get_by_role("menuitem", name="Choose columns", exact=True).click()
+    # Choosing columns is the "Columns" button above the table, not an item
+    # in each column's menu
+    trigger.click()
+    expect(panel.get_by_role("menuitem", name="Choose columns")).to_have_count(0)
+    page.keyboard.press("Escape")
+    columns_button = page.locator(".table-tools .columns-button")
+    columns_button.click()
     dialog = page.locator("column-chooser dialog")
     expect(dialog).to_be_visible()
-    expect(panel).not_to_be_visible()
     page.keyboard.press("Escape")
     expect(dialog).not_to_be_visible()
-    expect(trigger).to_be_focused()
+    expect(columns_button).to_be_focused()
     trigger.click()
     panel.get_by_role("menuitem", name="Sort descending", exact=True).click()
     expect(page).to_have_url(datasette_server + "data/projects?_sort_desc=title")
@@ -9977,69 +9981,6 @@ def test_m2m_edit_dialog_unique_pair_junction_with_its_own_id(
     ]
 
 
-@pytest.fixture
-def m2m_capped_server(tmp_path):
-    # hub has 12 junction tables, more than M2M_DETECTED_DISPLAY_LIMIT
-    from .test_m2m_cap import _schema
-
-    db_path = tmp_path / "capped.db"
-    conn = sqlite3.connect(db_path)
-    try:
-        conn.executescript(_schema(12))
-        conn.commit()
-    finally:
-        conn.close()
-    port = find_free_port()
-    process = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "datasette",
-            str(db_path),
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    url = f"http://127.0.0.1:{port}/"
-    try:
-        wait_for_server(process, url)
-        yield url
-    finally:
-        process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait()
-
-
-@pytest.mark.playwright
-def test_m2m_capped_notice_on_table_page(page, m2m_capped_server):
-    page.goto(f"{m2m_capped_server}capped/hub")
-    notice = page.locator("p.m2m-capped")
-    expect(notice).to_be_visible()
-    assert " ".join(notice.inner_text().split()) == (
-        "Showing at most 10 of the 12 many-to-many relationships detected for "
-        "this table. To choose which are shown, list them in the table's m2m "
-        "configuration."
-    )
-    headers = page.locator("th[data-m2m]")
-    expect(headers).to_have_count(10)
-    assert headers.first.get_attribute("data-m2m") == "j00"
-    assert headers.last.get_attribute("data-m2m") == "j09"
-    # The notice comes before the table
-    assert page.evaluate("""() => {
-        const notice = document.querySelector("p.m2m-capped");
-        const table = document.querySelector("table.rows-and-columns");
-        return !!(notice.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING);
-    }""")
-
-
 @pytest.mark.playwright
 def test_set_label_column_dialog(page, datasette_server_set_label_column):
     from playwright.sync_api import expect
@@ -10107,3 +10048,320 @@ def test_set_label_column_dialog(page, datasette_server_set_label_column):
     assert page.evaluate("window._setLabelColumnData.saved") is None
     assert page.evaluate("window._setLabelColumnData.current.label_column") == "title"
     assert page_errors == []
+
+
+def _shown_columns(page):
+    return page.evaluate("""() => Array.from(
+        document.querySelectorAll("table.rows-and-columns thead th")
+    ).map(th => th.dataset.colValue)""")
+
+
+LAYOUT_KEY = "datasette:columns:/data/projects"
+
+
+@pytest.mark.playwright
+def test_chosen_columns_are_remembered(page, datasette_server):
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.goto(table_url)
+    default = _shown_columns(page)
+    assert default == ["id", "title", "metadata", "logo", "notes", "score"]
+    # Nothing to reset yet
+    page.evaluate("openColumnChooser()")
+    dialog = page.locator("column-chooser dialog")
+    expect(dialog).to_be_visible()
+    expect(dialog.get_by_role("button", name="Reset to default")).to_be_hidden()
+    # Untick three columns and apply
+    for column in ("metadata", "logo", "notes"):
+        dialog.locator(".drag-item", has_text=column).locator("input").uncheck()
+    dialog.get_by_role("button", name="Apply").click()
+    expect(page).to_have_url(table_url + "?_col=title&_col=score")
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") == (
+        '["title","score"]'
+    )
+    # A link to the table that says nothing about columns shows them again:
+    # a row page's breadcrumbs, and with the page's other arguments kept
+    page.goto(datasette_server + "data/projects/1")
+    page.locator("p.crumbs a", has_text="projects").click()
+    expect(page).to_have_url(table_url + "?_col=title&_col=score")
+    assert _shown_columns(page) == ["id", "title", "score"]
+    page.goto(table_url + "?_sort_desc=title")
+    expect(page).to_have_url(table_url + "?_sort_desc=title&_col=title&_col=score")
+    # Going back does not land on the URL that was replaced
+    page.go_back()
+    expect(page).to_have_url(table_url + "?_col=title&_col=score")
+
+
+@pytest.mark.playwright
+def test_links_with_columns_are_obeyed_and_not_remembered(page, datasette_server):
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.goto(table_url)
+    page.evaluate(f'localStorage.setItem({LAYOUT_KEY!r}, \'["title","score"]\')')
+    # Someone else's link: its columns, and the remembered ones are kept
+    page.goto(table_url + "?_col=notes")
+    expect(page).to_have_url(table_url + "?_col=notes")
+    assert _shown_columns(page) == ["id", "notes"]
+    page.goto(table_url + "?_nocol=notes")
+    expect(page).to_have_url(table_url + "?_nocol=notes")
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") == (
+        '["title","score"]'
+    )
+
+
+@pytest.mark.playwright
+def test_remembered_columns_that_are_gone(page, datasette_server):
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.goto(table_url)
+    # A column that no longer exists is dropped, not a 400 error
+    page.evaluate(f'localStorage.setItem({LAYOUT_KEY!r}, \'["title","gone","score"]\')')
+    page.goto(table_url)
+    expect(page).to_have_url(table_url + "?_col=title&_col=score")
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") == (
+        '["title","score"]'
+    )
+    # If none of them exist the table shows its default columns
+    page.evaluate(f"localStorage.setItem({LAYOUT_KEY!r}, '[\"gone\"]')")
+    page.goto(table_url)
+    expect(page).to_have_url(table_url)
+    assert len(_shown_columns(page)) == 6
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") is None
+
+
+@pytest.mark.playwright
+def test_reset_and_column_menu_update_remembered_columns(page, datasette_server):
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.goto(table_url)
+    # "Hide this column" in the column menu is remembered too
+    page.locator('th[data-column="notes"] .column-menu-trigger').click()
+    panel = page.locator("#column-actions-menu")
+    panel.get_by_role("menuitem", name="Hide this column", exact=True).click()
+    expect(page).to_have_url(
+        table_url + "?_col=title&_col=metadata&_col=logo&_col=score"
+    )
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") == (
+        '["title","metadata","logo","score"]'
+    )
+    # Reset to default forgets them
+    page.evaluate("openColumnChooser()")
+    dialog = page.locator("column-chooser dialog")
+    dialog.get_by_role("button", name="Reset to default").click()
+    expect(page).to_have_url(table_url)
+    assert len(_shown_columns(page)) == 6
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") is None
+    # ...and so does "Show all columns"
+    page.evaluate(f"localStorage.setItem({LAYOUT_KEY!r}, '[\"title\"]')")
+    page.goto(table_url)
+    expect(page).to_have_url(table_url + "?_col=title")
+    page.locator('th[data-column="title"] .column-menu-trigger').click()
+    panel.get_by_role("menuitem", name="Show all columns", exact=True).click()
+    expect(page).to_have_url(table_url)
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") is None
+
+
+@pytest.mark.playwright
+def test_hiding_a_column_does_not_load_the_page(page, datasette_server):
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.goto(table_url + "?_size=1")
+    page.evaluate("window.notReloaded = true")
+    page.locator('th[data-column="notes"] .column-menu-trigger').click()
+    page.locator("#column-actions-menu").get_by_role(
+        "menuitem", name="Hide this column", exact=True
+    ).click()
+    expect(page.locator('th[data-column="notes"]')).to_have_count(0)
+    expect(page).to_have_url(
+        table_url + "?_size=1&_col=title&_col=metadata&_col=logo&_col=score"
+    )
+    assert page.evaluate("window.notReloaded") is True
+    # Every row lost its cell too
+    assert page.evaluate("""() => Array.from(
+        document.querySelectorAll("table.rows-and-columns tr")
+    ).every(tr => tr.children.length === 5)""")
+    # Links the server wrote with the old columns have the new ones
+    sort = page.locator('th[data-column="title"] a')
+    assert sort.get_attribute("href") == (
+        "/data/projects?_size=1&_sort=title&_col=title&_col=metadata"
+        "&_col=logo&_col=score"
+    )
+    sort.click()
+    expect(page.locator('th[data-column="notes"]')).to_have_count(0)
+    expect(page.locator('th[data-column="title"]')).to_have_count(1)
+
+
+@pytest.mark.playwright
+def test_show_all_columns_after_hiding_one_in_place(page, datasette_server):
+    # Starting from the default columns, the "Show all columns" link has no
+    # columns in it, the same as the page as it loaded: it must not be given
+    # the columns from after the change
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.goto(table_url + "?_size=1")
+    panel = page.locator("#column-actions-menu")
+    page.locator('th[data-column="notes"] .column-menu-trigger').click()
+    panel.get_by_role("menuitem", name="Hide this column", exact=True).click()
+    expect(page.locator('th[data-column="notes"]')).to_have_count(0)
+    page.locator('th[data-column="title"] .column-menu-trigger').click()
+    panel.get_by_role("menuitem", name="Show all columns", exact=True).click()
+    expect(page).to_have_url(table_url + "?_size=1")
+    expect(page.locator('th[data-column="notes"]')).to_have_count(1)
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") is None
+
+
+KNOWN_KEY = "datasette:columns-known:/data/projects"
+
+
+@pytest.mark.playwright
+def test_remembered_columns_show_columns_added_since(page, datasette_server):
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.goto(table_url)
+    # Remembered when the table had no notes column: it was not hidden, it
+    # was not there. metadata, logo and score were there, and were hidden
+    page.evaluate(f"""() => {{
+        localStorage.setItem({LAYOUT_KEY!r}, '["title"]');
+        localStorage.setItem(
+            {KNOWN_KEY!r}, '["id","title","metadata","logo","score"]'
+        );
+    }}""")
+    page.goto(table_url)
+    expect(page).to_have_url(table_url + "?_col=title&_col=notes")
+    assert _shown_columns(page) == ["id", "title", "notes"]
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") == (
+        '["title","notes"]'
+    )
+    # Hiding it now is remembered: it does not come back
+    page.locator('th[data-column="notes"] .column-menu-trigger').click()
+    page.locator("#column-actions-menu").get_by_role(
+        "menuitem", name="Hide this column", exact=True
+    ).click()
+    expect(page.locator('th[data-column="notes"]')).to_have_count(0)
+    page.goto(table_url)
+    expect(page).to_have_url(table_url + "?_col=title")
+
+
+@pytest.mark.playwright
+def test_alter_table_with_chosen_columns(page, datasette_server):
+    # Renaming a column that the URL lists must not reload onto a 400 error,
+    # and a column that is added is shown
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.goto(table_url)
+    page.locator('th[data-column="metadata"] .column-menu-trigger').click()
+    page.locator("#column-actions-menu").get_by_role(
+        "menuitem", name="Hide this column", exact=True
+    ).click()
+    expect(page).to_have_url(table_url + "?_col=title&_col=logo&_col=notes&_col=score")
+    page.locator("details.actions-menu-links summary").click()
+    page.locator('button[data-table-action="alter-table"]').click()
+    dialog = page.locator("#table-alter-dialog")
+    dialog.wait_for()
+    names = dialog.locator(".table-alter-column-name")
+    index = [names.nth(i).input_value() for i in range(names.count())].index("notes")
+    names.nth(index).fill("remarks")
+    dialog.locator(".table-alter-add-column").click()
+    dialog.locator(".table-alter-column-name").last.fill("status")
+    dialog.locator(".table-alter-save").click()
+    dialog.locator(".table-alter-review").wait_for()
+    dialog.locator(".table-alter-save").click()
+    # The remembered columns, without the one that is gone and with the two
+    # that are new
+    expect(page).to_have_url(
+        table_url + "?_col=title&_col=logo&_col=score&_col=remarks&_col=status"
+    )
+    assert _shown_columns(page) == ["id", "title", "logo", "score", "remarks", "status"]
+
+
+def _drag_handle(page, column):
+    return page.locator(f'th[data-column="{column}"] .column-drag-handle')
+
+
+@pytest.mark.playwright
+def test_drag_a_column_heading_to_move_and_hide(page, datasette_server):
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.set_viewport_size({"width": 1400, "height": 800})
+    page.goto(table_url)
+    page.evaluate("window.notReloaded = true")
+
+    def centre(locator):
+        box = locator.bounding_box()
+        return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+    # Drag notes to before title
+    x, y = centre(_drag_handle(page, "notes"))
+    target_x, _ = centre(page.locator('th[data-column="title"]'))
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - 20, y, steps=2)
+    page.mouse.move(target_x - 30, y, steps=8)
+    expect(page.locator(".column-remove-zone.is-shown")).to_be_visible()
+    page.mouse.up()
+    expect(page).to_have_url(
+        table_url + "?_col=notes&_col=title&_col=metadata&_col=logo&_col=score"
+    )
+    assert _shown_columns(page) == ["id", "notes", "title", "metadata", "logo", "score"]
+    # Drop logo on the "Hide column" strip at the left of the window
+    x, y = centre(_drag_handle(page, "logo"))
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - 20, y, steps=2)
+    page.mouse.move(20, y, steps=8)
+    expect(page.locator(".column-remove-zone.is-active")).to_be_visible()
+    page.mouse.up()
+    expect(page.locator('th[data-column="logo"]')).to_have_count(0)
+    expect(page).to_have_url(
+        table_url + "?_col=notes&_col=title&_col=metadata&_col=score"
+    )
+    # Hold score and press D
+    x, y = centre(_drag_handle(page, "score"))
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.keyboard.press("d")
+    page.mouse.up()
+    expect(page.locator('th[data-column="score"]')).to_have_count(0)
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") == (
+        '["notes","title","metadata"]'
+    )
+    assert page.evaluate("window.notReloaded") is True
+    expect(page.locator(".column-remove-zone.is-shown")).to_have_count(0)
+
+
+@pytest.mark.playwright
+def test_clicking_a_drag_handle_near_the_left_edge_hides_nothing(
+    page, datasette_server
+):
+    # A handle that is already over where the "Hide column" strip appears:
+    # pressing and releasing it without moving is not a drop on the strip
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.set_viewport_size({"width": 1400, "height": 800})
+    page.goto(table_url)
+    handle = _drag_handle(page, "title")
+    handle.evaluate("""handle => {
+        const wrapper = handle.closest(".table-wrapper");
+        wrapper.style.width = "300px";
+        wrapper.style.overflowX = "auto";
+        wrapper.scrollLeft += handle.getBoundingClientRect().right - 60;
+    }""")
+    box = handle.bounding_box()
+    assert box["x"] < 96
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.mouse.up()
+    page.wait_for_timeout(400)
+    expect(page.locator('th[data-column="title"]')).to_have_count(1)
+    expect(page).to_have_url(table_url)
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") is None

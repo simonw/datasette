@@ -4,6 +4,55 @@
 
 {% block extra_head %}
 {{- super() -}}
+{%- if display_columns %}
+{#- The columns remembered for this table in this browser, see table.js. A
+    URL that says which columns to show is always obeyed. One that does not
+    shows the remembered ones, by going to the URL that lists them, before
+    the page is drawn. Columns that are no longer there are forgotten, and
+    columns added to the table since they were remembered are shown, at the
+    end: the ones that were not there to be chosen or hidden. #}
+<script>
+(function () {
+  var params = new URLSearchParams(location.search);
+  if (params.has("_col") || params.has("_nocol")) return;
+  var key = "datasette:columns:" + location.pathname;
+  var knownKey = "datasette:columns-known:" + location.pathname;
+  var saved;
+  try {
+    saved = JSON.parse(localStorage.getItem(key));
+  } catch (err) {
+    return;
+  }
+  if (!Array.isArray(saved)) return;
+  var valid = {{ (all_columns + (relationship_column_choices or {}).get("choices", [])|map(attribute="value")|list)|tojson }};
+  var shownByDefault = {{ (all_columns + (relationship_column_choices or {}).get("default", []))|tojson }};
+  var cols = saved.filter(function (value) {
+    return valid.indexOf(value) !== -1;
+  });
+  try {
+    if (saved.length && !cols.length) {
+      localStorage.removeItem(key);
+      localStorage.removeItem(knownKey);
+      return;
+    }
+    var known = JSON.parse(localStorage.getItem(knownKey));
+    if (Array.isArray(known)) {
+      shownByDefault.forEach(function (value) {
+        if (known.indexOf(value) === -1 && cols.indexOf(value) === -1) cols.push(value);
+      });
+    }
+    if (JSON.stringify(cols) !== JSON.stringify(saved)) localStorage.setItem(key, JSON.stringify(cols));
+    localStorage.setItem(knownKey, JSON.stringify(valid));
+  } catch (err) {
+    return;
+  }
+  (cols.length ? cols : [""]).forEach(function (value) {
+    params.append("_col", value);
+  });
+  location.replace(location.pathname + "?" + params.toString() + location.hash);
+})();
+</script>
+{%- endif %}
 <script>window._datasetteTableData = {{ table_page_data|tojson }};</script>
 {#- The column chooser's list is reordered by dragging, as are the columns of the alter table dialog #}
 <script src="{{ static('drag-reorder.js') }}" defer></script>
@@ -11,13 +60,14 @@
 {#- The row edit and insert dialogs search the other table to add many-to-many links #}
 {#- The filter form searches the other table for many-to-many filters #}
 {#- The alter table dialog's Relationships section searches the database's tables #}
-{% if table_alter_ui or table_page_data.foreignKeys or ((table_insert_ui or row_mutation_ui) and (m2m_columns or [])|selectattr("can_add")|list) or ((m2m_filters or {}).relations or [])|selectattr("autocomplete_url")|list %}
+{% if table_alter_ui or table_page_data.foreignKeys or ((table_insert_ui or row_mutation_ui) and (table_columns or [])|selectattr("kind", "equalto", "m2m")|map(attribute="header")|selectattr("can_add")|list) or ((m2m_filters or {}).relations or [])|selectattr("autocomplete_url")|list %}
 <script src="{{ static('autocomplete.js') }}" defer></script>
 {% endif %}
 {% if table_insert_ui or table_alter_ui or row_mutation_ui %}
 {% include "_edit_tools_loader.html" %}
 {% endif %}
 <script src="{{ static('table.js') }}" defer></script>
+<script src="{{ static('column-drag.js') }}" defer></script>
 {% if table_page_data.executeSql %}
 {% include "_column_stats_loader.html" %}
 {% endif %}
@@ -26,11 +76,8 @@
 <script>DATASETTE_ALLOW_FACET = {{ settings.default_allow_facet|tojson }};</script>
 <style>
 @media only screen and (max-width: 576px) {
-{% for column in display_columns -%}
-    .rows-and-columns td:nth-of-type({{ loop.index }}):before { content: "{{ column.name|escape_css_string }}"; }
-{% endfor %}
-{%- for m2m_column in m2m_columns or [] %}
-    .rows-and-columns td[data-m2m="{{ m2m_column.name|escape_css_string }}"]:before { content: "{{ m2m_column.label|escape_css_string }} (via {{ m2m_column.junction|escape_css_string }})"; }
+{% for item in table_columns or [] -%}
+    .rows-and-columns td:nth-of-type({{ loop.index }}):before { content: "{{ item.label|escape_css_string }}{% if item.via %} ({{ item.via|escape_css_string }}){% endif %}"; }
 {% endfor %}}
 </style>
 {% endblock %}
@@ -219,6 +266,29 @@
     </a>
     {% endif %}
     {% include "_export_button.html" %}
+    {% if all_columns %}
+    {#- The table's own columns and its relationship columns, apart from
+        primary keys: how many are shown, and whether that is the default.
+        table.js keeps this up to date when columns change in place, and
+        adds whether a custom set is the one saved in this browser #}
+    {% set relationship_total = ((relationship_column_choices or {}).get("choices") or [])|length %}
+    {% set columns_total = (all_columns|reject("in", primary_keys)|list|length) + relationship_total %}
+    {% set shown_ns = namespace(count=0) %}
+    {% for item in table_columns or [] %}
+        {% if item.kind != "col" or not (item.header.is_pk or item.header.is_special_link_column) %}{% set shown_ns.count = shown_ns.count + 1 %}{% endif %}
+    {% endfor %}
+    {% set columns_custom = "_col" in request.args or "_nocol" in request.args %}
+    <button type="button" class="quiet-button columns-button{% if columns_custom %} is-custom{% endif %}" aria-haspopup="dialog" onclick="this.focus(); openColumnChooser()" data-columns-total="{{ columns_total }}">
+        <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+            <path d="M9 3v18"></path>
+            <path d="M15 3v18"></path>
+        </svg>
+        <span class="columns-button-label">Columns</span>
+        <span class="columns-button-count"{% if not columns_custom %} hidden{% endif %}>{{ shown_ns.count }} of {{ columns_total }}</span>
+        <span class="columns-button-source" hidden></span>
+    </button>
+    {% endif %}
 </div>
 {% set export_meta = table %}
 {% set export_scope = "Filtered rows" if filter_description_en else "All rows" %}
@@ -247,7 +317,6 @@
 
 {% if all_columns %}
 <column-chooser></column-chooser>
-<button class="choose-columns-mobile small-screen-only" onclick="openColumnChooser()">Choose columns</button>
 <button type="button" class="column-actions-mobile small-screen-only">
     <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="12" cy="12" r="3"></circle>
@@ -256,7 +325,7 @@
     <span>Column actions</span>
 </button>
 <script>
-window._columnChooserData = {{ {"allColumns": all_columns, "selectedColumns": display_columns|map(attribute='name')|list, "primaryKeys": primary_keys}|tojson }};
+window._columnChooserData = {{ {"allColumns": all_columns, "selectedColumns": display_columns|map(attribute='name')|list, "primaryKeys": primary_keys, "relationships": relationship_column_choices}|tojson }};
 </script>
 {% endif %}
 {% if set_column_type_ui %}
@@ -303,7 +372,6 @@ window._setLabelColumnData = {{ set_label_column_ui|tojson }};
 </nav>
 {% endif %}
 
-{% if m2m_capped %}{% include "_m2m_capped.html" %}{% endif %}
 
 {% include custom_table_templates %}
 

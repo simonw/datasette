@@ -4,6 +4,28 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+Choosing and moving table columns
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- Tables now get a column for each table with an indexed foreign key that points at them, after the :ref:`many-to-many columns <many_to_many_table_page>`, headed for example "reviews where movie_id = this". Each cell has pills for the 5 most recent rows that point at that row and an "N total" link, like the row page's :ref:`"Related rows" section <many_to_many_row_page>` added in 1.0a46. (:issue:`3138`, :pr:`3164`)
+- Many-to-many columns and these new columns can be mixed in with the table's own columns and moved among them. ``?_col=`` takes ``m2m:`` and the name of a relationship, such as ``m2m:movie_actors``, or ``ref:`` and a table and column that point at this table, such as ``ref:reviews.movie_id``, alongside column names, in the order to show them. ``?_nocol=`` can hide them in the same way. See :ref:`json_api_table_arguments`. (:pr:`3164`)
+- Column headings can be dragged to move their column, on desktop. Dropping a column on the red "Hide column" area at the left of the screen, or pressing ``Delete``, ``Backspace`` or ``D`` while dragging it, hides it. The table changes in place without reloading the page, and the address bar and the page's links and forms are updated to match. (:pr:`3164`)
+- A new **Columns** button above the table opens the dialog for choosing columns, which can now choose and order relationship columns too. When the columns shown are not the default it says how many are shown, such as "Columns · 5 of 14", and whether they are personalized or came from the link. It replaces "Choose columns" in each column's menu. (:pr:`3164`)
+- The table page remembers the columns chosen for each table in the browser's local storage. A link to the table without ``?_col=`` or ``?_nocol=``, such as a row page's breadcrumbs, then shows those columns. A link with either is always shown as it is and never remembered, so a shared link shows everyone the same columns. "Reset to default" in the dialog forgets them. (:pr:`3164`)
+- New :ref:`setting_relationship_time_limit_ms` setting, 500ms by default, for the queries that fetch the related rows shown on table and row pages. It is one budget for each page, shared by all of its relationships, so relationship columns add at most that much time to a page however many there are. These queries previously used :ref:`setting_facet_time_limit_ms` (200ms) each. (:pr:`3164`)
+- Relationship headings and cells on the table page now have a ``relationship-col`` CSS class. (:pr:`3164`)
+
+Breaking changes
+~~~~~~~~~~~~~~~~
+
+- **Backwards incompatible, since 1.0a45:** ``?_col=`` is now the complete list of the table page's columns, relationship columns included. With ``?_col=``, many-to-many columns it does not list are not shown, and the :ref:`m2m extra <json_api_m2m_extra>` only returns the relationships it lists, so ``?_col=title&_extra=m2m`` returns none. Previously ``?_col=`` did not affect relationships. This only changes the many-to-many columns added in 1.0a45.
+- **Backwards incompatible, since 1.0a45:** the ``?_nom2m=1`` argument added in 1.0a45 has been removed. Use ``?_nocol=m2m:NAME`` or a ``?_col=`` list to hide relationship columns, or ``"m2m": false`` in the :ref:`table configuration <table_configuration_m2m>` to turn them off.
+- **Backwards incompatible, since 1.0a45:** tables with more than 10 detected many-to-many relationships and no ``m2m`` configuration list still show only the first 10, but the table and row pages no longer say so, and the ``m2m`` extra no longer adds a top-level ``m2m_capped`` key. ``?_col=m2m:NAME`` shows one beyond the first 10. See :ref:`many_to_many_detection_limit`.
+- **Backwards incompatible, since 1.0a45 and 1.0a46:** template variables for relationships have changed, for :ref:`custom templates <customization_custom_templates>`. Table templates get ``table_columns``, every column in the order shown with its ``kind`` (``col``, ``m2m`` or ``ref``), and each row has ``row.table_cells`` in the same order, replacing ``m2m_columns`` and ``row.m2m_cells`` from 1.0a45. Row templates get ``related_rows``, one list of sections for the "Related rows" section, replacing ``m2m_sections`` from 1.0a45 and ``referenced_by`` from 1.0a46. ``m2m_capped`` has been removed from both.
+
 .. _v1_0_a46:
 
 1.0a46 (2026-12-01)

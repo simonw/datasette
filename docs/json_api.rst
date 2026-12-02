@@ -1040,7 +1040,7 @@ The available table extras are listed below.
         }
 
 ``m2m_through``
-    When the table is filtered by exactly one ``?_m2m.J=value`` filter, the junction table rows that link each row to that value, with the values of the junction table's extra columns, such as a ``role``. ``relationship`` is the name of the relationship, ``J``, and ``rows`` maps the path of each row on the page to its ``links``, using the same row paths as the ``m2m`` extra. ``links`` is a list with one entry for each junction table row, with its ``path``, ``url`` and extra column values as ``through``. A junction table that can link the same pair of rows more than once lists up to 10 of them, with ``links_truncated`` set to ``true`` if there are more. This extra is ``null`` without exactly one ``?_m2m.J=value`` filter, or if the junction table has no extra columns. If reading the links takes longer than ``facet_time_limit_ms`` or fails, or SQLite lacks its JSON functions, it is ``{}`` and the response has an ``m2m_through_error`` message. (May execute additional queries.)
+    When the table is filtered by exactly one ``?_m2m.J=value`` filter, the junction table rows that link each row to that value, with the values of the junction table's extra columns, such as a ``role``. ``relationship`` is the name of the relationship, ``J``, and ``rows`` maps the path of each row on the page to its ``links``, using the same row paths as the ``m2m`` extra. ``links`` is a list with one entry for each junction table row, with its ``path``, ``url`` and extra column values as ``through``. A junction table that can link the same pair of rows more than once lists up to 10 of them, with ``links_truncated`` set to ``true`` if there are more. This extra is ``null`` without exactly one ``?_m2m.J=value`` filter, or if the junction table has no extra columns. If reading the links runs out of the ``relationship_time_limit_ms`` that the request's relationships share, or fails, or SQLite lacks its JSON functions, it is ``{}`` and the response has an ``m2m_through_error`` message. (May execute additional queries.)
 
     Shape abbreviated from /m2m/people.json?_m2m.movie_actors=1&_extra=m2m_through.
 
@@ -1683,7 +1683,7 @@ These :ref:`special table arguments <json_api_table_arguments>` change what the 
 
 - ``?_m2m_size=N`` sets how many related rows are returned for each row, up to 100. The default is 5 for table JSON and 20 for row JSON. It counts related rows, not the links between them.
 - ``?_m2m_truncate=0`` returns the text values of extra columns in full, rather than cut to 100 characters, see :ref:`json_api_m2m_truncated`.
-- ``?_nom2m=1`` makes the ``m2m`` extra return ``{}``. It does not affect the ``m2m_through`` extra.
+- ``?_col=`` and ``?_nocol=`` choose which relationships the ``m2m`` extra returns for table JSON, the same as the many-to-many columns of the table page: with any ``?_col=``, only those it lists, such as ``?_col=title&_col=m2m:movie_actors``, and never those in ``?_nocol=``. See :ref:`json_api_table_arguments`.
 
 These extras are ignored by :ref:`CSV and TSV exports <csv_export>`, which only include the table's own columns.
 
@@ -1807,7 +1807,7 @@ Each relationship is keyed by its :ref:`name <many_to_many_names>` and has the f
 ``pill_columns``, ``pill_columns_more`` and ``pill_columns_error``
     ``pill_columns`` lists the extra columns whose values are shown in each related row's pill on the table and row pages, as described in :ref:`many_to_many_pill_columns`, or is an empty list if none are shown. ``pill_columns_more`` is the number of the junction table's other extra columns, which the pills show as "+N" after the values: ``2`` for ``movie_crew (movie_id, person_id, job, department, credited)`` configured to show just ``job``. It is ``0`` when ``pill_columns`` is configured as ``false`` or ``[]``, or could not be used. A link gets a right half in its pill if it has a non-empty value in one of the ``pill_columns``, or if ``pill_columns_more`` is not ``0``. The tooltip of that right half lists every value in the link's ``through``. ``pill_columns_error`` is a message saying why the ``pill_columns`` :ref:`configuration <table_configuration_m2m>` of the relationship could not be used, such as an unknown column name, in which case ``pill_columns`` is empty, otherwise ``null``.
 ``timed_out`` and ``error``
-    ``timed_out`` is ``true`` if the query for this relationship took longer than :ref:`setting_facet_time_limit_ms`, and ``error`` is an error message if the query failed. In both cases ``rows`` is an empty object.
+    ``timed_out`` is ``true`` if the query for this relationship ran out of the time left of :ref:`setting_relationship_time_limit_ms`, which the relationships of a request share, and ``error`` is an error message if the query failed. In both cases ``rows`` is an empty object.
 ``rows``
     The related rows for each row on the page, keyed by that row's path - the same key that is used for :ref:`?_shape=object <json_api_shapes>`. Add ``row_paths`` to ``?_extra=`` to get the path of each row in ``rows``, in order. Every row on the page is included, even if it has no related rows, apart from rows whose linking column (usually the primary key, possibly another unique column) is ``null``, which cannot have any. The linking column is read for every row even if it is left out of the page with ``?_col=`` or ``?_nocol=``.
 
@@ -1830,7 +1830,7 @@ If the relationships themselves cannot be worked out, for example because readin
 
 The same happens, without logging anything, on a build of SQLite that does not have its :ref:`JSON functions <many_to_many_json>`: the ``m2m`` extra is ``{}`` and ``m2m_error`` is ``"Many-to-many relationships are not shown: displaying them needs SQLite's JSON functions, which this build of SQLite does not have"``. Unlike a failure to work out the relationships, the write APIs still work on such a build.
 
-If the table has more than 10 relationships and no ``m2m`` configuration list, the ``m2m`` extra has at most the first 10 detected, and the response has a top-level ``m2m_capped`` key with the number of relationships detected for the table, such as ``"m2m_capped": 37``. See :ref:`many_to_many_detection_limit`. Responses that have every relationship have no ``m2m_capped`` key.
+If the table has more than 10 relationships and no ``m2m`` configuration list, the ``m2m`` extra has at most the first 10 detected. See :ref:`many_to_many_detection_limit`.
 
 .. _json_api_m2m_links:
 
@@ -2168,10 +2168,16 @@ Special table arguments
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 ``?_col=COLUMN1&_col=COLUMN2``
-    List specific columns to display. These will be shown along with any primary keys.
+    List specific columns to display. These will be shown along with any primary keys. A single empty ``?_col=`` shows the primary keys alone.
+
+    This is the complete list of columns for the table page, including its relationship columns, in the order to show them. A relationship column is ``m2m:`` and the name of a :ref:`many-to-many relationship <many_to_many>`, such as ``m2m:movie_actors``, or ``ref:`` and a table and column with a foreign key that points at this table, such as ``ref:reviews.movie_id``. For example ``?_col=title&_col=m2m:movie_actors&_col=year``. With ``?_col=``, relationship columns it does not list are not shown. Without it, the default relationship columns follow the table's own columns. Any relationship that can be shown can be listed, including many-to-many relationships beyond the first ten, and an unknown one is a ``400`` error. A column of the table whose name looks like a relationship column, such as ``m2m:x``, is still a column of the table.
+
+    The "Choose columns" dialog, opened by the Columns button above the table, sets this, as does dragging a heading to move or hide its column. Each heading of the HTML table has its value as a ``data-col-value`` attribute.
+
+    Relationship columns only affect the HTML table and the ``m2m`` extra: they do not change the columns returned for each row.
 
 ``?_nocol=COLUMN1&_nocol=COLUMN2``
-    List specific columns to hide - any column not listed will be displayed. Primary keys cannot be hidden.
+    List specific columns to hide - any column not listed will be displayed. Primary keys cannot be hidden. This hides relationship columns too, such as ``?_nocol=m2m:movie_actors``.
 
 ``?_labels=on/off``
     Expand foreign key references for every possible column. See below.
@@ -2277,9 +2283,6 @@ Special table arguments
 
 ``?_m2m_truncate=0``
     Return the text values of the extra columns of :ref:`many-to-many <many_to_many>` links in full, rather than cut to 100 characters, in the pills on the HTML table and row pages and in the ``m2m`` extra. See :ref:`json_api_m2m_truncated`.
-
-``?_nom2m=1``
-    Remove the :ref:`many-to-many relationship <many_to_many>` columns from the HTML table page and the "Related rows" section from the row page, skipping the queries used to fetch them. In JSON, the ``m2m`` extra returns ``{}``. ``?_extra=m2m_through``, ``?_m2m.`` filters and ``?_facet_m2m=`` are not affected.
 
 .. _expand_foreign_keys:
 

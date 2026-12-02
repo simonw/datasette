@@ -778,6 +778,7 @@ async def test_settings_json(ds_client):
         "default_allow_sql": True,
         "facet_suggest_time_limit_ms": 200,
         "facet_time_limit_ms": 200,
+        "relationship_time_limit_ms": 500,
         "max_returned_rows": 100,
         "max_insert_rows": 100,
         "max_post_body_bytes": 10 * 1024 * 1024,

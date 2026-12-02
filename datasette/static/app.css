@@ -2100,6 +2100,33 @@ a.quiet-button:visited {
     transition: color 0.12s;
 }
 
+/* "Columns": highlighted when a custom set of columns is shown */
+.columns-button-count {
+    font-variant-numeric: tabular-nums;
+}
+.columns-button-count::before {
+    content: "·";
+    margin-right: 0.35rem;
+    color: #8a9bb0;
+}
+.columns-button-source {
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    background: #dbe7fb;
+    color: #1949b8;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1.5;
+}
+.quiet-button.columns-button.is-custom {
+    border-color: #9cbcef;
+    background: #f1f6fe;
+    color: #1949b8;
+}
+.quiet-button.columns-button.is-custom svg {
+    color: #1949b8;
+}
+
 .quiet-button:hover,
 a.quiet-button:hover,
 .quiet-button:focus-visible {
@@ -2885,6 +2912,11 @@ column-chooser .list-toolbar button {
         color 0.12s;
 }
 
+/* Apart from the other two, at the right */
+column-chooser .list-toolbar button.reset-columns {
+    margin-left: auto;
+}
+
 column-chooser .list-toolbar button:hover {
     background: var(--accent);
     color: white;
@@ -2980,6 +3012,25 @@ column-chooser .drag-item-check input[type="checkbox"] {
 column-chooser .drag-item-label {
     flex: 1;
     font-size: 0.9rem;
+    line-height: 48px;
+    padding-right: 16px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: default;
+}
+
+/* A relationship column: "people" then a muted "via movie_actors" */
+column-chooser .drag-item-label:has(+ .drag-item-via) {
+    flex: 0 1 auto;
+    padding-right: 0.5em;
+}
+
+column-chooser .drag-item-via {
+    flex: 1;
+    min-width: 0;
+    color: #6b6b6b;
+    font-size: 0.8125rem;
     line-height: 48px;
     padding-right: 16px;
     white-space: nowrap;
@@ -6173,7 +6224,6 @@ dialog.table-alter-dialog {
     .filters .filter-actions-row input[type=submit] {
         flex: 0 1 auto;
     }
-    button.choose-columns-mobile,
     button.table-insert-row,
     button.column-actions-mobile {
         display: inline-flex;
@@ -6206,10 +6256,6 @@ dialog.table-alter-dialog {
 
     button.column-actions-mobile span {
         line-height: 1.2;
-    }
-
-    button.choose-columns-mobile {
-        margin-right: 0.5rem;
     }
 
     :where(div).table-row-toolbar {
@@ -7638,12 +7684,12 @@ ul.query-list {
 
 /* Many-to-many relationships: extra columns at the end of the table, and a
    section on the row page. These are not real columns of the table. */
-table.rows-and-columns th[data-m2m] {
+table.rows-and-columns th.relationship-col {
     background: #d3e3f6;
     border-left: 1px dashed var(--rule);
     font-weight: 600;
 }
-table.rows-and-columns th[data-m2m] .m2m-via {
+table.rows-and-columns th.relationship-col .m2m-via {
     /* #5c5c5c is 5.1:1 on the #d3e3f6 heading, where the --muted grey of
        the row page would be 4.1:1 */
     color: #5c5c5c;
@@ -7654,36 +7700,36 @@ table.rows-and-columns th[data-m2m] .m2m-via {
    heading does not read as two competing links: the same grey in every
    state, visited too, underlined only on hover and focus. These out-rank
    the heading link and global link colours */
-table.rows-and-columns th[data-m2m] a.m2m-via:is(:link, :visited),
+table.rows-and-columns th.relationship-col a.m2m-via:is(:link, :visited),
 .row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited) {
     text-decoration: none;
     border-radius: 2px;
 }
-table.rows-and-columns th[data-m2m] a.m2m-via:is(:link, :visited),
-table.rows-and-columns th[data-m2m] a.m2m-via:is(:link, :visited):is(:hover, :focus, :active) {
+table.rows-and-columns th.relationship-col a.m2m-via:is(:link, :visited),
+table.rows-and-columns th.relationship-col a.m2m-via:is(:link, :visited):is(:hover, :focus, :active) {
     color: #5c5c5c;
 }
 .row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited),
 .row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited):is(:hover, :focus, :active) {
     color: #6b6b6b;
 }
-table.rows-and-columns th[data-m2m] a.m2m-via:is(:link, :visited):is(:hover, :focus-visible),
+table.rows-and-columns th.relationship-col a.m2m-via:is(:link, :visited):is(:hover, :focus-visible),
 .row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited):is(:hover, :focus-visible) {
     text-decoration: underline;
     text-underline-offset: 2px;
 }
-table.rows-and-columns th[data-m2m] a.m2m-via:focus-visible,
+table.rows-and-columns th.relationship-col a.m2m-via:focus-visible,
 .row-m2m-relationship h3 a.row-m2m-via:focus-visible {
     outline: 2px solid var(--m2m-ink);
     outline-offset: 2px;
 }
 @media (forced-colors: active) {
-    table.rows-and-columns th[data-m2m] a.m2m-via:focus-visible,
+    table.rows-and-columns th.relationship-col a.m2m-via:focus-visible,
     .row-m2m-relationship h3 a.row-m2m-via:focus-visible {
         outline-color: Highlight;
     }
 }
-table.rows-and-columns td[data-m2m] {
+table.rows-and-columns td.relationship-col {
     border-left: 1px dashed var(--rule);
     white-space: normal;
     min-width: 8rem;
@@ -7704,10 +7750,10 @@ table.rows-and-columns td[data-m2m] {
 }
 @media (max-width: 576px) {
     /* Stacked cards: line up with the other fields of the card */
-    table.rows-and-columns td[data-m2m] {
+    table.rows-and-columns td.relationship-col {
         border-left: 0;
     }
-    table.rows-and-columns td[data-m2m] .m2m-items {
+    table.rows-and-columns td.relationship-col .m2m-items {
         margin-top: 0.2rem;
     }
 }
@@ -8556,11 +8602,6 @@ select.m2m-schema-input {
     line-height: 1.4;
     margin: 4px 0 0;
 }
-.m2m-capped {
-    color: var(--muted);
-    font-size: 0.875rem;
-    margin: 0.5em 0;
-}
 
 /* The file that a table is being created from, in place of the textarea */
 :where(dialog.table-create-dialog) .table-create-data-file {
@@ -8729,4 +8770,231 @@ select.m2m-schema-input {
 .row-edit-bulk-file .button-as-link {
     font: inherit;
     margin-left: 0.5em;
+}
+
+/* Dragging a table heading by its handle moves the whole column,
+   see column-drag.js */
+table.rows-and-columns th .column-drag-handle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    /* At the right end of the heading, whatever else is added to it */
+    float: right;
+    width: 16px;
+    height: 20px;
+    margin: 0 -4px 0 6px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: #9aa7b8;
+    cursor: grab;
+    vertical-align: middle;
+    touch-action: none;
+}
+table.rows-and-columns th .column-drag-handle:hover,
+table.rows-and-columns th .column-drag-handle:focus-visible {
+    color: #1a56db;
+    background: rgba(26, 86, 219, 0.1);
+}
+@media (max-width: 576px) {
+    /* Stacked cards have no columns to drag */
+    table.rows-and-columns th .column-drag-handle {
+        display: none;
+    }
+}
+body.column-drag-active,
+body.column-drag-active * {
+    cursor: grabbing !important;
+    user-select: none;
+    -webkit-user-select: none;
+}
+/* The other columns slide aside as the dragged one passes them */
+table.rows-and-columns.is-column-dragging > * > tr > * {
+    transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* The dragged column follows the pointer, above the rest */
+table.rows-and-columns.is-column-dragging > * > tr > .column-drag-cell {
+    position: relative;
+    z-index: 5;
+    transition: opacity 0.12s;
+    box-shadow:
+        -1px 0 0 #7fa8dc,
+        1px 0 0 #7fa8dc,
+        0 0 18px rgba(20, 40, 80, 0.22);
+}
+table.rows-and-columns.is-column-dragging > tbody > tr > td.column-drag-cell {
+    background: #fff;
+}
+table.rows-and-columns.is-column-dragging > thead > tr > th.column-drag-cell {
+    background: #c9dcf5;
+}
+/* Let go: it slides into its new place, or back */
+table.rows-and-columns.is-column-settling > * > tr > .column-drag-cell {
+    transition:
+        transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1),
+        opacity 0.12s;
+}
+/* Over the remove strip */
+table.rows-and-columns.is-column-removing > * > tr > .column-drag-cell {
+    opacity: 0.35;
+    box-shadow:
+        -1px 0 0 #d92d20,
+        1px 0 0 #d92d20;
+}
+table.rows-and-columns.is-column-removing > tbody > tr > td.column-drag-cell,
+table.rows-and-columns.is-column-removing > thead > tr > th.column-drag-cell {
+    background: #fde7e5;
+}
+.column-remove-zone {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 1000;
+    width: 96px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px;
+    border-right: 2px dashed #d92d20;
+    background: rgba(217, 45, 32, 0.14);
+    /* Blur what is behind it, so the label reads clearly over the page */
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+    color: #b42318;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-align: center;
+    pointer-events: none;
+    transform: translateX(-100%);
+    transition:
+        transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1),
+        background 0.12s;
+}
+.column-remove-zone.is-shown {
+    transform: translateX(0);
+}
+.column-remove-zone.is-active {
+    border-right-style: solid;
+    background: #d92d20;
+    color: #fff;
+}
+.column-remove-zone-name {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 400;
+    opacity: 0;
+}
+.column-remove-zone.is-active .column-remove-zone-name {
+    opacity: 1;
+}
+/* Under the label: the key that does the same */
+.column-remove-zone-hint {
+    margin-top: 10px;
+    color: rgba(180, 35, 24, 0.75);
+    font-size: 0.6875rem;
+    font-weight: 400;
+    line-height: 1.6;
+}
+.column-remove-zone-hint kbd {
+    display: inline-block;
+    padding: 0 4px;
+    border: 1px solid rgba(180, 35, 24, 0.45);
+    border-bottom-width: 2px;
+    border-radius: 3px;
+    font-family: inherit;
+    font-size: 0.625rem;
+    line-height: 1.4;
+}
+.column-remove-zone.is-active .column-remove-zone-hint {
+    color: rgba(255, 255, 255, 0.9);
+}
+.column-remove-zone.is-active .column-remove-zone-hint kbd {
+    border-color: rgba(255, 255, 255, 0.7);
+}
+@media (prefers-reduced-motion: reduce) {
+    table.rows-and-columns.is-column-dragging > * > tr > *,
+    table.rows-and-columns.is-column-settling > * > tr > .column-drag-cell,
+    .column-remove-zone {
+        transition: none;
+    }
+}
+
+/* "Saved for this table", shown after columns change, which flies
+   into the "Columns" button, see announceColumnsSaved() in table.js */
+.columns-saved-note {
+    position: fixed;
+    z-index: 1001;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    padding: 8px 14px;
+    border: 1px solid #9cbcef;
+    border-radius: 10px;
+    background: #f1f6fe;
+    box-shadow: 0 6px 24px rgba(20, 40, 80, 0.18);
+    color: #1949b8;
+    font-size: 0.875rem;
+    line-height: 1.3;
+    text-align: center;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(6px);
+    transform-origin: center;
+    transition:
+        opacity 0.2s,
+        transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.columns-saved-note span {
+    color: #4a6585;
+    font-size: 0.75rem;
+}
+.columns-saved-note.is-shown {
+    opacity: 1;
+    transform: none;
+}
+.columns-saved-note.is-flying {
+    transition:
+        transform 0.42s cubic-bezier(0.5, 0, 0.75, 0.2),
+        opacity 0.42s cubic-bezier(0.7, 0, 1, 0.5);
+}
+.columns-saved-note.is-leaving {
+    opacity: 0;
+}
+/* The button the note flew into */
+@keyframes columns-button-saved {
+    0% {
+        box-shadow: 0 0 0 0 rgba(26, 86, 219, 0.45);
+        transform: scale(1);
+    }
+    35% {
+        transform: scale(1.06);
+    }
+    100% {
+        box-shadow: 0 0 0 10px rgba(26, 86, 219, 0);
+        transform: scale(1);
+    }
+}
+.columns-button.is-just-saved {
+    animation: columns-button-saved 0.9s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+    .columns-saved-note,
+    .columns-saved-note.is-flying {
+        transition: opacity 0.2s;
+        transform: none;
+    }
+    .columns-button.is-just-saved {
+        animation: none;
+        outline: 2px solid #1a56db;
+        outline-offset: 2px;
+    }
 }

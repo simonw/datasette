@@ -27,6 +27,8 @@ function createMobileColumnActionNode(itemConfig, closeDialog) {
   if (itemConfig.href) {
     actionNode = document.createElement("a");
     actionNode.href = itemConfig.href;
+    // Built from the address bar, so table.js leaves its columns alone
+    actionNode.dataset.keepColumns = "1";
   } else {
     actionNode = document.createElement("button");
     actionNode.type = "button";
@@ -160,7 +162,12 @@ function initMobileColumnActions(manager) {
       showAllColumns.className =
         "modal-btn modal-btn-ghost mobile-column-top-action";
       showAllColumns.href = manager.columnActions.showAllColumnsUrl();
+      showAllColumns.dataset.keepColumns = "1";
       showAllColumns.textContent = "Show all columns";
+      // Forget the remembered columns too, or they would come straight back
+      showAllColumns.addEventListener("click", function () {
+        if (typeof saveColumnLayout === "function") saveColumnLayout(null);
+      });
 
       topActions.appendChild(showAllColumns);
       listWrap.appendChild(topActions);
@@ -169,7 +176,6 @@ function initMobileColumnActions(manager) {
     headers.forEach((th, index) => {
       var sectionId = `mobile-column-actions-${index}`;
       var actionState = manager.columnActions.buildColumnActionState(th, {
-        includeChooseColumns: false,
         includeShowAllColumns: false,
       });
       var section = document.createElement("section");

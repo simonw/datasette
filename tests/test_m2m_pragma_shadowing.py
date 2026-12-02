@@ -83,7 +83,7 @@ async def ds(tmp_path):
     "path",
     (
         "/shadow/posts",
-        "/shadow/posts?_nom2m=1",
+        "/shadow/posts?_col=title",
         "/shadow/posts/1",
         "/shadow/authors",
         "/shadow/authors/1",

@@ -244,6 +244,12 @@ SETTINGS = (
     ),
     Setting("facet_time_limit_ms", 200, "Time limit for calculating a requested facet"),
     Setting(
+        "relationship_time_limit_ms",
+        500,
+        "Time limit for fetching the related rows shown on a table or row "
+        "page, shared by all of its relationships",
+    ),
+    Setting(
         "facet_suggest_time_limit_ms",
         50,
         "Time limit for calculating a suggested facet",

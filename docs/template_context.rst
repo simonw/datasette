@@ -393,12 +393,6 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 ``is_view`` - ``bool``
     Whether this resource is a view instead of a table
 
-``m2m_capped`` - ``int | None``
-    The number of many-to-many relationships detected for the table, if it has more than 10 and no ``m2m`` configuration list, so that only the first 10 are shown as columns, or None
-
-``m2m_columns`` - ``list``
-    Many-to-many relationships shown as extra columns at the end of the HTML table. Each display row gets a matching ``m2m_cells`` list.
-
 ``m2m_filters`` - ``dict``
     Many-to-many relationships for the HTML filter form: ``relations`` lists the relationships that can be chosen in its column select, each with ``name``, ``value`` (``_m2m.NAME``), ``label``, ``junction``, ``table`` and ``autocomplete_url`` keys, ``rows`` has one ``relation``, ``lookup``, ``value`` and ``label`` for each ``?_m2m.`` filter in the URL, and ``lookups`` lists the ``(lookup, display)`` operators.
 
@@ -425,6 +419,9 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 
 ``query_ms`` - ``float``
     Time taken by the SQL queries for this page, in milliseconds
+
+``relationship_column_choices`` - ``dict | None``
+    For the "Choose columns" dialog: ``choices``, every relationship column that can be shown with ``?_col=``, the shown ones first, each with its ``value``, ``label``, ``via`` and whether it is ``checked``, and ``default``, the values of the columns shown without ``?_col=``.
 
 ``renderer_options`` - ``dict``
     Dictionary mapping output format names to the ``label``, ``description``, ``is_binary`` and ``is_webpage`` options their :ref:`plugin_register_output_renderer` plugin hook set, used by the export dialog.
@@ -476,6 +473,9 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 
 ``table_alter_ui`` - ``dict``
     Information needed to enable the alter table UI, or ``None`` if altering this table is not available to the current actor. When present it has ``path``, ``tableName``, ``columns``, ``primaryKeys``, ``columnTypes``, ``defaultExpressions`` and ``foreignKeyTargetsPath`` keys, plus ``m2mPath``, the :ref:`many-to-many relationships API <M2MRelationshipsView>` for the table, ``m2mTableSearchPath``, the :ref:`jump API <JumpView>` URL that the Relationships section searches the database's tables with, and optional ``customColumnTypes`` and ``dropPath`` keys.
+
+``table_columns`` - ``list``
+    Every column of the HTML table, in order: the table's own columns, its many-to-many relationships and the tables with an indexed foreign key that points at it, mixed in the order ``?_col=`` gives. Each column has a ``kind`` - ``col``, ``m2m`` or ``ref`` - its ``?_col=`` ``value``, a ``label`` and ``via``, such as ``people`` and ``via movie_actors``, and its ``header``: the display column, or the relationship. Each display row gets a matching ``table_cells`` list of ``kind`` and ``cell``.
 
 ``table_definition`` - ``str``
     SQL definition for this table
@@ -535,12 +535,6 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 ``foreign_key_tables`` - ``list``
     List of tables that link to this row using foreign keys. Each item includes the foreign key fields plus ``count`` for matching rows, ``count_capped`` and ``link`` for the filtered table URL. Each ``count`` stops at 10,000, with ``count_capped`` set to ``true`` if there are more. The counts are subject to the :ref:`setting_facet_time_limit_ms` time limit: if that is exceeded every ``count`` is ``null``.
 
-``m2m_capped`` - ``int | None``
-    The number of many-to-many relationships detected for the table, if it has more than 10 and no ``m2m`` configuration list, so that only the first 10 are shown, or None
-
-``m2m_sections`` - ``list``
-    Many-to-many relationships to show for this row, one dictionary per relationship with keys including ``name``, ``label``, ``junction``, ``table``, ``can_add``, ``can_remove``, ``can_update``, ``write_path_template``, ``row_path``, ``entry`` (the row's entry from the ``m2m`` extra, whose ``junction_rows_url`` the default heading links to from "via junction"), ``total_text`` and the rendered pills as ``html``.
-
 ``metadata`` - ``dict``
     Metadata dictionary for the table, database or stored query. Table and row metadata include a ``columns`` dictionary mapping column names to descriptions; stored query metadata returns the stored query configuration.
 
@@ -556,8 +550,8 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 ``query_ms`` - ``float``
     Time taken by the SQL queries for this page, in milliseconds
 
-``referenced_by`` - ``dict``
-    The ``foreign_key_tables`` shown after the many-to-many relationships in the "Related rows" section, leaving out the junction tables of those relationships: ``sections`` (tables with referencing rows, each with ``pills``, a list of ``label`` and ``url`` dictionaries for the first of those rows, or None if they could not be read in time), ``empty`` (tables with no referencing rows) and ``empty_names`` (those tables as names for a sentence, with ``(column)`` added for a table that points at this one through more than one column).
+``related_rows`` - ``dict``
+    The "Related rows" section: ``sections``, the many-to-many relationships and then the tables with rows that point at this one through a foreign key, leaving out the junction tables of those relationships, and ``empty_names``, the tables with no rows that point here, as names for a sentence, with ``(column)`` added for a table that points here through more than one column. Every section has ``kind`` (``m2m`` or ``ref``), ``label``, ``via``, ``via_url``, ``total_text``, ``total_url`` and the rendered pills as ``html``. A many-to-many section also has ``name``, ``junction``, ``table``, ``can_add``, ``can_remove``, ``can_update``, ``write_path_template``, ``row_path`` and ``entry`` (the row's entry from the ``m2m`` extra), and a table that points here has ``table`` and ``column``.
 
 ``renderer_options`` - ``dict``
     Dictionary mapping output format names to the ``label``, ``description``, ``is_binary`` and ``is_webpage`` options their :ref:`plugin_register_output_renderer` plugin hook set, used by the export dialog.

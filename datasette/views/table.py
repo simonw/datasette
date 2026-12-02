@@ -24,6 +24,7 @@ from datasette.filters import Filters, column_type_has_no_affinity
 from datasette.labels import LabelTemplateError, label_info
 from datasette.m2m import M2M_PREFIX, through_redirect_query_string
 from datasette.plugins import pm
+from datasette.relationship_columns import is_relationship_value
 from datasette.renderer import apply_column_type_transforms, row_as_dict
 from datasette.resources import DatabaseResource, TableResource
 from datasette.rows import label_rows
@@ -120,13 +121,9 @@ class TableContext(Context):
     form_hidden_args: list = from_extra()
     human_description_en: str = from_extra()
     is_view: bool = from_extra()
-    m2m_columns: list = from_extra()
+    table_columns: list = from_extra()
+    relationship_column_choices: dict | None = from_extra()
     m2m_filters: dict = from_extra()
-    m2m_capped: int | None = field(
-        metadata={
-            "help": "The number of many-to-many relationships detected for the table, if it has more than 10 and no ``m2m`` configuration list, so that only the first 10 are shown as columns, or None"
-        },
-    )
     metadata: dict = from_extra()
     primary_keys: list = from_extra()
     private: bool = from_extra()
@@ -287,8 +284,9 @@ class Row:
         self.pk_path = pk_path
         self.row_path = row_path
         self.row_label = row_label
-        # Cells for many-to-many relationship columns, see m2m_html.py
-        self.m2m_cells = []
+        # Every cell of the row, matching the table_columns extra: the
+        # table's own and those of its relationship columns
+        self.table_cells = []
 
     def __iter__(self):
         return iter(self.cells)
@@ -2120,7 +2118,14 @@ async def _columns_to_select(table_columns, pks, request):
     columns = list(table_columns)
     if "_col" in request.args:
         columns = list(pks)
-        _cols = request.args.getlist("_col")
+        # Relationship columns, such as m2m:movie_actors, can be listed in
+        # ?_col= too, see relationship_columns.py
+        # A single empty ?_col= shows the primary keys alone
+        _cols = [
+            column
+            for column in request.args.getlist("_col")
+            if column and (column in table_columns or not is_relationship_value(column))
+        ]
         bad_columns = [column for column in _cols if column not in table_columns]
         if bad_columns:
             raise DatasetteError(
@@ -2130,11 +2135,13 @@ async def _columns_to_select(table_columns, pks, request):
         # De-duplicate maintaining order, skipping columns already added (pks):
         columns.extend(c for c in dict.fromkeys(_cols) if c not in columns)
     if "_nocol" in request.args:
-        # Return all columns EXCEPT these
+        # Return all columns EXCEPT these. Relationship columns are hidden
+        # by relationship_columns.py
         bad_columns = [
             column
             for column in request.args.getlist("_nocol")
-            if (column not in table_columns) or (column in pks)
+            if ((column not in table_columns) and not is_relationship_value(column))
+            or (column in pks)
         ]
         if bad_columns:
             raise DatasetteError(
@@ -2380,9 +2387,9 @@ async def table_view_traced(datasette, request):
             filter_description_en=data["filter_description_en"],
             sort_description_en=data["sort_description_en"],
             is_view=data["is_view"],
-            m2m_columns=data["m2m_columns"],
+            table_columns=data["table_columns"],
+            relationship_column_choices=data["relationship_column_choices"],
             m2m_filters=data["m2m_filters"],
-            m2m_capped=data.get("m2m_capped"),
             metadata=data["metadata"],
             next_url=data["next_url"],
             primary_keys=data["primary_keys"],

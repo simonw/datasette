@@ -691,11 +691,17 @@ h2 em {
 }
 
 /* URL arguments */
+.extra-wheres {
+    margin-bottom: 1rem;
+}
 .extra-wheres ul,
 .extra-wheres li {
     list-style-type: none;
     padding: 0;
     margin: 0;
+}
+.extra-wheres li + li {
+    margin-top: 0.25rem;
 }
 
 .wrapped-sql {

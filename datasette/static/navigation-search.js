@@ -66,25 +66,6 @@ class NavigationSearch extends HTMLElement {
     const closeButton = this.querySelector(".close-search");
     const resultsContainer = this.querySelector(".results-container");
 
-    // Global keyboard listener for "/"
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "/" && !this.isInputFocused() && !dialog.open) {
-        e.preventDefault();
-        this.openMenu();
-      }
-    });
-
-    document.addEventListener("click", (e) => {
-      const trigger = e.target.closest("[data-navigation-search-open]");
-      if (trigger) {
-        e.preventDefault();
-        const details = trigger.closest("details");
-        const restoreTarget = details?.querySelector("summary") || trigger;
-        details?.removeAttribute("open");
-        this.openMenu(restoreTarget);
-      }
-    });
-
     // Input event
     input.addEventListener("input", (e) => {
       this.handleSearch(e.target.value);
@@ -130,16 +111,6 @@ class NavigationSearch extends HTMLElement {
 
     // Initial load
     this.loadInitialData();
-  }
-
-  isInputFocused() {
-    const activeElement = document.activeElement;
-    return (
-      activeElement &&
-      (activeElement.tagName === "INPUT" ||
-        activeElement.tagName === "TEXTAREA" ||
-        activeElement.isContentEditable)
-    );
   }
 
   setElementAttribute(element, name, value) {
@@ -552,3 +523,13 @@ class NavigationSearch extends HTMLElement {
 
 // Register the custom element
 customElements.define("navigation-search", NavigationSearch);
+
+// Opens the page's Jump to dialog. ds-module.js calls this when the Jump to
+// menu item is clicked, passing that item, and _navigation_search.html when
+// / is pressed.
+export default function openJumpTo(trigger) {
+  const search = document.querySelector("navigation-search");
+  const details = trigger?.closest("details");
+  details?.removeAttribute("open");
+  search.openMenu(details?.querySelector("summary") || trigger);
+}

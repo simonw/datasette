@@ -124,12 +124,11 @@ if (form && results) {
       !event.ctrlKey &&
       !event.altKey
     ) {
-      const jump = document.querySelector("navigation-search");
-      if (jump && typeof jump.openMenu === "function") {
-        event.preventDefault();
-        jump.openMenu(input);
-        return;
-      }
+      event.preventDefault();
+      import("datasette/navigation-search.js").then(({ default: openJumpTo }) =>
+        openJumpTo(input),
+      );
+      return;
     }
     if (event.key === "Escape" && input.value) {
       input.value = "";

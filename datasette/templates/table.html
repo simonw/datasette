@@ -5,7 +5,6 @@
 {% block extra_head %}
 {{- super() -}}
 <script>window._datasetteTableData = {{ table_page_data|tojson }};</script>
-<script type="module" src="{{ static('column-chooser.js') }}"></script>
 {#- The row edit and insert dialogs search the other table to add many-to-many links #}
 {#- The filter form searches the other table for many-to-many filters #}
 {#- The alter table dialog's Relationships section searches the database's tables #}
@@ -264,7 +263,6 @@ window._setColumnTypeData = {{ set_column_type_ui|tojson }};
 <script>
 window._setLabelColumnData = {{ set_label_column_ui|tojson }};
 </script>
-<script src="{{ static('set-label-column.js') }}" defer></script>
 {% endif %}
 
 {% if table_insert_ui %}

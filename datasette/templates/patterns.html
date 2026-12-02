@@ -522,8 +522,7 @@
         About Datasette</a>
 </footer>
 
-<script type="module" src="{{ static('navigation-search.js') }}"></script>
-<navigation-search url="{{ urls.path("/-/jump") }}"></navigation-search>
+{% include "_navigation_search.html" %}
 
 </body>
 </html>

@@ -2105,7 +2105,9 @@ def test_navigation_search_created_from_javascript(page, datasette_server):
     from playwright.sync_api import expect
 
     page.goto(datasette_server)
-    page.evaluate("""() => {
+    page.evaluate("""async () => {
+        // The element is defined the first time Jump to is used
+        await import("datasette/navigation-search.js");
         const search = document.createElement('navigation-search');
         search.id = 'additional-search';
         search.setAttribute('items', JSON.stringify([
@@ -2141,7 +2143,8 @@ def test_column_chooser_selection_and_drag_in_document(page, datasette_server):
 
     page.goto(datasette_server + "data/projects")
     page.emulate_media(reduced_motion="reduce")
-    page.evaluate("""() => {
+    page.evaluate("""async () => {
+        await import("datasette/column-chooser.js");
         const chooser = document.createElement('column-chooser');
         chooser.id = 'additional-chooser';
         document.body.append(chooser);
@@ -3192,9 +3195,12 @@ def test_modal_consumers_dismiss_and_restore_focus(page, datasette_server, name)
         # Open through its public API with a real, focused page control.
         trigger = page.locator("details.actions-menu-links summary")
         trigger.focus()
-        page.evaluate(
-            "document.querySelector('column-chooser').open({columns: ['id', 'title'], selected: ['id']})"
-        )
+        page.evaluate("""async () => {
+            await import("datasette/column-chooser.js");
+            document.querySelector("column-chooser").open(
+                {columns: ["id", "title"], selected: ["id"]}
+            );
+        }""")
         dialog = page.locator("column-chooser dialog")
     elif name == "type":
         trigger = page.locator("details.actions-menu-links summary")

@@ -1247,11 +1247,13 @@ function initM2MFilterRows(manager) {
   });
 }
 
-/** Open the column-chooser web component */
-function openColumnChooser() {
+/** Open the column-chooser web component, which is defined by
+    column-chooser.js the first time it is used */
+async function openColumnChooser() {
   var chooser = document.querySelector("column-chooser");
   var data = window._columnChooserData;
   if (!chooser || !data) return;
+  await import("datasette/column-chooser.js");
 
   var nonPkColumns = data.allColumns.filter(function (col) {
     return data.primaryKeys.indexOf(col) === -1;

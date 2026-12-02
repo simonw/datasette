@@ -395,7 +395,7 @@ async def test_set_label_column_table_action(ds):
     assert 'data-table-action="set-label-column"' not in response.text
     response = await ds.client.get("/data/people", cookies=root_cookies(ds))
     assert 'data-table-action="set-label-column"' in response.text
-    assert "set-label-column.js" in response.text
+    assert 'data-ds-module="datasette/set-label-column.js"' in response.text
     assert "window._setLabelColumnData" in response.text
 
 

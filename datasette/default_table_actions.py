@@ -36,6 +36,7 @@ def table_actions(datasette, actor, database, table, request):
                     "attrs": {
                         "aria-label": f"Set label column for {table}",
                         "data-table-action": "set-label-column",
+                        "data-ds-module": "datasette/set-label-column.js",
                     },
                 }
             )

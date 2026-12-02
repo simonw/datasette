@@ -67,7 +67,7 @@ See :ref:`many_to_many_detection` for the exact rules, :ref:`many_to_many_repeat
 Seeing related rows
 -------------------
 
-On the table page, each relationship is shown as a column at the end of the table, headed with the related table and the junction table, such as "people via movie_actors". Each cell shows up to 5 related rows as pills, each linking to the related row's page. If a row has more related rows than that, the cell ends with an "N total" link to all of them.
+On the table page, each relationship is shown as a column after the table's own columns, headed with the related table and the junction table, such as "people via movie_actors". Each cell shows up to 5 related rows as pills, each linking to the related row's page. If a row has more related rows than that, the cell ends with an "N total" link to all of them.
 
 If the junction table has extra columns, each link is shown as a **split pill**: the related row's label on the left, and on the right the link's values, such as ``Sigourney Weaver | Ripley``, linking to the junction table row that holds them.
 
@@ -442,13 +442,15 @@ Related rows are shown using the :ref:`label column <table_configuration_label_c
 On the table page
 ~~~~~~~~~~~~~~~~~
 
-Each relationship is shown as a column at the end of the table, after the table's own columns. The column heading is the label of the relationship - usually the name of the related table - followed by the junction table, for example "people via movie_actors". The "via movie_actors" part links to the junction table, ``/m2m/movie_actors``.
+Each relationship is shown as a column, by default after the table's own columns. The column heading is the label of the relationship - usually the name of the related table - followed by the junction table, for example "people via movie_actors". The "via movie_actors" part links to the junction table, ``/m2m/movie_actors``.
 
-These are not columns of the table, so they do not have the column options menu used for sorting and faceting.
+Relationship columns can be hidden, and moved among the table's own columns, using the Columns button above the table or by dragging their headings, like any other column. The order is saved in the URL as ``?_col=`` values such as ``m2m:movie_actors`` - see :ref:`table_arguments`. They are not columns of the table, so they do not have the column options menu used for sorting and faceting.
 
 Each cell shows up to 5 related rows as :ref:`pills <many_to_many_pill_columns>`, in descending order of the key stored in the junction table. If a row has more related rows than that, the cell ends with an "N total" link to the related table filtered to just the rows related to this one, for example ``/m2m/people?_m2m.movie_actors=41``.
 
 Related rows are counted up to 10,000: a row with more than that shows "10,000+ total". If the query for a relationship takes too long, its cells show "timed out", see :ref:`many_to_many_performance`.
+
+After the many-to-many columns, each other table with a foreign key that points at this table's primary key gets a column, headed for example "reviews where movie_id = this". Each cell shows up to 5 of the rows that point at that row, most recent first by primary key, as pills labelled in the same way as :ref:`on the row page <many_to_many_row_page>`, with an "N total" link to all of them. These columns are only available for a table with a single-column primary key, for foreign keys whose column is indexed, as the first column of an index without a ``where`` clause, and for tables the actor can view. Junction tables of many-to-many relationships never get one. The first 10 are shown by default, and the others can be added with the Columns button. Their ``?_col=`` value is ``ref:`` followed by the table and column, such as ``ref:reviews.movie_id``.
 
 .. _many_to_many_row_page:
 
@@ -719,7 +721,7 @@ Relationships are never included in :ref:`CSV and TSV exports <csv_export>`. An 
 Performance and limits
 ~~~~~~~~~~~~~~~~~~~~~~
 
-Showing relationships does not change the SQL query used for the table. Instead, Datasette runs one extra query for each relationship, which fetches the related rows and counts for every row on the current page at once. These queries only run for the HTML table and row pages, and for JSON that asks for the ``m2m`` extra.
+Showing relationships does not change the SQL query used for the table. Instead, Datasette runs one extra query for each relationship, and for each table that points at this one, which fetches the related rows and counts for every row on the current page at once. These queries only run for the HTML table and row pages, and for JSON that asks for the ``m2m`` extra.
 
 These queries share the :ref:`setting_relationship_time_limit_ms` time limit, 500ms by default: it is the time they can take in all for one page, not each. If a query runs out of time, the cells for that relationship show "timed out", as do those of every relationship whose query would start after the time is used up, and the rest of the page is shown as normal. The counts in the delete row dialog and the link counts listed in the alter table dialog use the :ref:`setting_facet_time_limit_ms` time limit. The number of rows the alter table dialog shows before a relationship is removed is an exact count, made under the :ref:`setting_sql_time_limit_ms` time limit: if that is exceeded the dialog says the rows could not be counted.
 

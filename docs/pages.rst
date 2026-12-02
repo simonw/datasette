@@ -150,7 +150,9 @@ The HTML interface is worth spending some time exploring. As with other pages, y
 
 The query string arguments are described in more detail here: :ref:`table_arguments`
 
-If other tables are connected to this table through a junction table, the related rows are shown in a column for each relationship at the end of the table. See :ref:`many_to_many`.
+If other tables are connected to this table through a junction table, the related rows are shown in a column for each relationship, after the table's own columns. Tables with an indexed foreign key that points at this table get a column too, such as "reviews where movie_id = this", showing the rows that point at each row. See :ref:`many_to_many_table_page`.
+
+The **Columns** button above the table opens a dialog for choosing which columns to show, relationship columns included, and in what order. On desktop browsers column headings can also be dragged to move their column, or dropped on the "Hide column" area at the left of the screen to hide it. The table page remembers the columns chosen for each table in the browser. The chosen columns are reflected in the page's URL as ``?_col=`` parameters, so the URL can be shared - see :ref:`table_arguments`.
 
 The filter form can also filter by :ref:`many-to-many relationships <many_to_many_filter_form>`, by choosing a related table from the column list.
 

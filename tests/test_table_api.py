@@ -264,6 +264,43 @@ async def test_table_shape_array_nl(ds_client):
     ]
 
 
+@pytest.mark.parametrize(
+    "path",
+    (
+        "/fixtures/simple_primary_key.json",
+        "/fixtures/simple_primary_key.json?_shape=array",
+        "/fixtures/simple_primary_key/1.json",
+        "/fixtures/-/query.json?sql=select+1+as+n",
+    ),
+)
+@pytest.mark.parametrize("pretty", ("1", "on", "true"))
+async def test_json_pretty(ds_client, path, pretty):
+    sep = "&" if "?" in path else "?"
+    compact = await ds_client.get(path)
+    response = await ds_client.get(f"{path}{sep}_pretty={pretty}")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/json; charset=utf-8"
+    data = response.json()
+    assert response.text == json.dumps(data, indent=2)
+    # query_ms differs between the two requests
+    expected = compact.json()
+    for d in (data, expected):
+        if isinstance(d, dict):
+            d.pop("query_ms", None)
+    assert data == expected
+    assert "\n  " in response.text
+    assert "\n" not in compact.text
+
+
+@pytest.mark.parametrize("pretty", ("0", "off", "", "invalid"))
+async def test_json_pretty_off(ds_client, pretty):
+    response = await ds_client.get(
+        f"/fixtures/simple_primary_key.json?_pretty={pretty}"
+    )
+    assert response.status_code == 200
+    assert "\n" not in response.text
+
+
 async def test_table_shape_invalid(ds_client):
     response = await ds_client.get("/fixtures/simple_primary_key.json?_shape=invalid")
     assert response.json() == {

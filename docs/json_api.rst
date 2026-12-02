@@ -319,6 +319,11 @@ query string arguments:
 ``?_nl=on``
     When used with ``?_shape=array`` produces newline-delimited JSON objects.
 
+``?_pretty=1``
+    Indents the JSON with two spaces so it is easier to read. This applies to
+    the JSON for tables, rows and SQL queries. It has no effect when combined
+    with ``?_shape=array&_nl=on``.
+
 ``?_json=COLUMN1&_json=COLUMN2``
     If any of your SQLite columns contain JSON values, you can use one or more
     ``_json=`` parameters to request that those columns be returned as regular

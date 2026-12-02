@@ -14,7 +14,6 @@ from datasette.m2m import (
     M2M_TABLE_DEFAULT_SIZE,
     M2MCapped,
     M2MUnavailable,
-    boolean_arg,
     detected_m2m_relations_for_table,
     displayed_m2m_relations_for_table,
     incoming_foreign_key_details,
@@ -31,10 +30,11 @@ from datasette.m2m import (
 from datasette.m2m_html import attach_m2m_cells
 from datasette.plugins import pm
 from datasette.relationship_columns import (
+    m2m_disabled,
     mixed_table_columns,
     order_relationship_columns,
     relationship_column_choices,
-    selected_m2m,
+    table_relationships,
 )
 from datasette.resources import DatabaseResource, TableResource
 from datasette.utils import (
@@ -1575,11 +1575,6 @@ async def reference_clear_details(datasette, db, table, actor):
     return details
 
 
-def m2m_disabled(request):
-    "True if ?_nom2m=1 asks for no many-to-many relationships"
-    return boolean_arg(request, "_nom2m")
-
-
 class M2MExtra(Extra):
     name = "m2m"
     description = (
@@ -1617,14 +1612,15 @@ class M2MExtra(Extra):
         full = m2m_full_from_request(context.request)
         try:
             # ?_col= and ?_nocol= choose the table page's columns
-            selected = None
+            relationships = selected = None
             if context.scope == ExtraScope.TABLE:
-                selected = await selected_m2m(
+                relationships = await table_relationships(
                     context.datasette,
                     context.request,
-                    context.db.name,
+                    context.db,
                     context.table_name,
                 )
+                selected = await relationships.chosen_m2m()
                 if selected == []:
                     return {}
             data = await m2m_data_for_rows(
@@ -1641,9 +1637,12 @@ class M2MExtra(Extra):
             if isinstance(data, M2MUnavailable) or selected is not None:
                 return data
             # Only the first relationships were included, see m2m_capped
-            capped = await m2m_detected_count(
-                context.datasette, context.db.name, context.table_name
-            )
+            if relationships is not None:
+                capped = await relationships.capped()
+            else:
+                capped = await m2m_detected_count(
+                    context.datasette, context.db.name, context.table_name
+                )
             return M2MCapped(data, capped) if capped else data
         except BadRequest:
             raise
@@ -1750,21 +1749,18 @@ class IncomingColumnsExtra(Extra):
     async def resolve(self, context, display_columns_and_rows):
         if context.is_view:
             return []
-        try:
-            return await attach_incoming_cells(
+        return await _or_on_failure(
+            attach_incoming_cells(
                 context.datasette,
                 context.request,
                 context.db,
                 context.table_name,
                 context.rows,
                 display_columns_and_rows["rows"],
-            )
-        except BadRequest:
-            raise
-        except Exception as e:  # noqa: BLE001
-            # The page renders without these columns, like the m2m columns
-            m2m_failed(e, "find the tables that point at this one")
-            return []
+            ),
+            [],
+            "find the tables that point at this one",
+        )
 
 
 class RelationshipColumnsExtra(Extra):
@@ -1823,19 +1819,32 @@ class RelationshipColumnChoicesExtra(Extra):
     async def resolve(self, context, relationship_columns):
         if context.is_view:
             return None
-        try:
-            return await relationship_column_choices(
+        return await _or_on_failure(
+            relationship_column_choices(
                 context.datasette,
                 context.request,
                 context.db,
                 context.table_name,
                 relationship_columns,
-            )
-        except BadRequest:
-            raise
-        except Exception as e:  # noqa: BLE001
-            m2m_failed(e, "list the relationship columns")
-            return None
+            ),
+            None,
+            "list the relationship columns",
+        )
+
+
+async def _or_on_failure(awaitable, default, what):
+    """
+    The result of ``awaitable``, or ``default`` if it fails, which is logged
+    with ``m2m_failed()``: the page renders without what it was for, as it
+    does without the m2m columns. ``BadRequest`` is raised again.
+    """
+    try:
+        return await awaitable
+    except BadRequest:
+        raise
+    except Exception as e:  # noqa: BLE001
+        m2m_failed(e, what)
+        return default
 
 
 class _M2MColumns(list):

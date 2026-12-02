@@ -10,85 +10,14 @@ import urllib.parse
 import markupsafe
 
 from datasette.database import QueryInterrupted
-from datasette.m2m import (
-    M2M_COUNT_CAP,
-    M2M_TABLE_DEFAULT_SIZE,
-    _column_is_indexed,
-    incoming_foreign_keys_for_table,
-    m2m_display_available,
-)
+from datasette.m2m import M2M_COUNT_CAP, M2M_TABLE_DEFAULT_SIZE
 from datasette.m2m_html import m2m_items_html
 from datasette.referenced_by import pill_for_row, pill_query
-from datasette.relationship_columns import (
-    REF,
-    choose,
-    m2m_junction_names,
-    rel_selection,
-)
-from datasette.resources import TableResource
+from datasette.relationship_columns import incoming_name, table_relationships
 from datasette.utils import escape_sqlite, to_css_class
 
 # Pills in each cell, the same as a many-to-many column
 INCOMING_TABLE_SIZE = M2M_TABLE_DEFAULT_SIZE
-# Columns shown at most, the first in table name order
-INCOMING_COLUMNS_LIMIT = 10
-
-
-def incoming_name(fk):
-    "The name of an incoming foreign key's column, such as books.author_id"
-    return "{}.{}".format(fk["other_table"], fk["other_column"])
-
-
-async def available_incoming(ds, request, db, table):
-    """
-    Every foreign key from another table to ``table`` that can be shown as a
-    column: each on a single column that points at the table's single-column
-    primary key, from a table the actor can view, with an index on the
-    referencing column, so each page reads only the rows it shows. The
-    junction tables of the many-to-many relationships are left out, whether
-    or not they are shown, so that hiding one does not turn its junction
-    table into a column of its own.
-    """
-    pks = await db.primary_keys(table)
-    if len(pks) != 1 or not m2m_display_available():
-        return []
-    junctions = await m2m_junction_names(ds, request, db, table)
-    relations = []
-    allowed = {}
-    for fk in await incoming_foreign_keys_for_table(db, table):
-        other_table = fk["other_table"]
-        if other_table in junctions:
-            continue
-        if (fk["column"] or pks[0]) != pks[0]:
-            continue
-        if not await _column_is_indexed(db, other_table, fk["other_column"]):
-            continue
-        if other_table not in allowed:
-            allowed[other_table] = await ds.allowed(
-                action="view-table",
-                resource=TableResource(database=db.name, table=other_table),
-                actor=request.actor,
-            )
-        if allowed[other_table]:
-            relations.append(fk)
-    return relations
-
-
-async def incoming_relations(ds, request, db, table):
-    """
-    The incoming foreign keys to show as columns, in order: the first
-    ``INCOMING_COLUMNS_LIMIT`` that are available, or those that ``?_col=``
-    and ``?_nocol=`` choose, see ``relationship_columns``.
-    """
-    available = await available_incoming(ds, request, db, table)
-    by_name = {incoming_name(fk): fk for fk in available}
-    default = list(by_name)[:INCOMING_COLUMNS_LIMIT]
-    return [
-        by_name[name]
-        for name in choose(
-            REF, by_name, default, rel_selection(request, await db.table_columns(table))
-        )
-    ]
 
 
 def _filter_url(ds, database, fk, value):
@@ -165,7 +94,9 @@ async def attach_incoming_cells(ds, request, db, table, rows, display_rows):
     Attach an ``incoming_cells`` list to each of ``display_rows`` (which
     match ``rows``), one cell per column, and return the column headers.
     """
-    relations = await incoming_relations(ds, request, db, table)
+    relations = await (
+        await table_relationships(ds, request, db, table)
+    ).chosen_incoming()
     if not relations:
         return []
     pk = (await db.primary_keys(table))[0]

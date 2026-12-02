@@ -48,7 +48,10 @@ async function showError(element, error) {
   try {
     const { DatasetteModal } = await import("datasette/modal.js");
     await DatasetteModal.alert({
-      message: "Could not load this feature. Please try again.",
+      // Safari keeps a module that failed to load for the life of the page,
+      // so trying again only works there after a reload
+      message:
+        "Could not load this feature. Check your connection, then try again or reload the page.",
     });
   } catch {
     // Nothing more can be done: the error is in the console

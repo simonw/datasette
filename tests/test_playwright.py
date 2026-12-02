@@ -3579,7 +3579,7 @@ def test_modal_alert_on_top_of_another_dialog(page, datasette_server):
 
 
 @pytest.mark.playwright
-def test_edit_tools_load_failure_is_shown_in_page(page, datasette_server):
+def test_edit_tools_load_failure_is_shown_in_page(page, datasette_server, browser_name):
     from playwright.sync_api import expect
 
     native_prompts = record_native_prompts(page)
@@ -3589,16 +3589,26 @@ def test_edit_tools_load_failure_is_shown_in_page(page, datasette_server):
     edit_button.click()
     alert = page.locator("dialog.modal-alert-dialog[open]")
     expect(alert.locator(".modal-confirm-message")).to_have_text(
-        "Could not load this feature. Please try again."
+        "Could not load this feature. Check your connection, then try again or "
+        "reload the page."
     )
     expect(page.locator("#row-edit-dialog")).to_have_count(0)
     alert.locator(".modal-alert-ok").click()
     expect(alert).to_have_count(0)
     expect(edit_button).not_to_have_attribute("aria-busy", "true")
 
-    # Trying again works once the script can be loaded
     page.unroute("**/edit-tools.js*")
     edit_button.click()
+    if browser_name == "webkit":
+        # WebKit keeps the failed module for the life of the page, so the
+        # error is shown again until the page is reloaded
+        expect(alert.locator(".modal-confirm-message")).to_contain_text(
+            "Could not load this feature"
+        )
+        alert.locator(".modal-alert-ok").click()
+        page.reload()
+        page.locator('tr[data-row="1"] button[data-row-action="edit"]').click()
+    # Trying again works once the script can be loaded
     expect(page.locator("#row-edit-dialog")).to_be_visible()
     assert native_prompts == []
 

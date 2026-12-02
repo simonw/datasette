@@ -5959,25 +5959,34 @@ button.column-menu-trigger[aria-expanded="true"] {
     padding: 4px 0 0;
     border-top: 1px solid var(--menu-line);
 }
-.datasette-menu .dropdown-column-type,
 .datasette-menu .dropdown-column-description {
     margin: 0;
     padding: 8px 12px;
     color: var(--menu-muted);
-    font-size: 12px;
+    font-size: 14px;
     overflow-wrap: anywhere;
 }
-.datasette-menu .dropdown-column-description {
-    font-size: 14px;
-}
 .column-actions-menu.datasette-menu .datasette-menu-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
     padding: 8px 10px;
+}
+.column-actions-menu.datasette-menu .datasette-menu-heading strong {
+    min-width: 0;
+}
+.datasette-menu .dropdown-column-type {
+    margin-left: auto;
+    color: var(--menu-muted);
+    font-size: 12px;
+    white-space: nowrap;
 }
 .column-actions-menu.datasette-menu :is(a, button.button-as-link) {
     min-height: 38px;
     padding: 7px 10px;
 }
-.column-actions-menu.datasette-menu :is(.dropdown-column-type, .dropdown-column-description) {
+.column-actions-menu.datasette-menu .dropdown-column-description {
     padding: 6px 10px;
 }
 @media (pointer: coarse), (max-width: 600px) {

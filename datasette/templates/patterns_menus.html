@@ -93,13 +93,12 @@
 
 {% macro column_panel(key, state) %}
 <div id="{{ key }}-panel" class="column-actions-menu datasette-menu" role="menu" aria-label="Actions for column url"{% if state == 'closed' %} hidden{% endif %}>
-    <div class="datasette-menu-heading" role="presentation"><strong>url</strong></div>
+    <div class="datasette-menu-heading" role="presentation"><strong class="datasette-menu-title">url</strong><span class="dropdown-column-type" title="Type: TEXT">TEXT</span></div>
     <ul class="dropdown-actions" role="none">
         {% for label in ['Sort ascending', 'Sort descending', 'Facet by this', 'Choose columns', 'Set custom type', 'Hide this column'] %}
         <li role="none"{% if loop.index in (4, 6) %} class="menu-separator"{% endif %}><a href="#" role="menuitem">{{ label }}</a></li>
         {% endfor %}
     </ul>
-    <p class="dropdown-column-type">Type: TEXT</p>
 </div>
 {% endmacro %}
 

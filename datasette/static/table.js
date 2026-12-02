@@ -4,9 +4,9 @@ import { countTableRows } from "datasette/table-count.js";
 
 var DROPDOWN_HTML = `<div class="datasette-menu-heading" role="presentation">
 <strong class="datasette-menu-title"></strong>
+<span class="dropdown-column-type"></span>
 </div>
 <ul class="dropdown-actions" role="none"></ul>
-<p class="dropdown-column-type"></p>
 <p class="dropdown-column-description"></p>`;
 
 var DROPDOWN_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -96,13 +96,18 @@ function getColumnMeta(th) {
   };
 }
 
-function getColumnTypeText(th) {
+function getColumnTypeLabel(th) {
   var columnType = th.dataset.columnType;
   if (!columnType) {
     return null;
   }
   var notNull = th.dataset.columnNotNull === "1" ? " NOT NULL" : "";
-  return `Type: ${columnType.toUpperCase()}${notNull}`;
+  return `${columnType.toUpperCase()}${notNull}`;
+}
+
+function getColumnTypeText(th) {
+  var label = getColumnTypeLabel(th);
+  return label ? `Type: ${label}` : null;
 }
 
 function getSetColumnTypeData() {
@@ -513,6 +518,7 @@ function buildColumnActionState(manager, th, options) {
     columnDescription: th.dataset.columnDescription || null,
     columnMeta: getColumnMeta(th),
     columnTypeText: getColumnTypeText(th),
+    columnTypeLabel: getColumnTypeLabel(th),
     actionItems: buildColumnActionItems(manager, th, options),
   };
 }
@@ -528,6 +534,7 @@ function initializeColumnActions(manager) {
     canChooseColumns: canChooseColumns,
     facetUrl: facetUrl,
     getColumnMeta: getColumnMeta,
+    getColumnTypeLabel: getColumnTypeLabel,
     getColumnTypeText: getColumnTypeText,
     hideColumnUrl: hideColumnUrl,
     notBlankUrl: notBlankUrl,
@@ -613,12 +620,12 @@ const initDatasetteTable = function (manager) {
       menuList.appendChild(menuItem);
     });
 
-    var columnTypeP = menu.querySelector(".dropdown-column-type");
-    if (actionState.columnTypeText) {
-      columnTypeP.style.display = "block";
-      columnTypeP.innerText = actionState.columnTypeText;
+    var columnTypeSpan = menu.querySelector(".dropdown-column-type");
+    if (actionState.columnTypeLabel) {
+      columnTypeSpan.textContent = actionState.columnTypeLabel;
+      columnTypeSpan.title = actionState.columnTypeText;
     } else {
-      columnTypeP.style.display = "none";
+      columnTypeSpan.remove();
     }
 
     var columnDescriptionP = menu.querySelector(".dropdown-column-description");

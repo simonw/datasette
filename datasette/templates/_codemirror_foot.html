@@ -1,42 +1,50 @@
-<script>
+<script type="module">
+  import { editorFromTextArea } from "datasette/cm-editor-6.0.1.bundle.js";
+
   {% if table_columns %}
   const schema = {{ table_columns|tojson(2) }};
   {% else %}
   const schema = {};
   {% endif %}
 
-  window.addEventListener("DOMContentLoaded", () => {
-    const sqlFormat = document.querySelector("button#sql-format");
-    const readOnly = document.querySelector("pre#sql-query");
-    const sqlInput = document.querySelector("textarea#sql-editor");
-    if (sqlFormat && !readOnly) {
-      sqlFormat.hidden = false;
-    }
-    if (sqlInput) {
-      var editor = (window.editor = cm.editorFromTextArea(sqlInput, {
-        schema,
-      }));
-      if (sqlFormat) {
-        sqlFormat.addEventListener("click", (ev) => {
-          const formatted = sqlFormatter.format(editor.state.doc.toString());
-          editor.dispatch({
-            changes: {
-              from: 0,
-              to: editor.state.doc.length,
-              insert: formatted,
-            },
-          });
+  // sql-formatter is only needed when the Format SQL button is used
+  async function formatSql(sql) {
+    const { default: sqlFormatter } = await import(
+      "datasette/sql-formatter-2.3.3.min.js"
+    );
+    return sqlFormatter.format(sql);
+  }
+
+  const sqlFormat = document.querySelector("button#sql-format");
+  const readOnly = document.querySelector("pre#sql-query");
+  const sqlInput = document.querySelector("textarea#sql-editor");
+  if (sqlFormat && !readOnly) {
+    sqlFormat.hidden = false;
+  }
+  if (sqlInput) {
+    const editor = (window.editor = editorFromTextArea(sqlInput, { schema }));
+    if (sqlFormat) {
+      sqlFormat.addEventListener("click", async () => {
+        const formatted = await formatSql(editor.state.doc.toString());
+        editor.dispatch({
+          changes: {
+            from: 0,
+            to: editor.state.doc.length,
+            insert: formatted,
+          },
         });
-      }
+      });
     }
-    if (sqlFormat && readOnly) {
-      const formatted = sqlFormatter.format(readOnly.innerHTML);
+  }
+  if (sqlFormat && readOnly) {
+    // Only offer to format SQL that formatting would change
+    formatSql(readOnly.innerHTML).then((formatted) => {
       if (formatted != readOnly.innerHTML) {
         sqlFormat.hidden = false;
-        sqlFormat.addEventListener("click", (ev) => {
+        sqlFormat.addEventListener("click", () => {
           readOnly.innerHTML = formatted;
         });
       }
-    }
-  });
+    });
+  }
 </script>

@@ -5215,6 +5215,43 @@ def test_export_data_dialog_without_javascript(browser, datasette_server):
         context.close()
 
 
+@pytest.mark.playwright
+def test_sql_editor_format_sql(page, datasette_server):
+    from playwright.sync_api import expect
+
+    formatter_requests = []
+    page.on(
+        "request",
+        lambda request: (
+            formatter_requests.append(request.url)
+            if "sql-formatter" in request.url
+            else None
+        ),
+    )
+    page.goto(datasette_server + "fixtures/-/query?sql=select+1+as+a,+2+as+b")
+    editor = page.locator(".cm-content")
+    expect(editor).to_have_text("select 1 as a, 2 as b")
+    page.wait_for_load_state("networkidle")
+    # The formatter is only loaded when it is used
+    assert formatter_requests == []
+    page.get_by_role("button", name="Format SQL").click()
+    page.wait_for_function(
+        "window.editor.state.doc.toString() === 'select\\n  1 as a,\\n  2 as b'"
+    )
+    assert len(formatter_requests) == 1
+
+
+@pytest.mark.playwright
+def test_read_only_sql_format_sql(page, datasette_server):
+    from playwright.sync_api import expect
+
+    page.goto(datasette_server + "data/project_titles")
+    sql = page.locator("pre#sql-query")
+    expect(sql).to_have_text("select title from projects")
+    page.get_by_role("button", name="Format SQL").click()
+    expect(sql).to_have_text("select\n  title\nfrom\n  projects")
+
+
 TEXT_CONTROL_FONT_SIZES_JS = """
 () => {
   const nonText = new Set([

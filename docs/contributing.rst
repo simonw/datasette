@@ -449,10 +449,11 @@ Datasette bundles `CodeMirror <https://codemirror.net/>`__ for the SQL editing i
 * Build the bundle using the version number from package.json with::
 
     node_modules/.bin/rollup datasette/static/cm-editor-6.0.1.js \
-      -f iife \
-      -n cm \
+      -f es \
       -o datasette/static/cm-editor-6.0.1.bundle.js \
       -p @rollup/plugin-node-resolve \
       -p @rollup/plugin-terser
 
-* Update the version reference in the ``codemirror.html`` template.
+* Update the version references in the ``_codemirror.html`` and ``_codemirror_foot.html`` templates.
+
+The bundle is a JavaScript module that exports ``editorFromTextArea()``. ``_codemirror_foot.html`` imports it using its name from the :ref:`import map <javascript_modules>`.

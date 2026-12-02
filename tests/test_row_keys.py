@@ -324,8 +324,8 @@ async def test_autocomplete_binary_primary_key(ds_client, qs):
         # Encoded the same way as binary values elsewhere in the JSON API
         encoded = {"$base64": True, "encoded": "AQI="}
         assert binary_rows == [
-            # The primary key is also the label for this table
-            {"pks": {"id": encoded}, "path": "b:0102", "label": encoded}
+            # content is the label, as the table's only other column
+            {"pks": {"id": encoded}, "path": "b:0102", "label": "binary 0102"}
         ]
         data = (
             await ds_client.get("/fixtures/primary_key_edge_cases/b:0102.json")

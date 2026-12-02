@@ -3,6 +3,7 @@ import atexit
 import contextvars
 import hashlib
 import inspect
+import logging
 import os
 import queue
 import sys
@@ -76,6 +77,8 @@ from .utils.sqlite import (
     sqlite_derived_table_dependencies,
     sqlite_hidden_table_names,
 )
+
+logger = logging.getLogger(__name__)
 
 _SPATIALITE_KNN_MODULES = {"virtualknn", "virtualknn2"}
 
@@ -151,6 +154,9 @@ class Database:
         # {key: (cache, task)} for schema lookups that are running, so that
         # callers asking for the same one at the same time share it
         self._schema_lookups_running = {}
+        # (table, label_column) pairs already warned about, see
+        # _configured_label_column()
+        self._warned_label_columns = set()
         # Incremented after every write made through this object, since
         # any of them may have changed the schema
         self._write_generation = 0
@@ -1148,11 +1154,11 @@ class Database:
         return await self._cached_schema_lookup(("fts_table", table), _fts_table, table)
 
     async def label_column_for_table(self, table):
-        explicit_label_column = (await self.ds.table_config(self.name, table)).get(
-            "label_column"
-        )
-        if explicit_label_column:
-            return explicit_label_column
+        configured = (await self.ds.table_config(self.name, table)).get("label_column")
+        if isinstance(configured, str) and configured:
+            column = await self._configured_label_column(table, configured)
+            if column:
+                return column
 
         def column_details(conn):
             # Returns {column_name: (type, is_unique)}
@@ -1172,29 +1178,58 @@ class Database:
         column_details = await self._cached_schema_lookup(
             ("label_column_details", table), column_details, table
         )
-        # Is there just one unique column that's text?
-        unique_text_columns = [
-            name
-            for name, (type_, is_unique) in column_details.items()
-            if is_unique and type_ is str
-        ]
-        if len(unique_text_columns) == 1:
-            return unique_text_columns[0]
-
         column_names = list(column_details.keys())
+        pks = await self.primary_keys(table)
+        # A single column primary key. Its value is already shown as the key,
+        # so it is only used as the label if nothing else will do.
+        pk = pks[0] if len(pks) == 1 else None
         # Is there a name or title column?
         name_or_title = [c for c in column_names if c.lower() in ("name", "title")]
         if name_or_title:
             return name_or_title[0]
-        # If a table has two columns, one of which is ID, then label_column is the other one
-        if (
-            column_names
-            and len(column_names) == 2
-            and ("id" in column_names or "pk" in column_names)
-            and set(column_names) != {"id", "pk"}
-        ):
-            return next(c for c in column_names if c not in ("id", "pk"))
+        # Is there just one unique text column, other than the primary key?
+        unique_text_columns = [
+            name
+            for name, (type_, is_unique) in column_details.items()
+            if is_unique and type_ is str and name != pk
+        ]
+        if len(unique_text_columns) == 1:
+            return unique_text_columns[0]
+        # If a table has two columns, one of which is the primary key (or, for
+        # a rowid table, is called id or pk), then the label is the other one
+        if len(column_names) == 2:
+            key_columns = [
+                c for c in column_names if c == pk or c.lower() in ("id", "pk")
+            ]
+            if len(key_columns) == 1:
+                return next(c for c in column_names if c != key_columns[0])
+        # A text primary key is better than no label at all
+        if pk in column_details and column_details[pk][0] is str:
+            return pk
         # Couldn't find a label:
+        return None
+
+    async def _configured_label_column(self, table, configured):
+        """
+        The table's column named by its ``label_column`` configuration, or
+        None if it has no such column. SQLite column names are case
+        insensitive, so this returns the column's own spelling of the name.
+        """
+        names = (await self.table_column_details(table)).names
+        for name in names:
+            if name.lower() == configured.lower():
+                return name
+        if names and (table, configured) not in self._warned_label_columns:
+            # Only once, since this is called for every page that shows the
+            # table's labels
+            self._warned_label_columns.add((table, configured))
+            logger.warning(
+                "label_column %r for table %r in database %r is not a column "
+                "of that table, so it is being ignored",
+                configured,
+                table,
+                self.name,
+            )
         return None
 
     async def foreign_keys_for_table(self, table):

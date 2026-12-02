@@ -2757,7 +2757,10 @@ CREATE_SCHEMA = """
     -- Can be created from a label: integer primary key, nothing required
     create table tags (id integer primary key, name text);
     -- The label is the text primary key
-    create table genres (slug text primary key, description text);
+    -- More than two columns, so the text primary key is the label column
+    create table genres (
+        slug text primary key, description text, sort_order integer
+    );
     -- Labels are unique, and a column has a default
     create table topics (
         id integer primary key, name text unique, weight integer default 1
@@ -2794,7 +2797,7 @@ CREATE_SCHEMA = """
     );
     insert into posts values (1, 'First'), (2, 'Second');
     insert into tags values (1, 'python'), (2, 'sqlite');
-    insert into genres values ('noir', null);
+    insert into genres values ('noir', null, null);
     insert into topics (id, name) values (1, 'Databases');
     insert into locked values (1, 'Locked', 1);
     insert into post_tags values (1, 1);

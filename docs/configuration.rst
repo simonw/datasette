@@ -889,13 +889,23 @@ You can use ``sortable_columns`` to enable specific sort orders for a view calle
 ``label_column``
 ^^^^^^^^^^^^^^^^
 
-Datasette's HTML interface attempts to display foreign key references as labelled hyperlinks. By default, it automatically detects a label column using the following rules (in order):
+A table's label column holds the text that names each of its rows. Datasette uses it to show the rows of that table wherever they appear:
 
-1. If there is exactly one unique text column, use that.
-2. If there is a column called ``name`` or ``title`` (case-insensitive), use that.
-3. If the table has only two columns - a primary key and one other - use the non-primary-key column.
+- Foreign keys that point at the table are shown as links labelled with the other row's label, on table and row pages, in :ref:`?_labels=on <expand_foreign_keys>` JSON and CSV, and in facets.
+- Rows are named by their label in row action buttons, on the row page and in messages such as "Updated row 1 (Ada)".
+- :ref:`Autocomplete <TableAutocompleteView>` searches the label column as well as the primary key, and returns each row's label.
+- Pills for :ref:`related rows <many_to_many_row_page>` and :ref:`many-to-many relationships <many_to_many>` show the label, and a new related row can be created from just a label.
 
-You can override this automatic detection by specifying which column should be used for the link label with the ``label_column`` property:
+By default, Datasette detects a label column using the following rules, in order:
+
+1. If there is a column called ``name`` or ``title`` (case-insensitive), use that.
+2. If there is exactly one unique text column, other than the primary key, use that.
+3. If the table has only two columns - a primary key and one other - use the non-primary-key column. For a table without a primary key, a column called ``id`` or ``pk`` counts as one.
+4. If the table has a single column text primary key, use that.
+
+If none of these apply, the table has no label column and its rows are shown using their primary key.
+
+You can override this automatic detection by specifying which column should be used as the label with the ``label_column`` property. A ``label_column`` that does not name a column of the table is ignored, with a warning in the server log, and the label column is detected instead:
 
 .. [[[cog
     config_example(cog, textwrap.dedent(

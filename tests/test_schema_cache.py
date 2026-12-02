@@ -108,22 +108,23 @@ async def test_write_through_datasette_is_seen_immediately(db, in_request):
     with request_scope() if in_request else contextlib.nullcontext():
         before = await all_lookups(db, "books")
         assert before["table_columns"] == ["id", "title", "author_id"]
-        await db.execute_write("alter table books add column name text")
-        await db.execute_write("create unique index books_name on books(name)")
+        await db.execute_write("alter table books rename column title to headline")
+        await db.execute_write("alter table books add column isbn text")
+        await db.execute_write("create unique index books_isbn on books(isbn)")
         await db.execute_write("create table publishers (id integer primary key)")
         await db.execute_write(
             "alter table books add column publisher_id integer"
             " references publishers(id)"
         )
         await db.execute_write(
-            "create virtual table books_fts using fts5(title, content='books')"
+            "create virtual table books_fts using fts5(headline, content='books')"
         )
         after = await all_lookups(db, "books")
     assert after["table_columns"] == [
         "id",
-        "title",
+        "headline",
         "author_id",
-        "name",
+        "isbn",
         "publisher_id",
     ]
     assert after["table_column_details"] == after["table_columns"]
@@ -131,9 +132,9 @@ async def test_write_through_datasette_is_seen_immediately(db, in_request):
         "authors",
         "publishers",
     }
-    # A single unique text column is preferred over one called title
+    # With no title column left, the new unique index makes isbn the label
     assert before["label_column_for_table"] == "title"
-    assert after["label_column_for_table"] == "name"
+    assert after["label_column_for_table"] == "isbn"
     assert after["fts_table"] == "books_fts"
 
 

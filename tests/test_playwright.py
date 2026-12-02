@@ -6124,7 +6124,8 @@ def test_m2m_row_page_edit_dialog_stages_and_saves(page, m2m_server):
     page.keyboard.press("Enter")
     new_chip = genres.locator(".m2m-chip-new")
     new_chip.wait_for()
-    assert new_chip.inner_text().startswith("comedy")
+    # genres is labelled by its name column
+    assert new_chip.inner_text().startswith("Comedy")
     # Adding one that is already linked is a visible no-op
     page.keyboard.type("hor")
     option = genres.locator(".datasette-autocomplete-option").first
@@ -6143,7 +6144,7 @@ def test_m2m_row_page_edit_dialog_stages_and_saves(page, m2m_server):
         dialog.locator(".row-edit-save").click()
     # The row page reloads, with the new links in Related rows
     section = page.locator('.row-m2m-relationship[data-m2m="movie_genres"]')
-    assert section.locator(".m2m-item").all_inner_texts() == ["comedy"]
+    assert section.locator(".m2m-item").all_inner_texts() == ["Comedy"]
     assert m2m_linked(m2m_server, "1") == ["comedy"]
 
 
@@ -6182,7 +6183,7 @@ def test_m2m_row_edit_dialog_saves_row_and_links(page, m2m_server):
     row = page.locator('tr[data-row="2"]')
     assert "Brazil (1985)" in row.inner_text()
     assert row.locator('td[data-m2m="movie_genres"] .m2m-item').all_inner_texts() == [
-        "drama"
+        "Drama"
     ]
     # One request for the row and its links, with only the changed
     # relationship
@@ -6531,7 +6532,7 @@ def test_m2m_row_edit_dialog_failure_saves_nothing(page, m2m_server):
     # Everything is still staged
     assert dialog.is_visible()
     assert dialog.locator('input[name="title"]').input_value() == "Alien (1979)"
-    assert genres.locator(".m2m-chip-new").inner_text().startswith("drama")
+    assert genres.locator(".m2m-chip-new").inner_text().startswith("Drama")
     assert genres.locator(".m2m-chip[data-key='\"horror\"'] .m2m-chip-undo").count()
     assert (
         actors.locator(".m2m-chip[data-key='1'] .m2m-chip-label").inner_text()
@@ -7518,8 +7519,8 @@ def test_m2m_filter_form_add_change_remove(page, m2m_server):
     page.keyboard.type("dram")
     blank.locator(".datasette-autocomplete-option").first.wait_for()
     page.keyboard.press("Enter")
-    # genres has no label column, so its label is the key
-    assert search.input_value() == "drama"
+    # The value shows genres' label, its name column, and submits the key
+    assert search.input_value() == "Drama"
     assert blank.locator("input.filter-value-key").input_value() == "drama"
     with page.expect_navigation():
         page.locator(".filters input[type=submit]").click()
@@ -7531,7 +7532,7 @@ def test_m2m_filter_form_add_change_remove(page, m2m_server):
     assert row.count() == 1
     assert row.locator("select").first.input_value() == "_m2m.movie_genres"
     assert row.locator(".filter-op select").input_value() == "exact"
-    assert row.locator("input.filter-value").input_value() == "drama"
+    assert row.locator("input.filter-value").input_value() == "Drama"
     assert row.locator("input.filter-value-key").get_attribute("name") == (
         "_filter_value_1"
     )

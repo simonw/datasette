@@ -272,14 +272,14 @@ async function fetchCount(dialog, rows) {
 
 // Called each time the Export data button is clicked
 export default function open(button) {
-  openDialog ??= setUp(button);
-  openDialog();
+  openDialog ??= setUp();
+  openDialog(button);
 }
 
 let openDialog = null;
 
 // Adds the dialog's event handlers, and returns the function that opens it
-function setUp(button) {
+function setUp() {
   const dialog = document.getElementById("export-dialog");
   const modal = dialog.closest("datasette-modal");
   const status = dialog.querySelector(".export-status");
@@ -288,7 +288,7 @@ function setUp(button) {
   };
   const rows = readRows(dialog);
   const pendingCopies = new Set();
-  const open = () => {
+  const open = (button) => {
     announce("");
     // Start afresh, without failures from last time
     dialog

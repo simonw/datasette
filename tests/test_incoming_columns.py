@@ -160,6 +160,34 @@ async def test_incoming_columns_permissions():
     ]
 
 
+@pytest.mark.parametrize("path", ("/data/authors", "/data/authors/2"))
+async def test_borrowed_labels_need_view_table(path):
+    # reviews has no label column, so its pills are labelled by the book
+    # each review is of - but only for an actor who can view books
+    ds = await _ds(
+        config={"databases": {"data": {"tables": {"books": {"allow": {"id": "root"}}}}}}
+    )
+
+    async def review_pills(cookies):
+        response = await ds.client.get(path, cookies=cookies)
+        assert response.status_code == 200
+        soup = Soup(response.text, "html.parser")
+        pills = soup.select(
+            'td[data-incoming="reviews.author_id"] a.m2m-item, '
+            '[data-referenced-by="reviews"] a.m2m-item'
+        )
+        return [(a.text, a["href"]) for a in pills], response.text
+
+    pills, html = await review_pills(
+        {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    )
+    assert pills == [("One", "/data/reviews/1")]
+    pills, html = await review_pills({})
+    # Labelled by its own primary key, and the book's title is nowhere
+    assert pills == [("1", "/data/reviews/1")]
+    assert ">One<" not in html and '"One"' not in html
+
+
 async def test_incoming_columns_one_query_each(ds, monkeypatch):
     original_execute = datasette.database.Database.execute
     queries = []

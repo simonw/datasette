@@ -17,6 +17,7 @@ from datasette.m2m import (
     relationship_time_left_ms,
 )
 from datasette.m2m_html import m2m_items_html
+from datasette.resources import TableResource
 from datasette.utils import escape_sqlite, path_from_row_pks
 
 # Pills shown for each referencing table on the row page, the most recent by
@@ -110,19 +111,26 @@ async def related_rows(
     return {"sections": sections, "empty_names": empty_names}
 
 
-async def _borrowed_label(db, table, filter_column):
+async def _borrowed_label(ds, db, table, filter_column, actor):
     """
     For a table with no label column, such as a junction table: the first
     of its other foreign keys whose table has one, as
     ``(column, other_table, other_column, label_sql)``, or None, where
     ``label_sql`` is that table's label with the alias ``j``. Its rows are
     then labelled by the row that foreign key points to.
+
+    Only a table that ``actor`` can view is used, as its labels are shown
+    on pages of other tables.
     """
     for fk in await db.foreign_keys_for_table(table):
         if fk["column"] == filter_column:
             continue
         label_sql = await db.label_sql_for_table(fk["other_table"], alias="j")
-        if label_sql:
+        if label_sql and await ds.allowed(
+            action="view-table",
+            resource=TableResource(database=db.name, table=fk["other_table"]),
+            actor=actor,
+        ):
             return fk["column"], fk["other_table"], fk["other_column"], label_sql
     return None
 
@@ -146,7 +154,7 @@ class PillQuery:
     order: str
 
 
-async def pill_query(db, table, filter_column):
+async def pill_query(ds, db, table, filter_column, actor):
     pks = await db.primary_keys(table)
     use_rowid = not pks
     key_columns = pks or ["rowid"]
@@ -156,7 +164,7 @@ async def pill_query(db, table, filter_column):
     if label_sql:
         select.append(f"{label_sql} as _label")
     else:
-        borrowed = await _borrowed_label(db, table, filter_column)
+        borrowed = await _borrowed_label(ds, db, table, filter_column, actor)
         if borrowed:
             column, joined_table, joined_column, joined_label_sql = borrowed
             select.append(f"{joined_label_sql} as _label")
@@ -207,7 +215,13 @@ async def rows_pointing_at(ds, request, db, fk, values, size):
     ``values`` that cannot be passed as JSON, such as binary ones, get no
     entry.
     """
-    query = await pill_query(db, fk["other_table"], fk["other_column"])
+    query = await pill_query(
+        ds,
+        db,
+        fk["other_table"],
+        fk["other_column"],
+        request.actor if request is not None else None,
+    )
     column = escape_sqlite(fk["other_column"])
     table = escape_sqlite(fk["other_table"])
     item = "json_array({})".format(

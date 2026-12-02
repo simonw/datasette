@@ -1512,7 +1512,7 @@ function showColumnsInPlace(cols) {
 
 /** The "Columns" button above the table says how many columns are shown
     when they are not the default ones, and where that choice came from:
-    "saved", the columns remembered in this browser, or "from link", the
+    "personalized", the columns remembered in this browser, or "from link", the
     columns of the link that was followed */
 function updateColumnsButton() {
   var button = document.querySelector(".columns-button");
@@ -1533,7 +1533,7 @@ function updateColumnsButton() {
     saved.every(function (value, i) {
       return value === shown[i];
     });
-  source.textContent = isSaved ? "saved" : "from link";
+  source.textContent = isSaved ? "personalized" : "from link";
   source.hidden = !custom;
   button.classList.toggle("is-custom", custom);
   button.title = custom

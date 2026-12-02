@@ -679,10 +679,29 @@ def test_introspection_sees_table_created_by_another_connection(tmp_path):
         # Sensibly handle unbalanced double quotes
         ('cat"', '"cat"'),
         ('"cat dog" "fish', '"cat dog" "fish"'),
+        # Queries with no usable terms return an empty quoted phrase,
+        # which is valid FTS5 syntax that matches nothing
+        ("", '""'),
+        ('"', '""'),
+        ('""', '""'),
+        ('"" ""', '""'),
+        ("   ", '""'),
     ],
 )
 def test_escape_fts(query, expected):
     assert utils.escape_fts(query) == expected
+
+
+def test_escape_fts_output_is_valid_fts5_syntax():
+    # Every escaped query must be accepted by FTS5 without a syntax error
+    conn = sqlite3.connect(":memory:")
+    conn.execute("create virtual table t using fts5(x)")
+    conn.execute("insert into t (x) values ('hello world')")
+    for query in ("dog", '"', '""', "   ", 'cat"', '"unbalanced', "hello world"):
+        conn.execute(
+            "select * from t where t match ?", (utils.escape_fts(query),)
+        ).fetchall()
+    conn.close()
 
 
 @pytest.mark.parametrize(

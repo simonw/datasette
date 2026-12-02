@@ -2885,6 +2885,11 @@ column-chooser .list-toolbar button {
         color 0.12s;
 }
 
+/* Apart from the other two, at the right */
+column-chooser .list-toolbar button.reset-columns {
+    margin-left: auto;
+}
+
 column-chooser .list-toolbar button:hover {
     background: var(--accent);
     color: white;

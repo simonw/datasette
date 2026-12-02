@@ -4,6 +4,43 @@
 
 {% block extra_head %}
 {{- super() -}}
+{%- if display_columns %}
+{#- The columns remembered for this table in this browser, see table.js. A
+    URL that says which columns to show is always obeyed. One that does not
+    shows the remembered ones, by going to the URL that lists them, before
+    the page is drawn. Columns that are no longer there are forgotten. #}
+<script>
+(function () {
+  var params = new URLSearchParams(location.search);
+  if (params.has("_col") || params.has("_nocol")) return;
+  var key = "datasette:columns:" + location.pathname;
+  var saved;
+  try {
+    saved = JSON.parse(localStorage.getItem(key));
+  } catch (err) {
+    return;
+  }
+  if (!Array.isArray(saved)) return;
+  var valid = {{ (all_columns + (relationship_column_choices or {}).get("choices", [])|map(attribute="value")|list)|tojson }};
+  var cols = saved.filter(function (value) {
+    return valid.indexOf(value) !== -1;
+  });
+  try {
+    if (saved.length && !cols.length) {
+      localStorage.removeItem(key);
+      return;
+    }
+    if (cols.length !== saved.length) localStorage.setItem(key, JSON.stringify(cols));
+  } catch (err) {
+    return;
+  }
+  (cols.length ? cols : [""]).forEach(function (value) {
+    params.append("_col", value);
+  });
+  location.replace(location.pathname + "?" + params.toString() + location.hash);
+})();
+</script>
+{%- endif %}
 <script>window._datasetteTableData = {{ table_page_data|tojson }};</script>
 {#- The column chooser's list is reordered by dragging, as are the columns of the alter table dialog #}
 <script src="{{ static('drag-reorder.js') }}" defer></script>

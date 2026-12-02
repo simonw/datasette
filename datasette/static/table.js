@@ -478,6 +478,17 @@ function buildColumnActionItems(manager, th, options) {
       label: "Hide this column",
       menuGroupStart: true,
       href: hideColumnUrl(column),
+      // The same as unticking it in the "Choose columns" dialog, so that
+      // the choice is remembered
+      onClick: function (ev) {
+        if (!window._columnChooserData) return;
+        ev.preventDefault();
+        applyColumnOrder(
+          shownColumnValues().filter(function (value) {
+            return value !== column;
+          }),
+        );
+      },
     });
   }
 
@@ -485,6 +496,10 @@ function buildColumnActionItems(manager, th, options) {
     columnActions.push({
       label: "Show all columns",
       href: showAllColumnsUrl(),
+      // Forget the remembered columns too, or they would come straight back
+      onClick: function () {
+        saveColumnLayout(null);
+      },
     });
   }
 
@@ -1264,10 +1279,44 @@ function shownColumnValues() {
   return shown;
 }
 
-/** Go to this page showing exactly cols, in order: ?_col= values for the
-    table's own columns and its relationship columns. ?_col= is the complete
-    list of columns to show, so there is none for the default columns in
-    their default order, and a single empty one for no columns */
+/* The columns chosen for a table are remembered in this browser, so that a
+   link to the table that says nothing about columns, such as the one in a
+   row page's breadcrumbs, shows them again: see the script at the top of
+   table.html. Only choices made on this page are saved, never the columns
+   of a link that was followed. */
+function columnLayoutKey() {
+  return "datasette:columns:" + location.pathname;
+}
+
+function savedColumnLayout() {
+  try {
+    var saved = JSON.parse(localStorage.getItem(columnLayoutKey()));
+    return Array.isArray(saved) ? saved : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+function saveColumnLayout(cols) {
+  try {
+    if (cols) localStorage.setItem(columnLayoutKey(), JSON.stringify(cols));
+    else localStorage.removeItem(columnLayoutKey());
+  } catch (err) {
+    // Storage is unavailable or full: the columns are still in the URL
+  }
+}
+
+/** Forget the saved columns and go to this page with its default ones */
+function resetColumnLayout() {
+  saveColumnLayout(null);
+  location.href = showAllColumnsUrl();
+}
+
+/** Go to this page showing exactly cols, in order, and remember them:
+    ?_col= values for the table's own columns and its relationship columns.
+    ?_col= is the complete list of columns to show, so there is none for the
+    default columns in their default order, and a single empty one for no
+    columns */
 function applyColumnOrder(cols) {
   var data = window._columnChooserData;
   if (!data) return;
@@ -1291,6 +1340,7 @@ function applyColumnOrder(cols) {
       params.append("_col", col);
     });
   }
+  saveColumnLayout(isDefault ? null : cols);
   var qs = params.toString();
   location.href = qs ? "?" + qs : location.pathname;
 }
@@ -1322,6 +1372,11 @@ function openColumnChooser() {
     selected: shown,
     relationships: relationships.choices,
     onApply: applyColumnOrder,
+    // Only when there is something to go back from
+    onReset:
+      shouldShowShowAllColumns() || savedColumnLayout()
+        ? resetColumnLayout
+        : null,
   });
 }
 

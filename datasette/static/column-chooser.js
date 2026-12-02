@@ -26,6 +26,7 @@ class ColumnChooser extends HTMLElement {
           <div class="list-toolbar">
             <button class="select-all">Select all</button>
             <button class="deselect-all">Deselect all</button>
+            <button class="reset-columns" hidden>Reset to default</button>
           </div>
           <div class="modal-body list-wrap">
             <ul class="drag-list"></ul>
@@ -43,6 +44,7 @@ class ColumnChooser extends HTMLElement {
     this._dragList = this.querySelector(".drag-list");
     this._selectAllBtn = this.querySelector(".select-all");
     this._deselectAllBtn = this.querySelector(".deselect-all");
+    this._resetBtn = this.querySelector(".reset-columns");
     this._cancelBtn = this.querySelector(".modal-btn-ghost");
     this._applyBtn = this.querySelector(".modal-btn-primary");
     this._countEl = this.querySelector(".modal-meta");
@@ -51,6 +53,10 @@ class ColumnChooser extends HTMLElement {
     // Event listeners
     this._selectAllBtn.addEventListener("click", () => this._selectAll());
     this._deselectAllBtn.addEventListener("click", () => this._deselectAll());
+    this._resetBtn.addEventListener("click", () => {
+      this._modal.close();
+      if (this._onReset) this._onReset();
+    });
     this._cancelBtn.addEventListener("click", () =>
       this._modal.requestClose("cancel"),
     );
@@ -79,12 +85,15 @@ class ColumnChooser extends HTMLElement {
    *   Relationship columns among opts.columns, by value, such as m2m:movie_actors,
    *   shown with their label and a muted "via" note.
    * @param {function(string[]): void} opts.onApply - Called with the selected columns in order when Apply is clicked.
+   * @param {function(): void} [opts.onReset] - If given, a "Reset to default" button is shown, and this is called when it is clicked.
    */
-  open({ columns, selected = [], relationships = [], onApply }) {
+  open({ columns, selected = [], relationships = [], onApply, onReset }) {
     this._items = [...columns];
     this._checked = new Set(selected);
     this._labels = new Map(relationships.map((r) => [r.value, r]));
     this._onApply = onApply || null;
+    this._onReset = onReset || null;
+    this._resetBtn.hidden = !this._onReset;
 
     // Save state for cancel/restore
     this._savedItems = [...this._items];

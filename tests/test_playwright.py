@@ -9983,3 +9983,118 @@ def test_set_label_column_dialog(page, datasette_server_set_label_column):
     assert page.evaluate("window._setLabelColumnData.saved") is None
     assert page.evaluate("window._setLabelColumnData.current.label_column") == "title"
     assert page_errors == []
+
+
+def _shown_columns(page):
+    return page.evaluate("""() => Array.from(
+        document.querySelectorAll("table.rows-and-columns thead th")
+    ).map(th => th.dataset.colValue)""")
+
+
+LAYOUT_KEY = "datasette:columns:/data/projects"
+
+
+@pytest.mark.playwright
+def test_chosen_columns_are_remembered(page, datasette_server):
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.goto(table_url)
+    default = _shown_columns(page)
+    assert default == ["id", "title", "metadata", "logo", "notes", "score"]
+    # Nothing to reset yet
+    page.evaluate("openColumnChooser()")
+    dialog = page.locator("column-chooser dialog")
+    expect(dialog).to_be_visible()
+    expect(dialog.get_by_role("button", name="Reset to default")).to_be_hidden()
+    # Untick three columns and apply
+    for column in ("metadata", "logo", "notes"):
+        dialog.locator(".drag-item", has_text=column).locator("input").uncheck()
+    dialog.get_by_role("button", name="Apply").click()
+    expect(page).to_have_url(table_url + "?_col=title&_col=score")
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") == (
+        '["title","score"]'
+    )
+    # A link to the table that says nothing about columns shows them again:
+    # a row page's breadcrumbs, and with the page's other arguments kept
+    page.goto(datasette_server + "data/projects/1")
+    page.locator("p.crumbs a", has_text="projects").click()
+    expect(page).to_have_url(table_url + "?_col=title&_col=score")
+    assert _shown_columns(page) == ["id", "title", "score"]
+    page.goto(table_url + "?_sort_desc=title")
+    expect(page).to_have_url(table_url + "?_sort_desc=title&_col=title&_col=score")
+    # Going back does not land on the URL that was replaced
+    page.go_back()
+    expect(page).to_have_url(table_url + "?_col=title&_col=score")
+
+
+@pytest.mark.playwright
+def test_links_with_columns_are_obeyed_and_not_remembered(page, datasette_server):
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.goto(table_url)
+    page.evaluate(f'localStorage.setItem({LAYOUT_KEY!r}, \'["title","score"]\')')
+    # Someone else's link: its columns, and the remembered ones are kept
+    page.goto(table_url + "?_col=notes")
+    expect(page).to_have_url(table_url + "?_col=notes")
+    assert _shown_columns(page) == ["id", "notes"]
+    page.goto(table_url + "?_nocol=notes")
+    expect(page).to_have_url(table_url + "?_nocol=notes")
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") == (
+        '["title","score"]'
+    )
+
+
+@pytest.mark.playwright
+def test_remembered_columns_that_are_gone(page, datasette_server):
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.goto(table_url)
+    # A column that no longer exists is dropped, not a 400 error
+    page.evaluate(f'localStorage.setItem({LAYOUT_KEY!r}, \'["title","gone","score"]\')')
+    page.goto(table_url)
+    expect(page).to_have_url(table_url + "?_col=title&_col=score")
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") == (
+        '["title","score"]'
+    )
+    # If none of them exist the table shows its default columns
+    page.evaluate(f"localStorage.setItem({LAYOUT_KEY!r}, '[\"gone\"]')")
+    page.goto(table_url)
+    expect(page).to_have_url(table_url)
+    assert len(_shown_columns(page)) == 6
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") is None
+
+
+@pytest.mark.playwright
+def test_reset_and_column_menu_update_remembered_columns(page, datasette_server):
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.goto(table_url)
+    # "Hide this column" in the column menu is remembered too
+    page.locator('th[data-column="notes"] .column-menu-trigger').click()
+    panel = page.locator("#column-actions-menu")
+    panel.get_by_role("menuitem", name="Hide this column", exact=True).click()
+    expect(page).to_have_url(
+        table_url + "?_col=title&_col=metadata&_col=logo&_col=score"
+    )
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") == (
+        '["title","metadata","logo","score"]'
+    )
+    # Reset to default forgets them
+    page.evaluate("openColumnChooser()")
+    dialog = page.locator("column-chooser dialog")
+    dialog.get_by_role("button", name="Reset to default").click()
+    expect(page).to_have_url(table_url)
+    assert len(_shown_columns(page)) == 6
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") is None
+    # ...and so does "Show all columns"
+    page.evaluate(f"localStorage.setItem({LAYOUT_KEY!r}, '[\"title\"]')")
+    page.goto(table_url)
+    expect(page).to_have_url(table_url + "?_col=title")
+    page.locator('th[data-column="title"] .column-menu-trigger').click()
+    panel.get_by_role("menuitem", name="Show all columns", exact=True).click()
+    expect(page).to_have_url(table_url)
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") is None

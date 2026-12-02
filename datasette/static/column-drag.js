@@ -50,6 +50,9 @@
 
   function start(e, table, th, handle) {
     if (e.button !== undefined && e.button !== 0) return;
+    // One drag at a time: not a second pointer, nor a press while the last
+    // drop is still settling into place
+    if (drag || table.classList.contains("is-column-settling")) return;
     if (window.matchMedia("(max-width: 576px)").matches) return;
     e.preventDefault();
     var ths = Array.from(th.parentNode.children);
@@ -119,6 +122,7 @@
       clientX: e.clientX,
       target: index,
       removing: false,
+      moved: false,
       raf: null,
     };
     try {
@@ -130,6 +134,7 @@
     document.addEventListener("pointerup", onUp);
     document.addEventListener("pointercancel", onCancel);
     document.addEventListener("keydown", onKey);
+    window.addEventListener("blur", onCancel);
     update();
   }
 
@@ -148,7 +153,10 @@
     var own = d.rects[d.index];
     var centre = own.left + own.width / 2 + dx;
     var target = d.index;
-    d.removing = d.clientX < REMOVE_ZONE_WIDTH;
+    // A press on a handle that is already over the strip is not a drop on
+    // it: the pointer has to move first
+    d.moved = d.moved || Math.abs(d.clientX - d.startX) > 4;
+    d.removing = d.moved && d.clientX < REMOVE_ZONE_WIDTH;
     d.rects.forEach(function (rect, i) {
       if (i === d.index || !d.movable[i]) return;
       var middle = rect.left + rect.width / 2;
@@ -242,6 +250,7 @@
     document.removeEventListener("pointerup", onUp);
     document.removeEventListener("pointercancel", onCancel);
     document.removeEventListener("keydown", onKey);
+    window.removeEventListener("blur", onCancel);
     if (d.raf) cancelAnimationFrame(d.raf);
 
     var order = [];
@@ -298,7 +307,7 @@
               ? {
                   left: 0,
                   top: innerHeight / 2,
-                  width: stripRect.width || 96,
+                  width: stripRect.width || REMOVE_ZONE_WIDTH,
                   height: 1,
                 }
               : d.ths[d.index],

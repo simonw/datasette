@@ -10090,3 +10090,88 @@ def test_show_all_columns_after_hiding_one_in_place(page, datasette_server):
     expect(page).to_have_url(table_url + "?_size=1")
     expect(page.locator('th[data-column="notes"]')).to_have_count(1)
     assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") is None
+
+
+def _drag_handle(page, column):
+    return page.locator(f'th[data-column="{column}"] .column-drag-handle')
+
+
+@pytest.mark.playwright
+def test_drag_a_column_heading_to_move_and_hide(page, datasette_server):
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.set_viewport_size({"width": 1400, "height": 800})
+    page.goto(table_url)
+    page.evaluate("window.notReloaded = true")
+
+    def centre(locator):
+        box = locator.bounding_box()
+        return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+    # Drag notes to before title
+    x, y = centre(_drag_handle(page, "notes"))
+    target_x, _ = centre(page.locator('th[data-column="title"]'))
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - 20, y, steps=2)
+    page.mouse.move(target_x - 30, y, steps=8)
+    expect(page.locator(".column-remove-zone.is-shown")).to_be_visible()
+    page.mouse.up()
+    expect(page).to_have_url(
+        table_url + "?_col=notes&_col=title&_col=metadata&_col=logo&_col=score"
+    )
+    assert _shown_columns(page) == ["id", "notes", "title", "metadata", "logo", "score"]
+    # Drop logo on the "Hide column" strip at the left of the window
+    x, y = centre(_drag_handle(page, "logo"))
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - 20, y, steps=2)
+    page.mouse.move(20, y, steps=8)
+    expect(page.locator(".column-remove-zone.is-active")).to_be_visible()
+    page.mouse.up()
+    expect(page.locator('th[data-column="logo"]')).to_have_count(0)
+    expect(page).to_have_url(
+        table_url + "?_col=notes&_col=title&_col=metadata&_col=score"
+    )
+    # Hold score and press D
+    x, y = centre(_drag_handle(page, "score"))
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.keyboard.press("d")
+    page.mouse.up()
+    expect(page.locator('th[data-column="score"]')).to_have_count(0)
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") == (
+        '["notes","title","metadata"]'
+    )
+    assert page.evaluate("window.notReloaded") is True
+    expect(page.locator(".column-remove-zone.is-shown")).to_have_count(0)
+
+
+@pytest.mark.playwright
+def test_clicking_a_drag_handle_near_the_left_edge_hides_nothing(
+    page, datasette_server
+):
+    # A handle that is already over where the "Hide column" strip appears:
+    # pressing and releasing it without moving is not a drop on the strip
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.set_viewport_size({"width": 1400, "height": 800})
+    page.goto(table_url)
+    handle = _drag_handle(page, "title")
+    handle.evaluate("""handle => {
+        const wrapper = handle.closest(".table-wrapper");
+        wrapper.style.width = "300px";
+        wrapper.style.overflowX = "auto";
+        wrapper.scrollLeft += handle.getBoundingClientRect().right - 60;
+    }""")
+    box = handle.bounding_box()
+    assert box["x"] < 96
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.mouse.up()
+    page.wait_for_timeout(400)
+    expect(page.locator('th[data-column="title"]')).to_have_count(1)
+    expect(page).to_have_url(table_url)
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") is None

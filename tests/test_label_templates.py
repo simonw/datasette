@@ -32,10 +32,6 @@ from datasette.labels import (
         ),
         ("#{id}", (("text", "#"), ("column", "id"))),
         ("{a b}", (("column", "a b"),)),
-        (
-            ["first_name", "last_name"],
-            (("column", "first_name"), ("text", " "), ("column", "last_name")),
-        ),
     ],
 )
 def test_parse_label_spec(spec, expected):
@@ -54,8 +50,9 @@ def test_parse_label_spec(spec, expected):
         ("  ", "A label column must be a column name or template"),
         (5, "A label column must be a column name or template"),
         (None, "A label column must be a column name or template"),
-        ([], "A list of label columns cannot be empty"),
-        (["a", 5], "A list of label columns must contain column names"),
+        # A list of columns is not a shorthand for a template
+        (["a", "b"], "A label column must be a column name or template"),
+        ([], "A label column must be a column name or template"),
     ],
 )
 def test_parse_label_spec_errors(spec, error):
@@ -74,9 +71,6 @@ def test_resolve_label():
     assert label.spec == "{App_Label}: {model}"
     assert label.source == "configured"
     assert resolve_label("{model}", columns, "saved").column == "model"
-    assert resolve_label(["app_label", "model"], columns, "saved").template == (
-        "{App_Label} {model}"
-    )
     with pytest.raises(LabelTemplateError) as ex:
         resolve_label("{nope}", columns, "saved")
     assert str(ex.value) == "Column not found: nope"
@@ -212,7 +206,7 @@ async def test_configured_label_template():
     ]
 
 
-async def test_configured_label_column_list():
+async def test_configured_label_column_list_is_ignored(caplog):
     ds = _ds(
         {
             "databases": {
@@ -223,7 +217,15 @@ async def test_configured_label_column_list():
         }
     )
     db = await _ready(ds)
-    assert (await db.table_label("people")).template == "{first_name} {last_name}"
+    with caplog.at_level("WARNING", logger="datasette.database"):
+        label = await db.table_label("people")
+    assert (label.column, label.source) == ("name", "detected")
+    expected = (
+        "configured label_column ['first_name', 'last_name'] for table 'people' "
+        "in database 'data' is being ignored: A label column must be a column "
+        "name or template"
+    )
+    assert caplog.messages == [expected]
 
 
 async def test_saved_label_takes_priority(ds):
@@ -301,11 +303,10 @@ async def test_set_label_column_api(ds):
         "label": {
             "label_column": None,
             "label_template": "{app_label}: {model}",
-            "columns": ["app_label", "model"],
             "source": "saved",
         },
     }
-    response = await post_label(ds, "django_content_type", ["model"])
+    response = await post_label(ds, "django_content_type", "model")
     assert response.json()["label"]["label_column"] == "model"
     response = await post_label(ds, "django_content_type", None)
     assert response.json()["label_column"] is None
@@ -325,6 +326,11 @@ async def test_set_label_column_api(ds):
         ),
         (
             {"label_column": 5},
+            400,
+            "A label column must be a column name or template",
+        ),
+        (
+            {"label_column": ["app_label", "model"]},
             400,
             "A label column must be a column name or template",
         ),
@@ -369,13 +375,11 @@ async def test_set_label_column_ui_extra(ds):
         "default": {
             "label_column": "first_name",
             "label_template": None,
-            "columns": ["first_name"],
             "source": "configured",
         },
         "current": {
             "label_column": None,
             "label_template": "{first_name} {last_name}",
-            "columns": ["first_name", "last_name"],
             "source": "saved",
         },
         "columns": ["id", "name", "first_name", "last_name"],

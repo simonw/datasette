@@ -1379,8 +1379,8 @@ await .set_label_column(database, table, label_column)
     The name of the database.
 ``table`` - string
     The name of the table.
-``label_column`` - string, list or None
-    A column name, a :ref:`label template <table_configuration_label_template>` such as ``"{app_label}: {model}"``, a list of column names, or ``None`` to remove the saved label.
+``label_column`` - string or None
+    A column name, a :ref:`label template <table_configuration_label_template>` such as ``"{app_label}: {model}"``, or ``None`` to remove the saved label.
 
 Saves the :ref:`label column <table_configuration_label_column>` for a table in the internal database, where it takes priority over the ``label_column`` table configuration. This is what the :ref:`set label column API <TableSetLabelColumnView>` uses. Raises ``datasette.labels.LabelTemplateError``, a subclass of ``ValueError``, if the table does not exist, the template cannot be parsed, or it names a column the table does not have.
 

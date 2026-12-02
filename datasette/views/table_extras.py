@@ -943,13 +943,11 @@ class SetLabelColumnUiExtra(Extra):
             "default": {
                 "label_column": "state",
                 "label_template": None,
-                "columns": ["state"],
                 "source": "detected",
             },
             "current": {
                 "label_column": "state",
                 "label_template": None,
-                "columns": ["state"],
                 "source": "detected",
             },
             "columns": ["pk", "created", "planet_int", "on_earth", "state"],

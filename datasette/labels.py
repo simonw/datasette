@@ -18,10 +18,10 @@ from .utils import escape_sqlite, key_value_display
 
 
 class LabelTemplateError(ValueError):
-    "A label template or list of label columns that cannot be used"
+    "A label column or label template that cannot be used"
 
 
-def parse_label_spec(spec: str | list) -> tuple:
+def parse_label_spec(spec: str) -> tuple:
     """
     The parts of a ``label_column`` value, as a tuple of ``("column", name)``
     and ``("text", literal)`` pairs. ``spec`` is one of:
@@ -29,24 +29,10 @@ def parse_label_spec(spec: str | list) -> tuple:
     - a column name, such as ``"title"``
     - a template, any string with a ``{`` or ``}`` in it, such as
       ``"{app_label}: {model}"``
-    - a list of column names, shown separated by spaces
 
     Raises ``LabelTemplateError`` if it cannot be parsed. The column names
     are not checked against a table, see ``resolve_label()``.
     """
-    if isinstance(spec, (list, tuple)):
-        if not spec:
-            raise LabelTemplateError("A list of label columns cannot be empty")
-        parts = []
-        for name in spec:
-            if not isinstance(name, str) or not name:
-                raise LabelTemplateError(
-                    "A list of label columns must contain column names"
-                )
-            if parts:
-                parts.append(("text", " "))
-            parts.append(("column", name))
-        return tuple(parts)
     if not isinstance(spec, str) or not spec.strip():
         raise LabelTemplateError("A label column must be a column name or template")
     if "{" not in spec and "}" not in spec:
@@ -93,7 +79,7 @@ def parse_label_spec(spec: str | list) -> tuple:
     return tuple(parts)
 
 
-def resolve_label(spec: str | list, column_names, source: str) -> TableLabel:
+def resolve_label(spec: str, column_names, source: str) -> TableLabel:
     """
     The ``TableLabel`` for ``spec`` (see ``parse_label_spec()``) on a table
     with these columns. Column names are matched case-insensitively, as
@@ -234,15 +220,14 @@ class TableLabel:
 def label_info(label: TableLabel | None) -> dict | None:
     """
     A table's label for the JSON API: ``label_column``, or ``label_template``
-    for a label that combines several columns, the ``columns`` it uses and
-    its ``source``. None if the table has no label.
+    for a label that combines several columns, and its ``source``. None if
+    the table has no label.
     """
     if label is None:
         return None
     return {
         "label_column": label.column,
         "label_template": label.template,
-        "columns": label.columns,
         "source": label.source,
     }
 

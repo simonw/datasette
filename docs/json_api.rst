@@ -742,17 +742,11 @@ The available table extras are listed below.
           "default": {
             "label_column": "state",
             "label_template": null,
-            "columns": [
-              "state"
-            ],
             "source": "detected"
           },
           "current": {
             "label_column": "state",
             "label_template": null,
-            "columns": [
-              "state"
-            ],
             "source": "detected"
           },
           "columns": [
@@ -3849,7 +3843,7 @@ To set the :ref:`label column <table_configuration_label_column>` of a table, ma
     Content-Type: application/json
     Authorization: Bearer dstok_<rest-of-token>
 
-``label_column`` can be a column name, a :ref:`label template <table_configuration_label_template>` or a list of column names:
+``label_column`` can be a column name or a :ref:`label template <table_configuration_label_template>`:
 
 .. code-block:: json
 
@@ -3869,12 +3863,11 @@ This will return a ``200`` response like this:
         "label": {
             "label_column": null,
             "label_template": "{app_label}: {model}",
-            "columns": ["app_label", "model"],
             "source": "saved"
         }
     }
 
-``label_column`` is the label that was saved, with column names spelled as they are in the table, and a list of column names turned into a template. ``label`` is the label the table now uses: ``label_column`` for a single column or ``label_template`` for a template, the ``columns`` it uses, and its ``source``, which is ``"saved"``, ``"configured"`` or ``"detected"``. ``label`` is ``null`` if the table has no label.
+``label_column`` is the label that was saved, with column names spelled as they are in the table. ``label`` is the label the table now uses: ``label_column`` for a single column or ``label_template`` for a template, and its ``source``, which is ``"saved"``, ``"configured"`` or ``"detected"``. ``label`` is ``null`` if the table has no label.
 
 A saved label takes priority over the ``label_column`` table configuration. To remove it, so that the table uses its configured or detected label column again, set ``label_column`` to ``null``:
 

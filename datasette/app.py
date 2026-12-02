@@ -1567,11 +1567,11 @@ class Datasette:
         return (await self._label_columns()).get((database, table))
 
     async def set_label_column(
-        self, database: str, table: str, label_column: str | list | None
+        self, database: str, table: str, label_column: str | None
     ) -> None:
         """
-        Save the label for a table: a column name, a label template such as
-        ``"{app_label}: {model}"`` or a list of column names. This takes
+        Save the label for a table: a column name or a label template such
+        as ``"{app_label}: {model}"``. This takes
         priority over the ``label_column`` table configuration. Pass None to
         remove it. Raises ``LabelTemplateError`` if it cannot be used for
         the table.

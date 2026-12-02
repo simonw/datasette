@@ -1,6 +1,7 @@
 // The create table and alter table dialogs, including their
 // "Relationships" sections. Needs edit-tools.js; see the notes there.
 
+import { DatasetteModal } from "datasette/modal.js";
 import * as dragReorder from "datasette/drag-reorder.js";
 import {
   _E,

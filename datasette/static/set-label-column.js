@@ -6,6 +6,8 @@
 // A table's label is either one of its columns or a template that combines
 // them, such as "{app_label}: {model}". The dialog saves it with
 // POST /db/table/-/set-label-column, see TableSetLabelColumnView.
+import { DatasetteModal } from "datasette/modal.js";
+
 var state = null;
 
 function data() {

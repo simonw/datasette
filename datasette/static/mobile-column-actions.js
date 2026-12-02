@@ -1,3 +1,5 @@
+import { DatasetteModal } from "datasette/modal.js";
+
 var MOBILE_COLUMN_BREAKPOINT = 576;
 var MOBILE_COLUMN_DIALOG_ID = "mobile-column-actions-dialog";
 var MOBILE_COLUMN_DIALOG_TITLE_ID = "mobile-column-actions-title";

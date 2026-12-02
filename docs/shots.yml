@@ -17,7 +17,7 @@
   - shots:shots
   - -s
   - extra_js_urls
-  - '["/shots/modal-example.js", "/shots/modal-classes.js", "/shots/copy-button-example.js"]'
+  - '[{"url": "/shots/modal-example.js", "module": true}, {"url": "/shots/modal-classes.js", "module": true}, "/shots/copy-button-example.js"]'
 
 # javascript_plugins.rst - Reusable modal dialogs
 - output: images/modal-example.webp

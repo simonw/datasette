@@ -1,3 +1,5 @@
+// Defines the <datasette-modal> element this uses
+import "datasette/modal.js";
 import * as dragReorder from "datasette/drag-reorder.js";
 
 let columnChooserInstanceCounter = 0;

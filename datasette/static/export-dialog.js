@@ -9,6 +9,9 @@
    browser's own download list. Here we route the dialog through
    DatasetteModal, reveal the Copy and Copy URL actions when the clipboard is
    available, and keep the row counts up to date. */
+
+// Defines the <datasette-modal> element this uses
+import "datasette/modal.js";
 import { countTableRows } from "datasette/table-count.js";
 
 const RESET_AFTER_MS = 1500;

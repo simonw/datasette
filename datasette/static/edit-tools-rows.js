@@ -4,6 +4,7 @@
 // and which builds its forms with the field functions here. See the notes
 // in edit-tools.js.
 
+import { DatasetteModal } from "datasette/modal.js";
 import {
   _E,
   bulkInsertPreviewValue,

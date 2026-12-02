@@ -46,7 +46,7 @@ async function showError(element, error) {
     return;
   }
   try {
-    const { DatasetteModal } = window;
+    const { DatasetteModal } = await import("datasette/modal.js");
     await DatasetteModal.alert({
       message: "Could not load this feature. Please try again.",
     });

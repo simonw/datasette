@@ -11,7 +11,6 @@
 <script>window.datasetteVersion = '{{ datasette_version }}';
 window.datasetteRecentContext = {{ {"base": urls.path("/"), "actor": (actor or {}).get("id")}|tojson }};</script>
 <script type="module" src="{{ static('recent.js') }}"></script>
-<script src="{{ static('modal.js') }}" defer></script>
 <script type="module" src="{{ static('copy-button.js') }}"></script>
 <script type="module" src="{{ static('menus.js') }}"></script>
 <script src="{{ static('datasette-manager.js') }}" defer></script>

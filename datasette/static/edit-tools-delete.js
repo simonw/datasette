@@ -1,5 +1,6 @@
 // The delete row dialog. Needs edit-tools.js; see the notes there.
 
+import { DatasetteModal } from "datasette/modal.js";
 import {
   _E,
   datasetteManager,

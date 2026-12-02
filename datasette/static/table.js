@@ -1,3 +1,4 @@
+import { DatasetteModal } from "datasette/modal.js";
 import * as menus from "datasette/menus.js";
 import { countTableRows } from "datasette/table-count.js";
 

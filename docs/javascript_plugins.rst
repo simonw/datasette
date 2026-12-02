@@ -574,12 +574,26 @@ Reusable modal dialogs
 
 Plugins can use ``DatasetteModal`` to create dialogs with the same appearance and keyboard behavior as Datasette's built-in dialogs. The component provides a native modal dialog, shared styles, Escape and backdrop dismissal, busy-state dismissal guards and focus restoration.
 
+``DatasetteModal`` is exported by Datasette's ``modal.js`` :ref:`module <javascript_modules>`:
+
+.. code-block:: javascript
+
+    import { DatasetteModal } from "datasette/modal.js";
+
+JavaScript that is not a module can import it using ``import()``:
+
+.. code-block:: javascript
+
+    const { DatasetteModal } = await import("datasette/modal.js");
+
+Importing ``modal.js`` also defines the ``<datasette-modal>`` element, so import it before adding a ``<datasette-modal>`` to the page yourself.
+
 Creating a dialog
 ~~~~~~~~~~~~~~~~~
 
 ``DatasetteModal.create()`` returns a detached ``<datasette-modal>`` element containing a native ``<dialog>``. Access that native element through ``modal.dialog``. Populate its content before appending the wrapper to the page, then call ``modal.show()`` to open it.
 
-This example uses the :ref:`datasette_init event <javascript_datasette_init>` to add a button that opens a dialog:
+This example module uses the :ref:`datasette_init event <javascript_datasette_init>` to add a button that opens a dialog:
 
 .. literalinclude:: shots/modal-example.js
    :language: javascript

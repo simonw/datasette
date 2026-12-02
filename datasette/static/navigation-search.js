@@ -1,3 +1,5 @@
+// Defines the <datasette-modal> element this uses
+import "datasette/modal.js";
 import * as recentItems from "datasette/recent.js";
 
 let navigationSearchInstanceCounter = 0;

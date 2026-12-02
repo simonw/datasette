@@ -17,6 +17,8 @@
 // (addEventListener for each) and any other key as a property, such as
 // type, id, value, hidden or disabled - applied in the order given. Each
 // further argument is appended as a child: a node, or a string as text.
+import { DatasetteModal } from "datasette/modal.js";
+
 function _E(tag, props) {
   var node = document.createElement(tag);
   Object.keys(props || {}).forEach(function (key) {

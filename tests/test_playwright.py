@@ -623,6 +623,15 @@ def upsert_item_row(datasette_server, pk):
     return rows[0]
 
 
+def expose_datasette_modal(page):
+    # modal.js is a module, so tests that call DatasetteModal directly
+    # import it and make it available to their page.evaluate() code
+    page.evaluate("""async () => {
+        const { DatasetteModal } = await import("datasette/modal.js");
+        window.DatasetteModal = DatasetteModal;
+    }""")
+
+
 # Whether the dialogs have imported edit-tools-import.js
 IMPORT_TOOLS_LOADED = """async () => {
     const editTools = await import("datasette/edit-tools.js");
@@ -1980,6 +1989,7 @@ def test_alter_table_cancel_skips_discard_prompt(page, datasette_server):
         return dialog
 
     page.goto(f"{datasette_server}data/projects")
+    expose_datasette_modal(page)
     page.evaluate("""
         () => {
             window.__discardConfirmMessages = [];
@@ -3012,6 +3022,7 @@ def test_modal_lifecycle(page, datasette_server):
     from playwright.sync_api import expect
 
     page.goto(datasette_server)
+    expose_datasette_modal(page)
     page.evaluate(
         """() => {
             const trigger = document.createElement('button');
@@ -3122,6 +3133,7 @@ def test_modal_nested_escape_and_cleanup(page, datasette_server):
     field = dialog.locator('input[name="title"]')
     expect(field).to_be_visible()
     field.fill("Unsaved title")
+    expose_datasette_modal(page)
     page.evaluate("""() => {
         window.confirmations = [];
         DatasetteModal.confirm = options => {
@@ -3141,6 +3153,7 @@ def test_modal_nested_escape_and_cleanup(page, datasette_server):
     assert page.evaluate("confirmations") == ["Discard unsaved changes to this row?"]
 
     # A nested native modal closes independently, then returns focus to its field.
+    expose_datasette_modal(page)
     field.evaluate("""node => {
         node.focus();
         window.nestedModal = DatasetteModal.create();
@@ -3232,6 +3245,7 @@ def test_modal_disconnect_cleans_up_pending_escape(page, datasette_server):
     from playwright.sync_api import expect
 
     page.goto(datasette_server)
+    expose_datasette_modal(page)
     page.evaluate("""() => {
         window.detachable = DatasetteModal.create();
         detachable.dialog.setAttribute('aria-label', 'Detachable');
@@ -3257,6 +3271,7 @@ def test_modal_disconnect_cleans_up_pending_escape(page, datasette_server):
 @pytest.mark.playwright
 def test_modal_before_close_can_return_a_promise(page, datasette_server):
     page.goto(datasette_server)
+    expose_datasette_modal(page)
     result = page.evaluate("""async () => {
         const modal = DatasetteModal.create();
         modal.dialog.innerHTML = "<button>Close</button>";
@@ -3460,6 +3475,7 @@ def test_modal_alert(page, datasette_server):
 
     native_prompts = record_native_prompts(page)
     page.goto(datasette_server)
+    expose_datasette_modal(page)
     page.evaluate("""() => {
         const trigger = document.createElement('button');
         trigger.id = 'alert-trigger';
@@ -3544,6 +3560,7 @@ def test_modal_alert_on_top_of_another_dialog(page, datasette_server):
     from playwright.sync_api import expect
 
     page.goto(datasette_server)
+    expose_datasette_modal(page)
     page.evaluate("""() => {
         window.outerModal = DatasetteModal.create();
         outerModal.dialog.id = 'outer-modal';

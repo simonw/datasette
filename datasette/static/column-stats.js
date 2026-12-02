@@ -7,6 +7,8 @@
 //
 // Pages do not load this module up front: table.js and
 // query-column-actions.js import it the first time the dialog is opened.
+import { DatasetteModal } from "datasette/modal.js";
+
 var DIALOG_ID = "column-stats-dialog";
 var TITLE_ID = "column-stats-title";
 var TOP_VALUES_LIMIT = 10;

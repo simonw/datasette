@@ -59,7 +59,8 @@
   <pre></pre>
 </div>
 
-<script>
+<script type="module">
+import { DatasetteModal } from "datasette/modal.js";
 document.querySelector('#json-format').addEventListener('click', (ev) => {
   ev.preventDefault();
   let json = document.querySelector('textarea[name="json"]').value.trim();

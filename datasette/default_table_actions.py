@@ -19,6 +19,7 @@ def table_actions(datasette, actor, database, table, request):
                     "attrs": {
                         "aria-label": f"Alter table {table}",
                         "data-table-action": "alter-table",
+                        "data-ds-module": "datasette/edit-tools-table.js",
                     },
                 }
             )

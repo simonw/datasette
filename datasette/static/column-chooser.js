@@ -1,3 +1,5 @@
+import * as dragReorder from "datasette/drag-reorder.js";
+
 let columnChooserInstanceCounter = 0;
 
 class ColumnChooser extends HTMLElement {
@@ -53,7 +55,7 @@ class ColumnChooser extends HTMLElement {
       this._modal.requestClose("cancel"),
     );
     this._applyBtn.addEventListener("click", () => this._apply());
-    DatasetteDragReorder.attach(this._dragList, {
+    dragReorder.attach(this._dragList, {
       itemSelector: ".drag-item",
       onReorder: ({ from, to }) => {
         this._items.splice(to, 0, this._items.splice(from, 1)[0]);
@@ -127,7 +129,7 @@ class ColumnChooser extends HTMLElement {
           <span class="drag-item-label"></span>
         </label>
       `;
-      const handle = DatasetteDragReorder.createHandle({
+      const handle = dragReorder.createHandle({
         label: `Reorder ${col}`,
       });
       handle.classList.add("drag-handle");

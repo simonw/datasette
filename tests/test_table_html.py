@@ -1229,6 +1229,7 @@ async def test_row_delete_action_data_attributes():
         assert edit_button["aria-label"] == "Edit row 1 One"
         assert edit_button["title"] == "Edit row"
         assert edit_button.find("svg") is not None
+        assert edit_button["data-ds-module"] == "datasette/edit-tools-rows.js"
 
         button = row.select_one(
             'button.row-inline-action-delete[data-row-action="delete"]'
@@ -1237,6 +1238,7 @@ async def test_row_delete_action_data_attributes():
         assert button["aria-label"] == "Delete row 1 One"
         assert button["title"] == "Delete row"
         assert button.find("svg") is not None
+        assert button["data-ds-module"] == "datasette/edit-tools-delete.js"
 
         response = await ds.client.get("/data/items?_col=score", actor={"id": "root"})
         assert response.status_code == 200
@@ -1295,10 +1297,8 @@ async def test_database_create_table_action_button_and_data():
         assert description.text.strip() == "Create a new table in this database."
         description.extract()
         assert button.text.strip() == "Create table"
-        assert any(
-            "edit-tools-loader.js" in script.get("src", "")
-            for script in soup.find_all("script")
-        )
+        # The dialog is loaded when the button is first clicked
+        assert button["data-ds-module"] == "datasette/edit-tools-table.js"
         assert database_data_from_soup(soup) == {
             "createTable": {
                 "path": "/data/-/create",
@@ -1473,10 +1473,7 @@ async def test_table_alter_action_button_and_data():
         )
         description.extract()
         assert button.text.strip() == "Alter table"
-        assert any(
-            "edit-tools-loader.js" in script.get("src", "")
-            for script in soup.find_all("script")
-        )
+        assert button["data-ds-module"] == "datasette/edit-tools-table.js"
 
         alter_data = table_data_from_soup(soup)["alterTable"]
         assert alter_data["path"] == "/data/items/-/alter"
@@ -1837,7 +1834,7 @@ async def test_row_page_edit_delete_action_menu_buttons():
             "tableUrl": "/data/items",
         }
         script_srcs = [script.get("src") or "" for script in soup.find_all("script")]
-        assert any("edit-tools-loader.js" in src for src in script_srcs)
+        assert any("json-column-field.js" in src for src in script_srcs)
         assert not any("table.js" in src for src in script_srcs)
 
         row = soup.select_one("dl.row-fields")
@@ -1888,8 +1885,9 @@ async def test_row_page_edit_delete_action_menu_buttons():
 async def test_table_page_edit_tools_loader_only_for_editors(
     actor, permission, expect_loader
 ):
-    # edit-tools.js is large, so table pages only include the small loader
-    # when the actor can edit something - and never edit-tools.js directly
+    # The editing dialogs are large, so they are only loaded when their
+    # buttons are clicked. The small module that registers the JSON column
+    # field is only included when the actor can edit something.
     ds = Datasette(
         [],
         config={
@@ -1918,7 +1916,7 @@ async def test_table_page_edit_tools_loader_only_for_editors(
         assert response.status_code == 200
         soup = Soup(response.text, "html.parser")
         script_srcs = [script.get("src") or "" for script in soup.find_all("script")]
-        has_loader = any("edit-tools-loader.js" in src for src in script_srcs)
+        has_loader = any("json-column-field.js" in src for src in script_srcs)
         assert has_loader == expect_loader
         assert not any(src.endswith("edit-tools.js") for src in script_srcs)
         assert not any("/edit-tools.js?" in src for src in script_srcs)

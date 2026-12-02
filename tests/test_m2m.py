@@ -2128,7 +2128,7 @@ async def test_m2m_editing_scripts_only_for_editors(movies_ds):
     # scripts are not loaded
     for path in ("/data/movies", "/data/movies/1"):
         response = await movies_ds.client.get(path)
-        assert "edit-tools-loader.js" not in without_import_map(response.text)
+        assert "json-column-field.js" not in without_import_map(response.text)
     # The table page filter form searches related tables with autocomplete
     response = await movies_ds.client.get("/data/movies")
     assert "autocomplete.js" in without_import_map(response.text)
@@ -2139,7 +2139,7 @@ async def test_m2m_editing_scripts_only_for_editors(movies_ds):
     cookies = {"ds_actor": movies_ds.client.actor_cookie({"id": "root"})}
     response = await movies_ds.client.get("/data/movies", cookies=cookies)
     html = response.text
-    assert "edit-tools-loader.js" in html
+    assert "json-column-field.js" in html
     assert "autocomplete.js" in html
     columns = json.loads(
         html.split('class="datasette-m2m-columns">')[1].split("</script>")[0]
@@ -2148,7 +2148,7 @@ async def test_m2m_editing_scripts_only_for_editors(movies_ds):
     assert by_name["movie_actors"]["autocomplete_url"] == "/data/actors/-/autocomplete"
     assert by_name["movie_actors"]["other_column_is_pk"] is True
     response = await movies_ds.client.get("/data/movies/1", cookies=cookies)
-    assert "edit-tools-loader.js" in response.text
+    assert "json-column-field.js" in response.text
     assert "autocomplete.js" in response.text
     # The row edit dialog gets the first page of each relationship
     response = await movies_ds.client.get(

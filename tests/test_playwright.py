@@ -623,6 +623,23 @@ def upsert_item_row(datasette_server, pk):
     return rows[0]
 
 
+# Whether the dialogs have imported edit-tools-import.js
+IMPORT_TOOLS_LOADED = """async () => {
+    const editTools = await import("datasette/edit-tools.js");
+    return editTools.importToolsLoaded();
+}"""
+
+
+def set_import_batch_rows(page, rows):
+    page.evaluate(
+        """async (rows) => {
+            const importTools = await import("datasette/edit-tools-import.js");
+            importTools.setImportBatchRows(rows);
+        }""",
+        rows,
+    )
+
+
 def open_bulk_insert_dialog(page, url):
     page.goto(url)
     page.locator('button[data-table-action="insert-row"]').click()
@@ -631,7 +648,7 @@ def open_bulk_insert_dialog(page, url):
     dialog.locator(".row-edit-bulk-insert").click()
     # The import tools are fetched when the dialog is switched to multiple
     # rows. What is typed before they arrive is checked once they have.
-    page.wait_for_function("typeof runRowImport === 'function'")
+    page.wait_for_function(IMPORT_TOOLS_LOADED)
     return dialog
 
 
@@ -915,9 +932,9 @@ def _open_create_table_from_data(page, datasette_server):
     dialog = page.locator("#table-create-dialog")
     dialog.wait_for()
     # The import tools are only fetched once the dialog is used for data
-    assert page.evaluate("typeof runRowImport") == "undefined"
+    assert not page.evaluate(IMPORT_TOOLS_LOADED)
     dialog.locator(".table-create-from-data").click()
-    page.wait_for_function("typeof runRowImport === 'function'")
+    page.wait_for_function(IMPORT_TOOLS_LOADED)
     return dialog
 
 
@@ -944,7 +961,11 @@ def test_import_parser_matches_parser_for_pasted_text(page, datasette_server):
     # createDelimitedParser() is given text a piece at a time. Whatever the
     # pieces, it has to find the rows that splitDelimitedRows() finds.
     _open_create_table_from_data(page, datasette_server)
-    result = page.evaluate("""() => {
+    result = page.evaluate("""async () => {
+        const { splitDelimitedRows } = await import("datasette/edit-tools.js");
+        const { createDelimitedParser } = await import(
+            "datasette/edit-tools-import.js"
+        );
         const alphabet = ["a", "b", ",", ",", '"', '"', "\\n", "\\r", "\\r\\n", "\\t", " ", "é", '""'];
         let seed = 7;
         const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
@@ -1018,7 +1039,7 @@ def test_create_table_from_large_csv_file(page, datasette_server):
 
     dialog = _open_create_table_from_data(page, datasette_server)
     # Several batches, without needing a file of many megabytes
-    page.evaluate("IMPORT_BATCH_ROWS = 3000")
+    set_import_batch_rows(page, 3000)
 
     def rows(padding):
         # score is blank for more rows than types are detected from, and
@@ -1205,7 +1226,7 @@ def test_create_table_from_csv_retries_after_lost_response(page, datasette_serve
     from playwright.sync_api import expect
 
     dialog = _open_create_table_from_data(page, datasette_server)
-    page.evaluate("IMPORT_BATCH_ROWS = 10")
+    set_import_batch_rows(page, 10)
     dialog.locator(".table-create-table-name").fill("lost_response")
     dialog.locator(".table-create-data-textarea").fill(
         "name,score\n" + "\n".join(f"Name {i},{i}" for i in range(1, 36))
@@ -1259,7 +1280,7 @@ def test_create_table_from_csv_stop_import_button(page, datasette_server):
     from playwright.sync_api import expect
 
     dialog = _open_create_table_from_data(page, datasette_server)
-    page.evaluate("IMPORT_BATCH_ROWS = 10")
+    set_import_batch_rows(page, 10)
     dialog.locator(".table-create-table-name").fill("stopped_early")
     dialog.locator(".table-create-data-textarea").fill(
         "name,score\n" + "\n".join(f"Name {i},{i}" for i in range(1, 501))
@@ -2188,12 +2209,10 @@ def test_edit_tools_js_loaded_on_demand(page, datasette_server):
     page.goto(f"{datasette_server}data/projects")
     page.wait_for_load_state("networkidle")
     assert requested == []
-    assert page.evaluate("typeof window.datasetteEditTools") == "undefined"
 
     page.locator('button[data-table-action="insert-row"]').click()
     page.locator("#row-edit-dialog").wait_for()
     assert len(requested) == 1
-    assert page.evaluate("typeof window.datasetteEditTools") == "object"
 
 
 @pytest.mark.playwright
@@ -2445,11 +2464,11 @@ def test_bulk_insert_large_csv_file_upserts(page, datasette_server):
     dialog = page.locator("#row-edit-dialog")
     dialog.wait_for()
     # The import tools are only fetched for inserting multiple rows
-    assert page.evaluate("typeof runRowImport") == "undefined"
+    assert not page.evaluate(IMPORT_TOOLS_LOADED)
     dialog.locator(".row-edit-bulk-insert").click()
-    page.wait_for_function("typeof runRowImport === 'function'")
+    page.wait_for_function(IMPORT_TOOLS_LOADED)
     # Several batches, without needing a file of many megabytes
-    page.evaluate("IMPORT_BATCH_ROWS = 2500")
+    set_import_batch_rows(page, 2500)
 
     def rows(padding):
         return [f"existing,Updated by file,{padding}"] + [
@@ -3544,7 +3563,7 @@ def test_edit_tools_load_failure_is_shown_in_page(page, datasette_server):
     edit_button.click()
     alert = page.locator("dialog.modal-alert-dialog[open]")
     expect(alert.locator(".modal-confirm-message")).to_have_text(
-        "Could not load the editing tools. Please try again."
+        "Could not load this feature. Please try again."
     )
     expect(page.locator("#row-edit-dialog")).to_have_count(0)
     alert.locator(".modal-alert-ok").click()
@@ -6889,7 +6908,9 @@ def test_m2m_edit_dialog_cannot_stage_a_hidden_link(page, m2m_server):
 
     # Every staged link is checked at save, not just an open form: a link
     # whose form was never confirmed stops the save and gets its form
-    page.evaluate("""() => {
+    page.evaluate("""async () => {
+        const { rowEditDialogState } = await import("datasette/edit-tools-rows.js");
+        const { m2mStageAdd } = await import("datasette/edit-tools-links.js");
         const item = rowEditDialogState.m2mEditors.find(
             (item) => item.relation.junction === "movie_crew"
         );

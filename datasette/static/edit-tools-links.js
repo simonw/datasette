@@ -10,6 +10,24 @@
 // changes with the row, as the m2m key of the row update or insert request,
 // {"<name>": {"add", "update", "remove"}}, so they are saved together.
 
+import {
+  _E,
+  m2mFetchJson,
+  m2mJoinNames,
+  m2mNumberText,
+  m2mSentence,
+  rowMutationRequestError,
+  tildeEncode,
+} from "datasette/edit-tools.js";
+import {
+  createRowEditField,
+  encodeKeyValue,
+  rowDialogContextFromPage,
+  rowEditControlValueKind,
+  rowEditValuesMatch,
+  valueFromRowEditControl,
+} from "datasette/edit-tools-rows.js";
+
 var M2M_EDITOR_PAGE_SIZE = 50;
 
 // The row update and insert APIs accept at most this many add, update and
@@ -2625,3 +2643,19 @@ function rowEditM2MResults(changes, data) {
     return m2mSaveResultText(item.relation, result);
   });
 }
+
+export {
+  applyRowEditM2MForms,
+  blockRowEditM2MLeftoverText,
+  clearRowEditM2MErrors,
+  M2M_MAX_REQUEST_ITEMS,
+  m2mEditorSetBusy,
+  m2mStageAdd,
+  renderRowEditM2MFields,
+  renderRowInsertM2MFields,
+  rowEditM2MChanges,
+  rowEditM2MPayload,
+  rowEditM2MRequestError,
+  rowEditM2MResults,
+  tableM2MColumns,
+};

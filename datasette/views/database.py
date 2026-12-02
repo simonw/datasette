@@ -178,6 +178,7 @@ class DatabaseView(View):
                         "attrs": {
                             "aria-label": f"Create table in {database}",
                             "data-database-action": "create-table",
+                            "data-ds-module": "datasette/edit-tools-table.js",
                         },
                     }
                 )

@@ -5,9 +5,7 @@
 {% block extra_head %}
 {{- super() -}}
 <script>window._datasetteTableData = {{ table_page_data|tojson }};</script>
-{#- The column chooser's list is reordered by dragging, as are the columns of the alter table dialog #}
-<script src="{{ static('drag-reorder.js') }}" defer></script>
-<script src="{{ static('column-chooser.js') }}" defer></script>
+<script type="module" src="{{ static('column-chooser.js') }}"></script>
 {#- The row edit and insert dialogs search the other table to add many-to-many links #}
 {#- The filter form searches the other table for many-to-many filters #}
 {#- The alter table dialog's Relationships section searches the database's tables #}
@@ -15,7 +13,8 @@
 <script src="{{ static('autocomplete.js') }}" defer></script>
 {% endif %}
 {% if table_insert_ui or table_alter_ui or row_mutation_ui %}
-{% include "_edit_tools_loader.html" %}
+{#- The editing dialogs are loaded with data-ds-module when their buttons are clicked #}
+<script type="module" src="{{ static('json-column-field.js') }}"></script>
 {% endif %}
 <script src="{{ static('table.js') }}" defer></script>
 <script src="{{ static('table-layout.js') }}" defer></script>
@@ -270,7 +269,7 @@ window._setLabelColumnData = {{ set_label_column_ui|tojson }};
 
 {% if table_insert_ui %}
 <div class="table-row-toolbar">
-    <button type="button" class="core table-insert-row" data-table-action="insert-row">
+    <button type="button" class="core table-insert-row" data-table-action="insert-row" data-ds-module="datasette/edit-tools-rows.js">
         <svg class="row-inline-action-icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect width="18" height="18" x="3" y="3" rx="2"></rect>
             <path d="M8 12h8"></path>

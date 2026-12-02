@@ -1,19 +1,16 @@
 // Helpers shared by Datasette's editing dialogs.
 //
-// The dialogs are split across several files, which edit-tools-loader.js
-// fetches on demand, each time together with this one:
+// The dialogs are split across several modules. The buttons that open them
+// load them with data-ds-module (see ds-module.js), and they import this one:
 //
 // - edit-tools-table.js: the create table and alter table dialogs
 // - edit-tools-rows.js: the insert row and edit row dialogs
 // - edit-tools-links.js: the many-to-many link editor in those dialogs
 // - edit-tools-delete.js: the delete row dialog
 // - edit-tools-import.js: importing CSV, TSV and JSON, for the create
-//   table and insert row dialogs. Neither loads it when it opens: they
-//   call loadImportTools() once they are being used to import data.
-//
-// They are classic scripts sharing the page's global scope, so each can
-// call the functions defined here, and each adds the functions that open
-// its dialogs to window.datasetteEditTools.
+//   table and insert row dialogs. Neither imports it when it opens: they
+//   call loadImportTools() once they are being used to import data, then
+//   use it as importTools.
 
 // Create an element. props sets: class (className), text (textContent),
 // attrs (setAttribute for each), dataset (dataset[key] for each), on
@@ -51,25 +48,23 @@ function _E(tag, props) {
   return node;
 }
 
+// edit-tools-import.js, once loadImportTools() has imported it
+var importTools = null;
+
 function importToolsLoaded() {
-  return typeof runRowImport === "function";
+  return importTools !== null;
 }
 
 // Resolves once edit-tools-import.js has loaded. A dialog calls this as
 // soon as it is switched to importing data, so that the file has usually
 // arrived by the time there is something to import.
-function loadImportTools() {
-  if (importToolsLoaded()) {
-    return Promise.resolve();
-  }
-  if (!window.datasetteLoadEditTools) {
-    return Promise.reject(new Error("edit-tools-import.js is not available"));
-  }
-  return window.datasetteLoadEditTools("import").then(function () {
-    if (!importToolsLoaded()) {
-      throw new Error("edit-tools-import.js did not initialize");
-    }
-  });
+async function loadImportTools() {
+  importTools ??= await import("datasette/edit-tools-import.js");
+}
+
+// The datasetteManager object, for the makeColumnField() plugin hook
+function datasetteManager() {
+  return window.__DATASETTE__;
 }
 
 var IMPORT_TOOLS_LOAD_ERROR =
@@ -428,3 +423,35 @@ async function m2mFetchJson(url) {
   }
   return data;
 }
+
+export {
+  _E,
+  bulkInsertPreviewValue,
+  confirmDiscardInDialog,
+  datasetteManager,
+  delimiterPreviewRows,
+  ensureRowMutationStatus,
+  IMPORT_TOOLS_LOAD_ERROR,
+  importTools,
+  importToolsLoaded,
+  isRowPage,
+  loadImportTools,
+  m2mFetchJson,
+  m2mJoinNames,
+  m2mLinksEditableByDefault,
+  m2mNumberText,
+  m2mSentence,
+  nextRowActionFocusTarget,
+  parseJsonObjectRows,
+  readTextFile,
+  rowDisplayLabel,
+  rowElementForActionButton,
+  rowMutationRequestError,
+  rowResourceUrl,
+  rowTitleLabel,
+  showRowMutationStatus,
+  splitDelimitedRows,
+  tableBaseUrl,
+  tablePageData,
+  tildeEncode,
+};

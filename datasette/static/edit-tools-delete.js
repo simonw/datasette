@@ -1,5 +1,22 @@
 // The delete row dialog. Needs edit-tools.js; see the notes there.
 
+import {
+  _E,
+  datasetteManager,
+  ensureRowMutationStatus,
+  isRowPage,
+  m2mLinksEditableByDefault,
+  m2mNumberText,
+  nextRowActionFocusTarget,
+  rowDisplayLabel,
+  rowElementForActionButton,
+  rowMutationRequestError,
+  rowResourceUrl,
+  rowTitleLabel,
+  showRowMutationStatus,
+  tablePageData,
+} from "datasette/edit-tools.js";
+
 var ROW_DELETE_DIALOG_ID = "row-delete-dialog";
 
 var rowDeleteDialogState = null;
@@ -1304,7 +1321,7 @@ function rowDeleteReferencesClearedText(referencesCleared) {
   );
 }
 
-// Called by edit-tools-loader.js when the corresponding buttons are clicked
-window.datasetteEditTools = Object.assign(window.datasetteEditTools || {}, {
-  openRowDeleteDialog: openRowDeleteDialog,
-});
+// Called by ds-module.js when a row's Delete button is clicked
+export default function (button) {
+  openRowDeleteDialog(button, datasetteManager());
+}

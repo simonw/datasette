@@ -10,7 +10,8 @@
 {% if table_page_data.foreignKeys or (m2m_sections or [])|selectattr("can_add")|list %}
 <script src="{{ static('autocomplete.js') }}" defer></script>
 {% endif %}
-{% include "_edit_tools_loader.html" %}
+{#- The editing dialogs are loaded with data-ds-module when their buttons are clicked #}
+<script type="module" src="{{ static('json-column-field.js') }}"></script>
 {% endif %}
 <script src="{{ static('row-fields.js') }}" defer></script>
 {% endblock %}

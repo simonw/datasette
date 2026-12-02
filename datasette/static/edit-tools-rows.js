@@ -4,6 +4,47 @@
 // and which builds its forms with the field functions here. See the notes
 // in edit-tools.js.
 
+import {
+  _E,
+  bulkInsertPreviewValue,
+  confirmDiscardInDialog,
+  datasetteManager,
+  delimiterPreviewRows,
+  ensureRowMutationStatus,
+  IMPORT_TOOLS_LOAD_ERROR,
+  importTools,
+  importToolsLoaded,
+  isRowPage,
+  loadImportTools,
+  m2mNumberText,
+  nextRowActionFocusTarget,
+  parseJsonObjectRows,
+  readTextFile,
+  rowDisplayLabel,
+  rowElementForActionButton,
+  rowMutationRequestError,
+  rowResourceUrl,
+  rowTitleLabel,
+  showRowMutationStatus,
+  tableBaseUrl,
+  tablePageData,
+  tildeEncode,
+} from "datasette/edit-tools.js";
+import {
+  M2M_MAX_REQUEST_ITEMS,
+  applyRowEditM2MForms,
+  blockRowEditM2MLeftoverText,
+  clearRowEditM2MErrors,
+  m2mEditorSetBusy,
+  renderRowEditM2MFields,
+  renderRowInsertM2MFields,
+  rowEditM2MChanges,
+  rowEditM2MPayload,
+  rowEditM2MRequestError,
+  rowEditM2MResults,
+  tableM2MColumns,
+} from "datasette/edit-tools-links.js";
+
 var ROW_EDIT_DIALOG_ID = "row-edit-dialog";
 
 var rowEditDialogState = null;
@@ -1860,7 +1901,7 @@ function syncBulkInsertFileUi(state) {
   state.bulkInsertFileInfo.hidden = !file;
   state.bulkInsertFileName.textContent =
     file && importToolsLoaded()
-      ? file.name + " (" + importBytesText(file.size) + ")"
+      ? file.name + " (" + importTools.importBytesText(file.size) + ")"
       : file
         ? file.name
         : "";
@@ -1888,7 +1929,7 @@ async function loadBulkInsertTextFile(state, file) {
     return;
   }
   try {
-    if (file.size <= IMPORT_TEXTAREA_MAX_BYTES) {
+    if (file.size <= importTools.IMPORT_TEXTAREA_MAX_BYTES) {
       var text = await readTextFile(file);
       clearBulkInsertFile(state);
       state.bulkInsertTextarea.value = text;
@@ -1898,14 +1939,14 @@ async function loadBulkInsertTextFile(state, file) {
       state.bulkInsertTextarea.focus();
       return;
     }
-    var sample = await readImportSample(file);
+    var sample = await importTools.readImportSample(file);
     var fileText = null;
-    if (importTextLooksLikeJson(sample.text)) {
-      if (file.size > IMPORT_JSON_MAX_BYTES) {
+    if (importTools.importTextLooksLikeJson(sample.text)) {
+      if (file.size > importTools.IMPORT_JSON_MAX_BYTES) {
         showRowEditDialogError(
           state,
           "JSON files larger than " +
-            importBytesText(IMPORT_JSON_MAX_BYTES) +
+            importTools.importBytesText(importTools.IMPORT_JSON_MAX_BYTES) +
             " cannot be imported. CSV and TSV files can be any size.",
         );
         return;
@@ -2102,10 +2143,10 @@ function bulkInsertJsonPlan(text, columns) {
 // sample's rows, without the header.
 function bulkInsertDelimitedPlan(sample, columns, maxPostBodyBytes) {
   var delimiter = detectBulkInsertDelimiter(sample.text, columns);
-  var parsed = parseImportSample(sample, delimiter, {
-    maxRowChars: importMaxRowChars(maxPostBodyBytes),
+  var parsed = importTools.parseImportSample(sample, delimiter, {
+    maxRowChars: importTools.importMaxRowChars(maxPostBodyBytes),
     // One more for a header row
-    limit: IMPORT_SAMPLE_ROWS + 1,
+    limit: importTools.IMPORT_SAMPLE_ROWS + 1,
   });
   var rows = parsed.rows;
   if (!rows.length) {
@@ -2271,13 +2312,15 @@ function buildBulkInsertPlan(state) {
     if (!text.trim()) {
       throw new Error("Paste rows before previewing.");
     }
-    if (importTextLooksLikeJson(text)) {
+    if (importTools.importTextLooksLikeJson(text)) {
       plan = bulkInsertJsonPlan(text, columns);
     } else {
-      var complete = text.length <= IMPORT_SAMPLE_BYTES;
+      var complete = text.length <= importTools.IMPORT_SAMPLE_BYTES;
       plan = bulkInsertDelimitedPlan(
         {
-          text: complete ? text : text.slice(0, IMPORT_SAMPLE_BYTES),
+          text: complete
+            ? text
+            : text.slice(0, importTools.IMPORT_SAMPLE_BYTES),
           complete: complete,
         },
         columns,
@@ -2415,18 +2458,20 @@ function bulkInsertPreviewCell(column, hasValue, value) {
 // The rows of the plan that the preview shows, as objects
 function bulkInsertPreviewRowObjects(state, plan) {
   var mapRow = bulkInsertRowMapper(plan, state.bulkInsertColumnDetails, null);
-  return plan.rows.slice(0, IMPORT_PREVIEW_ROWS).map(function (row) {
-    var values = mapRow(row);
-    var object = {};
-    plan.sendColumns.forEach(function (name, index) {
-      object[name] = values[index];
+  return plan.rows
+    .slice(0, importTools.IMPORT_PREVIEW_ROWS)
+    .map(function (row) {
+      var values = mapRow(row);
+      var object = {};
+      plan.sendColumns.forEach(function (name, index) {
+        object[name] = values[index];
+      });
+      return object;
     });
-    return object;
-  });
 }
 
 function bulkInsertPreviewSummary(state, plan) {
-  var shown = Math.min(plan.rows.length, IMPORT_PREVIEW_ROWS);
+  var shown = Math.min(plan.rows.length, importTools.IMPORT_PREVIEW_ROWS);
   if (plan.complete) {
     if (shown === plan.rows.length) {
       return "Previewing " + shown + " row" + (shown === 1 ? "." : "s.");
@@ -2435,7 +2480,7 @@ function bulkInsertPreviewSummary(state, plan) {
       "Previewing the first " +
       shown +
       " of " +
-      importRowsText(plan.rows.length) +
+      importTools.importRowsText(plan.rows.length) +
       "."
     );
   }
@@ -2444,7 +2489,9 @@ function bulkInsertPreviewSummary(state, plan) {
     shown +
     " rows of " +
     (state.bulkInsertFile
-      ? "this " + importBytesText(state.bulkInsertFile.size) + " file."
+      ? "this " +
+        importTools.importBytesText(state.bulkInsertFile.size) +
+        " file."
       : "this data.")
   );
 }
@@ -2561,11 +2608,14 @@ async function insertBulkPreviewRows(state) {
   );
 
   if (!state.bulkInsertProgressPanel) {
-    state.bulkInsertProgressPanel = createImportProgressPanel("inserted", {
-      element: "row-edit-bulk-progress-panel",
-      bar: "row-edit-bulk-progress-bar",
-      status: "row-edit-bulk-progress-status",
-    });
+    state.bulkInsertProgressPanel = importTools.createImportProgressPanel(
+      "inserted",
+      {
+        element: "row-edit-bulk-progress-panel",
+        bar: "row-edit-bulk-progress-bar",
+        status: "row-edit-bulk-progress-status",
+      },
+    );
     state.bulkInsertProgress.textContent = "";
     state.bulkInsertProgress.appendChild(state.bulkInsertProgressPanel.element);
   }
@@ -2578,17 +2628,23 @@ async function insertBulkPreviewRows(state) {
   state.bulkInsertRunning = running;
   clearRowEditDialogError(state);
   setRowEditDialogSaving(state, true);
-  var stopWarning = warnBeforeLeavingDuringImport();
+  var stopWarning = importTools.warnBeforeLeavingDuringImport();
   var stats;
   try {
-    stats = await runRowImport({
+    stats = await importTools.runRowImport({
       source:
         plan.kind === "json"
-          ? arrayImportSource(plan.rows)
-          : delimitedImportSource(bulkInsertBlob(state), plan.delimiter, {
-              maxRowChars: importMaxRowChars(insertData.maxPostBodyBytes),
-              skipRows: plan.hasHeader ? 1 : 0,
-            }),
+          ? importTools.arrayImportSource(plan.rows)
+          : importTools.delimitedImportSource(
+              bulkInsertBlob(state),
+              plan.delimiter,
+              {
+                maxRowChars: importTools.importMaxRowChars(
+                  insertData.maxPostBodyBytes,
+                ),
+                skipRows: plan.hasHeader ? 1 : 0,
+              },
+            ),
       mapRow: mapRow,
       columns: plan.sendColumns,
       url: url,
@@ -3566,8 +3622,24 @@ function markRowEditFieldsSaved(state) {
   });
 }
 
-// Called by edit-tools-loader.js when the corresponding buttons are clicked
-window.datasetteEditTools = Object.assign(window.datasetteEditTools || {}, {
-  openRowInsertDialog: openRowInsertDialog,
-  openRowEditDialog: openRowEditDialog,
-});
+// Called by ds-module.js when the Insert row button or a row's Edit button
+// is clicked
+export default function (button) {
+  if (button.dataset.tableAction === "insert-row") {
+    if (tablePageData().insertRow) {
+      openRowInsertDialog(button, datasetteManager());
+    }
+  } else {
+    openRowEditDialog(button, datasetteManager());
+  }
+}
+
+export {
+  createRowEditField,
+  encodeKeyValue,
+  rowDialogContextFromPage,
+  rowEditControlValueKind,
+  rowEditDialogState,
+  rowEditValuesMatch,
+  valueFromRowEditControl,
+};

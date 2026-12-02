@@ -21,6 +21,8 @@ from datasette.m2m import displayed_m2m_relations_for_table
 from datasette.m2m_html import m2m_items_html
 from datasette.utils.sqlite import supports_generated_columns, supports_json
 
+from .utils import without_import_map
+
 pytestmark = pytest.mark.skipif(
     not supports_json(),
     reason="Many-to-many relationships, and Datasette's permission checks, need SQLite's JSON functions",
@@ -2126,12 +2128,12 @@ async def test_m2m_editing_scripts_only_for_editors(movies_ds):
     # scripts are not loaded
     for path in ("/data/movies", "/data/movies/1"):
         response = await movies_ds.client.get(path)
-        assert "edit-tools-loader.js" not in response.text
+        assert "edit-tools-loader.js" not in without_import_map(response.text)
     # The table page filter form searches related tables with autocomplete
     response = await movies_ds.client.get("/data/movies")
-    assert "autocomplete.js" in response.text
+    assert "autocomplete.js" in without_import_map(response.text)
     response = await movies_ds.client.get("/data/movies/1")
-    assert "autocomplete.js" not in response.text
+    assert "autocomplete.js" not in without_import_map(response.text)
     # root edits links in the row edit and insert dialogs, which use the
     # autocomplete component to search the other table
     cookies = {"ds_actor": movies_ds.client.actor_cookie({"id": "root"})}

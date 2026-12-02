@@ -10,7 +10,7 @@ from datasette.app import Datasette
 from datasette.database import Database
 
 from .fixtures import get_unprefixed, make_ds, make_ds_on_disk
-from .utils import inner_html
+from .utils import inner_html, without_import_map
 
 
 def table_data_from_soup(soup):
@@ -2050,7 +2050,7 @@ async def test_table_page_column_statistics_requires_execute_sql(allow_sql):
     # imports it the first time the dialog is opened
     script_srcs = [script.get("src") or "" for script in soup.find_all("script")]
     assert not any("/column-stats.js" in src for src in script_srcs)
-    has_script = "/column-stats.js" in response.text
+    has_script = "/column-stats.js" in without_import_map(response.text)
     if allow_sql:
         execute_sql = table_data["executeSql"]
         assert execute_sql["queryUrl"] == "/fixtures/-/query.json"

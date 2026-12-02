@@ -138,6 +138,16 @@ adding a content hash:
 
     <link rel="stylesheet" href="{{ urls.path('/assets/styles.css') }}">
 
+Datasette's ``base.html`` template uses the ``import_map()`` template function to
+add an :ref:`import map <javascript_modules>` to every page, so that
+JavaScript modules can import Datasette's and plugins' static files by name. A
+custom template that does not extend ``base.html`` but loads those modules
+should include it too:
+
+.. code-block:: html+jinja
+
+    <script type="importmap">{{ import_map()|tojson }}</script>
+
 Serving files from a directory
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

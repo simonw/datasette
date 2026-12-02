@@ -14,6 +14,23 @@ There are no limitations on what this JavaScript can do. It is executed directly
 .. warning::
     Custom JavaScript has security implications, especially for authenticated Datasette instances where the JavaScript might run in the context of the authenticated user. It's important to carefully review any JavaScript you run in your Datasette instance.
 
+.. _javascript_modules:
+
+JavaScript modules
+------------------
+
+Datasette's own JavaScript is written as `JavaScript modules <https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules>`__, and plugins are encouraged to do the same.
+
+Every page includes an `import map <https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/script/type/importmap>`__ that gives each JavaScript and CSS file in Datasette's static directory, and in the ``static/`` directory of each installed plugin, a name that resolves to that file's cache-busted URL. Modules should import those files using their names:
+
+.. code-block:: javascript
+
+    import { something } from "datasette-your-plugin/helpers.js";
+
+Datasette's files are named ``datasette/FILENAME`` and a plugin's files are named ``PLUGIN-NAME/PATH``. Relative imports between a plugin's own modules, such as ``import "./helpers.js"``, resolve to the same cache-busted URLs. See :ref:`datasette_import_map` for details.
+
+Datasette sends files requested using those URLs with a ``Cache-Control`` header that lets browsers cache them indefinitely, so a module that is imported this way is only downloaded again once it has changed.
+
 .. _javascript_datasette_init:
 
 The datasette_init event

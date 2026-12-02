@@ -14,7 +14,7 @@ from datasette.utils import allowed_pragmas
 from datasette.utils.sqlite import sqlite_version
 
 from .fixtures import get_unprefixed, make_ds, make_ds_on_disk
-from .utils import assert_footer_links, inner_html
+from .utils import assert_footer_links, inner_html, without_import_map
 
 
 async def test_homepage(ds_client_two_attached_databases):
@@ -1031,8 +1031,8 @@ async def test_query_page_column_statistics_not_available(ds_client, path):
     response = await ds_client.get(path)
     assert response.status_code == 200
     assert query_page_data(response) is None
-    assert "/column-stats.js" not in response.text
-    assert "/query-column-actions.js" not in response.text
+    assert "/column-stats.js" not in without_import_map(response.text)
+    assert "/query-column-actions.js" not in without_import_map(response.text)
 
 
 @pytest.mark.parametrize("path", ["/404", "/fixtures/404"])

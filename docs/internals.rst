@@ -551,6 +551,20 @@ Use ``mount=`` for static directories mounted using the ``--static`` option:
 to Jinja templates as the ``static()`` template function, described in
 :ref:`customization_static_files`.
 
+.. _datasette_import_map:
+
+.import_map()
+-------------
+
+Returns the `import map <https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/script/type/importmap>`__ that Datasette's ``base.html`` template adds to every page, as a dictionary with a single ``"imports"`` key.
+
+It maps a name for each ``.js``, ``.mjs`` and ``.css`` file in Datasette's static directory and in each plugin's ``static/`` directory to that file's :ref:`cache-busted URL <datasette_static>`:
+
+- Datasette's own files are named ``datasette/FILENAME``, for example ``datasette/modal.js``.
+- A plugin's files are named ``PLUGIN-NAME/PATH``, for example ``datasette-cluster-map/map.js``. They are also mapped from their ``/-/static-plugins/PLUGIN-NAME/PATH`` URL, so a relative ``import`` from one of a plugin's modules to another gets the cache-busted URL too.
+
+See :ref:`javascript_modules` for how to use it.
+
 .. _datasette_actors_from_ids:
 
 await .actors_from_ids(actor_ids)

@@ -1,3 +1,5 @@
+import re
+
 from datasette.utils.sqlite import sqlite3
 
 
@@ -45,3 +47,11 @@ def cookie_was_deleted(response, cookie):
         for h in response.headers.get_list("set-cookie")
         if h.startswith(f'{cookie}="";')
     )
+
+
+def without_import_map(html):
+    """
+    The page without its import map, which names every static file - for
+    checking which scripts a page uses
+    """
+    return re.sub(r'<script type="importmap">.*?</script>', "", html, flags=re.DOTALL)

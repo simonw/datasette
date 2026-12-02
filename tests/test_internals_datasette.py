@@ -6,7 +6,9 @@ import asyncio
 import dataclasses
 import hashlib
 import importlib
+import json
 import os
+import re
 import sqlite3
 import time
 
@@ -149,6 +151,74 @@ def test_static_hashes_plugin_static_file(tmp_path, monkeypatch):
     assert ds.static("plugin.js", plugin="datasette_cluster_map") == (
         f"/-/static-plugins/datasette_cluster_map/plugin.js?_hash={expected_hash}"
     )
+
+
+def _sha(content):
+    return hashlib.sha256(content).hexdigest()[:12]
+
+
+def test_import_map(tmp_path, monkeypatch):
+    core_static = _setup_static_app_root(
+        tmp_path, monkeypatch, "modal.js", b"export {};"
+    ).parent
+    (core_static / "app.css").write_bytes(b"body {}")
+    (core_static / "favicon.png").write_bytes(b"png")
+    plugin_static_path = tmp_path / "plugin-static"
+    (plugin_static_path / "lib").mkdir(parents=True)
+    (plugin_static_path / "map.js").write_bytes(b"import './lib/util.js';")
+    (plugin_static_path / "lib" / "util.js").write_bytes(b"export {};")
+    (plugin_static_path / "README.md").write_bytes(b"Not in the map")
+    app_module = importlib.import_module("datasette.app")
+    monkeypatch.setattr(
+        app_module,
+        "get_plugins",
+        lambda: [
+            {
+                "name": "datasette-cluster-map",
+                "static_path": str(plugin_static_path),
+                "templates_path": None,
+            },
+            {"name": "no-static", "static_path": None, "templates_path": None},
+        ],
+    )
+    ds = Datasette()
+    ds._settings["base_url"] = "/prefix/"
+    plugin_urls = "/prefix/-/static-plugins/datasette-cluster-map/"
+    map_js = plugin_urls + "map.js?_hash=" + _sha(b"import './lib/util.js';")
+    util_js = plugin_urls + "lib/util.js?_hash=" + _sha(b"export {};")
+    assert ds.import_map() == {
+        "imports": {
+            "datasette/app.css": "/prefix/-/static/app.css?_hash=" + _sha(b"body {}"),
+            "datasette/modal.js": "/prefix/-/static/modal.js?_hash="
+            + _sha(b"export {};"),
+            "datasette-cluster-map/lib/util.js": util_js,
+            plugin_urls + "lib/util.js": util_js,
+            "datasette-cluster-map/map.js": map_js,
+            plugin_urls + "map.js": map_js,
+        }
+    }
+
+
+def test_import_map_cached_when_cache_headers_enabled(tmp_path, monkeypatch):
+    asset_path = _setup_static_app_root(tmp_path, monkeypatch, "demo.js", b"let a = 1;")
+    ds = Datasette(cache_headers=True)
+    first = ds.import_map()
+    asset_path.write_bytes(b"let a = 2;")
+    assert ds.import_map() == first
+    # Without cache headers the map always has the latest hashes
+    ds = Datasette(cache_headers=False)
+    assert ds.import_map()["imports"]["datasette/demo.js"].endswith(_sha(b"let a = 2;"))
+
+
+async def test_import_map_on_every_page():
+    ds = Datasette()
+    response = await ds.client.get("/")
+    match = re.search(
+        r'<script type="importmap">(.*?)</script>', response.text, re.DOTALL
+    )
+    assert json.loads(match.group(1)) == ds.import_map()
+    # It comes before any other script, so every module can use it
+    assert response.text.index("<script") == match.start()
 
 
 def test_static_rejects_plugin_and_mount():

@@ -45,7 +45,9 @@ async def incoming_cells_for_rows(ds, request, db, table, rows):
             "timed_out": False,
         }
         try:
-            entries = await rows_pointing_at(ds, db, fk, values, INCOMING_TABLE_SIZE)
+            entries = await rows_pointing_at(
+                ds, request, db, fk, values, INCOMING_TABLE_SIZE
+            )
         except QueryInterrupted:
             header["timed_out"] = True
             entries = {}

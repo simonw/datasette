@@ -282,7 +282,7 @@ Default: ``500``
 
 .. [[[end]]]
 
-The time limit in milliseconds for each query that fetches the related rows shown on table and row pages: one query for each :ref:`many-to-many relationship <many_to_many>` and for each table with a foreign key that points at the table. A relationship whose query takes longer than this shows "timed out" and the rest of the page is shown as normal. You can customize it like this::
+The time limit in milliseconds for fetching the related rows shown on a table or row page, shared by all of its relationships. Datasette runs one query for each :ref:`many-to-many relationship <many_to_many>` and for each table with a foreign key that points at the table, one after another, and this is the time they can take in all, counted from the start of the first one: each query gets whatever is left. A relationship whose query runs out of time shows "timed out", as does every relationship after it once the time is used up, and the rest of the page is shown as normal. A page with many relationship columns therefore takes at most this much longer than one without them. You can customize it like this::
 
     datasette mydatabase.db --setting relationship_time_limit_ms 1000
 

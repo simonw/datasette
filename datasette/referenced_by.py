@@ -9,7 +9,11 @@ import urllib.parse
 from dataclasses import dataclass
 
 from datasette.database import QueryInterrupted
-from datasette.m2m import M2M_COUNT_CAP, M2M_ROW_DEFAULT_SIZE
+from datasette.m2m import (
+    M2M_COUNT_CAP,
+    M2M_ROW_DEFAULT_SIZE,
+    relationship_time_left_ms,
+)
 from datasette.m2m_html import m2m_items_html
 from datasette.utils import escape_sqlite, path_from_row_pks
 
@@ -18,7 +22,9 @@ from datasette.utils import escape_sqlite, path_from_row_pks
 REFERENCED_BY_PILLS = M2M_ROW_DEFAULT_SIZE
 
 
-async def related_rows(ds, database, pk_value, m2m_sections, foreign_key_tables):
+async def related_rows(
+    ds, request, database, pk_value, m2m_sections, foreign_key_tables
+):
     """
     The row page's "Related rows" section: ``{"sections", "empty_names"}``.
 
@@ -66,7 +72,9 @@ async def related_rows(ds, database, pk_value, m2m_sections, foreign_key_tables)
             )
         try:
             entry = (
-                await rows_pointing_at(ds, db, fk, [pk_value], REFERENCED_BY_PILLS)
+                await rows_pointing_at(
+                    ds, request, db, fk, [pk_value], REFERENCED_BY_PILLS
+                )
             ).get(pk_value)
         except QueryInterrupted:
             entry = None
@@ -183,14 +191,15 @@ def _filter_url(ds, database, fk, value):
     )
 
 
-async def rows_pointing_at(ds, db, fk, values, size):
+async def rows_pointing_at(ds, request, db, fk, values, size):
     """
     ``{value: entry}`` for the rows of ``fk["other_table"]`` that point at
     each of ``values``, with one query however many there are: the total,
     counted up to ``M2M_COUNT_CAP``, and pills for the ``size`` most recent.
     Each entry has the shape ``m2m_items_html()`` expects. Raises
-    ``QueryInterrupted`` if the query takes longer than
-    ``relationship_time_limit_ms``.
+    ``QueryInterrupted`` if the query runs past what is left of the
+    request's ``relationship_time_limit_ms``, see
+    ``relationship_time_left_ms()``.
     """
     query = await pill_query(db, fk["other_table"], fk["other_column"])
     column = escape_sqlite(fk["other_column"])
@@ -220,7 +229,7 @@ async def rows_pointing_at(ds, db, fk, values, size):
             "count_cap": M2M_COUNT_CAP + 1,
             "size": size,
         },
-        custom_time_limit=ds.setting("relationship_time_limit_ms"),
+        custom_time_limit=relationship_time_left_ms(ds, request),
     )
     entries = {}
     for row in results.rows:

@@ -21,6 +21,7 @@ import logging
 import math
 import re
 import sqlite3
+import time
 import urllib.parse
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
@@ -275,6 +276,35 @@ def m2m_display_available():
     ``?_m2m.`` filters, ``?_facet_m2m=`` and the write APIs do not.
     """
     return _sqlite.supports_json()
+
+
+# Where a request keeps the deadline for its relationship queries
+_RELATIONSHIP_DEADLINE = "datasette.relationship_deadline"
+
+
+def relationship_time_left_ms(datasette, request):
+    """
+    The time limit for a query that fetches related rows for ``request``.
+
+    ``relationship_time_limit_ms`` is one budget shared by every such query
+    for a request - the many-to-many columns and sections, ``m2m_through``
+    and the rows that point here - starting with the first of them, so a
+    page with many relationship columns takes no longer than that in all.
+    This returns the milliseconds left, or raises ``QueryInterrupted`` if
+    none are, which callers report as that relationship having timed out.
+    Without a request each query gets the whole budget.
+    """
+    limit = datasette.setting("relationship_time_limit_ms")
+    if request is None:
+        return limit
+    now = time.monotonic()
+    deadline = request.scope.setdefault(_RELATIONSHIP_DEADLINE, now + limit / 1000)
+    left = int((deadline - now) * 1000)
+    if left <= 0:
+        raise QueryInterrupted(
+            "relationship_time_limit_ms used up by earlier queries", None, None
+        )
+    return left
 
 
 class M2MUnavailable(dict):
@@ -2187,7 +2217,7 @@ async def m2m_data_for_rows(
                 displayed,
                 list(keys_by_path.values()),
                 size,
-                time_limit_ms=datasette.setting("relationship_time_limit_ms"),
+                time_limit_ms=relationship_time_left_ms(datasette, request),
                 full=full,
             )
         except QueryInterrupted:
@@ -2328,7 +2358,7 @@ async def m2m_through_for_rows(datasette, request, db, table, rows, pks):
                     "m2m_value": value,
                     "m2m_limit": 1 if unique_pair else M2M_LINKS_LIMIT + 1,
                 },
-                custom_time_limit=datasette.setting("relationship_time_limit_ms"),
+                custom_time_limit=relationship_time_left_ms(datasette, request),
             )
         except QueryInterrupted:
             return M2MThroughUnavailable(

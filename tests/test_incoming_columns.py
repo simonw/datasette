@@ -5,11 +5,13 @@ the table, see datasette/incoming_columns.py
 
 import json
 import re
+import types
 
 import pytest
 from bs4 import BeautifulSoup as Soup
 
 import datasette.database
+import datasette.m2m
 from datasette.app import Datasette
 from datasette.database import QueryInterrupted
 from datasette.utils.sqlite import supports_json
@@ -455,3 +457,31 @@ async def test_headings_have_their_col_value(ds):
     assert [
         th.get("data-col-value") for th in soup.select("table.rows-and-columns th")
     ] == [None, "rowid", "a"]
+
+
+async def test_relationship_time_limit_is_shared_by_the_page(ds, monkeypatch):
+    # relationship_time_limit_ms (500ms) is one budget for all of a page's
+    # relationship queries, from the first of them. With 300ms passing
+    # between each: author_tags gets 500ms, books the 200ms left, and
+    # reviews none, so it times out without running
+    clock = iter([0.0, 0.3, 0.6, 0.9, 1.2])
+    monkeypatch.setattr(
+        datasette.m2m, "time", types.SimpleNamespace(monotonic=lambda: next(clock))
+    )
+    original_execute = datasette.database.Database.execute
+    limits = {}
+
+    async def recording(self, sql, *args, **kwargs):
+        for name in ("author_tags", "books", "reviews"):
+            if f"from {name}" in sql and "json_each" in sql:
+                limits[name] = kwargs["custom_time_limit"]
+        return await original_execute(self, sql, *args, **kwargs)
+
+    monkeypatch.setattr(datasette.database.Database, "execute", recording)
+    soup = await _soup(ds, "/data/authors")
+    assert limits == {"author_tags": 500, "books": 200}
+    ann = soup.select("tbody tr")[0]
+    assert ann.select('td[data-m2m="author_tags"] a.m2m-item')
+    assert ann.select('td[data-incoming="books.author_id"] a.m2m-item')
+    cells = soup.select('td[data-incoming="reviews.author_id"]')
+    assert [cell.text.strip() for cell in cells] == ["timed out"] * 3

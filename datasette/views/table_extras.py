@@ -1653,8 +1653,9 @@ class M2MThroughExtra(Extra):
         "of them, with ``links_truncated`` set to ``true`` if there are more. "
         "This extra is ``null`` without exactly one ``?_m2m.J=value`` filter, "
         "or if the junction table has no extra columns. If reading the links "
-        "takes longer than ``relationship_time_limit_ms`` or fails, or SQLite lacks "
-        "its JSON functions, it is ``{}`` and the response has an "
+        "runs out of the ``relationship_time_limit_ms`` that the request's "
+        "relationships share, or fails, or SQLite lacks its JSON functions, "
+        "it is ``{}`` and the response has an "
         "``m2m_through_error`` message."
     )
     example = ExtraExample(

@@ -257,9 +257,9 @@ These can be passed to ``datasette serve`` using ``datasette serve --setting nam
                                    (default=30)
       facet_time_limit_ms          Time limit for calculating a requested facet
                                    (default=200)
-      relationship_time_limit_ms   Time limit for fetching the related rows of each
-                                   relationship shown on table and row pages
-                                   (default=500)
+      relationship_time_limit_ms   Time limit for fetching the related rows shown on
+                                   a table or row page, shared by all of its
+                                   relationships (default=500)
       facet_suggest_time_limit_ms  Time limit for calculating a suggested facet
                                    (default=50)
       default_allow_facet          Allow users to specify columns to facet using

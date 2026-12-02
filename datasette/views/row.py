@@ -354,6 +354,7 @@ class RowView(BaseView):
                     foreign_key_tables=context["foreign_key_tables"],
                     related_rows=await related_rows(
                         self.ds,
+                        request,
                         context["database"],
                         context["primary_key_values"][0],
                         context["m2m_sections"],

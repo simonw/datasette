@@ -4,6 +4,8 @@ this table: one column per referencing table, after the many-to-many
 columns, with pills for the most recent rows that point at each row.
 """
 
+import sqlite3
+
 import markupsafe
 
 from datasette.database import QueryInterrupted
@@ -50,6 +52,10 @@ async def incoming_cells_for_rows(ds, request, db, table, rows):
             )
         except QueryInterrupted:
             header["timed_out"] = True
+            entries = {}
+        except sqlite3.Error:
+            # Such as rows with a binary primary key, which JSON cannot hold:
+            # the column is shown without pills, and the others are unaffected
             entries = {}
         headers.append(header)
         for value, cells in zip(values, rows_cells):

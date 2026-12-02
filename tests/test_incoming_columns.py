@@ -485,3 +485,77 @@ async def test_relationship_time_limit_is_shared_by_the_page(ds, monkeypatch):
     assert ann.select('td[data-incoming="books.author_id"] a.m2m-item')
     cells = soup.select('td[data-incoming="reviews.author_id"]')
     assert [cell.text.strip() for cell in cells] == ["timed out"] * 3
+
+
+async def test_binary_values_do_not_break_the_pages():
+    # JSON cannot hold binary values. A binary label falls back to the row's
+    # primary key, and a table whose rows have a binary primary key gets no
+    # pills, without affecting the other tables
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_incoming_binary", name="data")
+    await db.execute_write_script("""
+        create table authors (id integer primary key, name text);
+        create table photos (
+            id integer primary key, name blob,
+            author_id integer references authors(id)
+        );
+        create index photos_author_id on photos(author_id);
+        create table files (
+            key blob primary key, note text,
+            author_id integer references authors(id)
+        );
+        create index files_author_id on files(author_id);
+        create table books (
+            id integer primary key, title text,
+            author_id integer references authors(id)
+        );
+        create index books_author_id on books(author_id);
+        insert into authors values (1, 'Ann');
+        insert into photos values (7, x'0102', 1);
+        insert into files values (x'0a0b', 'a note', 1);
+        insert into books values (3, 'Three', 1);
+        """)
+    await ds.invoke_startup()
+    try:
+        for path in ("/data/authors", "/data/authors/1"):
+            soup = await _soup(ds, path)
+            links = {
+                (a.text, a["href"])
+                for a in soup.select(".relationship-col a.m2m-item")
+                + soup.select(".row-m2m-reference a.m2m-item")
+            }
+            assert ("7", "/data/photos/7") in links, path
+            assert ("Three", "/data/books/3") in links, path
+            assert not any(href.startswith("/data/files/") for _, href in links)
+        # The files column and section are still there, linking to its rows
+        soup = await _soup(ds, "/data/authors")
+        assert soup.select_one('th[data-incoming="files.author_id"]')
+        soup = await _soup(ds, "/data/authors/1")
+        section = soup.select_one('.row-m2m-reference[data-referenced-by="files"]')
+        assert section.select_one("a.row-m2m-total")["href"] == (
+            "/data/files?author_id=1"
+        )
+    finally:
+        ds.remove_database("data")
+
+
+async def test_table_with_a_binary_primary_key():
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_incoming_binary_pk", name="data")
+    await db.execute_write_script("""
+        create table things (key blob primary key, name text);
+        create table parts (
+            id integer primary key, name text,
+            thing_key blob references things(key)
+        );
+        create index parts_thing_key on parts(thing_key);
+        insert into things values (x'0a', 'Thing');
+        insert into parts values (1, 'Part', x'0a');
+        """)
+    await ds.invoke_startup()
+    try:
+        soup = await _soup(ds, "/data/things")
+        assert soup.select_one('th[data-incoming="parts.thing_key"]')
+        assert not soup.select(".relationship-col a.m2m-item")
+    finally:
+        ds.remove_database("data")

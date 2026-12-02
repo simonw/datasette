@@ -5,6 +5,7 @@ section, which this also builds, see ``related_rows()``.
 """
 
 import json
+import sqlite3
 import urllib.parse
 from dataclasses import dataclass
 
@@ -12,6 +13,7 @@ from datasette.database import QueryInterrupted
 from datasette.m2m import (
     M2M_COUNT_CAP,
     M2M_ROW_DEFAULT_SIZE,
+    _json_key,
     relationship_time_left_ms,
 )
 from datasette.m2m_html import m2m_items_html
@@ -76,7 +78,8 @@ async def related_rows(
                     ds, request, db, fk, [pk_value], REFERENCED_BY_PILLS
                 )
             ).get(pk_value)
-        except QueryInterrupted:
+        except (QueryInterrupted, sqlite3.Error):
+            # The heading and its link to the rows are still shown
             entry = None
         sections.append(
             {
@@ -199,7 +202,10 @@ async def rows_pointing_at(ds, request, db, fk, values, size):
     Each entry has the shape ``m2m_items_html()`` expects. Raises
     ``QueryInterrupted`` if the query runs past what is left of the
     request's ``relationship_time_limit_ms``, see
-    ``relationship_time_left_ms()``.
+    ``relationship_time_left_ms()``, and ``sqlite3.Error`` if it fails, as
+    it does for rows with a binary primary key, which JSON cannot hold.
+    ``values`` that cannot be passed as JSON, such as binary ones, get no
+    entry.
     """
     query = await pill_query(db, fk["other_table"], fk["other_column"])
     column = escape_sqlite(fk["other_column"])
@@ -207,7 +213,14 @@ async def rows_pointing_at(ds, request, db, fk, values, size):
     item = "json_array({})".format(
         ", ".join(
             [f"shown.{escape_sqlite(c)}" for c in query.key_columns]
-            + (["shown._label"] if len(query.select) > len(query.key_columns) else [])
+            # JSON cannot hold a binary label: such a row is labelled by its key
+            + (
+                [
+                    "case typeof(shown._label) when 'blob' then null else shown._label end"
+                ]
+                if len(query.select) > len(query.key_columns)
+                else []
+            )
         )
     )
     sql = f"""
@@ -225,7 +238,7 @@ async def rows_pointing_at(ds, request, db, fk, values, size):
     results = await db.execute(
         sql,
         {
-            "ids": json.dumps(values),
+            "ids": json.dumps([value for value in values if _json_key(value)]),
             "count_cap": M2M_COUNT_CAP + 1,
             "size": size,
         },

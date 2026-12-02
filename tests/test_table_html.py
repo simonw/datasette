@@ -1873,7 +1873,7 @@ async def test_row_page_edit_delete_action_menu_buttons():
 
 
 @pytest.mark.parametrize(
-    "actor,permission,expect_loader",
+    "actor,permission,expect_script",
     (
         (None, None, False),
         ({"id": "root"}, None, False),
@@ -1882,8 +1882,8 @@ async def test_row_page_edit_delete_action_menu_buttons():
         ({"id": "root"}, "insert-row", True),
     ),
 )
-async def test_table_page_edit_tools_loader_only_for_editors(
-    actor, permission, expect_loader
+async def test_table_page_json_column_field_only_for_editors(
+    actor, permission, expect_script
 ):
     # The editing dialogs are large, so they are only loaded when their
     # buttons are clicked. The small module that registers the JSON column
@@ -1906,7 +1906,7 @@ async def test_table_page_edit_tools_loader_only_for_editors(
     )
     try:
         db = ds.add_database(
-            Database(ds, memory_name="test_table_page_edit_tools_loader"),
+            Database(ds, memory_name="test_table_page_json_column_field"),
             name="data",
         )
         await db.execute_write_script("""
@@ -1916,8 +1916,8 @@ async def test_table_page_edit_tools_loader_only_for_editors(
         assert response.status_code == 200
         soup = Soup(response.text, "html.parser")
         script_srcs = [script.get("src") or "" for script in soup.find_all("script")]
-        has_loader = any("json-column-field.js" in src for src in script_srcs)
-        assert has_loader == expect_loader
+        has_script = any("json-column-field.js" in src for src in script_srcs)
+        assert has_script == expect_script
         assert not any(src.endswith("edit-tools.js") for src in script_srcs)
         assert not any("/edit-tools.js?" in src for src in script_srcs)
     finally:

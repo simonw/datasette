@@ -247,8 +247,7 @@ async def test_missing_configured_label_column_is_ignored(caplog):
         r.getMessage() for r in caplog.records if r.name == "datasette.database"
     ]
     assert warnings == [
-        "label_column 'nope' for table 'authors' in database 'data' is not a "
-        "column of that table, so it is being ignored",
-        "label_column 'nope' for table 'books' in database 'data' is not a "
-        "column of that table, so it is being ignored",
+        f"label_column 'nope' for table '{table}' in database 'data' is not a "
+        "column of that table, so it is being ignored"
+        for table in ("authors", "books")
     ]

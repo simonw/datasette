@@ -645,13 +645,8 @@ const initDatasetteTable = function (manager) {
     document.querySelectorAll(manager.selectors.tableHeaders),
   );
   ths.forEach((th) => {
-    // Relationship headings, and those for tables that point at this one,
-    // are not columns of the table
-    if (
-      th.hasAttribute("data-m2m") ||
-      th.hasAttribute("data-incoming") ||
-      !th.querySelector("a")
-    )
+    // Relationship headings are not columns of the table
+    if (th.classList.contains("relationship-col") || !th.querySelector("a"))
       return;
     const trigger = document.createElement("button");
     trigger.type = "button";

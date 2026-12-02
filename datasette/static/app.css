@@ -7676,12 +7676,12 @@ ul.query-list {
 
 /* Many-to-many relationships: extra columns at the end of the table, and a
    section on the row page. These are not real columns of the table. */
-table.rows-and-columns th:is([data-m2m], [data-incoming]) {
+table.rows-and-columns th.relationship-col {
     background: #d3e3f6;
     border-left: 1px dashed var(--rule);
     font-weight: 600;
 }
-table.rows-and-columns th:is([data-m2m], [data-incoming]) .m2m-via {
+table.rows-and-columns th.relationship-col .m2m-via {
     /* #5c5c5c is 5.1:1 on the #d3e3f6 heading, where the --muted grey of
        the row page would be 4.1:1 */
     color: #5c5c5c;
@@ -7692,36 +7692,36 @@ table.rows-and-columns th:is([data-m2m], [data-incoming]) .m2m-via {
    heading does not read as two competing links: the same grey in every
    state, visited too, underlined only on hover and focus. These out-rank
    the heading link and global link colours */
-table.rows-and-columns th:is([data-m2m], [data-incoming]) a.m2m-via:is(:link, :visited),
+table.rows-and-columns th.relationship-col a.m2m-via:is(:link, :visited),
 .row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited) {
     text-decoration: none;
     border-radius: 2px;
 }
-table.rows-and-columns th:is([data-m2m], [data-incoming]) a.m2m-via:is(:link, :visited),
-table.rows-and-columns th:is([data-m2m], [data-incoming]) a.m2m-via:is(:link, :visited):is(:hover, :focus, :active) {
+table.rows-and-columns th.relationship-col a.m2m-via:is(:link, :visited),
+table.rows-and-columns th.relationship-col a.m2m-via:is(:link, :visited):is(:hover, :focus, :active) {
     color: #5c5c5c;
 }
 .row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited),
 .row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited):is(:hover, :focus, :active) {
     color: #6b6b6b;
 }
-table.rows-and-columns th:is([data-m2m], [data-incoming]) a.m2m-via:is(:link, :visited):is(:hover, :focus-visible),
+table.rows-and-columns th.relationship-col a.m2m-via:is(:link, :visited):is(:hover, :focus-visible),
 .row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited):is(:hover, :focus-visible) {
     text-decoration: underline;
     text-underline-offset: 2px;
 }
-table.rows-and-columns th:is([data-m2m], [data-incoming]) a.m2m-via:focus-visible,
+table.rows-and-columns th.relationship-col a.m2m-via:focus-visible,
 .row-m2m-relationship h3 a.row-m2m-via:focus-visible {
     outline: 2px solid var(--m2m-ink);
     outline-offset: 2px;
 }
 @media (forced-colors: active) {
-    table.rows-and-columns th:is([data-m2m], [data-incoming]) a.m2m-via:focus-visible,
+    table.rows-and-columns th.relationship-col a.m2m-via:focus-visible,
     .row-m2m-relationship h3 a.row-m2m-via:focus-visible {
         outline-color: Highlight;
     }
 }
-table.rows-and-columns td:is([data-m2m], [data-incoming]) {
+table.rows-and-columns td.relationship-col {
     border-left: 1px dashed var(--rule);
     white-space: normal;
     min-width: 8rem;
@@ -7742,10 +7742,10 @@ table.rows-and-columns td:is([data-m2m], [data-incoming]) {
 }
 @media (max-width: 576px) {
     /* Stacked cards: line up with the other fields of the card */
-    table.rows-and-columns td:is([data-m2m], [data-incoming]) {
+    table.rows-and-columns td.relationship-col {
         border-left: 0;
     }
-    table.rows-and-columns td:is([data-m2m], [data-incoming]) .m2m-items {
+    table.rows-and-columns td.relationship-col .m2m-items {
         margin-top: 0.2rem;
     }
 }

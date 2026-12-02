@@ -53,9 +53,9 @@ async def test_table_classes_do_not_collide(ds):
     assert real2.get_text() == "real m2m-post_tags value"
     assert "data-m2m" not in real2.attrs
     relationship = soup.select_one('tr[data-row="1"] td[data-m2m="post_tags"]')
-    assert relationship["class"] == ["m2m-col", "m2m-col-post_tags"]
+    assert relationship["class"] == ["relationship-col", "m2m-col", "m2m-col-post_tags"]
     header = soup.select_one('th[data-m2m="post_tags"]')
-    assert header["class"] == ["m2m-col", "m2m-col-post_tags"]
+    assert header["class"] == ["relationship-col", "m2m-col", "m2m-col-post_tags"]
     # No relationship element has a real column's class
     assert not soup.select("[data-m2m].col-m2m")
     # The mobile card labels are by position: the relationship's is its own,

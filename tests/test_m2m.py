@@ -1700,12 +1700,12 @@ async def test_m2m_table_html(movies_ds):
     assert response.status_code == 200
     html = response.text
     assert (
-        '<th class="m2m-col m2m-col-movie_actors" scope="col" '
+        '<th class="relationship-col m2m-col m2m-col-movie_actors" scope="col" '
         'data-col-value="m2m:movie_actors" data-m2m="movie_actors"' in html
     )
     assert '<a class="m2m-via" href="/data/movie_actors">via movie_actors</a>' in html
     assert (
-        '<td class="m2m-col m2m-col-movie_actors" data-m2m="movie_actors" '
+        '<td class="relationship-col m2m-col m2m-col-movie_actors" data-m2m="movie_actors" '
         'data-row-path="1" data-m2m-total="7">'
     ) in html
     assert '<a class="m2m-item" href="/data/actors/7" data-value="7">Gus</a>' in html

@@ -28,7 +28,6 @@ def datasette(tmp_path):
     return ds
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "use_execute_write",
     (False, True),
@@ -69,7 +68,6 @@ async def test_write_wrapper_before_and_after(datasette, use_execute_write):
         pm.unregister(name="test_before_after")
 
 
-@pytest.mark.asyncio
 async def test_write_wrapper_receives_result_via_yield(datasette):
     """Test that the result of fn(conn) is sent back through yield."""
     captured = {}
@@ -101,7 +99,6 @@ async def test_write_wrapper_receives_result_via_yield(datasette):
         pm.unregister(name="test_result")
 
 
-@pytest.mark.asyncio
 async def test_write_wrapper_exception_thrown_into_generator(datasette):
     """Test that exceptions from fn(conn) are thrown into the generator."""
     caught = {}
@@ -134,7 +131,6 @@ async def test_write_wrapper_exception_thrown_into_generator(datasette):
         pm.unregister(name="test_exception")
 
 
-@pytest.mark.asyncio
 async def test_write_wrapper_conn_is_usable(datasette):
     """Test that the conn passed to the wrapper can execute SQL."""
 
@@ -167,7 +163,6 @@ async def test_write_wrapper_conn_is_usable(datasette):
         pm.unregister(name="test_conn")
 
 
-@pytest.mark.asyncio
 async def test_write_wrapper_multiple_plugins_nest(datasette):
     """Test that multiple write_wrapper plugins nest correctly."""
     log = []
@@ -223,7 +218,6 @@ async def test_write_wrapper_multiple_plugins_nest(datasette):
         pm.unregister(name="PluginB")
 
 
-@pytest.mark.asyncio
 async def test_write_wrapper_return_none_skips(datasette):
     """Test that returning None from write_wrapper means no wrapping."""
     log = []
@@ -249,7 +243,6 @@ async def test_write_wrapper_return_none_skips(datasette):
         pm.unregister(name="test_skip")
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "request_value,transaction_value,expected_request,expected_transaction",
     (
@@ -298,7 +291,6 @@ async def test_write_wrapper_hook_parameters(
         pm.unregister(name="test_params")
 
 
-@pytest.mark.asyncio
 async def test_write_wrapper_via_api(tmp_path):
     """Test that write_wrapper fires for API write operations."""
     log = []
@@ -351,7 +343,6 @@ async def test_write_wrapper_via_api(tmp_path):
         pm.unregister(name="test_api")
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("num_sql_threads", (0, 1))
 @pytest.mark.parametrize("in_memory", (True, False))
 @pytest.mark.parametrize(
@@ -418,7 +409,6 @@ async def test_write_wrapper_can_reject_alter_table_after_write(
         ds.close()
 
 
-@pytest.mark.asyncio
 async def test_write_wrapper_change_group_pattern(datasette):
     """Test the motivating use case: activating a change group around a write."""
     db = datasette.get_database("test")
@@ -473,7 +463,6 @@ WRITE_ACTIONS = (
 )
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "actor,table,should_deny",
     (
@@ -578,7 +567,6 @@ def ds_with_event_tracking(tmp_path):
     ds.close()
 
 
-@pytest.mark.asyncio
 async def test_track_event_in_write_fn(ds_with_event_tracking):
     """fn(conn, track_event) can queue events that are dispatched after commit."""
     ds = ds_with_event_tracking
@@ -593,7 +581,6 @@ async def test_track_event_in_write_fn(ds_with_event_tracking):
     assert ds._tracked_events[0].message == "hello"
 
 
-@pytest.mark.asyncio
 async def test_track_event_discarded_on_exception(ds_with_event_tracking):
     """Events are discarded if the write fn raises an exception."""
     ds = ds_with_event_tracking
@@ -608,7 +595,6 @@ async def test_track_event_discarded_on_exception(ds_with_event_tracking):
     assert len(ds._tracked_events) == 0
 
 
-@pytest.mark.asyncio
 async def test_track_event_existing_fn_signature_still_works(ds_with_event_tracking):
     """Existing fn(conn) signatures continue to work without track_event."""
     ds = ds_with_event_tracking
@@ -623,7 +609,6 @@ async def test_track_event_existing_fn_signature_still_works(ds_with_event_track
     assert len(ds._tracked_events) == 0
 
 
-@pytest.mark.asyncio
 async def test_track_event_in_write_wrapper(ds_with_event_tracking):
     """write_wrapper generator with (conn, track_event) can queue events."""
     ds = ds_with_event_tracking
@@ -656,7 +641,6 @@ async def test_track_event_in_write_wrapper(ds_with_event_tracking):
         pm.unregister(name="test_track_wrapper")
 
 
-@pytest.mark.asyncio
 async def test_track_event_shared_between_fn_and_wrapper(ds_with_event_tracking):
     """Both fn and wrapper can queue events, all dispatched in order."""
     ds = ds_with_event_tracking
@@ -689,7 +673,6 @@ async def test_track_event_shared_between_fn_and_wrapper(ds_with_event_tracking)
         pm.unregister(name="test_track_shared")
 
 
-@pytest.mark.asyncio
 async def test_track_event_with_block_false(ds_with_event_tracking):
     """Events are dispatched even when block=False (non-blocking writes)."""
     ds = ds_with_event_tracking
@@ -717,7 +700,6 @@ async def test_track_event_with_block_false(ds_with_event_tracking):
     assert ds._tracked_events[0].message == "non-blocking"
 
 
-@pytest.mark.asyncio
 async def test_track_event_with_block_false_discarded_on_exception(
     ds_with_event_tracking,
 ):
@@ -761,7 +743,6 @@ def ds_for_rename(tmp_path):
     return ds
 
 
-@pytest.mark.asyncio
 async def test_rename_table_fires_event(ds_for_rename):
     """Renaming a table via ALTER TABLE fires a RenameTableEvent."""
     from datasette.events import RenameTableEvent
@@ -783,7 +764,6 @@ async def test_rename_table_fires_event(ds_for_rename):
     assert rename_events[0].database == "test"
 
 
-@pytest.mark.asyncio
 async def test_no_rename_event_for_regular_writes(ds_for_rename):
     """Regular writes (CREATE, INSERT) do not fire RenameTableEvent."""
     from datasette.events import RenameTableEvent
@@ -798,7 +778,6 @@ async def test_no_rename_event_for_regular_writes(ds_for_rename):
     assert len(rename_events) == 0
 
 
-@pytest.mark.asyncio
 async def test_no_rename_event_on_rollback(ds_for_rename):
     """RenameTableEvent is not fired if the write raises an exception."""
     from datasette.events import RenameTableEvent
@@ -819,7 +798,170 @@ async def test_no_rename_event_on_rollback(ds_for_rename):
     assert len(rename_events) == 0
 
 
-@pytest.mark.asyncio
+async def _root_pages(db):
+    return {
+        row["name"]: row["rootpage"]
+        for row in (
+            await db.execute(
+                "select name, rootpage from sqlite_master where type = 'table'"
+            )
+        ).rows
+    }
+
+
+async def test_no_rename_event_when_a_rebuilt_table_reuses_a_dropped_tables_page(
+    ds_for_rename,
+):
+    """
+    Renames are detected by a root page that has a different name after the
+    write. A write that drops one table and rebuilds another can leave the
+    rebuilt table on the page the dropped table had, which is not a rename:
+    the rebuilt table's name was there before the write.
+    """
+    from datasette.events import RenameTableEvent
+
+    ds = ds_for_rename
+    db = ds.get_database("test")
+    await db.execute_write_script("""
+        create table junction (a integer, b integer);
+        create table movies (id integer primary key, title text);
+        insert into movies values (1, 'Alien');
+        """)
+    before = await _root_pages(db)
+
+    def drop_one_and_rebuild_the_other(conn):
+        # What the alter table API does for drop_m2m with a column change
+        conn.execute("drop table junction")
+        conn.execute(
+            "create table movies_new (id integer primary key, title text, year integer)"
+        )
+        conn.execute("insert into movies_new (id, title) select id, title from movies")
+        conn.execute("drop table movies")
+        conn.execute("alter table movies_new rename to movies")
+
+    await db.execute_write_fn(drop_one_and_rebuild_the_other)
+
+    after = await _root_pages(db)
+    # The case this test is for: movies is now on the page junction had
+    assert after == {"movies": before["junction"]}
+    assert [e for e in ds._tracked_events if isinstance(e, RenameTableEvent)] == []
+
+
+async def test_rename_event_alongside_a_dropped_table(ds_for_rename):
+    """A real rename is still reported when the same write drops another table."""
+    from datasette.events import RenameTableEvent
+
+    ds = ds_for_rename
+    db = ds.get_database("test")
+    await db.execute_write_script("""
+        create table junction (a integer, b integer);
+        create table movies (id integer primary key, title text);
+        """)
+
+    def drop_and_rename(conn):
+        conn.execute("drop table junction")
+        conn.execute("alter table movies rename to films")
+
+    await db.execute_write_fn(drop_and_rename)
+
+    assert [
+        (e.old_table, e.new_table)
+        for e in ds._tracked_events
+        if isinstance(e, RenameTableEvent)
+    ] == [("movies", "films")]
+
+
+async def test_no_rename_event_when_a_new_table_reuses_a_dropped_tables_page(
+    ds_for_rename,
+):
+    """
+    A table that is dropped and a different one created in the same write
+    can share a root page. The old name is gone and the new name is new, as
+    for a rename, but the two tables have different definitions.
+    """
+    from datasette.events import RenameTableEvent
+
+    ds = ds_for_rename
+    db = ds.get_database("test")
+    await db.execute_write_script("""
+        create table movie_genres (movie_id integer, genre_id integer);
+        create table movies (id integer primary key, title text);
+        """)
+    before = await _root_pages(db)
+
+    def drop_and_create(conn):
+        conn.execute("drop table movie_genres")
+        conn.execute(
+            "create table awards_movies (awards_id integer, movies_id integer)"
+        )
+
+    await db.execute_write_fn(drop_and_create)
+
+    after = await _root_pages(db)
+    # The case this test is for: the new table is on the dropped table's page
+    assert after["awards_movies"] == before["movie_genres"]
+    assert [e for e in ds._tracked_events if isinstance(e, RenameTableEvent)] == []
+
+
+@pytest.mark.parametrize(
+    "create,old,new",
+    (
+        # A foreign key to itself, which SQLite rewrites on a rename
+        (
+            (
+                "create table categories (id integer primary key, "
+                "parent_id integer references categories(id))"
+            ),
+            "categories",
+            "topics",
+        ),
+        (
+            (
+                'create table "categories" ("id" integer primary key, '
+                '"parent_id" integer references "categories"("id"))'
+            ),
+            "categories",
+            "topics",
+        ),
+        # Names that need quoting, and a column with the table's name
+        (
+            "create table [old name] (id integer primary key, [old name] text)",
+            "old name",
+            "new.name",
+        ),
+        # A CHECK constraint and a default that mention nothing special
+        (
+            (
+                "create table t (id integer primary key, n integer default 0 "
+                "check (n >= 0), unique (id, n))"
+            ),
+            "t",
+            "T2",
+        ),
+        # A table with no rows and no columns to speak of
+        ("create table a (b)", "a", "b"),
+    ),
+)
+async def test_rename_event_for_tables_sqlite_rewrites(ds_for_rename, create, old, new):
+    """A renamed table is recognised whatever SQLite rewrites in its definition."""
+    from datasette.events import RenameTableEvent
+
+    ds = ds_for_rename
+    db = ds.get_database("test")
+    await db.execute_write(create)
+
+    def rename(conn):
+        conn.execute(f'alter table "{old}" rename to "{new}"')
+
+    await db.execute_write_fn(rename)
+
+    assert [
+        (e.old_table, e.new_table)
+        for e in ds._tracked_events
+        if isinstance(e, RenameTableEvent)
+    ] == [(old, new)]
+
+
 async def test_multiple_renames_in_one_write(ds_for_rename):
     """Multiple renames in a single write fire multiple RenameTableEvents."""
     from datasette.events import RenameTableEvent

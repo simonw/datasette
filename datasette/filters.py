@@ -1,13 +1,18 @@
 import json
 import math
+import re
 from typing import ClassVar
 
 from datasette import hookimpl
+from datasette.m2m import m2m_value_labels, parse_m2m_key, resolve_m2m_relation
 from datasette.resources import DatabaseResource, TableResource
 from datasette.utils.asgi import BadRequest
 from datasette.views.base import DatasetteError
 
-from .utils import detect_json1, escape_sqlite, path_with_removed_args
+from .utils import (
+    detect_json1,
+    escape_sqlite,
+)
 
 
 @hookimpl(specname="filters_from_request")
@@ -28,7 +33,9 @@ def where_filters(request, database, datasette):
                 extra_wheres_for_ui = [
                     {
                         "text": text,
-                        "remove_url": path_with_removed_args(request, {"_where": text}),
+                        "remove_url": datasette.urls.modify(
+                            request, remove={"_where": text}
+                        ),
                     }
                     for text in request.args.getlist("_where")
                 ]
@@ -133,52 +140,86 @@ def search_filters(request, database, table, datasette):
 
 
 @hookimpl(specname="filters_from_request")
-def through_filters(request, database, table, datasette):
-    # ?_search= and _search_colname=
+def m2m_filters(request, database, table, datasette):
+    # ?_m2m.junction_table=value and ?_m2m.junction_table.column=value
     async def inner():
         where_clauses = []
         params = {}
         human_descriptions = []
-        extra_context = {}
 
-        # Support for ?_through={table, column, value}
         if "_through" in request.args:
-            for through in request.args.getlist("_through"):
-                through_data = json.loads(through)
-                through_table = through_data["table"]
-                other_column = through_data["column"]
-                value = through_data["value"]
-                await datasette.ensure_permission(
-                    action="view-table",
-                    resource=TableResource(database=database, table=through_table),
-                    actor=request.actor,
-                )
-                db = datasette.get_database(database)
-                outgoing_foreign_keys = await db.foreign_keys_for_table(through_table)
-                fk_to_us = next(
-                    (fk for fk in outgoing_foreign_keys if fk["other_table"] == table),
-                    None,
-                )
-                if fk_to_us is None:
-                    raise DatasetteError(
-                        "Invalid _through - could not find corresponding foreign key"
-                    )
-                param = f"p{len(params)}"
-                where_clauses.append(
-                    "{our_pk} in (select {our_column} from {through_table} where {other_column} = :{param})".format(
-                        through_table=escape_sqlite(through_table),
-                        our_pk=escape_sqlite(fk_to_us["other_column"]),
-                        our_column=escape_sqlite(fk_to_us["column"]),
-                        other_column=escape_sqlite(other_column),
-                        param=param,
-                    )
-                )
-                params[param] = value
-                human_descriptions.append(f'{through_table}.{other_column} = "{value}"')
+            # Removed in 1.0. The table page redirects it to ?_m2m. before
+            # filters run, but other views that use these filters, such as
+            # /-/count and /-/fragment, get here: without this it would be
+            # silently ignored and every row counted or returned
+            raise BadRequest(
+                "?_through= has been replaced by ?_m2m.<table>.<column>=<value>"
+            )
 
-        return FilterArguments(where_clauses, params, human_descriptions, extra_context)
+        for key in request.args:
+            parsed = parse_m2m_key(key)
+            if parsed is None:
+                continue
+            junction, far_column, lookup = parsed
+            relation = await resolve_m2m_relation(
+                datasette, request, database, table, junction, far_column
+            )
+            for value in request.args.getlist(key):
+                if lookup in ("in", "notin"):
+                    values = _split_m2m_values(value)
+                else:
+                    values = [value]
+                placeholders = []
+                for individual_value in values:
+                    param = f"m2m_{len(params)}"
+                    params[param] = individual_value
+                    placeholders.extend(
+                        relation.value_placeholders(param, individual_value)
+                    )
+                negate = lookup in ("not", "notin")
+                table_column = escape_sqlite(relation.table_column)
+                clause = "{table_column} {op} ({subquery})".format(
+                    table_column=table_column,
+                    op="not in" if negate else "in",
+                    subquery=relation.subquery(
+                        "in ({})".format(", ".join(placeholders))
+                    ),
+                )
+                if negate:
+                    # NULL NOT IN (non-empty list) is unknown, so those rows
+                    # would be dropped. They have no link to the value either.
+                    clause = f"({clause} or {table_column} is null)"
+                where_clauses.append(clause)
+                labels = await m2m_value_labels(
+                    datasette, request, database, relation, values
+                )
+                described = ", ".join(f'"{labels.get(v, v)}"' for v in values)
+                # The same words as the filter form: "subjects has "Dams""
+                verb = {
+                    "exact": "has",
+                    "not": "does not have",
+                    "in": "has any of",
+                    "notin": "has none of",
+                }[lookup]
+                if lookup in ("in", "notin"):
+                    described = f"[{described}]"
+                human_descriptions.append(f"{relation.other_table} {verb} {described}")
+
+        return FilterArguments(where_clauses, params, human_descriptions)
 
     return inner
+
+
+def _split_m2m_values(value):
+    if value.startswith("["):
+        try:
+            values = json.loads(value)
+        except ValueError:
+            raise BadRequest("Invalid _m2m: value is not a valid JSON list")
+        if not isinstance(values, list) or not values:
+            raise BadRequest("Invalid _m2m: value must be a non-empty JSON list")
+        return [str(v) for v in values]
+    return [v.strip() for v in value.split(",")]
 
 
 class FilterArguments:
@@ -205,13 +246,44 @@ class Filter:
 
 def _coerce_numeric_filter_value(value):
     try:
-        return int(value)
+        integer = int(value)
+        # SQLite binds integers as signed 64-bit values.
+        if -(2**63) <= integer < 2**63:
+            return integer
     except ValueError:
-        try:
-            converted = float(value)
-        except ValueError:
-            return value
-        return converted if math.isfinite(converted) else value
+        pass
+    try:
+        converted = float(value)
+    except ValueError:
+        return value
+    return converted if math.isfinite(converted) else value
+
+
+# Values that SQLite would convert to a number when comparing them to a
+# column with INTEGER, REAL or NUMERIC affinity
+_numeric_literal_re = re.compile(r"[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?")
+
+
+def looks_numeric(value):
+    # fullmatch(), because "$" would also match before a trailing newline
+    return isinstance(value, str) and bool(_numeric_literal_re.fullmatch(value))
+
+
+def column_type_has_no_affinity(column_type):
+    """
+    True if a column with this declared type has no type affinity (which
+    SQLite calls BLOB affinity), following the rules in
+    https://www.sqlite.org/datatype3.html#determination_of_column_affinity
+
+    This is the case for expression columns in views, such as
+    ``count(*) as n``, and for table columns declared without a type.
+    """
+    column_type = (column_type or "").upper()
+    if "INT" in column_type:
+        return False
+    if any(text in column_type for text in ("CHAR", "CLOB", "TEXT")):
+        return False
+    return not column_type or "BLOB" in column_type
 
 
 class TemplatedFilter(Filter):
@@ -224,10 +296,18 @@ class TemplatedFilter(Filter):
         format="{}",
         numeric=False,
         no_argument=False,
+        no_affinity_sql_template=None,
     ):
         self.key = key
         self.display = display
         self.sql_template = sql_template
+        # Alternative SQL for comparing a numeric-looking value against a
+        # column that has no type affinity, see #1671. This should use
+        # "in (:p, cast(:p as numeric))" rather than "= cast(:p as numeric)":
+        # the "=" form applies numeric affinity to the column as well, so
+        # ?col=1 would also match the text values '1.0' and '01', and it
+        # stops SQLite from using an index on the column
+        self.no_affinity_sql_template = no_affinity_sql_template
         self.human_template = human_template
         self.format = format
         self.numeric = numeric
@@ -247,6 +327,16 @@ class TemplatedFilter(Filter):
                 "t": _quote_sqlite_identifier(table),
             }
         return self.sql_template.format(**kwargs), converted
+
+    def where_clause_no_affinity(self, table, column, value, param_counter):
+        if not self.no_affinity_sql_template or not looks_numeric(value):
+            return self.where_clause(table, column, value, param_counter)
+        return (
+            self.no_affinity_sql_template.format(
+                c=_quote_sqlite_identifier(column), p=f"p{param_counter}"
+            ),
+            value,
+        )
 
     def human_clause(self, column, value):
         if callable(self.human_template):
@@ -273,14 +363,44 @@ class InFilter(Filter):
 
     def split_value(self, value):
         if value.startswith("["):
-            return json.loads(value)
+            try:
+                values = json.loads(value)
+                for item in values:
+                    if isinstance(item, str):
+                        # Lone surrogates such as "\ud800" cannot be bound
+                        item.encode("utf-8")
+                    elif isinstance(item, (list, dict)) or (
+                        isinstance(item, int) and not -(2**63) <= item < 2**63
+                    ):
+                        raise ValueError(item)
+            except ValueError:
+                raise BadRequest(
+                    "Invalid JSON array for __in or __notin: values must be "
+                    "strings, numbers, booleans or null, and integers must "
+                    "fit in 64 bits"
+                )
+            return values
         else:
             return [v.strip() for v in value.split(",")]
+
+    operator = "in"
 
     def where_clause(self, table, column, value, param_counter):
         values = self.split_value(value)
         params = [f":p{param_counter + i}" for i in range(len(values))]
-        sql = f"{escape_sqlite(column)} in ({', '.join(params)})"
+        sql = f"{escape_sqlite(column)} {self.operator} ({', '.join(params)})"
+        return sql, values
+
+    def where_clause_no_affinity(self, table, column, value, param_counter):
+        # Numeric-looking values are compared as both text and numbers
+        values = self.split_value(value)
+        params = []
+        for i, individual_value in enumerate(values):
+            param = f":p{param_counter + i}"
+            params.append(param)
+            if looks_numeric(individual_value):
+                params.append(f"cast({param} as numeric)")
+        sql = f"{escape_sqlite(column)} {self.operator} ({', '.join(params)})"
         return sql, values
 
     def human_clause(self, column, value):
@@ -290,12 +410,7 @@ class InFilter(Filter):
 class NotInFilter(InFilter):
     key = "notin"
     display = "not in"
-
-    def where_clause(self, table, column, value, param_counter):
-        values = self.split_value(value)
-        params = [f":p{param_counter + i}" for i in range(len(values))]
-        sql = f"{escape_sqlite(column)} not in ({', '.join(params)})"
-        return sql, values
+    operator = "not in"
 
     def human_clause(self, column, value):
         return f"{column} not in {json.dumps(self.split_value(value))}"
@@ -310,12 +425,14 @@ class Filters:
                 "=",
                 "{c} = :{p}",
                 lambda c, v: "{c} = {v}" if v.isdigit() else '{c} = "{v}"',
+                no_affinity_sql_template="{c} in (:{p}, cast(:{p} as numeric))",
             ),
             TemplatedFilter(
                 "not",
                 "!=",
                 "{c} != :{p}",
                 lambda c, v: "{c} != {v}" if v.isdigit() else '{c} != "{v}"',
+                no_affinity_sql_template="{c} not in (:{p}, cast(:{p} as numeric))",
             ),
             TemplatedFilter(
                 "contains",
@@ -450,14 +567,24 @@ class Filters:
     def has_selections(self):
         return bool(self.pairs)
 
-    def build_where_clauses(self, table):
+    def build_where_clauses(self, table, no_affinity_columns=None):
+        # no_affinity_columns is the set of columns that have no type
+        # affinity, such as expression columns in views. SQLite will not
+        # convert the text values from the query string to numbers when
+        # comparing against those, so we have to do that ourselves - see #1671
+        no_affinity_columns = no_affinity_columns or ()
         sql_bits = []
         params = {}
         i = 0
         for column, lookup, value in self.selections():
             filter = self._filters_by_key.get(lookup, None)
             if filter:
-                sql_bit, param = filter.where_clause(table, column, value, i)
+                where_clause = filter.where_clause
+                if column in no_affinity_columns:
+                    where_clause = getattr(
+                        filter, "where_clause_no_affinity", where_clause
+                    )
+                sql_bit, param = where_clause(table, column, value, i)
                 sql_bits.append(sql_bit)
                 if param is not None:
                     if not isinstance(param, list):

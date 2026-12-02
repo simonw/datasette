@@ -8,14 +8,29 @@ from dataclasses import dataclass, field
 import markupsafe
 import sqlite_utils
 
-from datasette.database import QueryInterrupted
+from datasette.database import QueryInterrupted, columns_for_results
 from datasette.events import DeleteRowEvent, UpdateRowEvent
 from datasette.extras import ExtraScope, extra_names_from_request
+from datasette.m2m import (
+    JUNCTION_REPEATABLE_DESCRIPTION,
+    M2M_ROW_DEFAULT_SIZE,
+    delete_rows_returning_pks,
+    detected_m2m_relations_for_table,
+    displayed_m2m_relations_for_table,
+    incoming_foreign_keys_for_table,
+    m2m_data_for_rows,
+    m2m_detected_count,
+    m2m_failed,
+    m2m_full_from_request,
+    m2m_size_from_request,
+)
+from datasette.m2m_html import row_m2m_sections
 from datasette.plugins import pm
+from datasette.referenced_by import referenced_by_sections
 from datasette.resources import TableResource
+from datasette.rows import label_rows
 from datasette.utils import (
     CustomJSONEncoder,
-    CustomRow,
     InvalidSql,
     WriteJsonValueError,
     add_cors_headers,
@@ -23,25 +38,46 @@ from datasette.utils import (
     call_with_supported_arguments,
     decode_write_json_row,
     escape_sqlite,
+    key_value_display,
     make_slot_function,
     path_from_row_pks,
-    path_with_format,
-    path_with_removed_args,
     sqlite3,
     tilde_decode,
     to_css_class,
+    untyped_columns,
 )
-from datasette.utils.asgi import Forbidden, NotFound, PayloadTooLarge, Response
+from datasette.utils.asgi import (
+    Forbidden,
+    NotFound,
+    PayloadTooLarge,
+    Response,
+)
 from datasette.utils.sqlite import check_structured_write_table
 
 from . import Context, from_extra
-from .base import BaseView, DatasetteError, stream_csv
+from .base import (
+    BaseView,
+    DatasetteError,
+    render_with_output_renderer,
+    tsv_export_path,
+)
 from .table import (
     _table_page_data,
     display_columns_and_rows,
     row_label_from_label_column,
 )
-from .table_extras import RowExtraContext, resolve_row_extras, table_extra_registry
+from .table_extras import (
+    CANNOT_CLEAR_NOT_NULL,
+    CANNOT_CLEAR_PRIMARY_KEY,
+    RowExtraContext,
+    m2m_disabled,
+    reference_clear_details,
+    resolve_row_extras,
+    table_extra_registry,
+)
+
+# The foreign_key_tables counts stop here
+FOREIGN_KEY_TABLES_COUNT_CAP = 10_000
 
 
 @dataclass
@@ -63,16 +99,15 @@ class RowContext(Context):
     table: str = from_extra()
 
     # Fields added by the view code
-    ok: bool = field(
-        metadata={"help": "True if the data for this page was retrieved without errors"}
-    )
     rows: list = field(
         metadata={
             "help": "A single-item list containing this row as a dictionary mapping column name to raw value."
         }
     )
     primary_key_values: list = field(
-        metadata={"help": "Values of the primary keys for this row, from the URL"}
+        metadata={
+            "help": "Values of the primary keys for this row, decoded from the URL. Most are strings. A binary value is ``bytes``, and a number in a primary key column with no declared type is an ``int`` or ``float``. Use the ``key_value_display`` filter to show one."
+        }
     )
     query_ms: float = field(
         metadata={
@@ -81,7 +116,7 @@ class RowContext(Context):
     )
     display_columns: list = field(
         metadata={
-            "help": "Column metadata used by the HTML table display. Each item includes ``name``, ``sortable``, ``is_pk``, ``type``, ``notnull``, ``description``, ``column_type`` and ``column_type_config`` keys."
+            "help": "Column metadata used by the HTML table display. Each item includes ``name``, ``sortable``, ``is_pk``, ``type``, ``notnull``, ``description``, ``column_type``, ``column_type_config`` and ``has_fks`` keys. ``has_fks`` is true when at least one cell in the column is displayed as a link to a foreign key row."
         }
     )
     display_rows: list = field(
@@ -92,6 +127,21 @@ class RowContext(Context):
     custom_table_templates: list = field(
         metadata={
             "help": "Custom template names that were considered for displaying this row's table, in lookup order."
+        }
+    )
+    m2m_sections: list = field(
+        metadata={
+            "help": 'Many-to-many relationships to show for this row, one dictionary per relationship with keys including ``name``, ``label``, ``junction``, ``table``, ``can_add``, ``can_remove``, ``can_update``, ``write_path_template``, ``row_path``, ``entry`` (the row\'s entry from the ``m2m`` extra, whose ``junction_rows_url`` the default heading links to from "via junction"), ``total_text`` and the rendered pills as ``html``.'
+        }
+    )
+    m2m_capped: int | None = field(
+        metadata={
+            "help": "The number of many-to-many relationships detected for the table, if it has more than 10 and no ``m2m`` configuration list, so that only the first 10 are shown, or None"
+        }
+    )
+    referenced_by: dict = field(
+        metadata={
+            "help": 'The ``foreign_key_tables`` shown after the many-to-many relationships in the "Related rows" section, leaving out the junction tables of those relationships: ``sections`` (tables with referencing rows, each with ``pills``, a list of ``label`` and ``url`` dictionaries for the first of those rows, or None if they could not be read in time), ``empty`` (tables with no referencing rows) and ``empty_names`` (those tables as names for a sentence, with ``(column)`` added for a table that points at this one through more than one column).'
         }
     )
     row_actions: list = field(
@@ -117,11 +167,21 @@ class RowContext(Context):
             "help": "Dictionary mapping output format names such as ``json`` to URLs for this row in that format."
         }
     )
+    renderer_options: dict = field(
+        metadata={
+            "help": "Dictionary mapping output format names to the ``label``, ``description``, ``is_binary`` and ``is_webpage`` options their :ref:`plugin_register_output_renderer` plugin hook set, used by the export dialog."
+        }
+    )
     url_csv: str = field(metadata={"help": "URL for the CSV export of this page"})
     url_csv_path: str = field(metadata={"help": "Path portion of the CSV export URL"})
     url_csv_hidden_args: list = field(
         metadata={
-            "help": "List of ``(name, value)`` pairs for hidden form fields used by the CSV export form, preserving current options while forcing ``_size=max``."
+            "help": "List of ``(name, value)`` pairs for hidden form fields used by the CSV export form, preserving current options."
+        }
+    )
+    url_tsv_path: str = field(
+        metadata={
+            "help": "Path portion of the TSV export URL, which takes the same arguments as CSV, or None if a plugin provides the ``tsv`` format"
         }
     )
     settings: dict = field(
@@ -148,33 +208,27 @@ async def _database_and_table_resource_from_request(datasette, request):
 class RowView(BaseView):
     name = "row"
 
-    def redirect(self, request, path, forward_querystring=True, remove_args=None):
+    def redirect(self, request, path, forward_querystring=True):
         if request.query_string and "?" not in path and forward_querystring:
             path = f"{path}?{request.query_string}"
-        if remove_args:
-            path = path_with_removed_args(request, remove_args, path=path)
         response = Response.redirect(path)
         response.headers["Link"] = f"<{path}>; rel=preload"
         if self.ds.cors:
             add_cors_headers(response.headers)
         return response
 
-    async def as_csv(self, request, database):
-        return await stream_csv(self.ds, self.data, request, database)
-
     async def get(self, request):
         db = await self.ds.resolve_database(request)
         database = db.name
-        database_route = db.route
         format_ = request.url_vars.get("format") or "html"
         data_kwargs = {}
-
-        if format_ == "csv":
-            return await self.as_csv(request, database_route)
 
         if format_ == "html":
             # HTML views default to expanding all foreign key labels
             data_kwargs["default_labels"] = True
+        elif self.ds._renderer_extras.get(format_):
+            # Extras declared by the output renderer for this format
+            data_kwargs["renderer_extras"] = self.ds._renderer_extras[format_]
 
         extra_template_data = {}
         start = time.perf_counter()
@@ -223,43 +277,24 @@ class RowView(BaseView):
         data["query_ms"] = (end - start) * 1000
 
         if format_ in self.ds.renderers:
-            # Dispatch request to the correct output format renderer
-            # (CSV is not handled here due to streaming)
-            result = call_with_supported_arguments(
-                self.ds.renderers[format_][0],
-                datasette=self.ds,
+            response = await render_with_output_renderer(
+                self.ds,
+                request,
+                format_,
+                data=data,
                 columns=data.get("columns") or [],
                 rows=data.get("rows") or [],
                 sql=data.get("query", {}).get("sql", None),
                 query_name=data.get("query_name"),
                 database=database,
                 table=data.get("table"),
-                request=request,
                 view_name=self.name,
                 truncated=False,  # TODO: support this
                 error=data.get("error"),
-                # These will be deprecated in Datasette 1.0:
-                args=request.args,
-                data=data,
             )
-            if asyncio.iscoroutine(result):
-                result = await result
-            if result is None:
-                raise NotFound("No data")
-            if isinstance(result, dict):
-                response = Response(
-                    body=result.get("body"),
-                    status=result.get("status_code", status_code or 200),
-                    content_type=result.get("content_type", "text/plain"),
-                    headers=result.get("headers"),
-                )
-            elif isinstance(result, Response):
-                response = result
-                if status_code is not None:
-                    # Over-ride the status code
-                    response.status = status_code
-            else:
-                assert False, f"{result} should be dict or Response"
+            if status_code is not None:
+                # Over-ride the status code
+                response.status = status_code
         elif format_ == "html":
             response = await self.html(request, data, extra_template_data, templates)
             if status_code is not None:
@@ -298,28 +333,18 @@ class RowView(BaseView):
                 database=data.get("database"),
                 table=data.get("table"),
                 request=request,
+                path=self.ds.urls.modify(request, format=False).partition("?")[0],
+                full_path=self.ds.urls.modify(request, format=False),
                 view_name=self.name,
             )
             it_can_render = await await_me_maybe(it_can_render)
             if it_can_render:
-                renderers[key] = self.ds.urls.path(
-                    path_with_format(
-                        request=request,
-                        path=request.scope.get("route_path"),
-                        format=key,
-                        extra_qs={**url_labels_extra},
-                    )
+                renderers[key] = self.ds.urls.modify(
+                    request, format=key, add={**url_labels_extra}
                 )
 
-        url_csv_args = {"_size": "max", **url_labels_extra}
-        url_csv = self.ds.urls.path(
-            path_with_format(
-                request=request,
-                path=request.scope.get("route_path"),
-                format="csv",
-                extra_qs=url_csv_args,
-            )
-        )
+        # No _size=max: a row page exports just that row
+        url_csv = self.ds.urls.modify(request, format="csv", add={**url_labels_extra})
         url_csv_path = url_csv.split("?")[0]
         context = {**data, **extras}
         if "metadata" not in context:
@@ -329,13 +354,7 @@ class RowView(BaseView):
         template = environment.select_template(templates)
         alternate_url_json = self.ds.absolute_url(
             request,
-            self.ds.urls.path(
-                path_with_format(
-                    request=request,
-                    path=request.scope.get("route_path"),
-                    format="json",
-                )
-            ),
+            self.ds.urls.modify(request, format="json"),
         )
         return Response.html(
             await self.ds.render_template(
@@ -345,11 +364,19 @@ class RowView(BaseView):
                     database=context["database"],
                     database_color=context["database_color"],
                     foreign_key_tables=context["foreign_key_tables"],
+                    m2m_sections=context["m2m_sections"],
+                    m2m_capped=context["m2m_capped"],
+                    referenced_by=await referenced_by_sections(
+                        self.ds,
+                        context["database"],
+                        context["primary_key_values"][0],
+                        context["foreign_key_tables"],
+                        context["m2m_sections"],
+                    ),
                     metadata=context["metadata"],
                     primary_keys=context["primary_keys"],
                     private=context["private"],
                     table=context["table"],
-                    ok=context["ok"],
                     rows=context["rows"],
                     primary_key_values=context["primary_key_values"],
                     query_ms=context["query_ms"],
@@ -361,14 +388,15 @@ class RowView(BaseView):
                     table_page_data=context["table_page_data"],
                     top_row=context["top_row"],
                     renderers=renderers,
+                    renderer_options=self.ds._renderer_options,
                     url_csv=url_csv,
                     url_csv_path=url_csv_path,
                     url_csv_hidden_args=[
                         (key, value)
                         for key, value in urllib.parse.parse_qsl(request.query_string)
                         if key not in ("_labels", "_facet", "_size")
-                    ]
-                    + [("_size", "max")],
+                    ],
+                    url_tsv_path=tsv_export_path(self.ds, request),
                     settings=self.ds.settings_dict(),
                     select_templates=[
                         f"{'*' if template_name == template.name else ''}{template_name}"
@@ -406,7 +434,7 @@ class RowView(BaseView):
             add_cors_headers(response.headers)
         return response
 
-    async def data(self, request, default_labels=False):
+    async def data(self, request, default_labels=False, renderer_extras=None):
         db, table, resource = await _database_and_table_resource_from_request(
             self.ds, request
         )
@@ -431,7 +459,14 @@ class RowView(BaseView):
         results = await resolved.db.execute(
             resolved.sql, resolved.params, truncate=True
         )
-        columns = [r[0] for r in results.description]
+        # Describe the columns of the results using the details of the table
+        results = results.with_columns(
+            columns_for_results(
+                await resolved.db.table_column_details(resolved.table),
+                results.columns.names,
+            )
+        )
+        columns = list(results.columns.names)
         rows = list(results.rows)
         if not rows:
             raise NotFound(f"Record not found: {pk_values}")
@@ -440,62 +475,47 @@ class RowView(BaseView):
 
         async def template_data():
             is_table = await db.table_exists(table)
-            # Reorder columns so primary keys come first
+            # Primary keys are displayed first. The rows themselves keep the
+            # order their values came back from the database in.
             pk_set = set(pks)
             pk_cols = [d for d in results.description if d[0] in pk_set]
             non_pk_cols = [d for d in results.description if d[0] not in pk_set]
-            reordered_description = pk_cols + non_pk_cols
-            reordered_columns = [d[0] for d in reordered_description]
+            display_description = pk_cols + non_pk_cols
 
-            # Reorder row data to match
-            reordered_rows = []
-            for row in rows:
-                new_row = CustomRow(reordered_columns)
-                for col in reordered_columns:
-                    new_row[col] = row[col]
-                reordered_rows.append(new_row)
-
-            # Expand foreign key columns into dicts so display_columns_and_rows
-            # renders them as hyperlinks, matching the table view behavior
-            expanded_rows = reordered_rows
+            # Look up labels for foreign key columns, so that
+            # display_columns_and_rows renders them as hyperlinks
+            labels = {}
+            foreign_key_links = {}
             for fk in await db.foreign_keys_for_table(table):
                 column = fk["column"]
-                if column not in reordered_columns:
+                if column not in columns:
                     continue
-                column_index = reordered_columns.index(column)
-                values = [row[column_index] for row in expanded_rows]
-                expanded_labels = await self.ds.expand_foreign_keys(
-                    request.actor, database, table, column, values
+                expanded = await self.ds.foreign_key_labels(
+                    request.actor,
+                    database,
+                    table,
+                    column,
+                    [row[column] for row in rows],
                 )
-                if expanded_labels:
-                    new_rows = []
-                    for row in expanded_rows:
-                        new_row = CustomRow(reordered_columns)
-                        for col in reordered_columns:
-                            value = row[col]
-                            if (
-                                col == column
-                                and (col, value) in expanded_labels
-                                and value is not None
-                            ):
-                                new_row[col] = {
-                                    "value": value,
-                                    "label": expanded_labels[(col, value)],
-                                }
-                            else:
-                                new_row[col] = value
-                        new_rows.append(new_row)
-                    expanded_rows = new_rows
+                if expanded is None:
+                    continue
+                other_table, column_labels = expanded
+                if column_labels is None:
+                    foreign_key_links[column] = other_table
+                else:
+                    labels[column] = column_labels
+            labeled_rows = label_rows(rows, labels)
 
             display_columns, display_rows = await display_columns_and_rows(
                 self.ds,
                 database,
                 table,
-                reordered_description,
-                expanded_rows,
+                display_description,
+                labeled_rows,
                 link_column=False,
                 truncate_cells=0,
                 request=request,
+                foreign_key_links=foreign_key_links,
             )
             for column in display_columns:
                 column["sortable"] = False
@@ -509,9 +529,14 @@ class RowView(BaseView):
                         )
 
             label_column = await db.label_column_for_table(table) if is_table else None
-            row_path = path_from_row_pks(rows[0], pks, False)
+            row_path = path_from_row_pks(
+                rows[0],
+                pks,
+                False,
+                typed_columns=untyped_columns(await db.table_column_details(table)),
+            )
             pk_path = path_from_row_pks(rows[0], pks, False, False)
-            row_label = row_label_from_label_column(expanded_rows[0], label_column)
+            row_label = row_label_from_label_column(labeled_rows[0], label_column)
             for display_row in display_rows:
                 display_row.pk_path = pk_path
                 display_row.row_path = row_path
@@ -568,15 +593,45 @@ class RowView(BaseView):
                 request=request,
                 database=database,
                 table=table,
-                row=rows[0],
+                row=labeled_rows[0],
             ):
                 extra_links = await await_me_maybe(hook)
                 if extra_links:
                     row_actions.extend(extra_links)
 
+            m2m = {}
+            m2m_capped = None
+            if is_table and not m2m_disabled(request):
+                size = m2m_size_from_request(request, M2M_ROW_DEFAULT_SIZE)
+                full = m2m_full_from_request(request)
+                try:
+                    m2m = await m2m_data_for_rows(
+                        self.ds,
+                        request,
+                        db,
+                        table,
+                        rows,
+                        pks,
+                        size,
+                        row_paths=[row_path],
+                        full=full,
+                    )
+                    if not getattr(m2m, "error", None):
+                        # Only the first relationships are shown
+                        m2m_capped = await m2m_detected_count(self.ds, database, table)
+                except Exception as e:  # noqa: BLE001
+                    # The page renders without its related tables sections
+                    m2m_failed(e)
+                    m2m = {}
+
             return {
                 "private": private,
-                "columns": reordered_columns,
+                "m2m": m2m,
+                "m2m_sections": row_m2m_sections(
+                    m2m, row_path, str(self.ds.urls.table(database, table))
+                ),
+                "m2m_capped": m2m_capped,
+                "columns": [d[0] for d in display_description],
                 "foreign_key_tables": await self.foreign_key_tables(
                     database, table, pk_values, actor=request.actor
                 ),
@@ -586,7 +641,7 @@ class RowView(BaseView):
                 "custom_table_templates": [
                     f"_table-{to_css_class(database)}-{to_css_class(table)}.html",
                     f"_table-row-{to_css_class(database)}-{to_css_class(table)}.html",
-                    "_table.html",
+                    "_row_fields.html",
                 ],
                 "row_mutation_ui": any(row_action_permissions.values()),
                 "table_page_data": await _table_page_data(
@@ -606,7 +661,7 @@ class RowView(BaseView):
                     request,
                     database=resolved.db.name,
                     table=resolved.table,
-                    row=rows[0],
+                    row=labeled_rows[0],
                 ),
                 "metadata": {},
             }
@@ -625,8 +680,12 @@ class RowView(BaseView):
         if request.url_vars.get("format"):
             # Data formats reject unknown extras; HTML ignores them
             table_extra_registry.validate_requested(extras, ExtraScope.ROW)
+        if renderer_extras:
+            # Any that are not available for rows are skipped when resolved
+            extras.update(renderer_extras)
 
         # Process extras
+        incoming = _shared_within_request(self.incoming_foreign_keys)
         row_extra_context = RowExtraContext(
             datasette=self.ds,
             request=request,
@@ -642,7 +701,12 @@ class RowView(BaseView):
             params=resolved.params,
             extras=extras,
             extra_registry=table_extra_registry,
-            foreign_key_tables=self.foreign_key_tables,
+            # Both extras of the row delete dialog need the incoming foreign
+            # keys and their permission checks: they are worked out once
+            foreign_key_tables=lambda *args, **kwargs: self.foreign_key_tables(
+                *args, incoming_foreign_keys=incoming, **kwargs
+            ),
+            incoming_foreign_keys=incoming,
         )
         data.update(await resolve_row_extras(extras, row_extra_context))
 
@@ -655,14 +719,20 @@ class RowView(BaseView):
             ),
         )
 
-    async def foreign_key_tables(self, database, table, pk_values, *, actor):
+    async def incoming_foreign_keys(self, database, table, pk_values, *, actor):
+        """
+        The foreign keys that reference this row, from tables ``actor`` can
+        view. Empty unless the table has a single-column primary key. Reads
+        the schema and checks permissions, without querying the tables.
+        """
         if len(pk_values) != 1:
             return []
         db = self.ds.databases[database]
-        all_foreign_keys = await db.get_all_foreign_keys()
         foreign_keys = []
         table_permissions = {}
-        for fk in all_foreign_keys[table]["incoming"]:
+        # The same as db.get_all_foreign_keys()[table]["incoming"], from the
+        # cached foreign keys rather than a PRAGMA for every table
+        for fk in await incoming_foreign_keys_for_table(db, table):
             other_table = fk["other_table"]
             if other_table not in table_permissions:
                 table_permissions[other_table] = await self.ds.allowed(
@@ -672,45 +742,91 @@ class RowView(BaseView):
                 )
             if table_permissions[other_table]:
                 foreign_keys.append(fk)
+        return foreign_keys
+
+    async def foreign_key_tables(
+        self, database, table, pk_values, *, actor, incoming_foreign_keys=None
+    ):
+        """
+        Tables with foreign keys that reference this row, with a ``count``
+        of the referencing rows and a ``link`` to them.
+
+        Each count stops at FOREIGN_KEY_TABLES_COUNT_CAP, with
+        ``count_capped`` set if there are more, and the counts run under the
+        facet_time_limit_ms time limit. A timeout gives ``count: None`` for
+        every item.
+        """
+        foreign_keys = await (incoming_foreign_keys or self.incoming_foreign_keys)(
+            database, table, pk_values, actor=actor
+        )
         if len(foreign_keys) == 0:
             return []
-
+        db = self.ds.databases[database]
+        count_cap = FOREIGN_KEY_TABLES_COUNT_CAP
         sql = "select " + ", ".join(
             [
-                "(select count(*) from {table} where {column}=:id)".format(
+                "(select count(*) from (select 1 from {table} where {column}=:id "
+                "limit :count_limit))".format(
                     table=escape_sqlite(fk["other_table"]),
                     column=escape_sqlite(fk["other_column"]),
                 )
                 for fk in foreign_keys
             ]
         )
+        params = {"id": pk_values[0], "count_limit": count_cap + 1}
         try:
-            rows = list(await db.execute(sql, {"id": pk_values[0]}))
+            counts = list(
+                (
+                    await db.execute(
+                        sql,
+                        params,
+                        custom_time_limit=self.ds.capped_time_limit_ms(
+                            self.ds.setting("facet_time_limit_ms")
+                        ),
+                    )
+                ).rows[0]
+            )
         except QueryInterrupted:
             # Almost certainly hit the timeout
-            return []
+            counts = [None] * len(foreign_keys)
 
-        foreign_table_counts = dict(
-            zip(
-                [(fk["other_table"], fk["other_column"]) for fk in foreign_keys],
-                list(rows[0]),
-            )
-        )
         foreign_key_tables = []
-        for fk in foreign_keys:
-            count = (
-                foreign_table_counts.get((fk["other_table"], fk["other_column"])) or 0
-            )
+        for fk, count in zip(foreign_keys, counts):
+            count_capped = count is not None and count > count_cap
+            if count_capped:
+                count = count_cap
             key = fk["other_column"]
             if key.startswith("_"):
                 key += "__exact"
             link = "{}?{}={}".format(
                 self.ds.urls.table(database, fk["other_table"]),
                 key,
-                ",".join(pk_values),
+                ",".join(str(value) for value in pk_values),
             )
-            foreign_key_tables.append({**fk, "count": count, "link": link})
+            foreign_key_tables.append(
+                {**fk, "count": count, "count_capped": count_capped, "link": link}
+            )
         return foreign_key_tables
+
+
+def _shared_within_request(fn):
+    """
+    ``fn``, an ``incoming_foreign_keys()`` method, for the extras of one
+    request: calls with the same arguments share one result, even while
+    they run at the same time. Each caller gets its own list.
+    """
+    results = {}
+
+    async def shared(database, table, pk_values, *, actor):
+        key = (database, table, tuple(pk_values))
+        if key not in results or results[key][0] is not actor:
+            results[key] = (
+                actor,
+                asyncio.ensure_future(fn(database, table, pk_values, actor=actor)),
+            )
+        return list(await asyncio.shield(results[key][1]))
+
+    return shared
 
 
 class RowError(Exception):
@@ -731,7 +847,7 @@ def _truncated_row_flash_label(label):
 async def _row_flash_message(
     datasette, request, action, resolved, row=None, *, refresh_row=False
 ):
-    pk_label = ", ".join(resolved.pk_values)
+    pk_label = ", ".join(key_value_display(value) for value in resolved.pk_values)
     # Mutation permission does not grant access to stored row labels.
     if not await datasette.allowed(
         action="view-table",
@@ -796,36 +912,367 @@ class RowDeleteView(BaseView):
         if not ok:
             return resolved
 
-        # Delete table
+        # An optional JSON body:
+        # {"delete_m2m": [relationship names], "clear_references": [names]}
+        try:
+            data = await _optional_json_body(request)
+        except _BodyError as e:
+            return Response.error([e.message], e.status)
+        if data is not None:
+            if not isinstance(data, dict):
+                return Response.error(["JSON must be a dictionary"])
+            invalid_keys = set(data.keys()) - {"delete_m2m", "clear_references"}
+            if invalid_keys:
+                return Response.error(
+                    ["Invalid keys: {}".format(", ".join(sorted(invalid_keys)))]
+                )
+        has_delete_m2m = data is not None and "delete_m2m" in data
+        has_clear_references = data is not None and "clear_references" in data
+        links = []
+        references = []
+        try:
+            if has_delete_m2m:
+                links = await _m2m_to_delete(
+                    self.ds, request, resolved, data["delete_m2m"]
+                )
+            if has_clear_references:
+                references = await _references_to_clear(
+                    self.ds, request, resolved, data["clear_references"], links
+                )
+        except _BodyError as e:
+            return Response.error([e.message], e.status)
+
         def delete_row(conn):
             check_structured_write_table(conn, resolved.table)
+            # The links and references first, in the same transaction, so a
+            # failure to delete the row leaves them in place
+            for _, relation, near_value in links:
+                check_structured_write_table(conn, relation.junction)
+            for reference in references:
+                check_structured_write_table(conn, reference.table)
+            # The primary key values of each junction row deleted, for
+            # their delete-row events
+            m2m_deleted = {}
+            for name, relation, near_value in links:
+                near = escape_sqlite(relation.near_column)
+                m2m_deleted[name] = delete_rows_returning_pks(
+                    conn, relation.junction, f"{near} = :near", {"near": near_value}
+                )
+            references_cleared = {}
+            updated_pks = {}
+            for reference in references:
+                other_table = escape_sqlite(reference.table)
+                column = escape_sqlite(reference.column)
+                # The primary keys of the rows that change, for their
+                # update-row events
+                pks = sqlite_utils.Database(conn)[reference.table].pks
+                updated_pks[reference.name] = [
+                    list(row)
+                    for row in conn.execute(
+                        "select {} from {} where {} = :value".format(
+                            ", ".join(escape_sqlite(pk) for pk in pks),
+                            other_table,
+                            column,
+                        ),
+                        {"value": reference.value},
+                    )
+                ]
+                cursor = conn.execute(
+                    f"update {other_table} set {column} = null "
+                    f"where {column} = :value",
+                    {"value": reference.value},
+                )
+                references_cleared[reference.name] = cursor.rowcount
             sqlite_utils.Database(conn)[resolved.table].delete(resolved.pk_values)
+            return m2m_deleted, references_cleared, updated_pks
 
         try:
-            await resolved.db.execute_write_fn(delete_row, request=request)
+            (
+                m2m_deleted,
+                references_cleared,
+                updated_pks,
+            ) = await resolved.db.execute_write_fn(delete_row, request=request)
         except Exception as e:  # noqa: BLE001
             # TODO: narrow to expected write errors so Datasette bugs surface as 500s
             return Response.error([str(e)], 400)
+
+        # One event for each junction row deleted, with its own primary key,
+        # as the many-to-many write API does for removed links. Thousands of
+        # links means thousands of events:
+        # https://github.com/simonw/datasette/issues/3141
+        for name, relation, near_value in links:
+            for pks in m2m_deleted.get(name, []):
+                await self.ds.track_event(
+                    DeleteRowEvent(
+                        actor=request.actor,
+                        database=resolved.db.name,
+                        table=relation.junction,
+                        pks=pks,
+                    )
+                )
+
+        # One update-row event for each row whose reference was cleared
+        for reference in references:
+            for pks in updated_pks.get(reference.name, []):
+                await self.ds.track_event(
+                    UpdateRowEvent(
+                        actor=request.actor,
+                        database=resolved.db.name,
+                        table=reference.table,
+                        pks=pks,
+                    )
+                )
 
         await self.ds.track_event(
             DeleteRowEvent(
                 actor=request.actor,
                 database=resolved.db.name,
                 table=resolved.table,
-                pks=resolved.pk_values,
+                pks=resolved.row_pk_values,
             )
         )
 
+        result = {"ok": True}
+        if has_delete_m2m:
+            result["m2m_deleted"] = {
+                name: len(deleted) for name, deleted in m2m_deleted.items()
+            }
+        if has_clear_references:
+            result["references_cleared"] = references_cleared
+
         if request.args.get("_redirect_to_table"):
             table_url = self.ds.urls.table(resolved.db.name, resolved.table)
-            self.ds.add_message(
-                request,
-                await _row_flash_message(self.ds, request, "Deleted", resolved),
-                self.ds.INFO,
-            )
-            return Response.json({"ok": True, "redirect": str(table_url)}, status=200)
+            message = await _row_flash_message(self.ds, request, "Deleted", resolved)
+            num_links = sum(len(deleted) for deleted in m2m_deleted.values())
+            if num_links:
+                message += " and {:,} link{}".format(
+                    num_links, "" if num_links == 1 else "s"
+                )
+            num_cleared = sum(references_cleared.values())
+            if num_cleared:
+                message += ", cleared {:,} reference{}".format(
+                    num_cleared, "" if num_cleared == 1 else "s"
+                )
+            self.ds.add_message(request, message, self.ds.INFO)
+            result["redirect"] = str(table_url)
 
-        return Response.json({"ok": True}, status=200)
+        return Response.json(result, status=200)
+
+
+class _BodyError(Exception):
+    def __init__(self, message, status=400):
+        self.message = message
+        self.status = status
+
+
+async def _optional_json_body(request):
+    """
+    The JSON body of a request, or None if it has none.
+
+    The row delete API ignored its body before it took options, so a body
+    that is not JSON is still ignored: a form post, an empty body, or one
+    with no content type (or another one) that does not parse as a JSON
+    object. A body sent as ``application/json`` (or ``+json``) must be
+    valid JSON.
+    """
+    content_type = request.headers.get("content-type", "").split(";")[0].strip()
+    if content_type in ("application/x-www-form-urlencoded", "multipart/form-data"):
+        return None
+    says_json = content_type == "application/json" or content_type.endswith("+json")
+    try:
+        body = await request.post_body()
+    except PayloadTooLarge as e:
+        raise _BodyError(str(e), 413)
+    if not body.strip():
+        return None
+    try:
+        data = json.loads(body)
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        if not says_json:
+            return None
+        raise _BodyError(f"Invalid JSON: {e}")
+    if not says_json and not isinstance(data, dict):
+        return None
+    return data
+
+
+async def _m2m_to_delete(datasette, request, resolved, delete_m2m):
+    """
+    The junction rows to delete along with a row, for ``delete_m2m``: a list
+    of relationship names, as for ``?_m2m.NAME=`` and the ``m2m`` key of row
+    update. Each one must be a relationship whose links the actor can
+    remove, whether or not the ``m2m`` configuration shows it for the table.
+
+    Returns ``[(name, relation, near_value)]``.
+    """
+    from datasette.views.m2m_write import M2MWriteError, find_editable_relation
+
+    db = resolved.db
+    table = resolved.table
+    if not isinstance(delete_m2m, list) or not all(
+        isinstance(name, str) for name in delete_m2m
+    ):
+        raise _BodyError("delete_m2m must be a list of relationship names")
+    names = list(dict.fromkeys(delete_m2m))
+    if not names:
+        return []
+    if not db.is_mutable:
+        raise _BodyError("Database is immutable", 403)
+    found = []
+    unknown = []
+    not_editable = []
+    for name in names:
+        try:
+            found.append(
+                await find_editable_relation(datasette, request, db, table, name)
+            )
+        except M2MWriteError as e:
+            (unknown if e.status == 404 else not_editable).append(name)
+    if unknown:
+        # What GET /<db>/<table>/-/m2m lists: detected and configured
+        available = await detected_m2m_relations_for_table(
+            datasette, request, db.name, table
+        )
+        available += [
+            d
+            for d in await displayed_m2m_relations_for_table(
+                datasette, request, db.name, table
+            )
+            if d.name not in {a.name for a in available}
+        ]
+        raise _BodyError(
+            "Not a many-to-many relationship of {}: {}. Use one of: {}".format(
+                table,
+                ", ".join(unknown),
+                ", ".join(d.name for d in available if d.editable) or "(none)",
+            )
+        )
+    if not_editable:
+        raise _BodyError(
+            "Cannot delete links through {}: it is {}. Delete those rows on the "
+            "junction table, or list the relationship in the m2m configuration "
+            "for {}".format(
+                ", ".join(not_editable), JUNCTION_REPEATABLE_DESCRIPTION, table
+            )
+        )
+    denied = [d for d in found if not d.can_remove]
+    if denied:
+        raise _BodyError(
+            "Permission denied: need delete-row on {}".format(
+                ", ".join(dict.fromkeys(d.relation.junction for d in denied))
+            ),
+            403,
+        )
+    links = []
+    for item in found:
+        relation = item.relation
+        try:
+            near_value = resolved.row[relation.table_column]
+        except (KeyError, IndexError):
+            raise _BodyError(f"Row has no {relation.table_column} column to link with")
+        links.append((item.name, relation, near_value))
+    return links
+
+
+@dataclass
+class _ReferenceToClear:
+    name: str
+    table: str
+    column: str
+    value: object
+
+
+async def _references_to_clear(datasette, request, resolved, clear_references, links):
+    """
+    The foreign key columns to set to null along with deleting a row, for
+    ``clear_references``: a list of ``table.column`` names. ``links`` are
+    the links that ``delete_m2m`` deletes: their junction rows cannot also
+    be cleared.
+
+    Returns ``[_ReferenceToClear]``.
+    """
+    db = resolved.db
+    table = resolved.table
+    if not isinstance(clear_references, list) or not all(
+        isinstance(name, str) for name in clear_references
+    ):
+        raise _BodyError("clear_references must be a list of table.column names")
+    names = list(dict.fromkeys(clear_references))
+    if not names:
+        return []
+    if not db.is_mutable:
+        raise _BodyError("Database is immutable", 403)
+    # The same references as the foreign_key_details extra: single-column foreign
+    # keys from tables the actor can view
+    details = await reference_clear_details(datasette, db, table, request.actor)
+    can_view = {}
+    available = {}
+    for (other_table, other_column), detail in details.items():
+        if other_table not in can_view:
+            can_view[other_table] = await datasette.allowed(
+                action="view-table",
+                resource=TableResource(database=db.name, table=other_table),
+                actor=request.actor,
+            )
+        if can_view[other_table]:
+            available[detail["reference"]] = (other_table, other_column, detail)
+    deleted = {
+        (relation.junction, relation.near_column): name for name, relation, _ in links
+    }
+    pk_value = resolved.pk_values[0] if len(resolved.pk_values) == 1 else None
+
+    unknown = [name for name in names if name not in available]
+    if unknown:
+        raise _BodyError(
+            "Not a foreign key that references {}: {}. Use one of: {}".format(
+                table,
+                ", ".join(unknown),
+                ", ".join(available) or "(none)",
+            )
+        )
+    both = [name for name in names if available[name][:2] in deleted]
+    if both:
+        raise _BodyError(
+            "Cannot both delete and clear {}: delete_m2m deletes {}".format(
+                ", ".join(both),
+                ", ".join(dict.fromkeys(deleted[available[name][:2]] for name in both)),
+            )
+        )
+    # "Cannot clear reviews.movie_id: it is NOT NULL"
+    blocked = []
+    for name in names:
+        other_table, other_column, detail = available[name]
+        reason = detail["cannot_clear_reason"]
+        if reason == CANNOT_CLEAR_PRIMARY_KEY:
+            blocked.append(
+                f"Cannot clear {name}: it is part of the primary key of "
+                f"{other_table}"
+            )
+        elif reason == CANNOT_CLEAR_NOT_NULL:
+            blocked.append(f"Cannot clear {name}: it is NOT NULL")
+    if blocked:
+        raise _BodyError("; ".join(blocked))
+    denied = [name for name in names if not available[name][2]["can_clear"]]
+    if denied:
+        raise _BodyError(
+            "Permission denied: need update-row on {}".format(
+                ", ".join(dict.fromkeys(available[name][0] for name in denied))
+            ),
+            403,
+        )
+    references = []
+    for name in names:
+        other_table, other_column, _ = available[name]
+        referenced_column = details[(other_table, other_column)]["column"]
+        if referenced_column is None:
+            value = pk_value
+        else:
+            try:
+                value = resolved.row[referenced_column]
+            except (KeyError, IndexError):
+                raise _BodyError(f"Row has no {referenced_column} column")
+        references.append(_ReferenceToClear(name, other_table, other_column, value))
+    return references
 
 
 class RowUpdateView(BaseView):
@@ -835,29 +1282,69 @@ class RowUpdateView(BaseView):
         self.ds = datasette
 
     async def post(self, request):
+        from datasette.views.m2m_write import (
+            M2MWriteError,
+            check_row_m2m_update,
+            prepare_row_m2m,
+            reread_row,
+            row_m2m_events_and_response,
+            write_row_m2m,
+        )
+
+        data = None
         ok, resolved = await _resolve_row_and_check_permission(
             self.ds, request, "update-row"
         )
         if not ok:
-            return resolved
+            if resolved.status != 403:
+                return resolved
+            # A request that only changes links, with m2m and no column
+            # changes, needs view-table and the junction table permissions,
+            # as the link API does - not update-row
+            denied = resolved
+            try:
+                data = await request.json()
+            except (json.JSONDecodeError, PayloadTooLarge):
+                return denied
+            if not (
+                isinstance(data, dict)
+                and "m2m" in data
+                and not data.get("update")
+                and isinstance(data.get("update", {}), dict)
+            ):
+                return denied
+            ok, resolved = await _resolve_row_and_check_permission(
+                self.ds, request, "view-table"
+            )
+            if not ok:
+                return resolved
 
-        try:
-            data = await request.json()
-        except json.JSONDecodeError as e:
-            return Response.error([f"Invalid JSON: {e}"])
-        except PayloadTooLarge as e:
-            return Response.error([str(e)], 413)
+        if data is None:
+            try:
+                data = await request.json()
+            except json.JSONDecodeError as e:
+                return Response.error([f"Invalid JSON: {e}"])
+            except PayloadTooLarge as e:
+                return Response.error([str(e)], 413)
 
         if not isinstance(data, dict):
             return Response.error(["JSON must be a dictionary"])
-        if "update" not in data or not isinstance(data["update"], dict):
+        has_m2m = "m2m" in data
+        # update can be left out of a request that only changes links
+        if not has_m2m and (
+            "update" not in data or not isinstance(data["update"], dict)
+        ):
             return Response.error(["JSON must contain an update dictionary"])
+        if has_m2m and not isinstance(data.get("update", {}), dict):
+            return Response.error(["update must be a dictionary"])
 
-        invalid_keys = set(data.keys()) - {"update", "return", "alter"}
+        invalid_keys = set(data.keys()) - {"update", "return", "alter", "m2m"}
         if invalid_keys:
             return Response.error(["Invalid keys: {}".format(", ".join(invalid_keys))])
 
-        update = data["update"]
+        update = data.get("update") or {}
+        # With m2m, an empty or missing update changes no columns
+        update_columns = bool(update) or not has_m2m
         try:
             update = decode_write_json_row(update)
         except WriteJsonValueError as e:
@@ -880,14 +1367,34 @@ class RowUpdateView(BaseView):
         ):
             return Response.error(["Permission denied for alter-table"], 403)
 
+        plans = []
+        if has_m2m:
+            try:
+                plans = await prepare_row_m2m(
+                    self.ds, request, resolved.db, resolved.table, data["m2m"]
+                )
+                check_row_m2m_update(plans, update, resolved.row)
+            except M2MWriteError as e:
+                return Response.error(e.errors, e.status)
+
         def update_row(conn):
             check_structured_write_table(conn, resolved.table)
-            sqlite_utils.Database(conn)[resolved.table].update(
-                resolved.pk_values, update, alter=alter
-            )
+            if update_columns:
+                sqlite_utils.Database(conn)[resolved.table].update(
+                    resolved.pk_values, update, alter=alter
+                )
+            if not plans:
+                return []
+            # In the same transaction, so a failure here undoes the update.
+            # The row is read again: it may have been deleted since it was
+            # read, which the update alone would not notice if only links
+            # change
+            return write_row_m2m(conn, plans, reread_row(conn, resolved))
 
         try:
-            await resolved.db.execute_write_fn(update_row, request=request)
+            m2m_done = await resolved.db.execute_write_fn(update_row, request=request)
+        except M2MWriteError as e:
+            return Response.error(e.errors, e.status)
         except Exception as e:  # noqa: BLE001
             # TODO: narrow to expected write errors so Datasette bugs surface as 500s
             return Response.error([str(e)], 400)
@@ -908,14 +1415,19 @@ class RowUpdateView(BaseView):
             returned_row = results.dicts()[0]
             result["rows"] = [returned_row]
 
-        await self.ds.track_event(
-            UpdateRowEvent(
-                actor=request.actor,
-                database=resolved.db.name,
-                table=resolved.table,
-                pks=resolved.pk_values,
+        if update_columns:
+            await self.ds.track_event(
+                UpdateRowEvent(
+                    actor=request.actor,
+                    database=resolved.db.name,
+                    table=resolved.table,
+                    pks=resolved.row_pk_values,
+                )
             )
-        )
+        if has_m2m:
+            result["m2m"] = await row_m2m_events_and_response(
+                self.ds, request, m2m_done, resolved.row, resolved.pks
+            )
 
         if request.args.get("_message"):
             self.ds.add_message(

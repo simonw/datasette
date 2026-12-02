@@ -234,6 +234,11 @@ The lookup rules Datasette uses are as follows::
     Index page (/):
         index.html
 
+    Summary line and search results on the index page, also returned by
+    /?_fragment=results:
+        _homepage_summary.html
+        _homepage_results.html
+
     Database page (/mydatabase):
         database-mydatabase.html
         database.html
@@ -260,10 +265,10 @@ The lookup rules Datasette uses are as follows::
         _table-mydatabase-mytable.html
         _table.html
 
-    Table of rows and columns include on row page:
+    List of fields include on row page:
         _table-row-mydatabase-mytable.html
         _table-mydatabase-mytable.html
-        _table.html
+        _row_fields.html
 
 If a table name has spaces or other unexpected characters in it, the template
 filename will follow the same rules as our custom ``<body>`` CSS classes - for
@@ -310,9 +315,14 @@ The default ``base.html`` template provides a ``crumbs`` block inside its naviga
     {{ crumbs.nav(request=request, database=database, table=table) }}
     {% endblock %}
 
-The ``_table.html`` template is included by both the row and the table pages,
-and a list of rows. The default ``_table.html`` template renders them as an
-HTML template and `can be seen here <https://github.com/simonw/datasette/blob/main/datasette/templates/_table.html>`_.
+The ``_table.html`` template is included by the table page, and is passed a
+list of rows. The default ``_table.html`` template renders them as an
+HTML table and `can be seen here <https://github.com/simonw/datasette/blob/main/datasette/templates/_table.html>`_.
+
+The row page instead includes ``_row_fields.html``, which renders the single
+row as a list with one field per line, each with a button to copy its value.
+A ``_table-mydatabase-mytable.html`` template still applies to both pages, so
+it overrides the row page's field list as well as the table page's table.
 
 You can provide a custom template that applies to all of your databases and
 tables, or you can provide custom templates for specific tables using the
@@ -337,6 +347,23 @@ Here is an example of a custom ``_table.html`` template:
             <p>Category: {{ row.display("category_id") }}</p>
         </div>
     {% endfor %}
+
+The :ref:`many-to-many relationships <many_to_many>` that the default template shows as columns at the end of the table are available as ``m2m_columns``, a list with one dictionary per relationship including ``name``, ``label``, ``junction``, ``junction_url`` (the junction table's page, which the default heading links to from "via junction") and ``table`` keys. Each row in ``display_rows`` has a matching ``row.m2m_cells`` list, in the same order, where each cell has the rendered pills for the related rows as ``value`` and the number of related rows as ``total``. The default template gives relationship headers and cells the classes ``m2m-col`` and ``m2m-col-NAME`` and a ``data-m2m="NAME"`` attribute. Ordinary columns use ``col-NAME``, so a real column called ``m2m`` is never mistaken for one:
+
+.. code-block:: jinja
+
+    {% for row in display_rows %}
+        <div data-row="{{ row.row_path }}">
+            <h2>{{ row["title"] }}</h2>
+            {% for m2m_cell in row.m2m_cells %}
+                <p>{{ m2m_columns[loop.index0].label }}: {{ m2m_cell.value }}</p>
+            {% endfor %}
+        </div>
+    {% endfor %}
+
+On the row page, the relationships are available as ``m2m_sections`` - see :ref:`template_context`.
+
+The stable hooks for styling or scripting this markup are the ``m2m-col`` and ``m2m-col-NAME`` classes, the ``data-m2m="NAME"`` attribute and the ``junction_url`` of each relationship. The rest of the markup and CSS for relationships is internal and may change in any release: the pill elements and their classes, the ``--m2m-*`` CSS custom properties, the functions on ``window.datasetteEditTools`` and the attributes and properties that relationship editing adds to ``<datasette-autocomplete>``.
 
 If your custom table template should support Datasette's row editing UI, include
 ``data-row="{{ row.row_path }}"`` on the outer element that represents each row.

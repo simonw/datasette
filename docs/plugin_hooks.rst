@@ -2680,7 +2680,7 @@ The default ``SignedTokenHandler`` uses itsdangerous signed tokens (``dstok_`` p
             actor_id,
             *,
             expires_after=None,
-            restrictions=None
+            restrictions=None,
         ):
             # Store token in database and return token string
             ...

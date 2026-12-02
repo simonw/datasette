@@ -10098,3 +10098,34 @@ def test_reset_and_column_menu_update_remembered_columns(page, datasette_server)
     panel.get_by_role("menuitem", name="Show all columns", exact=True).click()
     expect(page).to_have_url(table_url)
     assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") is None
+
+
+@pytest.mark.playwright
+def test_hiding_a_column_does_not_load_the_page(page, datasette_server):
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.goto(table_url + "?_size=1")
+    page.evaluate("window.notReloaded = true")
+    page.locator('th[data-column="notes"] .column-menu-trigger').click()
+    page.locator("#column-actions-menu").get_by_role(
+        "menuitem", name="Hide this column", exact=True
+    ).click()
+    expect(page.locator('th[data-column="notes"]')).to_have_count(0)
+    expect(page).to_have_url(
+        table_url + "?_size=1&_col=title&_col=metadata&_col=logo&_col=score"
+    )
+    assert page.evaluate("window.notReloaded") is True
+    # Every row lost its cell too
+    assert page.evaluate("""() => Array.from(
+        document.querySelectorAll("table.rows-and-columns tr")
+    ).every(tr => tr.children.length === 5)""")
+    # Links the server wrote with the old columns have the new ones
+    sort = page.locator('th[data-column="title"] a')
+    assert sort.get_attribute("href") == (
+        "/data/projects?_size=1&_sort=title&_col=title&_col=metadata"
+        "&_col=logo&_col=score"
+    )
+    sort.click()
+    expect(page.locator('th[data-column="notes"]')).to_have_count(0)
+    expect(page.locator('th[data-column="title"]')).to_have_count(1)

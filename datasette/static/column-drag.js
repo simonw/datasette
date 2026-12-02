@@ -1,7 +1,7 @@
 /* SPIKE: drag a table heading by its handle to move the whole column. The
    other columns slide aside as it passes them, and a red strip on the left
-   of the screen hides the column. Dropping goes to the ?_col= URL for the
-   new columns, see applyColumnOrder() in table.js. */
+   of the screen hides the column. Dropping moves or removes the column's
+   cells without loading the page again, see showColumns() in table.js. */
 (function () {
   var REMOVE_ZONE_WIDTH = 96;
   var SCROLL_EDGE = 60;
@@ -283,15 +283,15 @@
     }
     d.zone.classList.remove("is-shown");
     setTimeout(function () {
+      cleanUp(d);
+      // Synchronously after cleanUp(), so the columns never flash back
       if (changed) {
-        applyColumnOrder(
+        showColumns(
           order.map(function (i) {
             return columnValueForHeader(d.ths[i]);
           }),
         );
-        return;
       }
-      cleanUp(d);
     }, 170);
   }
 

@@ -483,7 +483,9 @@ function buildColumnActionItems(manager, th, options) {
       onClick: function (ev) {
         if (!window._columnChooserData) return;
         ev.preventDefault();
-        applyColumnOrder(
+        // Not back to the heading, which is about to go
+        if (window.DatasetteMenu) window.DatasetteMenu.close();
+        showColumns(
           shownColumnValues().filter(function (value) {
             return value !== column;
           }),
@@ -1312,14 +1314,13 @@ function resetColumnLayout() {
   location.href = showAllColumnsUrl();
 }
 
-/** Go to this page showing exactly cols, in order, and remember them:
-    ?_col= values for the table's own columns and its relationship columns.
-    ?_col= is the complete list of columns to show, so there is none for the
-    default columns in their default order, and a single empty one for no
-    columns */
-function applyColumnOrder(cols) {
+/** The query string that shows exactly cols, in order: ?_col= values for
+    the table's own columns and its relationship columns. ?_col= is the
+    complete list of columns to show, so there is none for the default
+    columns in their default order, and a single empty one for no columns.
+    Without ?_next= unless keepPage is true. Returns {query, isDefault} */
+function columnOrderQuery(cols, keepPage) {
   var data = window._columnChooserData;
-  if (!data) return;
   var relationships = data.relationships || { choices: [], default: [] };
   var defaultOrder = data.allColumns
     .filter(function (col) {
@@ -1327,7 +1328,7 @@ function applyColumnOrder(cols) {
     })
     .concat(relationships.default);
   var params = new URLSearchParams(location.search);
-  ["_col", "_nocol", "_next"].forEach(function (key) {
+  ["_col", "_nocol"].concat(keepPage ? [] : ["_next"]).forEach(function (key) {
     params.delete(key);
   });
   var isDefault =
@@ -1340,10 +1341,226 @@ function applyColumnOrder(cols) {
       params.append("_col", col);
     });
   }
-  saveColumnLayout(isDefault ? null : cols);
   var qs = params.toString();
-  location.href = qs ? "?" + qs : location.pathname;
+  return { query: qs ? "?" + qs : "", isDefault: isDefault };
 }
+
+/** Go to this page showing exactly cols, in order, and remember them */
+function applyColumnOrder(cols) {
+  if (!window._columnChooserData) return;
+  var result = columnOrderQuery(cols);
+  saveColumnLayout(result.isDefault ? null : cols);
+  location.href = result.query || location.pathname;
+}
+
+/* Changing columns without loading the page again
+
+   When the new columns are all already on the page, in any order, their
+   cells are moved or removed where they are and the address bar gets the
+   URL for them. The links and forms on the page were written by the server
+   with the columns it showed, so the same-table ones are given the new
+   columns as well: those whose ?_col= and ?_nocol= are a set of columns this
+   page has shown, which leaves the ones that ask for something else alone,
+   such as "Show all columns". */
+var shownColumnParamSets = null;
+var columnsChangedInPlace = false;
+
+function columnParamsKey(params) {
+  return JSON.stringify([params.getAll("_col"), params.getAll("_nocol")]);
+}
+
+function rememberShownColumnParams() {
+  if (!shownColumnParamSets) shownColumnParamSets = new Set();
+  shownColumnParamSets.add(
+    columnParamsKey(new URLSearchParams(location.search)),
+  );
+}
+
+function isThisTablePath(pathname) {
+  return (
+    pathname === location.pathname ||
+    pathname.indexOf(location.pathname + ".") === 0
+  );
+}
+
+/** Give a URL for this table the columns in the address bar, if it was
+    written for columns this page has shown. Returns the new URL or null */
+function withCurrentColumns(href) {
+  if (!shownColumnParamSets) return null;
+  var url;
+  try {
+    url = new URL(href, location.href);
+  } catch (err) {
+    return null;
+  }
+  if (url.origin !== location.origin || !isThisTablePath(url.pathname)) {
+    return null;
+  }
+  if (!shownColumnParamSets.has(columnParamsKey(url.searchParams))) {
+    return null;
+  }
+  var current = new URLSearchParams(location.search);
+  if (columnParamsKey(url.searchParams) === columnParamsKey(current)) {
+    return null;
+  }
+  url.searchParams.delete("_col");
+  url.searchParams.delete("_nocol");
+  current.getAll("_col").forEach(function (value) {
+    url.searchParams.append("_col", value);
+  });
+  current.getAll("_nocol").forEach(function (value) {
+    url.searchParams.append("_nocol", value);
+  });
+  return url.pathname + url.search + url.hash;
+}
+
+function updateLinkColumns(a) {
+  var href = withCurrentColumns(a.href);
+  if (href) a.setAttribute("href", href);
+}
+
+function updateFormColumns(form) {
+  var action = form.getAttribute("action") || location.pathname;
+  var url;
+  try {
+    url = new URL(action, location.href);
+  } catch (err) {
+    return;
+  }
+  if (!isThisTablePath(url.pathname)) return;
+  if ((form.getAttribute("method") || "get").toLowerCase() !== "get") return;
+  var inputs = Array.from(
+    form.querySelectorAll(
+      'input[type="hidden"][name="_col"], input[type="hidden"][name="_nocol"]',
+    ),
+  );
+  var fields = new URLSearchParams();
+  inputs.forEach(function (input) {
+    fields.append(input.name, input.value);
+  });
+  if (!shownColumnParamSets.has(columnParamsKey(fields))) return;
+  var current = new URLSearchParams(location.search);
+  if (columnParamsKey(fields) === columnParamsKey(current)) return;
+  inputs.forEach(function (input) {
+    input.remove();
+  });
+  ["_col", "_nocol"].forEach(function (name) {
+    current.getAll(name).forEach(function (value) {
+      var input = document.createElement("input");
+      input.type = "hidden";
+      input.name = name;
+      input.value = value;
+      form.appendChild(input);
+    });
+  });
+}
+
+function updatePageColumns() {
+  document.querySelectorAll("a[href]").forEach(updateLinkColumns);
+  document.querySelectorAll("form").forEach(updateFormColumns);
+}
+
+/** Show exactly cols, in order, without loading the page again, and
+    remember them. Returns false, changing nothing, if any of them is not on
+    the page: the server has to send its cells */
+function showColumnsInPlace(cols) {
+  var table = document.querySelector("table.rows-and-columns");
+  if (!table || !table.tHead || !window._columnChooserData) return false;
+  // Stacked cards are labelled by position, so they need the server
+  if (stackedLayout.matches) return false;
+  var ths = Array.from(table.tHead.rows[0].cells);
+  var fixed = [];
+  var byValue = {};
+  ths.forEach(function (th, i) {
+    var value = columnValueForHeader(th);
+    if (value === null) fixed.push(i);
+    else byValue[value] = i;
+  });
+  var missing = cols.some(function (col) {
+    return !Object.prototype.hasOwnProperty.call(byValue, col);
+  });
+  if (missing) return false;
+  var order = fixed.concat(
+    cols.map(function (col) {
+      return byValue[col];
+    }),
+  );
+  Array.from(table.rows).forEach(function (row) {
+    var cells = Array.from(row.children);
+    if (cells.length !== ths.length) return;
+    order.forEach(function (i) {
+      row.appendChild(cells[i]);
+    });
+    cells.forEach(function (cell, i) {
+      if (order.indexOf(i) === -1) cell.remove();
+    });
+  });
+  rememberShownColumnParams();
+  var result = columnOrderQuery(cols, true);
+  saveColumnLayout(result.isDefault ? null : cols);
+  history.replaceState(
+    history.state,
+    "",
+    (result.query || location.pathname) + location.hash,
+  );
+  rememberShownColumnParams();
+  columnsChangedInPlace = true;
+  updatePageColumns();
+  table.dispatchEvent(
+    new CustomEvent("datasette-columns-changed", {
+      bubbles: true,
+      detail: { columns: cols },
+    }),
+  );
+  return true;
+}
+
+/** Show exactly cols, in order, in place if possible, otherwise by going to
+    the URL for them */
+function showColumns(cols) {
+  if (!showColumnsInPlace(cols)) applyColumnOrder(cols);
+}
+
+// Links and forms added to the page after a change, such as by a plugin,
+// get the new columns when they are used
+document.addEventListener(
+  "pointerdown",
+  function (ev) {
+    if (!columnsChangedInPlace) return;
+    var a = ev.target.closest && ev.target.closest("a[href]");
+    if (a) updateLinkColumns(a);
+  },
+  true,
+);
+document.addEventListener(
+  "click",
+  function (ev) {
+    if (!columnsChangedInPlace) return;
+    var a = ev.target.closest && ev.target.closest("a[href]");
+    if (a) updateLinkColumns(a);
+  },
+  true,
+);
+document.addEventListener(
+  "submit",
+  function (ev) {
+    if (columnsChangedInPlace) updateFormColumns(ev.target);
+  },
+  true,
+);
+// The stacked layout of narrow screens labels each column by its position,
+// in rules the server wrote for the columns it showed
+var stackedLayout = window.matchMedia("(max-width: 576px)");
+function onStackedLayoutChange() {
+  if (columnsChangedInPlace && stackedLayout.matches) location.reload();
+}
+if (stackedLayout.addEventListener) {
+  stackedLayout.addEventListener("change", onStackedLayoutChange);
+} else if (stackedLayout.addListener) {
+  stackedLayout.addListener(onStackedLayoutChange);
+}
+// Not every browser reports the change, so check on resize as well
+window.addEventListener("resize", onStackedLayoutChange);
 
 /** Open the column-chooser web component */
 function openColumnChooser() {
@@ -1371,7 +1588,7 @@ function openColumnChooser() {
     columns: items,
     selected: shown,
     relationships: relationships.choices,
-    onApply: applyColumnOrder,
+    onApply: showColumns,
     // Only when there is something to go back from
     onReset:
       shouldShowShowAllColumns() || savedColumnLayout()

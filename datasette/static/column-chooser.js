@@ -15,6 +15,8 @@ class ColumnChooser extends HTMLElement {
     this._savedItems = null;
     this._savedChecked = null;
     this._onApply = null;
+    // Relationship columns: {value: {label, via}}
+    this._labels = new Map();
   }
 
   connectedCallback() {
@@ -28,6 +30,7 @@ class ColumnChooser extends HTMLElement {
           <div class="list-toolbar">
             <button class="select-all">Select all</button>
             <button class="deselect-all">Deselect all</button>
+            <button class="reset-columns" hidden>Reset to default</button>
           </div>
           <div class="modal-body list-wrap">
             <ul class="drag-list"></ul>
@@ -45,6 +48,7 @@ class ColumnChooser extends HTMLElement {
     this._dragList = this.querySelector(".drag-list");
     this._selectAllBtn = this.querySelector(".select-all");
     this._deselectAllBtn = this.querySelector(".deselect-all");
+    this._resetBtn = this.querySelector(".reset-columns");
     this._cancelBtn = this.querySelector(".modal-btn-ghost");
     this._applyBtn = this.querySelector(".modal-btn-primary");
     this._countEl = this.querySelector(".modal-meta");
@@ -53,6 +57,10 @@ class ColumnChooser extends HTMLElement {
     // Event listeners
     this._selectAllBtn.addEventListener("click", () => this._selectAll());
     this._deselectAllBtn.addEventListener("click", () => this._deselectAll());
+    this._resetBtn.addEventListener("click", () => {
+      this._modal.close();
+      if (this._onReset) this._onReset();
+    });
     this._cancelBtn.addEventListener("click", () =>
       this._modal.requestClose("cancel"),
     );
@@ -77,12 +85,19 @@ class ColumnChooser extends HTMLElement {
    * @param {Object} opts
    * @param {string[]} opts.columns - All available column names, in display order.
    * @param {string[]} opts.selected - Column names that should be pre-checked.
+   * @param {{value: string, label: string, via: string}[]} [opts.relationships] -
+   *   Relationship columns among opts.columns, by value, such as m2m:movie_actors,
+   *   shown with their label and a muted "via" note.
    * @param {function(string[]): void} opts.onApply - Called with the selected columns in order when Apply is clicked.
+   * @param {function(): void} [opts.onReset] - If given, a "Reset to default" button is shown, and this is called when it is clicked.
    */
-  open({ columns, selected = [], onApply }) {
+  open({ columns, selected = [], relationships = [], onApply, onReset }) {
     this._items = [...columns];
     this._checked = new Set(selected);
+    this._labels = new Map(relationships.map((r) => [r.value, r]));
     this._onApply = onApply || null;
+    this._onReset = onReset || null;
+    this._resetBtn.hidden = !this._onReset;
 
     // Save state for cancel/restore
     this._savedItems = [...this._items];
@@ -129,15 +144,21 @@ class ColumnChooser extends HTMLElement {
             <input type="checkbox" ${this._checked.has(col) ? "checked" : ""}>
           </span>
           <span class="drag-item-label"></span>
+          <span class="drag-item-via"></span>
         </label>
       `;
+      const relationship = this._labels.get(col);
+      const label = relationship ? relationship.label : col;
       const handle = dragReorder.createHandle({
-        label: `Reorder ${col}`,
+        label: `Reorder ${label}`,
       });
       handle.classList.add("drag-handle");
       li.prepend(handle);
 
-      li.querySelector(".drag-item-label").textContent = col;
+      li.querySelector(".drag-item-label").textContent = label;
+      const via = li.querySelector(".drag-item-via");
+      if (relationship) via.textContent = relationship.via;
+      else via.remove();
 
       li.querySelector("input").addEventListener("change", (e) => {
         e.target.checked ? this._checked.add(col) : this._checked.delete(col);

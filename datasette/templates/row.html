@@ -7,7 +7,7 @@
 {% if row_mutation_ui %}
 <script>window._datasetteTableData = {{ table_page_data|tojson }};</script>
 {#- The row edit dialog searches the other table to add many-to-many links #}
-{% if table_page_data.foreignKeys or (m2m_sections or [])|selectattr("can_add")|list %}
+{% if table_page_data.foreignKeys or related_rows.sections|selectattr("kind", "equalto", "m2m")|selectattr("can_add")|list %}
 <script type="module" src="{{ static('autocomplete.js') }}"></script>
 {% endif %}
 {#- The editing dialogs are loaded with data-ds-module when their buttons are clicked #}
@@ -45,24 +45,21 @@
 
 {% include custom_table_templates %}
 
-{% if m2m_sections or m2m_capped or referenced_by.sections or referenced_by.empty %}
+{% if related_rows.sections or related_rows.empty_names %}
 <section class="row-m2m">
     <h2>Related rows</h2>
-    {% if m2m_capped %}{% include "_m2m_capped.html" %}{% endif %}
-    {% for section in m2m_sections %}
+    {% for section in related_rows.sections %}
+    {% if section.kind == "m2m" %}
     <div class="row-m2m-relationship {{ section.css_class }}" data-m2m="{{ section.name }}" data-row-path="{{ section.row_path }}" data-m2m-table="{{ section.table }}" data-m2m-junction="{{ section.junction }}" data-m2m-can-add="{{ 1 if section.can_add else 0 }}" data-m2m-can-remove="{{ 1 if section.can_remove else 0 }}" data-m2m-can-update="{{ 1 if section.can_update else 0 }}" data-m2m-write-path="{{ section.write_path_template.replace("{row_path}", section.row_path) }}"{% if section.entry %} data-m2m-total="{{ section.entry.total }}"{% endif %}>
-        <h3><span class="row-m2m-label">{{ section.label }}</span> {% if section.entry and section.entry.junction_rows_url %}<a class="row-m2m-via" href="{{ section.entry.junction_rows_url }}">through {{ section.junction }}</a>{% else %}<span class="row-m2m-via">through {{ section.junction }}</span>{% endif %}{% if section.entry and section.entry.total %} <a class="row-m2m-total" href="{{ section.entry.url }}">{{ section.total_text }}</a>{% endif %}</h3>
-        <div class="row-m2m-items m2m-col" data-m2m="{{ section.name }}" data-row-path="{{ section.row_path }}">{{ section.html }}</div>
+    {% else %}
+    <div class="row-m2m-relationship row-m2m-reference" data-referenced-by="{{ section.table }}" data-referenced-by-column="{{ section.column }}">
+    {% endif %}
+        <h3><span class="row-m2m-label">{{ section.label }}</span> {% if section.via_url %}<a class="row-m2m-via" href="{{ section.via_url }}">{{ section.via }}</a>{% else %}<span class="row-m2m-via">{{ section.via }}</span>{% endif %}{% if section.total_url %} <a class="row-m2m-total" href="{{ section.total_url }}">{{ section.total_text }}</a>{% endif %}</h3>
+        {% if section.kind == "m2m" %}<div class="row-m2m-items m2m-col" data-m2m="{{ section.name }}" data-row-path="{{ section.row_path }}">{{ section.html }}</div>{% else %}{{ section.html }}{% endif %}
     </div>
     {% endfor %}
-    {% for other in referenced_by.sections %}
-    <div class="row-m2m-relationship row-m2m-reference" data-referenced-by="{{ other.other_table }}" data-referenced-by-column="{{ other.other_column }}">
-        <h3><span class="row-m2m-label">{{ other.other_table }}</span> <span class="row-m2m-via">where {{ other.other_column }} = this</span> <a class="row-m2m-total" href="{{ other.link }}">{% if other.count is none %}all rows{% else %}{{ "{:,}".format(other.count) }}{% if other.count_capped %}+{% endif %} total{% endif %}</a></h3>
-        {% if other.pills %}<span class="m2m-items">{% for pill in other.pills %}<a class="m2m-item" href="{{ pill.url }}" title="{{ pill.label }}">{{ pill.label }}</a>{% endfor %}</span>{% endif %}
-    </div>
-    {% endfor %}
-    {% if referenced_by.empty %}
-    {% set names = referenced_by.empty_names %}
+    {% if related_rows.empty_names %}
+    {% set names = related_rows.empty_names %}
     <p class="row-m2m-empty-references">No {% if names|length > 1 %}{{ names[:-1]|join(", ") }} or {% endif %}{{ names[-1] }} rows point here</p>
     {% endif %}
 </section>

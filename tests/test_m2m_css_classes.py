@@ -53,14 +53,24 @@ async def test_table_classes_do_not_collide(ds):
     assert real2.get_text() == "real m2m-post_tags value"
     assert "data-m2m" not in real2.attrs
     relationship = soup.select_one('tr[data-row="1"] td[data-m2m="post_tags"]')
-    assert relationship["class"] == ["m2m-col", "m2m-col-post_tags"]
+    assert relationship["class"] == ["relationship-col", "m2m-col", "m2m-col-post_tags"]
     header = soup.select_one('th[data-m2m="post_tags"]')
-    assert header["class"] == ["m2m-col", "m2m-col-post_tags"]
+    assert header["class"] == ["relationship-col", "m2m-col", "m2m-col-post_tags"]
     # No relationship element has a real column's class
     assert not soup.select("[data-m2m].col-m2m")
-    # The mobile card label for the relationship only matches its cells
+    # The mobile card labels are by position: the relationship's is its own,
+    # and the real column called m2m-post_tags keeps its name
     style = "".join(s.get_text() for s in soup.select("style"))
-    assert 'td[data-m2m="post_tags"]:before' in style
+    position = [
+        th.get("data-m2m") or th.get("data-column") for th in soup.select("thead th")
+    ]
+    relationship = position.index("post_tags") + 1
+    real = position.index("m2m-post_tags") + 1
+    assert (
+        f'td:nth-of-type({relationship}):before {{ content: "tags (via post_tags)"; }}'
+        in style
+    )
+    assert f'td:nth-of-type({real}):before {{ content: "m2m-post_tags"; }}' in style
     assert "td.col-m2m" not in style
 
 

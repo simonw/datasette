@@ -6,19 +6,17 @@ from datasette.column_types import SQLiteType
 from datasette.database import QueryInterrupted
 from datasette.extras import Extra, ExtraExample, ExtraRegistry, ExtraScope, Provider
 from datasette.facets import M2MFacet, start_suggest_deadline
+from datasette.incoming_columns import incoming_cells_for_rows
 from datasette.labels import label_info
 from datasette.m2m import (
     M2M_PREFIX,
     M2M_ROW_DEFAULT_SIZE,
     M2M_TABLE_DEFAULT_SIZE,
-    M2MCapped,
     M2MUnavailable,
-    boolean_arg,
     detected_m2m_relations_for_table,
     displayed_m2m_relations_for_table,
     incoming_foreign_key_details,
     m2m_data_for_rows,
-    m2m_detected_count,
     m2m_display_available,
     m2m_failed,
     m2m_filter_ui,
@@ -27,8 +25,13 @@ from datasette.m2m import (
     m2m_through_for_rows,
     row_paths_for_rows,
 )
-from datasette.m2m_html import attach_m2m_cells
+from datasette.m2m_html import m2m_cells_for_rows
 from datasette.plugins import pm
+from datasette.relationship_columns import (
+    relationship_column_choices,
+    table_columns,
+    table_relationships,
+)
 from datasette.resources import DatabaseResource, TableResource
 from datasette.utils import (
     await_me_maybe,
@@ -1568,11 +1571,6 @@ async def reference_clear_details(datasette, db, table, actor):
     return details
 
 
-def m2m_disabled(request):
-    "True if ?_nom2m=1 asks for no many-to-many relationships"
-    return boolean_arg(request, "_nom2m")
-
-
 class M2MExtra(Extra):
     name = "m2m"
     description = (
@@ -1599,7 +1597,7 @@ class M2MExtra(Extra):
     expensive = True
 
     async def resolve(self, context):
-        if getattr(context, "is_view", False) or m2m_disabled(context.request):
+        if getattr(context, "is_view", False):
             return {}
         default_size = (
             M2M_ROW_DEFAULT_SIZE
@@ -1609,6 +1607,18 @@ class M2MExtra(Extra):
         size = m2m_size_from_request(context.request, default_size)
         full = m2m_full_from_request(context.request)
         try:
+            # ?_col= and ?_nocol= choose the table page's columns
+            relationships = selected = None
+            if context.scope == ExtraScope.TABLE:
+                relationships = await table_relationships(
+                    context.datasette,
+                    context.request,
+                    context.db,
+                    context.table_name,
+                )
+                selected = await relationships.chosen_m2m()
+                if selected == []:
+                    return {}
             data = await m2m_data_for_rows(
                 context.datasette,
                 context.request,
@@ -1617,15 +1627,10 @@ class M2MExtra(Extra):
                 context.rows,
                 context.pks,
                 size,
+                displayed_relations=selected,
                 full=full,
             )
-            if isinstance(data, M2MUnavailable):
-                return data
-            # Only the first relationships were included, see m2m_capped
-            capped = await m2m_detected_count(
-                context.datasette, context.db.name, context.table_name
-            )
-            return M2MCapped(data, capped) if capped else data
+            return data
         except BadRequest:
             raise
         except Exception as e:  # noqa: BLE001
@@ -1648,8 +1653,9 @@ class M2MThroughExtra(Extra):
         "of them, with ``links_truncated`` set to ``true`` if there are more. "
         "This extra is ``null`` without exactly one ``?_m2m.J=value`` filter, "
         "or if the junction table has no extra columns. If reading the links "
-        "takes longer than ``facet_time_limit_ms`` or fails, or SQLite lacks "
-        "its JSON functions, it is ``{}`` and the response has an "
+        "runs out of the ``relationship_time_limit_ms`` that the request's "
+        "relationships share, or fails, or SQLite lacks its JSON functions, "
+        "it is ``{}`` and the response has an "
         "``m2m_through_error`` message."
     )
     example = ExtraExample(
@@ -1689,37 +1695,97 @@ class M2MThroughExtra(Extra):
         )
 
 
-class M2MColumnsExtra(Extra):
-    name = "m2m_columns"
+class TableColumnsExtra(Extra):
+    name = "table_columns"
     description = (
-        "Many-to-many relationships shown as extra columns at the end of the "
-        "HTML table. Each display row gets a matching ``m2m_cells`` list."
+        "Every column of the HTML table, in order: the table's own columns, "
+        "its many-to-many relationships and the tables with an indexed foreign "
+        "key that points at it, mixed in the order ``?_col=`` gives. Each "
+        "column has a ``kind`` - ``col``, ``m2m`` or ``ref`` - its ``?_col=`` "
+        "``value``, a ``label`` and ``via``, such as ``people`` and ``via "
+        "movie_actors``, and its ``header``: the display column, or the "
+        "relationship. Each display row gets a matching ``table_cells`` list "
+        "of ``kind`` and ``cell``."
     )
     scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
     # Contains markupsafe values - not JSON serializable
     public = False
 
     async def resolve(self, context, m2m, display_columns_and_rows):
-        columns = _M2MColumns(
-            attach_m2m_cells(
-                m2m,
-                display_columns_and_rows["rows"],
-                str(
-                    context.datasette.urls.table(
-                        context.database_name, context.table_name
-                    )
-                ),
-            )
+        display_rows = display_columns_and_rows["rows"]
+        m2m_headers, m2m_cells = m2m_cells_for_rows(
+            m2m,
+            display_rows,
+            str(
+                context.datasette.urls.table(context.database_name, context.table_name)
+            ),
         )
-        # For the table page's note, as m2m_capped
-        columns.capped = getattr(m2m, "capped", None)
+        incoming_headers, incoming_cells = [], [[] for _ in display_rows]
+        if not context.is_view:
+            incoming_headers, incoming_cells = await _or_on_failure(
+                incoming_cells_for_rows(
+                    context.datasette,
+                    context.request,
+                    context.db,
+                    context.table_name,
+                    context.rows,
+                ),
+                (incoming_headers, incoming_cells),
+                "find the tables that point at this one",
+            )
+        columns = table_columns(
+            context.request,
+            display_columns_and_rows["columns"],
+            display_rows,
+            m2m_headers,
+            m2m_cells,
+            incoming_headers,
+            incoming_cells,
+        )
         return columns
 
 
-class _M2MColumns(list):
-    "The m2m_columns extra, with the m2m extra's capped"
+class RelationshipColumnChoicesExtra(Extra):
+    name = "relationship_column_choices"
+    description = (
+        'For the "Choose columns" dialog: ``choices``, every relationship '
+        "column that can be shown with ``?_col=``, the shown ones first, "
+        "each with its ``value``, ``label``, ``via`` and whether it is "
+        "``checked``, and ``default``, the values of the columns shown "
+        "without ``?_col=``."
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+    public = False
 
-    capped = None
+    async def resolve(self, context, table_columns):
+        if context.is_view:
+            return None
+        return await _or_on_failure(
+            relationship_column_choices(
+                context.datasette,
+                context.request,
+                context.db,
+                context.table_name,
+                table_columns,
+            ),
+            None,
+            "list the relationship columns",
+        )
+
+
+async def _or_on_failure(awaitable, default, what):
+    """
+    The result of ``awaitable``, or ``default`` if it fails, which is logged
+    with ``m2m_failed()``: the page renders without what it was for, as it
+    does without the m2m columns. ``BadRequest`` is raised again.
+    """
+    try:
+        return await awaitable
+    except BadRequest:
+        raise
+    except Exception as e:  # noqa: BLE001
+        m2m_failed(e, what)
+        return default
 
 
 class ExtrasExtra(Extra):
@@ -1811,7 +1877,8 @@ TABLE_EXTRA_BUNDLES = {
         "form_hidden_args",
         "set_column_type_ui",
         "set_label_column_ui",
-        "m2m_columns",
+        "table_columns",
+        "relationship_column_choices",
         "m2m_filters",
     ]
 }
@@ -1862,7 +1929,8 @@ TABLE_EXTRA_CLASSES = [
     FormHiddenArgsExtra,
     M2MExtra,
     M2MThroughExtra,
-    M2MColumnsExtra,
+    TableColumnsExtra,
+    RelationshipColumnChoicesExtra,
     M2MFiltersExtra,
 ]
 
@@ -1872,19 +1940,11 @@ table_extra_registry = ExtraRegistry(TABLE_EXTRA_CLASSES)
 
 def _with_m2m_error(resolved):
     # A failed m2m extra is {}, with the reason as a top-level m2m_error,
-    # and the same for m2m_through as m2m_through_error. An m2m extra that
-    # has only the first of the table's relationships has the number
-    # detected as a top-level m2m_capped, which the table page also gets
-    # from the m2m_columns extra
+    # and the same for m2m_through as m2m_through_error
     for name in ("m2m", "m2m_through"):
         error = getattr(resolved.get(name), "error", None)
         if error:
             resolved[f"{name}_error"] = error
-    capped = getattr(resolved.get("m2m"), "capped", None) or getattr(
-        resolved.get("m2m_columns"), "capped", None
-    )
-    if capped:
-        resolved["m2m_capped"] = capped
     return resolved
 
 

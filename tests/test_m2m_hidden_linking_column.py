@@ -39,7 +39,13 @@ async def ds():
     return ds
 
 
-QUERIES = ("", "&_nocol=slug", "&_col=title", "&_col=id")
+# ?_col= is the complete list of columns, so it lists the relationship too
+QUERIES = (
+    "",
+    "&_nocol=slug",
+    "&_col=title&_col=m2m:slug_tags",
+    "&_col=id&_col=m2m:slug_tags",
+)
 
 
 @pytest.mark.asyncio

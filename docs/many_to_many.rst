@@ -67,7 +67,7 @@ See :ref:`many_to_many_detection` for the exact rules, :ref:`many_to_many_repeat
 Seeing related rows
 -------------------
 
-On the table page, each relationship is shown as a column at the end of the table, headed with the related table and the junction table, such as "people via movie_actors". Each cell shows up to 5 related rows as pills, each linking to the related row's page. If a row has more related rows than that, the cell ends with an "N total" link to all of them.
+On the table page, each relationship is shown as a column after the table's own columns, headed with the related table and the junction table, such as "people via movie_actors". Each cell shows up to 5 related rows as pills, each linking to the related row's page. If a row has more related rows than that, the cell ends with an "N total" link to all of them.
 
 If the junction table has extra columns, each link is shown as a **split pill**: the related row's label on the left, and on the right the link's values, such as ``Sigourney Weaver | Ripley``, linking to the junction table row that holds them.
 
@@ -79,7 +79,7 @@ On the row page, a "Related rows" section has a heading for each relationship, f
 
 Here ``movie_crew`` is a junction table with three extra columns, so its pills show two values and "+1", and ``reviews`` is a :ref:`repeatable junction table <many_to_many_repeatable>` in which popcorn_pat has reviewed Alien twice, so popcorn_pat has two pills but is counted once in "2 total".
 
-Add ``?_m2m_size=N`` to the URL to show a different number of related rows, or ``?_nom2m=1`` to hide them.
+Add ``?_m2m_size=N`` to the URL to show a different number of related rows. Choose which relationship columns a table page shows with :ref:`?_col= and ?_nocol= <json_api_table_arguments>`, or the "Columns" button.
 
 See :ref:`many_to_many_table_page`, :ref:`many_to_many_row_page`, :ref:`many_to_many_pill_columns` and :ref:`many_to_many_changing`.
 
@@ -162,7 +162,7 @@ See :ref:`many_to_many_creating` for the junction tables that are created and th
 Configuration
 -------------
 
-Relationships are shown without any configuration, up to 10 for each table: the first 10 that are detected, see :ref:`many_to_many_detection_limit`. The ``m2m`` table configuration key turns them off for a table, with ``false``, or lists exactly which ones to show, in order, however many there are:
+Relationships are shown without any configuration, up to 10 for each table: the first 10 that are detected, see :ref:`at most 10 relationships for each table <many_to_many_detection_limit>`. The ``m2m`` table configuration key turns them off for a table, with ``false``, or lists exactly which ones to show, in order, however many there are:
 
 .. [[[cog
     from metadata_doc import config_example
@@ -306,7 +306,7 @@ At most 10 relationships for each table
 
 A table without an ``m2m`` configuration list shows at most 10 relationships: the first 10 that are detected, in the order of their junction tables' names, counting a :ref:`self-referential junction table <many_to_many_self_referential>` as two, one for each direction. One of those 10 that cannot be shown, for example because the actor cannot view its related table, is not replaced by the next one, so fewer than 10 may be shown.
 
-The others are not shown, just as if a configuration list had left them out. They are not columns on the table page, sections on the row page, entries in the ``m2m`` extra or fields in the row edit and insert dialogs, but ``?_m2m.`` filters, ``?_facet_m2m=``, the filter form's "Related tables", the write APIs and the delete row dialog work with them as before, and ``GET /<database>/<table>/-/m2m`` and the alter table dialog list them as not shown. The table and row pages say how many relationships were detected, and the ``m2m`` extra has an :ref:`m2m_capped <json_api_m2m_extra>` key with that number. The number counts every relationship detected from the database schema, including any that the actor cannot see or that are not shown for another reason.
+The others are not shown, just as if a configuration list had left them out. They are not columns on the table page, sections on the row page, entries in the ``m2m`` extra or fields in the row edit and insert dialogs, but ``?_m2m.`` filters, ``?_facet_m2m=``, the filter form's "Related tables", the write APIs and the delete row dialog work with them as before, and ``GET /<database>/<table>/-/m2m`` and the alter table dialog list them as not shown. A relationship beyond the first 10 can still be shown as a table page column by listing it in :ref:`?_col= <table_arguments>`, such as ``?_col=m2m:j11``.
 
 To show more than 10, or to choose which ones are shown, list them in the :ref:`m2m table configuration <table_configuration_m2m>`.
 
@@ -387,7 +387,7 @@ The extra columns of links through a :ref:`repeatable junction table <many_to_ma
 Configuring relationships
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The ``m2m`` table configuration key controls which relationships are shown for a table. Without it a table shows the first 10 that are detected, see :ref:`many_to_many_detection_limit`. Set it to ``false`` to show none, or to a list of relationship names to show exactly those, in that order, however many there are, with optional labels and :ref:`pill columns <many_to_many_pill_columns>`. Listing a relationship also lets its links be added and removed from the rows they link when it goes through a :ref:`repeatable junction table <many_to_many_repeatable>`. See :ref:`table_configuration_m2m`.
+The ``m2m`` table configuration key controls which relationships are shown for a table. Without it a table shows the first 10 that are detected, see :ref:`at most 10 relationships for each table <many_to_many_detection_limit>`. Set it to ``false`` to show none, or to a list of relationship names to show exactly those, in that order, however many there are, with optional labels and :ref:`pill columns <many_to_many_pill_columns>`. Listing a relationship also lets its links be added and removed from the rows they link when it goes through a :ref:`repeatable junction table <many_to_many_repeatable>`. See :ref:`table_configuration_m2m`.
 
 .. _many_to_many_labels:
 
@@ -442,13 +442,15 @@ Related rows are shown using the :ref:`label column <table_configuration_label_c
 On the table page
 ~~~~~~~~~~~~~~~~~
 
-Each relationship is shown as a column at the end of the table, after the table's own columns. The column heading is the label of the relationship - usually the name of the related table - followed by the junction table, for example "people via movie_actors". The "via movie_actors" part links to the junction table, ``/m2m/movie_actors``.
+Each relationship is shown as a column, by default after the table's own columns. The column heading is the label of the relationship - usually the name of the related table - followed by the junction table, for example "people via movie_actors". The "via movie_actors" part links to the junction table, ``/m2m/movie_actors``.
 
-These are not columns of the table, so they do not have the column options menu used for sorting and faceting.
+Relationship columns can be hidden, and moved among the table's own columns, using the Columns button above the table or by dragging their headings, like any other column. The order is saved in the URL as ``?_col=`` values such as ``m2m:movie_actors`` - see :ref:`table_arguments`. They are not columns of the table, so they do not have the column options menu used for sorting and faceting.
 
 Each cell shows up to 5 related rows as :ref:`pills <many_to_many_pill_columns>`, in descending order of the key stored in the junction table. If a row has more related rows than that, the cell ends with an "N total" link to the related table filtered to just the rows related to this one, for example ``/m2m/people?_m2m.movie_actors=41``.
 
 Related rows are counted up to 10,000: a row with more than that shows "10,000+ total". If the query for a relationship takes too long, its cells show "timed out", see :ref:`many_to_many_performance`.
+
+After the many-to-many columns, each other table with a foreign key that points at this table's primary key gets a column, headed for example "reviews where movie_id = this". Each cell shows up to 5 of the rows that point at that row, most recent first by primary key, as pills labelled in the same way as :ref:`on the row page <many_to_many_row_page>`, with an "N total" link to all of them. These columns are only available for a table with a single-column primary key, for foreign keys whose column is indexed, as the first column of an index without a ``where`` clause, and for tables the actor can view. Junction tables of many-to-many relationships never get one. The first 10 are shown by default, and the others can be added with the Columns button. Their ``?_col=`` value is ``ref:`` followed by the table and column, such as ``ref:reviews.movie_id``.
 
 .. _many_to_many_row_page:
 
@@ -564,7 +566,7 @@ Changing what is shown
 ~~~~~~~~~~~~~~~~~~~~~~
 
 - Add ``?_m2m_size=N`` to the URL of a table or row page to show a different number of related rows for each relationship, up to 100. ``?_m2m_size=0`` shows just the "N total" links.
-- Add ``?_nom2m=1`` to remove the relationship columns from the table page and the "Related rows" section from the row page, which also skips their queries. ``?_m2m.`` filters, the filter form and ``?_facet_m2m=`` facets still work with it.
+- Choose which relationship columns the table page shows, and where, with the "Columns" button, by dragging their headings, or with ``?_col=`` and ``?_nocol=``, such as ``?_nocol=m2m:movie_actors``. A column that is not shown runs no query.
 - Use the :ref:`m2m table configuration <table_configuration_m2m>` to turn relationships off for a table, or to choose which ones are shown.
 
 .. _many_to_many_filter_form:
@@ -697,7 +699,7 @@ Table and row JSON only include many-to-many data when it is asked for, using th
 - ``?_extra=m2m`` describes each relationship, with the related rows of every row on the page and their links. See :ref:`json_api_m2m_extra`.
 - ``?_extra=m2m_through`` returns the extra columns of the links of each row of a table filtered with ``?_m2m.NAME=value``, such as each actor's ``role`` in a movie, keyed by row path. See :ref:`json_api_m2m_through`.
 
-``?_m2m_size=``, ``?_m2m_truncate=0`` and ``?_nom2m=1`` work for JSON as they do for the HTML pages, see :ref:`json_api_table_arguments`.
+``?_m2m_size=``, ``?_m2m_truncate=0``, ``?_col=`` and ``?_nocol=`` work for JSON as they do for the HTML pages, see :ref:`json_api_table_arguments`.
 
 These APIs change links and relationships:
 
@@ -719,9 +721,9 @@ Relationships are never included in :ref:`CSV and TSV exports <csv_export>`. An 
 Performance and limits
 ~~~~~~~~~~~~~~~~~~~~~~
 
-Showing relationships does not change the SQL query used for the table. Instead, Datasette runs one extra query for each relationship, which fetches the related rows and counts for every row on the current page at once. These queries only run for the HTML table and row pages, and for JSON that asks for the ``m2m`` extra.
+Showing relationships does not change the SQL query used for the table. Instead, Datasette runs one extra query for each relationship, and for each table that points at this one, which fetches the related rows and counts for every row on the current page at once. These queries only run for the HTML table and row pages, and for JSON that asks for the ``m2m`` extra.
 
-Each of these queries is subject to the :ref:`setting_facet_time_limit_ms` time limit. If a query takes longer than that, the cells for that relationship show "timed out", and the rest of the page is shown as normal. The same limit applies to the counts in the delete row dialog and to the link counts listed in the alter table dialog. The number of rows the alter table dialog shows before a relationship is removed is an exact count, made under the :ref:`setting_sql_time_limit_ms` time limit: if that is exceeded the dialog says the rows could not be counted.
+These queries share the :ref:`setting_relationship_time_limit_ms` time limit, 500ms by default: it is the time they can take in all for one page, not each. If a query runs out of time, the cells for that relationship show "timed out", as do those of every relationship whose query would start after the time is used up, and the rest of the page is shown as normal. The counts in the delete row dialog and the link counts listed in the alter table dialog use the :ref:`setting_facet_time_limit_ms` time limit. The number of rows the alter table dialog shows before a relationship is removed is an exact count, made under the :ref:`setting_sql_time_limit_ms` time limit: if that is exceeded the dialog says the rows could not be counted.
 
 The queries look up links using the junction table's foreign key columns, so both of those columns should be indexed. A primary key covering both columns, such as ``primary key (movie_id, person_id)``, acts as an index on its first column, so you only need to add an index for the second one:
 
@@ -756,7 +758,7 @@ Limits
    * - Relationships created with one create table request
      - 20
    * - Relationships shown for a table without an ``m2m`` configuration list
-     - 10, the first detected: list them in the :ref:`configuration <table_configuration_m2m>` to show more, see :ref:`many_to_many_detection_limit`
+     - 10, the first detected: list them in the :ref:`configuration <table_configuration_m2m>` to show more, see :ref:`at most 10 relationships for each table <many_to_many_detection_limit>`
 
 .. _many_to_many_json:
 

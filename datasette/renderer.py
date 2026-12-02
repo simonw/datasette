@@ -11,6 +11,7 @@ from datasette.utils import (
     row_has_null_primary_key,
     untyped_columns,
     value_as_boolean,
+    ValueAsBooleanError,
 )
 from datasette.utils.asgi import Response
 
@@ -285,7 +286,12 @@ async def json_renderer(
         body = "\n".join(json.dumps(item, cls=CustomJSONEncoder) for item in data)
         content_type = "text/plain"
     else:
-        body = json.dumps(data, cls=CustomJSONEncoder)
+        # ?_pretty=1 indents the JSON so it is easier to read
+        try:
+            pretty = value_as_boolean(args.get("_pretty", "0"))
+        except ValueAsBooleanError:
+            pretty = False
+        body = json.dumps(data, cls=CustomJSONEncoder, indent=2 if pretty else None)
         content_type = "application/json; charset=utf-8"
     headers = {}
     return Response(

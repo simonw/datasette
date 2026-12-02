@@ -268,8 +268,9 @@ function clampRows(t, trs) {
     .flatMap((tr) => [...tr.cells])
     .filter(
       (td) =>
-        // Many-to-many cells are a short, capped list of links: never clamp
-        !td.hasAttribute("data-m2m") &&
+        // Relationship cells are a short, capped list of links: never
+        // clamp them
+        !td.classList.contains("relationship-col") &&
         !td.querySelector(":scope > .long-value") &&
         mightBeTall(td),
     )

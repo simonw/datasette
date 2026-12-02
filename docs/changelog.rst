@@ -4,6 +4,57 @@
 Changelog
 =========
 
+.. _v1_0_a47:
+
+1.0a47 (2026-12-02)
+-------------------
+
+Choosing and moving table columns
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- Tables now get a column for each table with an indexed foreign key that points at them, after the :ref:`many-to-many columns <many_to_many_table_page>`, headed for example "reviews where movie_id = this". Each cell has pills for the 5 most recent rows that point at that row and an "N total" link, like the row page's :ref:`"Related rows" section <many_to_many_row_page>` added in 1.0a46. (:issue:`3138`, :pr:`3164`)
+- Many-to-many columns and these new columns can be mixed in with the table's own columns and moved among them. ``?_col=`` takes ``m2m:`` and the name of a relationship, such as ``m2m:movie_actors``, or ``ref:`` and a table and column that point at this table, such as ``ref:reviews.movie_id``, alongside column names, in the order to show them. ``?_nocol=`` can hide them in the same way. See :ref:`json_api_table_arguments`.
+- Column headings can be dragged to move their column, on desktop. Dropping a column on the red "Hide column" area at the left of the screen, or pressing ``Delete``, ``Backspace`` or ``D`` while dragging it, hides it. The table changes in place without reloading the page, and the address bar and the page's links and forms are updated to match.
+- A new **Columns** button above the table opens the dialog for choosing columns, which can now choose and order relationship columns too. When the columns shown are not the default it says how many are shown, such as "Columns · 5 of 14", and whether they are personalized or came from the link. It replaces "Choose columns" in each column's menu.
+- The table page remembers the columns chosen for each table in the browser's local storage. A link to the table without ``?_col=`` or ``?_nocol=``, such as a row page's breadcrumbs, then shows those columns. A link with either is always shown as it is and never remembered, so a shared link shows everyone the same columns. "Reset to default" in the dialog forgets them.
+- New :ref:`setting_relationship_time_limit_ms` setting, 500ms by default, for the queries that fetch the related rows shown on table and row pages. It is one budget for each page, shared by all of its relationships, so relationship columns add at most that much time to a page however many there are. These queries previously used :ref:`setting_facet_time_limit_ms` (200ms) each.
+- Relationship headings and cells on the table page now have a ``relationship-col`` CSS class.
+
+Label templates and setting a table's label column
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- A table's :ref:`label_column <table_configuration_label_column>` can now be a :ref:`label template <table_configuration_label_template>` that combines several columns, such as ``"{first_name} {last_name}"``, as well as the name of a single column. Templates are compiled into a SQL expression, so they work everywhere labels are used: foreign key links, ``?_labels=on``, facets, autocomplete and the pills for related rows and many-to-many relationships. (:pr:`3165`)
+- New :ref:`set-label-column <actions_set_label_column>` permission. Actors who have it get a "Set label column" item in the table actions menu, with a dialog for choosing the default label, a column or a template, and a preview of the first five rows' labels. The label is :ref:`saved in the internal database <table_configuration_label_column_saved>` and takes priority over the ``label_column`` configuration. (:pr:`3165`)
+- New ``POST /<database>/<table>/-/set-label-column`` API for saving or removing a table's label column or template. See :ref:`TableSetLabelColumnView`. (:pr:`3165`)
+- New internals for plugins: :ref:`db.table_label() <database_table_label>`, ``db.label_sql_for_table()`` and ``db.detected_label_column()``, and :ref:`datasette.get_label_column() <datasette_get_label_column>` and :ref:`datasette.set_label_column() <datasette_set_label_column>`. ``db.label_column_for_table()`` returns ``None`` for a table whose label is a template, since callers use its result as a column name. (:pr:`3165`)
+- Label column detection has changed. A ``name`` or ``title`` column now wins over a unique text column, so a ``users`` table with a unique ``email`` column is labelled by its name. A text primary key is only used as the label when nothing else applies, and the rule for tables with two columns now uses the primary key whatever it is called. See :ref:`table_configuration_label_column` for the rules. (:pr:`3163`)
+- A configured ``label_column`` that is not a column of the table is now ignored, with a warning in the log, and the label column is detected instead. Previously it made the pages of that table, and of every table linked to it, fail with "no such column". The configured name is now matched case-insensitively. (:pr:`3163`)
+
+Create table from data
+~~~~~~~~~~~~~~~~~~~~~~
+
+- "Create table from data" can now import a CSV or TSV file with blank or repeated column headers, such as one with a trailing comma on every line. A blank header is named ``untitled_`` and its position, and a repeated one gets ``_2``, ``_3`` and so on, with a note under the preview saying which columns were renamed. (:pr:`3168`)
+- Column names can be edited in the preview. Blank and duplicate names are marked as you type, and stop the table being created. (:pr:`3168`)
+- A column can be skipped, using its type menu. It stays in the preview, greyed out, and is left out of the table. (:pr:`3168`)
+
+Breaking changes
+~~~~~~~~~~~~~~~~
+
+- **Backwards incompatible, since 1.0a45:** ``?_col=`` is now the complete list of the table page's columns, relationship columns included. With ``?_col=``, many-to-many columns it does not list are not shown, and the :ref:`m2m extra <json_api_m2m_extra>` only returns the relationships it lists, so ``?_col=title&_extra=m2m`` returns none. Previously ``?_col=`` did not affect relationships. This only changes the many-to-many columns added in 1.0a45.
+- **Backwards incompatible, since 1.0a45:** the ``?_nom2m=1`` argument added in 1.0a45 has been removed. Use ``?_nocol=m2m:NAME`` or a ``?_col=`` list to hide relationship columns, or ``"m2m": false`` in the :ref:`table configuration <table_configuration_m2m>` to turn them off.
+- **Backwards incompatible, since 1.0a45:** tables with more than 10 detected many-to-many relationships and no ``m2m`` configuration list still show only the first 10, but the table and row pages no longer say so, and the ``m2m`` extra no longer adds a top-level ``m2m_capped`` key. ``?_col=m2m:NAME`` shows one beyond the first 10. See :ref:`at most 10 relationships for each table <many_to_many_detection_limit>`.
+- **Backwards incompatible, since 1.0a45 and 1.0a46:** template variables for relationships have changed, for :ref:`custom templates <customization_custom_templates>`. Table templates get ``table_columns``, every column in the order shown with its ``kind`` (``col``, ``m2m`` or ``ref``), and each row has ``row.table_cells`` in the same order, replacing ``m2m_columns`` and ``row.m2m_cells`` from 1.0a45. Row templates get ``related_rows``, one list of sections for the "Related rows" section, replacing ``m2m_sections`` from 1.0a45 and ``referenced_by`` from 1.0a46. ``m2m_capped`` has been removed from both.
+
+Other changes
+~~~~~~~~~~~~~
+
+- The column actions menu now shows the column's type beside its name, such as "TEXT" or "VARCHAR(255) NOT NULL", instead of in a footer below the actions. This applies to table pages and to the column menus on SQL query results.
+
+Security fix
+~~~~~~~~~~~~
+
+- Fixed a security issue where the labels of rows in a table an actor could not view were shown to them on other pages. In the :ref:`"Related rows" section <many_to_many_row_page>` of the row page, added in :ref:`1.0a46 <v1_0_a46>`, a table with no label column of its own has its rows labelled by the row that its other foreign key points to, and that label was used without checking that the actor could view the table it came from. For example, with a private ``users`` table, a visitor who could view ``movies`` and ``reviews`` saw the names of the users who wrote each review. Those rows are now labelled by their own primary key unless the actor can view the other table.
+
 .. _v1_0_a46:
 
 1.0a46 (2026-12-01)

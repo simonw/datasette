@@ -142,6 +142,8 @@ jobs:
         export SUFFIX=${SUFFIX#-main}
         # Replace 1.0 with one-dot-zero in SUFFIX
         export SUFFIX=${SUFFIX//1.0/one-dot-zero}
+        # datasette-block-robots stops crawlers following facet, sort and
+        # filter links without end
         datasette publish cloudrun fixtures.db fixtures2.db extra_database.db \
             -m fixtures-metadata.json \
             --plugins-dir=plugins \
@@ -149,6 +151,7 @@ jobs:
             --version-note=$GITHUB_SHA \
             --extra-options="--config plugins/fixtures-config.json --setting template_debug 1 --setting trace_debug 1 --crossdb --root" \
             --install 'datasette-ephemeral-tables>=0.2.2' \
+            --install datasette-block-robots \
             --service "datasette-latest$SUFFIX" \
             --secret $LATEST_DATASETTE_SECRET
     - name: Upload latest documentation database to S3 (only for main)

@@ -3226,6 +3226,147 @@ dialog.set-column-type-dialog {
     font-size: 0.9rem;
 }
 
+/* Set label column dialog (set-label-column.js) */
+dialog.set-label-column-dialog {
+    max-height: min(720px, calc(100vh - 32px));
+    width: min(560px, calc(100vw - 32px));
+}
+
+.set-label-column-intro,
+.set-label-column-error {
+    margin: 0;
+    padding: 12px 24px 0;
+    font-size: 0.9rem;
+}
+
+.set-label-column-intro {
+    color: var(--muted);
+}
+
+.set-label-column-error,
+.set-label-column-template-error {
+    color: #b91c1c;
+    font-size: 0.9rem;
+}
+
+.set-label-column-template-error {
+    margin: 0;
+}
+
+.set-label-column-options {
+    display: grid;
+    gap: 12px;
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+}
+
+.set-label-column-option {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 12px;
+    align-items: start;
+    padding: 14px 16px;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: #fbfdff;
+    cursor: pointer;
+}
+
+.set-label-column-option:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(26, 86, 219, 0.12);
+}
+
+.set-label-column-option > input {
+    margin-top: 3px;
+}
+
+.set-label-column-option-content {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+
+.set-label-column-option-name {
+    font-weight: 600;
+    color: var(--ink);
+}
+
+.set-label-column-option-description {
+    color: var(--muted);
+    font-size: 0.9rem;
+}
+
+.set-label-column-select,
+.set-label-column-template {
+    width: 100%;
+    box-sizing: border-box;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+    background-color: #fff;
+    color: inherit;
+    font-size: 0.9rem;
+    line-height: 1.25;
+    padding: 7px 10px;
+}
+
+/* Browsers draw different arrows and insets for a native select, so turn
+   that off and draw a chevron, as the filter selects do (.select-wrapper) */
+.set-label-column-select {
+    appearance: none;
+    background: #fff url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%23444' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>") no-repeat right 12px center / 10px 6px;
+    cursor: pointer;
+    font-family: inherit;
+    padding-right: 32px;
+}
+
+.set-label-column-template {
+    font-family: ui-monospace, monospace;
+}
+
+.set-label-column-select:focus,
+.set-label-column-template:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14);
+    outline: none;
+}
+
+.set-label-column-insert {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.set-label-column-insert-button {
+    font-family: ui-monospace, monospace;
+    font-size: 0.8rem;
+    padding: 2px 8px;
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    background: #fff;
+    color: var(--ink);
+    cursor: pointer;
+}
+
+.set-label-column-insert-button:hover,
+.set-label-column-insert-button:focus-visible {
+    border-color: var(--accent);
+}
+
+.set-label-column-preview-heading {
+    margin: 16px 0 6px;
+    font-size: 0.95rem;
+}
+
+.set-label-column-preview {
+    margin: 0;
+    padding-left: 20px;
+    font-size: 0.9rem;
+    color: var(--ink);
+}
+
 /* Column statistics dialog (column-stats.js) */
 dialog.column-stats-dialog {
     width: min(720px, calc(100vw - 32px));

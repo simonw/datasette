@@ -1524,7 +1524,7 @@ Actor is allowed to set assigned :ref:`column types <table_configuration_column_
 set-label-column
 ----------------
 
-Actor is allowed to set the :ref:`label column <table_configuration_label_column>` of a table, using the :ref:`set label column API <TableSetLabelColumnView>`.
+Actor is allowed to set the :ref:`label column <table_configuration_label_column>` of a table, using the :ref:`set label column API <TableSetLabelColumnView>` or the "Set label column" table action.
 
 ``resource`` - ``datasette.resources.TableResource(database, table)``
     ``database`` is the name of the database (string)

@@ -998,6 +998,15 @@ A row with ``auth`` and ``user`` in those columns is then labelled ``auth: user`
 
 A label template cannot be used to create a new related row from just a label in the :ref:`many-to-many <many_to_many>` editor, since that needs a single column for the label. The editor's filter for linked rows searches their primary key instead of their label.
 
+.. _table_configuration_label_column_saved:
+
+Setting the label column in Datasette
+"""""""""""""""""""""""""""""""""""""
+
+An actor with the :ref:`actions_set_label_column` permission can set a table's label column, or a label template, using the "Set label column" item in the table actions menu, or the "Use as label column" item in a column's menu. The same can be done with the :ref:`set label column API <TableSetLabelColumnView>`.
+
+A label set this way takes priority over the ``label_column`` configuration. It is stored in Datasette's internal database, so it lasts across restarts only if Datasette is started with ``--internal`` pointing at a file, see :ref:`internals_internal`. Choosing "Default" in the dialog removes it, and the table uses its configured or detected label column again.
+
 .. _table_configuration_hidden:
 
 ``hidden``

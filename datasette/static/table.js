@@ -473,6 +473,22 @@ function buildColumnActionItems(manager, th, options) {
     });
   }
 
+  if (
+    !isLinkColumn &&
+    window.DatasetteSetLabelColumn &&
+    window.DatasetteSetLabelColumn.isAvailable() &&
+    window.DatasetteSetLabelColumn.currentLabelColumn() !== column
+  ) {
+    columnActions.push({
+      label: "Use as label column",
+      href: "#",
+      onClick: function (ev) {
+        ev.preventDefault();
+        window.DatasetteSetLabelColumn.useColumn(column);
+      },
+    });
+  }
+
   if (th.dataset.isPk !== "1" && hasMultipleVisibleColumns(manager)) {
     columnActions.push({
       label: "Hide this column",

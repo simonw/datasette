@@ -1812,6 +1812,7 @@ TABLE_EXTRA_BUNDLES = {
         "expandable_columns",
         "form_hidden_args",
         "set_column_type_ui",
+        "set_label_column_ui",
         "m2m_columns",
         "m2m_filters",
     ]

@@ -447,6 +447,9 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 ``set_column_type_ui`` - ``dict``
     Information needed to build an interface for assigning column types, or ``None`` if unavailable. When present it has ``path`` and ``columns`` keys; ``columns`` maps column names to ``current`` and ``options`` values.
 
+``set_label_column_ui`` - ``dict``
+    Information needed to build an interface for setting the table's :ref:`label column <table_configuration_label_column>`, or ``None`` if unavailable.
+
 ``settings`` - ``dict``
     Dictionary of Datasette's current settings, keyed by setting name.
 

@@ -138,6 +138,7 @@ class TableContext(Context):
         }
     )
     set_column_type_ui: dict = from_extra()
+    set_label_column_ui: dict = from_extra()
     sorted_facet_results: list = from_extra()
     suggested_facets: list = from_extra()
     table: str = from_extra()
@@ -2390,6 +2391,7 @@ async def table_view_traced(datasette, request):
             renderers=data["renderers"],
             renderer_options=datasette._renderer_options,
             set_column_type_ui=data["set_column_type_ui"],
+            set_label_column_ui=data["set_label_column_ui"],
             sorted_facet_results=data["sorted_facet_results"],
             suggested_facets=data["suggested_facets"],
             table=data["table"],

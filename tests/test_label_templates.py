@@ -386,6 +386,37 @@ async def test_set_label_column_ui_extra(ds):
     assert response.json()["set_label_column_ui"] is None
 
 
+async def test_set_label_column_table_action(ds):
+    response = await ds.client.get("/data/people")
+    assert 'data-table-action="set-label-column"' not in response.text
+    response = await ds.client.get("/data/people", cookies=root_cookies(ds))
+    assert 'data-table-action="set-label-column"' in response.text
+    assert "set-label-column.js" in response.text
+    assert "window._setLabelColumnData" in response.text
+
+
+async def test_set_label_column_table_action_immutable_database(tmp_path):
+    path = str(tmp_path / "immutable.db")
+    conn = sqlite3.connect(path)
+    conn.executescript(SCHEMA)
+    conn.close()
+    ds = Datasette(
+        immutables=[path],
+        config={"permissions": {"set-label-column": {"id": "root"}}},
+    )
+    await ds.invoke_startup()
+    response = await ds.client.get("/immutable/people", cookies=root_cookies(ds))
+    # The label is stored in the internal database, so this still works
+    assert 'data-table-action="set-label-column"' in response.text
+    response = await ds.client.post(
+        "/immutable/people/-/set-label-column",
+        json={"label_column": "first_name"},
+        cookies=root_cookies(ds),
+    )
+    assert response.status_code == 200
+    ds.close()
+
+
 async def test_template_label_everywhere(ds):
     await ds.set_label_column("data", "django_content_type", "{app_label}: {model}")
     # Foreign key links on the table page

@@ -1,3 +1,5 @@
+import * as recentItems from "datasette/recent.js";
+
 let navigationSearchInstanceCounter = 0;
 
 class NavigationSearch extends HTMLElement {
@@ -307,15 +309,11 @@ class NavigationSearch extends HTMLElement {
   // Recent items come from the visit history kept by recent.js, which
   // records every table, view, query and database page you open.
   loadRecentItems() {
-    const recent = window.datasetteRecent;
-    if (!recent || typeof recent.list !== "function") {
-      return [];
-    }
-    return recent.list({ limit: 5 }).map((item) => ({
+    return recentItems.list({ limit: 5 }).map((item) => ({
       name:
         item.type === "database"
-          ? recent.label(item)
-          : `${item.database}: ${recent.label(item)}`,
+          ? recentItems.label(item)
+          : `${item.database}: ${recentItems.label(item)}`,
       display_name: "",
       url: item.url,
       type: item.type,
@@ -324,9 +322,7 @@ class NavigationSearch extends HTMLElement {
   }
 
   clearRecentItems() {
-    if (window.datasetteRecent) {
-      window.datasetteRecent.clear();
-    }
+    recentItems.clear();
     this.renderResults();
     this.setStatus("Recent items cleared.");
   }

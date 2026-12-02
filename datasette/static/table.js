@@ -1,3 +1,6 @@
+import * as menus from "datasette/menus.js";
+import { countTableRows } from "datasette/table-count.js";
+
 var DROPDOWN_HTML = `<div class="datasette-menu-heading" role="presentation">
 <strong class="datasette-menu-title"></strong>
 </div>
@@ -551,23 +554,23 @@ const initDatasetteTable = function (manager) {
     return;
   }
   function closeMenu() {
-    window.DatasetteMenu.close({ restoreFocus: true });
+    menus.close({ restoreFocus: true });
   }
 
   const tableWrapper = document.querySelector(manager.selectors.tableWrapper);
   if (tableWrapper) {
-    tableWrapper.addEventListener("scroll", () => window.DatasetteMenu.close());
+    tableWrapper.addEventListener("scroll", () => menus.close());
   }
 
   function onTableHeaderClick(ev) {
     ev.preventDefault();
     ev.stopPropagation();
     const trigger = ev.currentTarget;
-    if (ev.type === "click" && window.DatasetteMenu.isOpenFor(trigger)) {
+    if (ev.type === "click" && menus.isOpenFor(trigger)) {
       closeMenu();
       return;
     }
-    window.DatasetteMenu.close();
+    menus.close();
     const th = trigger.closest("th");
     menu.innerHTML = DROPDOWN_HTML;
     menu.setAttribute("role", "menu");
@@ -624,7 +627,7 @@ const initDatasetteTable = function (manager) {
     } else {
       columnDescriptionP.style.display = "none";
     }
-    window.DatasetteMenu.open({
+    menus.open({
       trigger,
       panel: menu,
       focusLast: ev.key === "ArrowUp",
@@ -1287,45 +1290,6 @@ function openColumnChooser() {
   });
 }
 
-var tableCount = null;
-
-/* Count the rows matching this page's filters. The "count all" button and the
-   export dialog (export-dialog.js) share this one request, and the count is
-   shown in the page header whichever of them asked for it. Failed counts are
-   forgotten so that they can be retried. */
-function countTableRows(countUrl) {
-  if (!tableCount) {
-    tableCount = fetch(countUrl + location.search, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-      },
-    }).then(async function (response) {
-      var data = await response.json();
-      if (!response.ok || !data.ok) {
-        throw new Error((data.errors || ["Count failed"]).join(" "));
-      }
-      return data.count;
-    });
-    tableCount.then(showTableCount, function () {
-      tableCount = null;
-    });
-  }
-  return tableCount;
-}
-
-function showTableCount(count) {
-  var countEl = document.querySelector(".table-summary .table-count");
-  if (countEl) {
-    countEl.textContent =
-      count.toLocaleString("en-US") + (count === 1 ? " row" : " rows");
-  }
-  var button = document.querySelector(".count-all");
-  if (button) {
-    button.remove();
-  }
-}
-
 function initCountAll() {
   var button = document.querySelector(".count-all");
   if (!button) {
@@ -1405,3 +1369,6 @@ document.addEventListener("datasette_init", function (evt) {
   addButtonsToFilterRows(manager);
   initAutocompleteForFilterValues(manager);
 });
+
+// For tests
+export { openColumnStatistics, openSetColumnTypeDialog };

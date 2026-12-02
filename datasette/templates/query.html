@@ -12,7 +12,7 @@
 {% endfor %}
 }
 </style>
-<script src="{{ static('table-layout.js') }}" defer></script>
+<script type="module" src="{{ static('table-layout.js') }}"></script>
 {% endif %}
 {% if query_page_data %}
 <script>window._datasetteQueryData = {{ query_page_data|tojson }};</script>

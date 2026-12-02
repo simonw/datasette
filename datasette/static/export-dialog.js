@@ -9,6 +9,8 @@
    browser's own download list. Here we route the dialog through
    DatasetteModal, reveal the Copy and Copy URL actions when the clipboard is
    available, and keep the row counts up to date. */
+import { countTableRows } from "datasette/table-count.js";
+
 const RESET_AFTER_MS = 1500;
 // Copy holds the whole export in memory and on the clipboard, so give up
 // on anything bigger than this and suggest Download instead
@@ -252,15 +254,14 @@ function renderRows(dialog, rows, counting = false) {
 }
 
 // The page's count can be missing or capped at Datasette's count limit,
-// so count the rows once the dialog is open. countTableRows() from
-// table.js shares one request with the page header's "count all" button.
+// so count the rows once the dialog is open. countTableRows() shares one
+// request with the page header's "count all" button.
 async function fetchCount(dialog, rows) {
   const url = dialog.dataset.countUrl;
   delete dialog.dataset.countUrl;
-  if (typeof window.countTableRows !== "function") return;
   renderRows(dialog, rows, true);
   try {
-    rows.total = await window.countTableRows(url);
+    rows.total = await countTableRows(url);
     dialog.dataset.rowsTotal = String(rows.total);
   } catch (ex) {
     // Keep the labels that don't depend on the count, and try again the

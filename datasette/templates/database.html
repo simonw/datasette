@@ -10,7 +10,7 @@
 {% if database_page_data.createTable %}
 <script>window._datasetteDatabaseData = {{ database_page_data|tojson }};</script>
 {#- The create table dialog's Relationships section searches the database's tables #}
-<script src="{{ static('autocomplete.js') }}" defer></script>
+<script type="module" src="{{ static('autocomplete.js') }}"></script>
 {#- The editing dialogs are loaded with data-ds-module when their buttons are clicked #}
 <script type="module" src="{{ static('json-column-field.js') }}"></script>
 {% endif %}
@@ -151,7 +151,7 @@
 
 </div>
 
-<script src="{{ static('catalog-cards.js') }}" defer></script>
+<script type="module" src="{{ static('catalog-cards.js') }}"></script>
 {% include "_codemirror_foot.html" %}
 {% include "_sql_parameter_scripts.html" %}
 <script>

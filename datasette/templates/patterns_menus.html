@@ -133,7 +133,8 @@
 </section>
 {% endfor %}
 </div>
-<script>
+<script type="module">
+import * as menus from "datasette/menus.js";
 (() => {
     const root = document.getElementById('menu-patterns');
     root.querySelectorAll('[data-pattern-column]').forEach(trigger => {
@@ -141,10 +142,10 @@
         const open = event => {
             event.preventDefault();
             event.stopPropagation();
-            if (event.type === 'click' && window.DatasetteMenu.isOpenFor(trigger)) {
-                window.DatasetteMenu.close({restoreFocus: true});
+            if (event.type === 'click' && menus.isOpenFor(trigger)) {
+                menus.close({restoreFocus: true});
             } else {
-                window.DatasetteMenu.open({trigger, panel, focusMenu: event.type === 'keydown' || event.detail === 0, focusLast: event.key === 'ArrowUp'});
+                menus.open({trigger, panel, focusMenu: event.type === 'keydown' || event.detail === 0, focusLast: event.key === 'ArrowUp'});
             }
         };
         trigger.addEventListener('click', open);

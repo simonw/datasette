@@ -4,7 +4,7 @@
 
 {% block extra_head %}
 {{ super() }}
-<script src="{{ static('autocomplete.js') }}" defer></script>
+<script type="module" src="{{ static('autocomplete.js') }}"></script>
 {% endblock %}
 
 {% block content %}

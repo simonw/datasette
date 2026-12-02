@@ -8,12 +8,12 @@
 <script>window._datasetteTableData = {{ table_page_data|tojson }};</script>
 {#- The row edit dialog searches the other table to add many-to-many links #}
 {% if table_page_data.foreignKeys or (m2m_sections or [])|selectattr("can_add")|list %}
-<script src="{{ static('autocomplete.js') }}" defer></script>
+<script type="module" src="{{ static('autocomplete.js') }}"></script>
 {% endif %}
 {#- The editing dialogs are loaded with data-ds-module when their buttons are clicked #}
 <script type="module" src="{{ static('json-column-field.js') }}"></script>
 {% endif %}
-<script src="{{ static('row-fields.js') }}" defer></script>
+<script type="module" src="{{ static('row-fields.js') }}"></script>
 {% endblock %}
 
 {% block body_class %}row db-{{ database|to_css_class }} table-{{ table|to_css_class }}{% endblock %}

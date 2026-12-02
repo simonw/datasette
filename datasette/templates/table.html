@@ -10,15 +10,15 @@
 {#- The filter form searches the other table for many-to-many filters #}
 {#- The alter table dialog's Relationships section searches the database's tables #}
 {% if table_alter_ui or table_page_data.foreignKeys or ((table_insert_ui or row_mutation_ui) and (m2m_columns or [])|selectattr("can_add")|list) or ((m2m_filters or {}).relations or [])|selectattr("autocomplete_url")|list %}
-<script src="{{ static('autocomplete.js') }}" defer></script>
+<script type="module" src="{{ static('autocomplete.js') }}"></script>
 {% endif %}
 {% if table_insert_ui or table_alter_ui or row_mutation_ui %}
 {#- The editing dialogs are loaded with data-ds-module when their buttons are clicked #}
 <script type="module" src="{{ static('json-column-field.js') }}"></script>
 {% endif %}
-<script src="{{ static('table.js') }}" defer></script>
-<script src="{{ static('table-layout.js') }}" defer></script>
-<script src="{{ static('mobile-column-actions.js') }}" defer></script>
+<script type="module" src="{{ static('table.js') }}"></script>
+<script type="module" src="{{ static('table-layout.js') }}"></script>
+<script type="module" src="{{ static('mobile-column-actions.js') }}"></script>
 <script>DATASETTE_ALLOW_FACET = {{ settings.default_allow_facet|tojson }};</script>
 <style>
 @media only screen and (max-width: 576px) {

@@ -5,6 +5,8 @@
 // result column a cog menu with just that item, plus a button for narrow
 // screens where the table headers are hidden. column-stats.js, which builds
 // the dialog, is only imported once one of them is used.
+import * as menus from "datasette/menus.js";
+
 const COG_SVG = `<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
 <circle cx="12" cy="12" r="3"></circle>
 <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
@@ -24,7 +26,7 @@ function el(tag, attrs = {}, children = []) {
 
 function init() {
   const data = window._datasetteQueryData;
-  if (!data || !data.executeSql || !window.DatasetteMenu) {
+  if (!data || !data.executeSql) {
     return;
   }
   const table = document.querySelector("table.rows-and-columns");
@@ -41,7 +43,7 @@ function init() {
   document.body.appendChild(menu);
   const wrapper = table.closest(".table-wrapper");
   if (wrapper) {
-    wrapper.addEventListener("scroll", () => window.DatasetteMenu.close());
+    wrapper.addEventListener("scroll", () => menus.close());
   }
 
   async function openStatistics(column, returnFocusTo) {
@@ -56,11 +58,11 @@ function init() {
   function openMenu(event, trigger, column) {
     event.preventDefault();
     event.stopPropagation();
-    if (event.type === "click" && window.DatasetteMenu.isOpenFor(trigger)) {
-      window.DatasetteMenu.close({ restoreFocus: true });
+    if (event.type === "click" && menus.isOpenFor(trigger)) {
+      menus.close({ restoreFocus: true });
       return;
     }
-    window.DatasetteMenu.close();
+    menus.close();
     // Start loading the dialog, which is likely to be used next
     import("datasette/column-stats.js").catch(() => {});
     const item = el("a", {
@@ -70,7 +72,7 @@ function init() {
     });
     item.addEventListener("click", (clickEvent) => {
       clickEvent.preventDefault();
-      window.DatasetteMenu.close({ restoreFocus: true });
+      menus.close({ restoreFocus: true });
       window.setTimeout(() => openStatistics(column, trigger), 0);
     });
     menu.replaceChildren(
@@ -94,7 +96,7 @@ function init() {
     }
     menu.setAttribute("role", "menu");
     menu.setAttribute("aria-label", "Actions for column " + column.name);
-    window.DatasetteMenu.open({
+    menus.open({
       trigger,
       panel: menu,
       focusLast: event.key === "ArrowUp",

@@ -3199,9 +3199,12 @@ def test_modal_consumers_dismiss_and_restore_focus(page, datasette_server, name)
     elif name == "type":
         trigger = page.locator("details.actions-menu-links summary")
         trigger.focus()
-        page.evaluate(
-            "openSetColumnTypeDialog(document.querySelector('th[data-column=title]'))"
-        )
+        page.evaluate("""async () => {
+            const table = await import("datasette/table.js");
+            table.openSetColumnTypeDialog(
+                document.querySelector("th[data-column=title]")
+            );
+        }""")
         dialog = page.locator("#set-column-type-dialog")
     else:
         trigger = page.locator(".column-actions-mobile")
@@ -5412,9 +5415,10 @@ def test_column_statistics_limits_concurrent_queries(page, datasette_server):
     def calls():
         return page.evaluate("queryCalls.map(call => call.sql)")
 
-    page.evaluate(
-        "openColumnStatistics(document.querySelector('th[data-column=score]'))"
-    )
+    page.evaluate("""async () => {
+        const table = await import("datasette/table.js");
+        table.openColumnStatistics(document.querySelector("th[data-column=score]"));
+    }""")
     page.wait_for_function("queryCalls.length === 1")
     assert "count(distinct" in calls()[0]
     page.evaluate("""queryCalls[0].finish([{

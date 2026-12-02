@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
     <meta name="robots" content="noindex">
     <script type="importmap">{{ import_map()|tojson }}</script>
-    <script src="{{ static('menus.js') }}" defer></script>
+    <script type="module" src="{{ static('menus.js') }}"></script>
     <script src="{{ static('modal.js') }}" defer></script>
     <script type="module" src="{{ static('ds-module.js') }}"></script>
 </head>
@@ -522,7 +522,7 @@
         About Datasette</a>
 </footer>
 
-<script src="{{ static('navigation-search.js') }}" defer></script>
+<script type="module" src="{{ static('navigation-search.js') }}"></script>
 <navigation-search url="{{ urls.path("/-/jump") }}"></navigation-search>
 
 </body>

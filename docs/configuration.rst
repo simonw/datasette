@@ -1003,7 +1003,7 @@ A label template cannot be used to create a new related row from just a label in
 Setting the label column in Datasette
 """""""""""""""""""""""""""""""""""""
 
-An actor with the :ref:`actions_set_label_column` permission can set a table's label column, or a label template, using the "Set label column" item in the table actions menu, or the "Use as label column" item in a column's menu. The same can be done with the :ref:`set label column API <TableSetLabelColumnView>`.
+An actor with the :ref:`actions_set_label_column` permission can set a table's label column, or a label template, using the "Set label column" item in the table actions menu. The same can be done with the :ref:`set label column API <TableSetLabelColumnView>`.
 
 A label set this way takes priority over the ``label_column`` configuration. It is stored in Datasette's internal database, so it lasts across restarts only if Datasette is started with ``--internal`` pointing at a file, see :ref:`internals_internal`. Choosing "Default" in the dialog removes it, and the table uses its configured or detected label column again.
 

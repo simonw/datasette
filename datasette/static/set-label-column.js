@@ -512,28 +512,6 @@
     }
   }
 
-  // Saves column as the label column, for the column menu's "Use as label
-  // column" item. Errors are shown in a message dialog, as the menu that
-  // started it has closed.
-  async function useColumn(column) {
-    try {
-      await save(column);
-      location.reload();
-    } catch (error) {
-      DatasetteModal.alert({
-        message:
-          "Could not set the label column: " +
-          (error.message || "Request failed"),
-      });
-    }
-  }
-
-  // The label column in use, if the label is a single column
-  function currentLabelColumn() {
-    var info = data();
-    return info && info.current ? info.current.label_column : null;
-  }
-
   document.addEventListener("click", function (ev) {
     var button = ev.target.closest(
       'button[data-table-action="set-label-column"]',
@@ -550,11 +528,6 @@
   });
 
   window.DatasetteSetLabelColumn = {
-    isAvailable: function () {
-      return !!(data() && window.fetch);
-    },
     open: open,
-    useColumn: useColumn,
-    currentLabelColumn: currentLabelColumn,
   };
 })();

@@ -9983,20 +9983,3 @@ def test_set_label_column_dialog(page, datasette_server_set_label_column):
     assert page.evaluate("window._setLabelColumnData.saved") is None
     assert page.evaluate("window._setLabelColumnData.current.label_column") == "title"
     assert page_errors == []
-
-
-@pytest.mark.playwright
-def test_use_as_label_column(page, datasette_server_set_label_column):
-    page.goto(datasette_server_set_label_column + "data/projects")
-    page.locator('th[data-column="notes"] .column-menu-trigger').click()
-    with page.expect_navigation():
-        page.get_by_role("menuitem", name="Use as label column").click()
-    assert page.evaluate("window._setLabelColumnData.current") == {
-        "label_column": "notes",
-        "label_template": None,
-        "columns": ["notes"],
-        "source": "saved",
-    }
-    # The menu does not offer the label column that is already in use
-    page.locator('th[data-column="notes"] .column-menu-trigger').click()
-    assert page.get_by_role("menuitem", name="Use as label column").count() == 0

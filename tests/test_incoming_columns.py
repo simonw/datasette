@@ -265,9 +265,13 @@ async def test_hidden_m2m_junction_is_not_a_column(ds):
     (
         # Without a prefix it is a column of the table
         ("?_col=books.author_id", "invalid columns"),
-        ("?_col=ref:letters.author_id", "invalid relationships"),
-        ("?_col=m2m:nope", "invalid relationships"),
-        ("?_nocol=ref:nope.x", "invalid relationships"),
+        (
+            "?_col=ref:letters.author_id",
+            "_col=ref:letters.author_id - invalid relationships",
+        ),
+        ("?_col=m2m:nope", "_col=m2m:nope - invalid relationships"),
+        ("?_col=name&_col=ref:nope.x", "_col=ref:nope.x - invalid relationships"),
+        ("?_nocol=ref:nope.x", "_nocol=ref:nope.x - invalid relationships"),
     ),
 )
 async def test_relationship_column_errors(ds, query, message):
@@ -406,12 +410,6 @@ async def test_col_mixed_cells_and_mobile_labels(ds):
     # Stacked cards label the table's own columns by position
     assert 'td:nth-of-type(1):before { content: "id"; }' in response.text
     assert 'td:nth-of-type(3):before { content: "name"; }' in response.text
-
-
-async def test_col_bad_relationship(ds):
-    response = await ds.client.get("/data/authors?_col=name&_col=ref:nope.x")
-    assert response.status_code == 400
-    assert "invalid relationships" in response.text
 
 
 async def test_col_relationships_ignored_in_json_rows(ds):

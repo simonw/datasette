@@ -38,7 +38,6 @@ from datasette.utils import (
     tilde_decode,
     tilde_encode,
     untyped_columns,
-    value_as_boolean,
 )
 from datasette.utils import sqlite as _sqlite
 from datasette.utils.asgi import BadRequest
@@ -1797,20 +1796,6 @@ M2M_LINKS_LIMIT = 10
 # this length on the table and row pages and in the JSON extras, unless
 # ?_m2m_truncate=0 asks for them in full
 M2M_VALUE_DISPLAY_LENGTH = 100
-
-
-def boolean_arg(request, name):
-    """
-    True if the query string argument ``name`` is ``1``, ``true`` or ``on``
-    (see ``value_as_boolean()``). False for ``0``, ``false`` and ``off``,
-    if it is missing or empty, and for any other value.
-    """
-    if request is None:
-        return False
-    try:
-        return value_as_boolean(request.args.get(name) or "")
-    except ValueError:
-        return False
 
 
 def m2m_full_from_request(request):

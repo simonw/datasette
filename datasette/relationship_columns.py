@@ -88,17 +88,17 @@ def choose(kind, available, default, selection):
     else:
         names = list(default)
     hidden = {name for k, name in selection.hidden if k == kind}
-    bad = [
-        name
-        for name in (names if selection.explicit is not None else []) + sorted(hidden)
-        if name not in available
-    ]
-    if bad:
-        raise BadRequest(
-            "_col={} - invalid relationships".format(
-                ", ".join(f"{kind}:{name}" for name in bad)
+    for arg, listed in (
+        ("_col", names if selection.explicit is not None else []),
+        ("_nocol", sorted(hidden)),
+    ):
+        bad = [name for name in listed if name not in available]
+        if bad:
+            raise BadRequest(
+                "{}={} - invalid relationships".format(
+                    arg, ", ".join(f"{kind}:{name}" for name in bad)
+                )
             )
-        )
     return [name for name in dict.fromkeys(names) if name not in hidden]
 
 

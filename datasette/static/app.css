@@ -6224,7 +6224,6 @@ dialog.table-alter-dialog {
     .filters .filter-actions-row input[type=submit] {
         flex: 0 1 auto;
     }
-    button.choose-columns-mobile,
     button.table-insert-row,
     button.column-actions-mobile {
         display: inline-flex;
@@ -6257,10 +6256,6 @@ dialog.table-alter-dialog {
 
     button.column-actions-mobile span {
         line-height: 1.2;
-    }
-
-    button.choose-columns-mobile {
-        margin-right: 0.5rem;
     }
 
     :where(div).table-row-toolbar {

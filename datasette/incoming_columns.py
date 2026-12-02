@@ -65,7 +65,7 @@ async def _cells_for_relation(ds, db, fk, values):
             "count_cap": M2M_COUNT_CAP + 1,
             "size": INCOMING_TABLE_SIZE,
         },
-        custom_time_limit=ds.relationship_time_limit_ms(),
+        custom_time_limit=ds.setting("relationship_time_limit_ms"),
     )
     entries = {}
     for row in results.rows:

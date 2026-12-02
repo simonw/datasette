@@ -1605,15 +1605,6 @@ class Datasette:
         )
         (await self._label_columns())[(database, table)] = spec
 
-    def relationship_time_limit_ms(self):
-        """
-        The time limit for each query that fetches the related rows shown on
-        table and row pages: many-to-many relationships and the tables that
-        point at a table. The relationship_time_limit_ms setting, capped at
-        sql_time_limit_ms.
-        """
-        return self.capped_time_limit_ms(self.setting("relationship_time_limit_ms"))
-
     def capped_time_limit_ms(self, time_limit_ms):
         """
         Cap a time limit at the sql_time_limit_ms setting.

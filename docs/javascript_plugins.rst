@@ -59,6 +59,24 @@ Later clicks call the same function again, without importing the module a second
 
 If the module cannot be loaded, a link with a ``data-ds-module`` attribute is followed and a button with a ``commandfor`` attribute runs its command, as they would if JavaScript was not available. Otherwise Datasette shows an error message.
 
+.. _javascript_load_stylesheet:
+
+Loading CSS when it is needed
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+CSS that is only used by something loaded this way, such as a dialog, can be loaded at the same time using ``loadStylesheet()`` from Datasette's ``stylesheets.js`` module. Pass it the stylesheet's name from the import map. It returns a promise that resolves once the stylesheet has loaded, so wait for it before showing what it styles:
+
+.. code-block:: javascript
+
+    import { loadStylesheet } from "datasette/stylesheets.js";
+
+    export default async function open(button) {
+        await loadStylesheet("datasette-your-plugin/dialog.css");
+        // Show the dialog
+    }
+
+Each stylesheet is only added to the page once. It goes after Datasette's own stylesheets, but before any stylesheets added using :ref:`extra_css_urls <plugin_hook_extra_css_urls>`, so custom CSS can still override it.
+
 .. _javascript_datasette_init:
 
 The datasette_init event

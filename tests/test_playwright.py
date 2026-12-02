@@ -5577,13 +5577,14 @@ def test_column_statistics_script_loads_on_first_open(
         "request",
         lambda request: (
             script_requests.append(request.url)
-            if "/column-stats.js" in request.url
+            if "/column-stats." in request.url
             else None
         ),
     )
     page.goto(datasette_server + path)
     page.wait_for_load_state("networkidle")
-    # The column menus are ready, but the dialog's script is not loaded yet
+    # The column menus are ready, but the dialog's script and styles are not
+    # loaded yet
     assert script_requests == []
     trigger = page.locator(trigger_selector)
     trigger.click()
@@ -5591,14 +5592,29 @@ def test_column_statistics_script_loads_on_first_open(
     dialog = page.locator("#column-stats-dialog")
     page.locator('#column-stats-dialog[data-loading="false"]').wait_for()
     expect(dialog.get_by_role("tab", selected=True)).to_contain_text(column)
-    assert len(script_requests) == 1
-    # Opening it again does not load the script a second time
+    assert sorted(url.split("?")[0].rsplit("/", 1)[1] for url in script_requests) == [
+        "column-stats.css",
+        "column-stats.js",
+    ]
+    # Its stylesheet goes right after app.css, before any custom CSS
+    assert (
+        page.evaluate("""() => [...document.querySelectorAll(
+        'link[rel=stylesheet]')].slice(0, 2).map(
+        link => new URL(link.href).pathname)""")
+        == [
+            "/-/static/app.css",
+            "/-/static/column-stats.css",
+        ]
+    )
+    # column-stats.css sets its width
+    assert dialog.evaluate("node => getComputedStyle(node).width") == "720px"
+    # Opening it again does not load anything a second time
     page.keyboard.press("Escape")
     expect(trigger).to_be_focused()
     trigger.click()
     page.get_by_role("menuitem", name="Column statistics", exact=True).click()
     expect(dialog).to_be_visible()
-    assert len(script_requests) == 1
+    assert len(script_requests) == 2
     assert page_errors == []
 
 

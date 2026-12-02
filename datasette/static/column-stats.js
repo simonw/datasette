@@ -8,6 +8,7 @@
 // Pages do not load this module up front: table.js and
 // query-column-actions.js import it the first time the dialog is opened.
 import { DatasetteModal } from "datasette/modal.js";
+import { loadStylesheet } from "datasette/stylesheets.js";
 
 var DIALOG_ID = "column-stats-dialog";
 var TITLE_ID = "column-stats-title";
@@ -1184,10 +1185,12 @@ function filterUrl(column, value, keepFilters) {
   return config.tableUrl + "?" + params;
 }
 
-function open(options) {
+async function open(options) {
   if (!isAvailable()) {
     return;
   }
+  // Without its styles the dialog is still usable, so open it regardless
+  await loadStylesheet("datasette/column-stats.css").catch(() => {});
   var config = getConfig();
   var column = options.column;
   var s = ensureDialog();

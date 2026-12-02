@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <title>{% block title %}{% endblock %}</title>
-    <link rel="stylesheet" href="{{ static('app.css') }}">
+    <link rel="stylesheet" href="{{ static('app.css') }}" data-ds-stylesheet>
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
     <script type="importmap">{{ import_map()|tojson }}</script>
 {% for url in extra_css_urls %}

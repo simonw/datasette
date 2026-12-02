@@ -8794,6 +8794,9 @@ table.rows-and-columns.is-column-removing > thead > tr > th.column-drag-cell {
     padding: 8px;
     border-right: 2px dashed #d92d20;
     background: rgba(217, 45, 32, 0.14);
+    /* Blur what is behind it, so the label reads clearly over the page */
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
     color: #b42318;
     font-size: 0.8125rem;
     font-weight: 600;
@@ -8822,6 +8825,30 @@ table.rows-and-columns.is-column-removing > thead > tr > th.column-drag-cell {
 }
 .column-remove-zone.is-active .column-remove-zone-name {
     opacity: 1;
+}
+/* Under the label: the key that does the same */
+.column-remove-zone-hint {
+    margin-top: 10px;
+    color: rgba(180, 35, 24, 0.75);
+    font-size: 0.6875rem;
+    font-weight: 400;
+    line-height: 1.6;
+}
+.column-remove-zone-hint kbd {
+    display: inline-block;
+    padding: 0 4px;
+    border: 1px solid rgba(180, 35, 24, 0.45);
+    border-bottom-width: 2px;
+    border-radius: 3px;
+    font-family: inherit;
+    font-size: 0.625rem;
+    line-height: 1.4;
+}
+.column-remove-zone.is-active .column-remove-zone-hint {
+    color: rgba(255, 255, 255, 0.9);
+}
+.column-remove-zone.is-active .column-remove-zone-hint kbd {
+    border-color: rgba(255, 255, 255, 0.7);
 }
 @media (prefers-reduced-motion: reduce) {
     table.rows-and-columns.is-column-dragging > * > tr > *,

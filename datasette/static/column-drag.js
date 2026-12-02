@@ -88,7 +88,8 @@
       '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
       '<path d="M3 3l18 18M10.6 5.1A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6A17.3 17.3 0 0 0 2 12s3.500 7 10 7a10.7 10.7 0 0 0 5.400-1.500M9.900 9.900a3 3 0 0 0 4.200 4.200"/></svg>' +
       '<span class="column-remove-zone-label">Hide column</span>' +
-      '<span class="column-remove-zone-name"></span>';
+      '<span class="column-remove-zone-name"></span>' +
+      '<span class="column-remove-zone-hint"><kbd>Delete</kbd> or <kbd>D</kbd></span>';
     zone.querySelector(".column-remove-zone-name").textContent = headerName(th);
     document.body.appendChild(zone);
     // Next frame, so that it slides in
@@ -198,7 +199,31 @@
   }
 
   function onKey(e) {
-    if (e.key === "Escape") finish(false);
+    if (e.key === "Escape") {
+      finish(false);
+    } else if (
+      e.key === "Delete" ||
+      e.key === "Backspace" ||
+      ((e.key === "d" || e.key === "D") &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey)
+    ) {
+      // The same as dropping it on the "Hide column" strip. Backspace is the
+      // key labelled "delete" on a Mac keyboard
+      e.preventDefault();
+      var d = drag;
+      d.removing = true;
+      d.zone.classList.add("is-active");
+      d.table.classList.add("is-column-removing");
+      // The columns after it close the gap
+      d.rects.forEach(function (_, i) {
+        if (i === d.index || !d.movable[i]) return;
+        var shift = i > d.index ? -d.rects[d.index].width : 0;
+        d.table.style.setProperty("--column-shift-" + i, shift + "px");
+      });
+      finish(true);
+    }
   }
 
   function onCancel() {

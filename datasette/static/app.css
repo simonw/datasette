@@ -8884,3 +8884,76 @@ table.rows-and-columns.is-column-removing > thead > tr > th.column-drag-cell {
         transition: none;
     }
 }
+
+/* SPIKE: "Saved for this table", shown after columns change, which flies
+   into the "Columns" button, see announceColumnsSaved() in table.js */
+.columns-saved-note {
+    position: fixed;
+    z-index: 1001;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    padding: 8px 14px;
+    border: 1px solid #9cbcef;
+    border-radius: 10px;
+    background: #f1f6fe;
+    box-shadow: 0 6px 24px rgba(20, 40, 80, 0.18);
+    color: #1949b8;
+    font-size: 0.875rem;
+    line-height: 1.3;
+    text-align: center;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(6px);
+    transform-origin: center;
+    transition:
+        opacity 0.2s,
+        transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.columns-saved-note span {
+    color: #4a6585;
+    font-size: 0.75rem;
+}
+.columns-saved-note.is-shown {
+    opacity: 1;
+    transform: none;
+}
+.columns-saved-note.is-flying {
+    transition:
+        transform 0.42s cubic-bezier(0.5, 0, 0.75, 0.2),
+        opacity 0.42s cubic-bezier(0.7, 0, 1, 0.5);
+}
+.columns-saved-note.is-leaving {
+    opacity: 0;
+}
+/* The button the note flew into */
+@keyframes columns-button-saved {
+    0% {
+        box-shadow: 0 0 0 0 rgba(26, 86, 219, 0.45);
+        transform: scale(1);
+    }
+    35% {
+        transform: scale(1.06);
+    }
+    100% {
+        box-shadow: 0 0 0 10px rgba(26, 86, 219, 0);
+        transform: scale(1);
+    }
+}
+.columns-button.is-just-saved {
+    animation: columns-button-saved 0.9s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+    .columns-saved-note,
+    .columns-saved-note.is-flying {
+        transition: opacity 0.2s;
+        transform: none;
+    }
+    .columns-button.is-just-saved {
+        animation: none;
+        outline: 2px solid #1a56db;
+        outline-offset: 2px;
+    }
+}

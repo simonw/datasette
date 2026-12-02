@@ -471,10 +471,19 @@ function buildColumnActionItems(manager, th, options) {
         ev.preventDefault();
         // Not back to the heading, which is about to go
         if (window.DatasetteMenu) window.DatasetteMenu.close();
+        var where = th.getBoundingClientRect();
         showColumns(
           shownColumnValues().filter(function (value) {
             return value !== column;
           }),
+          {
+            from: {
+              left: where.left,
+              top: where.top,
+              width: where.width,
+              height: where.height,
+            },
+          },
         );
       },
     });
@@ -1537,8 +1546,139 @@ function updateColumnsButton() {
 
 /** Show exactly cols, in order, in place if possible, otherwise by going to
     the URL for them */
-function showColumns(cols) {
-  if (!showColumnsInPlace(cols)) applyColumnOrder(cols);
+function showColumns(cols, options) {
+  options = options || {};
+  var wasCustom = columnsAreCustom();
+  if (showColumnsInPlace(cols)) {
+    if (shouldAnnounce(wasCustom, columnsAreCustom())) {
+      announceColumnsSaved(options.from);
+    } else {
+      pulseColumnsButton();
+    }
+  } else {
+    // Shown on the page that loads next
+    if (shouldAnnounce(wasCustom, !columnOrderQuery(cols).isDefault)) {
+      try {
+        sessionStorage.setItem(ANNOUNCE_KEY, "1");
+      } catch (err) {
+        // Nothing to show then
+      }
+    }
+    applyColumnOrder(cols);
+  }
+}
+
+function columnsAreCustom() {
+  var params = new URLSearchParams(location.search);
+  return params.has("_col") || params.has("_nocol");
+}
+
+/* The message is for a change of state, the columns becoming the saved
+   ones or the default ones again, and only once on each page. Adjusting
+   columns that are already saved just pulses the button */
+var announcedOnThisPage = false;
+
+function shouldAnnounce(wasCustom, isCustom) {
+  if (announcedOnThisPage) return false;
+  return isCustom !== wasCustom;
+}
+
+function pulseColumnsButton() {
+  var button = document.querySelector(".columns-button");
+  if (!button) return;
+  button.classList.remove("is-just-saved");
+  // Restart the pulse if it is already running
+  void button.offsetWidth;
+  button.classList.add("is-just-saved");
+  setTimeout(function () {
+    button.classList.remove("is-just-saved");
+  }, 900);
+}
+
+/* A message that the columns were remembered, which then flies into the
+   "Columns" button, where the same thing is shown for as long as they are.
+   from is the element or rectangle it starts over, or the top of the table */
+var ANNOUNCE_KEY = "datasette:columns-announce";
+
+function announceColumnsSaved(from) {
+  announcedOnThisPage = true;
+  var button = document.querySelector(".columns-button");
+  var params = new URLSearchParams(location.search);
+  var isDefault = !params.has("_col") && !params.has("_nocol");
+  var note = document.createElement("div");
+  note.className = "columns-saved-note";
+  note.setAttribute("role", "status");
+  var title = document.createElement("strong");
+  title.textContent = isDefault
+    ? "Back to the default columns"
+    : "Saved for this table";
+  note.appendChild(title);
+  if (!isDefault) {
+    var detail = document.createElement("span");
+    detail.textContent = "Only in this browser";
+    note.appendChild(detail);
+  }
+  document.body.appendChild(note);
+
+  var rect = null;
+  if (from && from.getBoundingClientRect) rect = from.getBoundingClientRect();
+  else if (from && typeof from.left === "number") rect = from;
+  if (!rect || (!rect.width && !rect.height)) {
+    var table = document.querySelector("table.rows-and-columns");
+    rect = table
+      ? table.getBoundingClientRect()
+      : { left: 0, top: 80, width: innerWidth, height: 0 };
+    rect = {
+      left: rect.left,
+      top: rect.top,
+      width: Math.min(rect.width, innerWidth),
+      height: 0,
+    };
+  }
+  var noteRect = note.getBoundingClientRect();
+  var left = rect.left + rect.width / 2 - noteRect.width / 2;
+  left = Math.max(12, Math.min(left, innerWidth - noteRect.width - 12));
+  var top = Math.max(12, rect.top - noteRect.height - 10);
+  note.style.left = left + "px";
+  note.style.top = top + "px";
+
+  var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  requestAnimationFrame(function () {
+    note.classList.add("is-shown");
+  });
+  setTimeout(function () {
+    var target = button && button.getBoundingClientRect();
+    var visible =
+      target && target.bottom > 0 && target.top < innerHeight && target.width;
+    if (visible && !reduced) {
+      // Fly into the button, shrinking to its size
+      var dx = target.left + target.width / 2 - (left + noteRect.width / 2);
+      var dy = target.top + target.height / 2 - (top + noteRect.height / 2);
+      var scale = Math.max(0.2, target.height / noteRect.height);
+      note.classList.add("is-flying");
+      note.style.transform =
+        "translate(" + dx + "px," + dy + "px) scale(" + scale + ")";
+    }
+    note.classList.add("is-leaving");
+    setTimeout(
+      function () {
+        note.remove();
+        pulseColumnsButton();
+      },
+      visible && !reduced ? 420 : 250,
+    );
+  }, 1300);
+}
+
+function announceAfterLoad() {
+  var pending = false;
+  try {
+    pending = sessionStorage.getItem(ANNOUNCE_KEY) === "1";
+    sessionStorage.removeItem(ANNOUNCE_KEY);
+  } catch (err) {
+    return;
+  }
+  if (pending) announceColumnsSaved(null);
 }
 
 // Links and forms added to the page after a change, such as by a plugin,
@@ -1736,8 +1876,12 @@ document.addEventListener("datasette_init", function (evt) {
   initAutocompleteForFilterValues(manager);
 });
 
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", updateColumnsButton);
-} else {
+function onTableColumnsReady() {
   updateColumnsButton();
+  announceAfterLoad();
+}
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", onTableColumnsReady);
+} else {
+  onTableColumnsReady();
 }

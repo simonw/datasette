@@ -282,6 +282,8 @@
       });
     }
     d.zone.classList.remove("is-shown");
+    var hidden = commit && d.removing;
+    var stripRect = d.zone.getBoundingClientRect();
     setTimeout(function () {
       cleanUp(d);
       // Synchronously after cleanUp(), so the columns never flash back
@@ -290,6 +292,17 @@
           order.map(function (i) {
             return columnValueForHeader(d.ths[i]);
           }),
+          {
+            // Over the strip it went into, or over the column where it is now
+            from: hidden
+              ? {
+                  left: 0,
+                  top: innerHeight / 2,
+                  width: stripRect.width || 96,
+                  height: 1,
+                }
+              : d.ths[d.index],
+          },
         );
       }
     }, 170);

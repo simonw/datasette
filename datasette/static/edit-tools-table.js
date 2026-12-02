@@ -1652,24 +1652,93 @@ function createTableDataColumnObjects(names) {
   });
 }
 
-function validateCreateTableDataHeaders(headers) {
+// The names of the columns of data that is being previewed, from its
+// headers, so that a file with a blank or repeated header can still be
+// imported. A blank header is named untitled_ and the column's position,
+// as sqlite-utils names the columns of a file that has no headers. A
+// header that was already used, ignoring case, gets _2, _3 and so on.
+// Line breaks become spaces. Returns {names, renamed}, where renamed
+// lists the columns that did not get their header as their name:
+// {position, header, name, reason}, reason being "blank" or "duplicate".
+function tableCreateDataColumnNames(headers) {
   if (!headers.length) {
     throw new Error("No columns found to preview.");
   }
-  var seen = {};
-  headers.forEach(function (name, index) {
-    if (!name) {
-      throw new Error("Column header " + (index + 1) + " is blank.");
-    }
-    if (name.indexOf("\n") !== -1) {
-      throw new Error("Column names cannot contain newlines.");
-    }
-    var key = name.toLowerCase();
-    if (seen[key]) {
-      throw new Error("Duplicate column name: " + name);
-    }
-    seen[key] = true;
+  var baseNames = headers.map(function (header, index) {
+    var name = String(header)
+      .replace(/\s*[\r\n]+\s*/g, " ")
+      .trim();
+    return name || "untitled_" + (index + 1);
   });
+  // A name made up for one column must not take the header of another
+  var reserved = {};
+  baseNames.forEach(function (name) {
+    reserved[name.toLowerCase()] = true;
+  });
+  var used = {};
+  var renamed = [];
+  var names = baseNames.map(function (baseName, index) {
+    var name = baseName;
+    var blank = !String(headers[index]).trim();
+    if (used[name.toLowerCase()]) {
+      var suffix = 2;
+      while (
+        reserved[(baseName + "_" + suffix).toLowerCase()] ||
+        used[(baseName + "_" + suffix).toLowerCase()]
+      ) {
+        suffix += 1;
+      }
+      name = baseName + "_" + suffix;
+    }
+    used[name.toLowerCase()] = true;
+    if (blank || name !== baseName) {
+      renamed.push({
+        position: index + 1,
+        header: baseName,
+        name: name,
+        reason: blank ? "blank" : "duplicate",
+      });
+    }
+    return name;
+  });
+  return { names: names, renamed: renamed };
+}
+
+// Why the preview's columns are not named after their headers, if any
+// are not: a sentence for each, up to a few of them
+function tableCreateDataRenamedText(renamed) {
+  var shown = 5;
+  var sentences = renamed.slice(0, shown).map(function (column) {
+    if (column.reason === "blank") {
+      return (
+        "Column " +
+        column.position +
+        " has no header, so it is named " +
+        column.name +
+        "."
+      );
+    }
+    return (
+      "Column " +
+      column.position +
+      " repeats the header " +
+      column.header +
+      ", so it is named " +
+      column.name +
+      "."
+    );
+  });
+  if (renamed.length > shown) {
+    var more = renamed.length - shown;
+    sentences.push(
+      more +
+        " more column" +
+        (more === 1 ? " was" : "s were") +
+        " renamed for the same reasons.",
+    );
+  }
+  sentences.push("You can change the name of any column below.");
+  return sentences.join(" ");
 }
 
 function parseJsonCreateTableRows(text) {
@@ -1688,7 +1757,9 @@ function parseJsonCreateTableRows(text) {
       }
     });
   });
-  validateCreateTableDataHeaders(columnNames);
+  if (!columnNames.length) {
+    throw new Error("No columns found to preview.");
+  }
 
   var rows = parsed.map(function (item) {
     var row = {};
@@ -1797,17 +1868,18 @@ function tableCreateMaxPostBodyBytes() {
 // The preview of JSON text: every row, as its columns and lists of values
 function tableCreateJsonPreview(text) {
   var parsed = parseJsonCreateTableRows(text.trim());
-  var names = parsed.columns.map(function (column) {
+  var keys = parsed.columns.map(function (column) {
     return column.name;
   });
   var rows = parsed.rows.map(function (row) {
-    return names.map(function (name) {
-      return row[name];
+    return keys.map(function (key) {
+      return row[key];
     });
   });
+  var columnNames = tableCreateDataColumnNames(keys);
   return {
     kind: "json",
-    columns: names.map(function (name, index) {
+    columns: columnNames.names.map(function (name, index) {
       return {
         name: name,
         type: inferCreateTableJsonColumnType(
@@ -1815,8 +1887,10 @@ function tableCreateJsonPreview(text) {
             return row[index];
           }),
         ),
+        skip: false,
       };
     }),
+    renamed: columnNames.renamed,
     rows: rows,
     complete: true,
   };
@@ -1835,10 +1909,8 @@ function tableCreateDelimitedPreview(sample) {
     throw new Error("No rows found to preview.");
   }
 
-  var headers = parsed.rows[0].map(function (value) {
-    return value.trim();
-  });
-  validateCreateTableDataHeaders(headers);
+  var columnNames = tableCreateDataColumnNames(parsed.rows[0]);
+  var headers = columnNames.names;
   var dataRows = parsed.rows.slice(1);
   if (!dataRows.length) {
     throw new Error("No data rows found to preview.");
@@ -1869,8 +1941,10 @@ function tableCreateDelimitedPreview(sample) {
             return row[columnIndex] || "";
           }),
         ),
+        skip: false,
       };
     }),
+    renamed: columnNames.renamed,
     rows: dataRows,
     complete: parsed.complete,
   };
@@ -1947,6 +2021,9 @@ function tableCreateDataRecommendedPrimaryKey(preview) {
   var rows = tableCreatePreviewValues(preview, IMPORT_SAMPLE_ROWS);
   var candidates = [];
   preview.columns.forEach(function (column, columnIndex) {
+    if (column.skip) {
+      return;
+    }
     var distinctValues = {};
     var maxLength = 0;
     var valid = rows.length > 0;
@@ -2020,19 +2097,82 @@ function renderTableCreateDataPreviewRows(tbody, preview) {
   tableCreatePreviewValues(preview, IMPORT_PREVIEW_ROWS).forEach(
     function (row) {
       var tr = _E("tr");
-      row.forEach(function (value) {
+      row.forEach(function (value, index) {
         var td = _E("td");
         td.textContent = bulkInsertPreviewValue(
           typeof value === "undefined" ? null : value,
         );
         if (value === null || typeof value === "undefined") {
-          td.className = "table-create-data-preview-null";
+          td.classList.add("table-create-data-preview-null");
+        }
+        if (preview.columns[index].skip) {
+          td.classList.add("table-create-data-preview-skipped");
         }
         tr.appendChild(td);
       });
       tbody.appendChild(tr);
     },
   );
+}
+
+// The value of a column's type select that leaves it out of the table
+var TABLE_CREATE_SKIP_COLUMN = "skip";
+
+// The primary key choices: the automatic ID, then each column that will
+// be imported. The choice is kept as the column it was, so that it
+// follows that column when it is renamed.
+function renderTableCreateDataPkOptions(state, preview) {
+  var pkSelect = state.dataPkSelect;
+  var selected = pkSelect.selectedOptions[0];
+  var selectedIndex =
+    selected && selected.dataset.columnIndex
+      ? Number(selected.dataset.columnIndex)
+      : null;
+  pkSelect.textContent = "";
+  pkSelect.appendChild(
+    _E("option", {
+      value: TABLE_CREATE_AUTOMATIC_PK,
+      text: "Automatic ID column",
+    }),
+  );
+  preview.columns.forEach(function (column, index) {
+    if (column.skip) {
+      return;
+    }
+    var option = _E("option", {
+      value: column.name.trim(),
+      text: column.name.trim() || "(column " + (index + 1) + ")",
+    });
+    option.dataset.columnIndex = String(index);
+    if (index === selectedIndex) {
+      option.selected = true;
+    }
+    pkSelect.appendChild(option);
+  });
+}
+
+// Marks the names that cannot be used: blank, or the same as the name of
+// another column that will be imported
+function syncTableCreateDataColumnNameValidity(state, preview) {
+  var counts = {};
+  preview.columns.forEach(function (column) {
+    if (!column.skip) {
+      var key = column.name.trim().toLowerCase();
+      counts[key] = (counts[key] || 0) + 1;
+    }
+  });
+  state.dataPreview
+    .querySelectorAll(".table-create-data-preview-column-name")
+    .forEach(function (input, index) {
+      var column = preview.columns[index];
+      var key = column.name.trim().toLowerCase();
+      var invalid = !column.skip && (!key || counts[key] > 1);
+      if (invalid) {
+        input.setAttribute("aria-invalid", "true");
+      } else {
+        input.removeAttribute("aria-invalid");
+      }
+    });
 }
 
 function renderTableCreateDataPreview(state, preview) {
@@ -2043,6 +2183,14 @@ function renderTableCreateDataPreview(state, preview) {
     text: tableCreateDataPreviewSummary(state, preview),
   });
   state.dataPreview.appendChild(summary);
+  if (preview.renamed && preview.renamed.length) {
+    state.dataPreview.appendChild(
+      _E("p", {
+        class: "table-create-data-preview-renamed",
+        text: tableCreateDataRenamedText(preview.renamed),
+      }),
+    );
+  }
 
   var pkField = _E("div", { class: "table-create-data-pk-field" });
   var pkLabel = _E("label", {
@@ -2054,20 +2202,12 @@ function renderTableCreateDataPreview(state, preview) {
     id: "table-create-data-primary-key",
     class: "table-create-input table-create-data-primary-key",
   });
-  var automaticOption = _E("option", {
-    value: TABLE_CREATE_AUTOMATIC_PK,
-    text: "Automatic ID column",
-  });
-  pkSelect.appendChild(automaticOption);
-  preview.columns.forEach(function (column) {
-    var option = _E("option", { value: column.name, text: column.name });
-    pkSelect.appendChild(option);
-  });
-  pkSelect.value = tableCreateDataRecommendedPrimaryKey(preview);
   pkSelect.addEventListener("change", function () {
     clearSchemaDialogError(state);
   });
   state.dataPkSelect = pkSelect;
+  renderTableCreateDataPkOptions(state, preview);
+  pkSelect.value = tableCreateDataRecommendedPrimaryKey(preview);
   pkField.appendChild(pkLabel);
   pkField.appendChild(pkSelect);
   state.dataPreview.appendChild(pkField);
@@ -2077,30 +2217,51 @@ function renderTableCreateDataPreview(state, preview) {
   var thead = _E("thead");
   var headerRow = _E("tr");
   var tbody = _E("tbody");
-  preview.columns.forEach(function (column) {
-    // The detected type, which can be changed
+  preview.columns.forEach(function (column, index) {
+    var position = index + 1;
+    // The name, which starts as the header and can be changed
+    var nameInput = _E("input", {
+      type: "text",
+      class: "table-create-data-preview-column-name",
+      attrs: {
+        "aria-label": "Name of column " + position,
+        autocomplete: "off",
+        spellcheck: "false",
+      },
+    });
+    nameInput.value = column.name;
+    nameInput.addEventListener("input", function () {
+      column.name = nameInput.value;
+      clearSchemaDialogError(state);
+      renderTableCreateDataPkOptions(state, preview);
+      syncTableCreateDataColumnNameValidity(state, preview);
+    });
+    // The detected type, which can be changed, or skip to leave the
+    // column out of the table
     var typeSelect = _E("select", {
       class: "table-create-data-preview-type",
-      attrs: { "aria-label": "Type of column " + column.name },
+      attrs: { "aria-label": "Type of column " + position },
     });
     ["text", "integer", "float"].forEach(function (type) {
       typeSelect.appendChild(_E("option", { value: type, text: type }));
     });
-    typeSelect.value = column.type;
+    typeSelect.appendChild(
+      _E("option", { value: TABLE_CREATE_SKIP_COLUMN, text: "skip column" }),
+    );
+    typeSelect.value = column.skip ? TABLE_CREATE_SKIP_COLUMN : column.type;
+    var th = _E("th", { scope: "col" }, nameInput, typeSelect);
     typeSelect.addEventListener("change", function () {
-      column.type = typeSelect.value;
+      column.skip = typeSelect.value === TABLE_CREATE_SKIP_COLUMN;
+      if (!column.skip) {
+        column.type = typeSelect.value;
+      }
+      nameInput.disabled = column.skip;
+      th.classList.toggle("table-create-data-preview-skipped", column.skip);
       clearSchemaDialogError(state);
+      renderTableCreateDataPkOptions(state, preview);
+      syncTableCreateDataColumnNameValidity(state, preview);
       renderTableCreateDataPreviewRows(tbody, preview);
     });
-    var th = _E(
-      "th",
-      { scope: "col" },
-      _E("span", {
-        class: "table-create-data-preview-column-name",
-        text: column.name,
-      }),
-      typeSelect,
-    );
     headerRow.appendChild(th);
   });
   thead.appendChild(headerRow);
@@ -2258,9 +2419,13 @@ function tableCreateDataUsesAutomaticId(state) {
 // columns, and no rows. Those are inserted afterwards.
 function collectTableCreateDataPayload(state) {
   var automaticId = tableCreateDataUsesAutomaticId(state);
-  var columns = state.dataPreviewData.columns.map(function (column) {
-    return { name: column.name, type: column.type };
-  });
+  var columns = state.dataPreviewData.columns
+    .filter(function (column) {
+      return !column.skip;
+    })
+    .map(function (column) {
+      return { name: column.name.trim(), type: column.type };
+    });
   if (automaticId) {
     columns.unshift({ name: "id", type: "integer" });
   }
@@ -2279,12 +2444,31 @@ function validateTableCreateDataPayload(payload, state) {
   if (!state.dataPreviewData.rows.length) {
     return "No rows found to create.";
   }
-  if (
-    tableCreateDataUsesAutomaticId(state) &&
-    state.dataPreviewData.columns.some(function (column) {
-      return column.name.toLowerCase() === "id";
-    })
-  ) {
+  var columns = state.dataPreviewData.columns;
+  var seen = {};
+  var imported = 0;
+  for (var i = 0; i < columns.length; i += 1) {
+    if (columns[i].skip) {
+      continue;
+    }
+    imported += 1;
+    var name = columns[i].name.trim();
+    if (!name) {
+      return "Column " + (i + 1) + " needs a name.";
+    }
+    if (/[\r\n]/.test(name)) {
+      return "Column names cannot contain newlines.";
+    }
+    var key = name.toLowerCase();
+    if (seen[key]) {
+      return "Duplicate column name: " + name;
+    }
+    seen[key] = true;
+  }
+  if (!imported) {
+    return "Every column is skipped. Choose at least one column to import.";
+  }
+  if (tableCreateDataUsesAutomaticId(state) && seen.id) {
     return (
       "Automatic ID column cannot be used because the pasted data " +
       "already has an id column."
@@ -2328,10 +2512,16 @@ function tableCreateDataRowMapper(preview, automaticId, mismatches) {
   var types = preview.columns.map(function (column) {
     return column.type;
   });
+  var skipped = preview.columns.map(function (column) {
+    return !!column.skip;
+  });
   var count = types.length;
   if (preview.kind === "json") {
     return function (row, rowNumber) {
-      return automaticId ? [rowNumber].concat(row) : row;
+      var values = row.filter(function (_value, index) {
+        return !skipped[index];
+      });
+      return automaticId ? [rowNumber].concat(values) : values;
     };
   }
   return function (row, rowNumber) {
@@ -2346,6 +2536,9 @@ function tableCreateDataRowMapper(preview, automaticId, mismatches) {
     }
     var values = automaticId ? [rowNumber] : [];
     for (var i = 0; i < count; i += 1) {
+      if (skipped[i]) {
+        continue;
+      }
       var raw = i < row.length ? row[i] : "";
       var type = types[i];
       var value = tableCreateDelimitedValue(raw, type);

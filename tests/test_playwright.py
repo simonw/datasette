@@ -811,8 +811,13 @@ def test_create_table_from_data_flow(page, datasette_server):
         "Previewing 2 rows."
     )
     assert dialog.locator(".table-create-data-primary-key").input_value() == "short_id"
+    names = dialog.locator(".table-create-data-preview-column-name")
+    assert [names.nth(i).input_value() for i in range(names.count())] == [
+        "short_id",
+        "name",
+        "score",
+    ]
     preview_text = dialog.locator(".table-create-data-preview-table").inner_text()
-    assert "short_id" in preview_text
     assert "Ada" in preview_text
     assert "2.5" in preview_text
     preview_cell_style = dialog.locator(
@@ -1379,6 +1384,124 @@ def test_create_table_from_csv_keeps_numeric_type_when_values_are_blank(
     )
     schema_response.raise_for_status()
     assert schema_response.json()["rows"] == [{"type": "INTEGER"}]
+
+
+@pytest.mark.playwright
+def test_create_table_from_csv_blank_and_repeated_headers(page, datasette_server):
+    # A blank header, a repeated header and a trailing comma on every line
+    dialog = _open_create_table_from_data(page, datasette_server)
+    dialog.locator(".table-create-table-name").fill("playwright_messy_headers")
+    dialog.locator(".table-create-data-textarea").fill(
+        "name,,score,Name,\nAda,x,1,first,\nBob,y,2,second,\n"
+    )
+    dialog.locator(".table-create-save").click()
+    expect(dialog.locator(".table-create-save")).to_have_text("Create table")
+    assert dialog.locator(".table-create-error").is_hidden()
+
+    names = dialog.locator(".table-create-data-preview-column-name")
+    types = dialog.locator(".table-create-data-preview-type")
+
+    def column_names():
+        return [names.nth(i).input_value() for i in range(names.count())]
+
+    assert column_names() == ["name", "untitled_2", "score", "Name_2", "untitled_5"]
+    assert dialog.locator(".table-create-data-preview-renamed").inner_text() == (
+        "Column 2 has no header, so it is named untitled_2. "
+        "Column 4 repeats the header Name, so it is named Name_2. "
+        "Column 5 has no header, so it is named untitled_5. "
+        "You can change the name of any column below."
+    )
+    assert names.nth(1).get_attribute("aria-label") == "Name of column 2"
+    pk = dialog.locator(".table-create-data-primary-key")
+    # Its values are the shortest, so it is suggested as the primary key
+    assert pk.input_value() == "untitled_2"
+
+    # The primary key follows its column when the column is renamed
+    names.nth(0).fill("person")
+    names.nth(1).fill("code")
+    assert pk.input_value() == "code"
+
+    # A name that is already used is marked, and stops the table being made
+    names.nth(1).fill("Score")
+    assert names.nth(1).get_attribute("aria-invalid") == "true"
+    assert names.nth(2).get_attribute("aria-invalid") == "true"
+    dialog.locator(".table-create-save").click()
+    assert dialog.locator(".table-create-error").inner_text() == (
+        "Duplicate column name: score"
+    )
+    names.nth(1).fill("")
+    assert names.nth(2).get_attribute("aria-invalid") is None
+    dialog.locator(".table-create-save").click()
+    assert dialog.locator(".table-create-error").inner_text() == (
+        "Column 2 needs a name."
+    )
+    names.nth(1).fill("code")
+    assert names.nth(1).get_attribute("aria-invalid") is None
+    assert pk.input_value() == "code"
+
+    # A skipped column is greyed out and cannot be the primary key
+    types.nth(4).select_option("skip")
+    assert names.nth(4).is_disabled()
+    assert "table-create-data-preview-skipped" in (
+        dialog.locator(".table-create-data-preview-table th")
+        .nth(4)
+        .get_attribute("class")
+    )
+    pk_options = pk.locator("option").all_inner_texts()
+    assert pk_options == ["Automatic ID column", "person", "code", "score", "Name_2"]
+    types.nth(1).select_option("skip")
+    assert pk.input_value() == "__datasette_automatic_pk__"
+    types.nth(1).select_option("text")
+    pk.select_option("person")
+
+    dialog.locator(".table-create-save").click()
+    page.wait_for_url("**/data/playwright_messy_headers")
+    assert _data_query(
+        datasette_server,
+        "select name, type, pk from pragma_table_info('playwright_messy_headers')",
+    ) == [
+        ["person", "TEXT", 1],
+        ["code", "TEXT", 0],
+        ["score", "INTEGER", 0],
+        ["Name_2", "TEXT", 0],
+    ]
+    assert _data_query(
+        datasette_server, "select * from playwright_messy_headers order by person"
+    ) == [["Ada", "x", 1, "first"], ["Bob", "y", 2, "second"]]
+
+
+@pytest.mark.playwright
+def test_create_table_from_json_blank_key_and_skipped_column(page, datasette_server):
+    dialog = _open_create_table_from_data(page, datasette_server)
+    dialog.locator(".table-create-table-name").fill("playwright_json_blank_key")
+    dialog.locator(".table-create-data-textarea").fill(
+        json.dumps([{"": "a", "n": 1, "x": "drop"}, {"": "b", "n": 2, "x": "me"}])
+    )
+    dialog.locator(".table-create-save").click()
+    expect(dialog.locator(".table-create-save")).to_have_text("Create table")
+    names = dialog.locator(".table-create-data-preview-column-name")
+    assert [names.nth(i).input_value() for i in range(3)] == ["untitled_1", "n", "x"]
+    assert dialog.locator(".table-create-data-preview-renamed").inner_text() == (
+        "Column 1 has no header, so it is named untitled_1. "
+        "You can change the name of any column below."
+    )
+    dialog.locator(".table-create-data-primary-key").select_option(
+        "__datasette_automatic_pk__"
+    )
+    types = dialog.locator(".table-create-data-preview-type")
+    for i in range(3):
+        types.nth(i).select_option("skip")
+    dialog.locator(".table-create-save").click()
+    assert dialog.locator(".table-create-error").inner_text() == (
+        "Every column is skipped. Choose at least one column to import."
+    )
+    types.nth(0).select_option("text")
+    types.nth(1).select_option("integer")
+    dialog.locator(".table-create-save").click()
+    page.wait_for_url("**/data/playwright_json_blank_key")
+    assert _data_query(
+        datasette_server, "select * from playwright_json_blank_key order by id"
+    ) == [[1, "a", 1], [2, "b", 2]]
 
 
 @pytest.mark.playwright

@@ -6566,6 +6566,8 @@ button.column-menu-trigger[aria-expanded="true"] {
     textarea.row-edit-input,
     .row-edit-bulk-textarea,
     :where(dialog.table-create-dialog) .table-create-data-textarea,
+    :where(dialog.table-create-dialog) .table-create-data-preview-column-name,
+    :where(dialog.table-create-dialog) .table-create-data-preview-type,
     datasette-autocomplete input[type="text"],
     .set-label-column-select,
     .set-label-column-template {
@@ -8575,7 +8577,45 @@ select.m2m-schema-input {
 }
 
 :where(dialog.table-create-dialog) .table-create-data-preview-column-name {
+    box-sizing: border-box;
     display: block;
+    width: 100%;
+    min-width: 8rem;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    padding: 3px 6px;
+    color: var(--ink);
+    background: #fff;
+    font: inherit;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-column-name:focus {
+    border-color: var(--accent);
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-column-name[aria-invalid="true"] {
+    border-color: #b42318;
+    background: #fff8f7;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-column-name:disabled {
+    background: transparent;
+    text-decoration: line-through;
+}
+
+/* A column that is skipped is still shown, so the data it holds can be
+   seen, but it is greyed out */
+:where(dialog.table-create-dialog) .table-create-data-preview-table th.table-create-data-preview-skipped,
+:where(dialog.table-create-dialog) .table-create-data-preview-table td.table-create-data-preview-skipped {
+    color: var(--muted);
+    background: #f6f7f9;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-renamed {
+    color: var(--ink);
+    font-size: 0.85rem;
+    margin: 0;
 }
 
 :where(dialog.table-create-dialog) .table-create-data-preview-type {

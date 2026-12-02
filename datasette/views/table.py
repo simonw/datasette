@@ -21,6 +21,7 @@ from datasette.events import (
 )
 from datasette.extras import ExtraScope, extra_names_from_request
 from datasette.filters import Filters, column_type_has_no_affinity
+from datasette.labels import LabelTemplateError, label_info
 from datasette.m2m import M2M_PREFIX, through_redirect_query_string
 from datasette.plugins import pm
 from datasette.renderer import apply_column_type_transforms, row_as_dict
@@ -1660,6 +1661,71 @@ class TableSetColumnTypeView(BaseView):
                 "table": table_name,
                 "column": column,
                 "column_type": {"type": column_type, "config": config},
+            },
+            status=200,
+        )
+
+
+class TableSetLabelColumnView(BaseView):
+    name = "table-set-label-column"
+
+    def __init__(self, datasette):
+        self.ds = datasette
+
+    async def post(self, request):
+        try:
+            resolved = await self.ds.resolve_table(request)
+        except NotFound as e:
+            return Response.error([e.args[0]], 404)
+
+        database_name = resolved.db.name
+        table_name = resolved.table
+
+        if not await self.ds.allowed(
+            action="set-label-column",
+            resource=TableResource(database=database_name, table=table_name),
+            actor=request.actor,
+        ):
+            return Response.error(["Permission denied"], 403)
+
+        if resolved.is_view:
+            return Response.error(["A label column can only be set for a table"], 400)
+
+        try:
+            data = await request.json()
+        except json.JSONDecodeError as e:
+            return Response.error([f"Invalid JSON: {e}"], 400)
+        except PayloadTooLarge as e:
+            return Response.error([str(e)], 413)
+
+        if not isinstance(data, dict):
+            return Response.error(["JSON must be a dictionary"], 400)
+
+        invalid_keys = set(data.keys()) - {"label_column"}
+        if invalid_keys:
+            return Response.error(
+                ['Invalid parameter: "{}"'.format('", "'.join(sorted(invalid_keys)))],
+                400,
+            )
+        if "label_column" not in data:
+            return Response.error(['"label_column" is required'], 400)
+
+        try:
+            await self.ds.set_label_column(
+                database_name, table_name, data["label_column"]
+            )
+        except LabelTemplateError as e:
+            return Response.error([str(e)], 400)
+
+        return Response.json(
+            {
+                "ok": True,
+                "database": database_name,
+                "table": table_name,
+                "label_column": await self.ds.get_label_column(
+                    database_name, table_name
+                ),
+                "label": label_info(await resolved.db.table_label(table_name)),
             },
             status=200,
         )

@@ -180,6 +180,21 @@ def catalog_tables_hidden(db):
         db["catalog_tables"].add_column("hidden", int, not_null_default=0)
 
 
+@internal_migrations(name="0003_label_columns")
+def label_columns(db):
+    # Labels saved with the set label column API, see
+    # Datasette.set_label_column(). label_column is a column name or a
+    # label template such as "{app_label}: {model}"
+    db.executescript(textwrap.dedent("""
+        CREATE TABLE IF NOT EXISTS label_columns (
+            database_name TEXT NOT NULL,
+            resource_name TEXT NOT NULL,
+            label_column TEXT NOT NULL,
+            PRIMARY KEY (database_name, resource_name)
+        );
+    """))
+
+
 async def init_internal_db(db):
     def apply_migrations(conn):
         internal_migrations.apply(SQLiteUtilsDatabase(conn, execute_plugins=False))

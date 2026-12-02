@@ -6,6 +6,7 @@ from datasette.column_types import SQLiteType
 from datasette.database import QueryInterrupted
 from datasette.extras import Extra, ExtraExample, ExtraRegistry, ExtraScope, Provider
 from datasette.facets import M2MFacet, start_suggest_deadline
+from datasette.labels import label_info
 from datasette.m2m import (
     M2M_PREFIX,
     M2M_ROW_DEFAULT_SIZE,
@@ -927,6 +928,75 @@ class SetColumnTypeUiExtra(Extra):
         }
 
 
+class SetLabelColumnUiExtra(Extra):
+    description = "Information needed to build an interface for setting the table's :ref:`label column <table_configuration_label_column>`, or ``None`` if unavailable."
+    docs_note = (
+        "``null`` unless the current actor is allowed to use the :ref:`set "
+        "label column API <TableSetLabelColumnView>` for this table."
+    )
+    example = ExtraExample(
+        value={
+            "path": "/fixtures/facetable/-/set-label-column",
+            "saved": None,
+            "configured": None,
+            "detected": "state",
+            "default": {
+                "label_column": "state",
+                "label_template": None,
+                "columns": ["state"],
+                "source": "detected",
+            },
+            "current": {
+                "label_column": "state",
+                "label_template": None,
+                "columns": ["state"],
+                "source": "detected",
+            },
+            "columns": ["pk", "created", "planet_int", "on_earth", "state"],
+        },
+        note=(
+            "Shape abbreviated to five columns, as seen by an actor with "
+            "``set-label-column`` permission. ``saved`` is the label column "
+            "or template saved with the API, ``configured`` is the "
+            "``label_column`` table configuration, ``detected`` is the label "
+            "column Datasette detects. ``default`` is the label the table "
+            "uses without a saved one, from its configuration if that can be "
+            "used, otherwise the detected label column. ``current`` is the "
+            "label in use."
+        ),
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+
+    async def resolve(self, context):
+        if context.is_view:
+            return None
+        datasette = context.datasette
+        if not await datasette.allowed(
+            action="set-label-column",
+            resource=TableResource(
+                database=context.database_name, table=context.table_name
+            ),
+            actor=context.request.actor,
+        ):
+            return None
+        db = datasette.get_database(context.database_name)
+        table = context.table_name
+        configured = (await datasette.table_config(db.name, table)).get("label_column")
+        return {
+            "path": f"{datasette.urls.table(db.name, table)}/-/set-label-column",
+            "saved": await datasette.get_label_column(db.name, table),
+            "configured": configured or None,
+            "detected": await db.detected_label_column(table),
+            "default": label_info(await db.table_label(table, ignore_saved=True)),
+            "current": label_info(await db.table_label(table)),
+            "columns": [
+                column.name
+                for column in await db.table_column_details(table)
+                if not column.hidden
+            ],
+        }
+
+
 class MetadataExtra(Extra):
     description = "Metadata dictionary for the table, database or stored query. Table and row metadata include a ``columns`` dictionary mapping column names to descriptions; stored query metadata returns the stored query configuration."
     docs_note = "See :ref:`metadata` for how to attach metadata to tables."
@@ -1771,6 +1841,7 @@ TABLE_EXTRA_CLASSES = [
     QueryExtra,
     ColumnTypesExtra,
     SetColumnTypeUiExtra,
+    SetLabelColumnUiExtra,
     MetadataExtra,
     ExtrasExtra,
     DatabaseExtra,

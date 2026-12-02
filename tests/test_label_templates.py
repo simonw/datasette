@@ -1,10 +1,12 @@
 """
-Tests for label templates, which combine several columns into a row's label
+Tests for label templates, which combine several columns into a row's label,
+and for setting a table's label column with the set label column API.
 """
 
 import sqlite3
 
 import pytest
+import pytest_asyncio
 
 from datasette.app import Datasette
 from datasette.labels import (
@@ -152,7 +154,10 @@ create view people_view as select * from people;
 
 
 def _ds(config=None, **kwargs):
-    return Datasette(config=config or {}, **kwargs)
+    config = config or {}
+    config.setdefault("permissions", {"set-label-column": {"id": "root"}})
+    ds = Datasette(config=config, **kwargs)
+    return ds
 
 
 async def _ready(ds):
@@ -160,6 +165,25 @@ async def _ready(ds):
     await db.execute_write_script(SCHEMA)
     await ds.invoke_startup()
     return db
+
+
+@pytest_asyncio.fixture
+async def ds():
+    ds = _ds()
+    await _ready(ds)
+    return ds
+
+
+def root_cookies(ds):
+    return {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+
+
+async def post_label(ds, table, value, cookies=None):
+    return await ds.client.post(
+        f"/data/{table}/-/set-label-column",
+        json={"label_column": value},
+        cookies=root_cookies(ds) if cookies is None else cookies,
+    )
 
 
 async def test_configured_label_template():
@@ -200,3 +224,253 @@ async def test_configured_label_column_list():
     )
     db = await _ready(ds)
     assert (await db.table_label("people")).template == "{first_name} {last_name}"
+
+
+async def test_saved_label_takes_priority(ds):
+    db = ds.get_database("data")
+    ds.config = {
+        "databases": {"data": {"tables": {"people": {"label_column": "first_name"}}}}
+    }
+    assert (await db.table_label("people")).source == "configured"
+    await ds.set_label_column("data", "people", "{first_name} {LAST_NAME}")
+    label = await db.table_label("people")
+    assert (label.template, label.source) == ("{first_name} {last_name}", "saved")
+    assert await ds.get_label_column("data", "people") == "{first_name} {last_name}"
+    # Removing it goes back to the configured label column
+    await ds.set_label_column("data", "people", None)
+    assert await ds.get_label_column("data", "people") is None
+    assert (await db.table_label("people")).column == "first_name"
+    ds.config = {}
+    label = await db.table_label("people")
+    assert (label.column, label.source) == ("name", "detected")
+    assert await db.detected_label_column("people") == "name"
+
+
+async def test_saved_label_for_removed_column_is_ignored(ds, caplog):
+    db = ds.get_database("data")
+    await db.execute_write(
+        "create table pets (id integer primary key, name text, nick text)"
+    )
+    await ds.set_label_column("data", "pets", "{name} ({nick})")
+    # The table without its nick column, without needing DROP COLUMN
+    await db.execute_write("drop table pets")
+    await db.execute_write("create table pets (id integer primary key, name text)")
+    with caplog.at_level("WARNING", logger="datasette.database"):
+        assert (await db.table_label("pets")).column == "name"
+    expected = (
+        "saved label_column '{name} ({nick})' for table 'pets' in "
+        "database 'data' is being ignored: Column not found: nick"
+    )
+    assert caplog.messages == [expected]
+
+
+async def test_set_label_column_errors(ds):
+    with pytest.raises(LabelTemplateError):
+        await ds.set_label_column("data", "people", "{nope}")
+    with pytest.raises(LabelTemplateError) as ex:
+        await ds.set_label_column("data", "no_such_table", "name")
+    assert str(ex.value) == "Table not found: no_such_table"
+    assert await ds.get_label_column("data", "people") is None
+
+
+async def test_saved_label_persists_in_internal_database(tmp_path):
+    internal = str(tmp_path / "internal.db")
+    data = str(tmp_path / "data.db")
+    conn = sqlite3.connect(data)
+    conn.executescript(SCHEMA)
+    conn.close()
+    ds = Datasette([data], internal=internal)
+    await ds.invoke_startup()
+    await ds.set_label_column("data", "django_content_type", "{app_label}.{model}")
+    ds.close()
+    ds2 = Datasette([data], internal=internal)
+    await ds2.invoke_startup()
+    label = await ds2.get_database("data").table_label("django_content_type")
+    assert label.template == "{app_label}.{model}"
+    ds2.close()
+
+
+async def test_set_label_column_api(ds):
+    response = await post_label(ds, "django_content_type", "{app_label}: {Model}")
+    assert response.status_code == 200
+    assert response.json() == {
+        "ok": True,
+        "database": "data",
+        "table": "django_content_type",
+        "label_column": "{app_label}: {model}",
+        "label": {
+            "label_column": None,
+            "label_template": "{app_label}: {model}",
+            "columns": ["app_label", "model"],
+            "source": "saved",
+        },
+    }
+    response = await post_label(ds, "django_content_type", ["model"])
+    assert response.json()["label"]["label_column"] == "model"
+    response = await post_label(ds, "django_content_type", None)
+    assert response.json()["label_column"] is None
+    # No label column can be detected for django_content_type
+    assert response.json()["label"] is None
+
+
+@pytest.mark.parametrize(
+    "body,status,error",
+    [
+        ({"label_column": "{nope}"}, 400, "Column not found: nope"),
+        ({"label_column": "nope"}, 400, "Column not found: nope"),
+        (
+            {"label_column": "{a"},
+            400,
+            "Label template has a { with no closing }, use {{ for a literal {",
+        ),
+        (
+            {"label_column": 5},
+            400,
+            "A label column must be a column name or template",
+        ),
+        ({}, 400, '"label_column" is required'),
+        ({"label_column": "id", "x": 1}, 400, 'Invalid parameter: "x"'),
+        ([], 400, "JSON must be a dictionary"),
+    ],
+)
+async def test_set_label_column_api_errors(ds, body, status, error):
+    response = await ds.client.post(
+        "/data/people/-/set-label-column", json=body, cookies=root_cookies(ds)
+    )
+    assert response.status_code == status
+    assert response.json()["errors"] == [error]
+
+
+async def test_set_label_column_api_permissions_and_views(ds):
+    response = await post_label(ds, "people", "first_name", cookies={})
+    assert response.status_code == 403
+    assert await ds.get_label_column("data", "people") is None
+    response = await post_label(ds, "people_view", "first_name")
+    assert response.status_code == 400
+    assert response.json()["errors"] == ["A label column can only be set for a table"]
+    response = await post_label(ds, "no_such_table", "first_name")
+    assert response.status_code == 404
+
+
+async def test_set_label_column_ui_extra(ds):
+    path = "/data/people.json?_extra=set_label_column_ui"
+    response = await ds.client.get(path)
+    assert response.json()["set_label_column_ui"] is None
+    ds.config["databases"] = {
+        "data": {"tables": {"people": {"label_column": "first_name"}}}
+    }
+    await ds.set_label_column("data", "people", "{first_name} {last_name}")
+    response = await ds.client.get(path, cookies=root_cookies(ds))
+    assert response.json()["set_label_column_ui"] == {
+        "path": "/data/people/-/set-label-column",
+        "saved": "{first_name} {last_name}",
+        "configured": "first_name",
+        "detected": "name",
+        "default": {
+            "label_column": "first_name",
+            "label_template": None,
+            "columns": ["first_name"],
+            "source": "configured",
+        },
+        "current": {
+            "label_column": None,
+            "label_template": "{first_name} {last_name}",
+            "columns": ["first_name", "last_name"],
+            "source": "saved",
+        },
+        "columns": ["id", "name", "first_name", "last_name"],
+    }
+    response = await ds.client.get(
+        "/data/people_view.json?_extra=set_label_column_ui", cookies=root_cookies(ds)
+    )
+    assert response.json()["set_label_column_ui"] is None
+
+
+async def test_template_label_everywhere(ds):
+    await ds.set_label_column("data", "django_content_type", "{app_label}: {model}")
+    # Foreign key links on the table page
+    response = await ds.client.get("/data/auth_permission")
+    assert ">auth: user</a>" in response.text
+    # Facets on the foreign key
+    response = await ds.client.get(
+        "/data/auth_permission.json?_facet=content_type_id&_extra=facet_results"
+    )
+    facet = response.json()["facet_results"]["results"]["content_type_id"]
+    assert [value["label"] for value in facet["results"]] == [
+        "auth: user",
+        "blog: entry",
+        "blog: tag",
+    ]
+    # Autocomplete searches and returns the label
+    response = await ds.client.get("/data/django_content_type/-/autocomplete?q=blog: t")
+    assert response.json()["rows"] == [
+        {"pks": {"id": 3}, "path": "3", "label": "blog: tag"}
+    ]
+    # expandable_columns names the template
+    response = await ds.client.get(
+        "/data/auth_permission.json?_extra=expandable_columns"
+    )
+    assert response.json()["expandable_columns"][0][1] == "{app_label}: {model}"
+    # Row labels on the row page and in row action buttons
+    response = await ds.client.get(
+        "/data/django_content_type", cookies=root_cookies(ds)
+    )
+    assert response.status_code == 200
+    response = await ds.client.get("/data/django_content_type/1")
+    assert "auth: user" in response.text
+
+
+async def test_template_label_related_rows_pills(ds):
+    await ds.set_label_column("data", "auth_permission", "{codename} #{id}")
+    response = await ds.client.get("/data/django_content_type/2")
+    assert "add_entry #2" in response.text
+
+
+async def test_template_label_m2m():
+    ds = Datasette(
+        config={"permissions": {"insert-row": {"id": "root"}}},
+    )
+    ds.root_enabled = True
+    db = ds.add_memory_database("label_templates_m2m", name="data")
+    await db.execute_write_script("""
+        create table people (id integer primary key, first text, last text);
+        create table teams (id integer primary key, name text);
+        create table people_teams (
+            person_id integer references people(id),
+            team_id integer references teams(id),
+            primary key (person_id, team_id)
+        );
+        insert into people values (1, 'Ada', 'Lovelace');
+        insert into teams values (1, 'Engines');
+        insert into people_teams values (1, 1);
+    """)
+    await ds.invoke_startup()
+    await ds.set_label_column("data", "people", "{first} {last}")
+    cookies = root_cookies(ds)
+    response = await ds.client.get("/data/teams/1.json?_extra=m2m", cookies=cookies)
+    info = response.json()["m2m"]["people_teams"]
+    assert info["label_column"] is None
+    assert info["label_template"] == "{first} {last}"
+    # A row cannot be created from a label made of several columns
+    assert info["can_create"] is False
+    assert info["create_label_column"] is None
+    assert [item["label"] for item in info["rows"]["1"]["items"]] == ["Ada Lovelace"]
+
+
+async def test_label_sql_for_table(ds):
+    db = ds.get_database("data")
+    # people has a detected label column
+    assert await db.label_sql_for_table("people") == "name"
+    assert await db.label_sql_for_table("people", alias="p") == "p.name"
+    # django_content_type has no label until one is saved
+    assert await db.label_sql_for_table("django_content_type") is None
+    await ds.set_label_column("data", "django_content_type", "{app_label}: {model}")
+    label_sql = await db.label_sql_for_table("django_content_type", alias="t")
+    results = await db.execute(
+        f"select t.id, {label_sql} as label from django_content_type t order by t.id"
+    )
+    assert [tuple(row) for row in results.rows] == [
+        (1, "auth: user"),
+        (2, "blog: entry"),
+        (3, "blog: tag"),
+    ]

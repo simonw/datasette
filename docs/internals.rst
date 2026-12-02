@@ -1358,6 +1358,38 @@ Removes the column type assignment for the specified column.
         "mydb", "mytable", "location"
     )
 
+.. _datasette_get_label_column:
+
+await .get_label_column(database, table)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``database`` - string
+    The name of the database.
+``table`` - string
+    The name of the table.
+
+Returns the label column or :ref:`label template <table_configuration_label_template>` saved for the table with ``set_label_column()``, or ``None``. Use :ref:`db.table_label(table) <database_table_label>` for the label the table actually uses.
+
+.. _datasette_set_label_column:
+
+await .set_label_column(database, table, label_column)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``database`` - string
+    The name of the database.
+``table`` - string
+    The name of the table.
+``label_column`` - string, list or None
+    A column name, a :ref:`label template <table_configuration_label_template>` such as ``"{app_label}: {model}"``, a list of column names, or ``None`` to remove the saved label.
+
+Saves the :ref:`label column <table_configuration_label_column>` for a table in the internal database, where it takes priority over the ``label_column`` table configuration. This is what the :ref:`set label column API <TableSetLabelColumnView>` uses. Raises ``datasette.labels.LabelTemplateError``, a subclass of ``ValueError``, if the table does not exist, the template cannot be parsed, or it names a column the table does not have.
+
+.. code-block:: python
+
+    await datasette.set_label_column(
+        "mydb", "django_content_type", "{app_label}: {model}"
+    )
+
 .. _datasette_add_database:
 
 .add_database(db, name=None, \*, route=None)
@@ -2659,12 +2691,12 @@ The ``Database`` class also provides properties and methods for introspecting th
     The name of the FTS table associated with this table, if one exists.
 
 ``await db.label_column_for_table(table)`` - string or None
-    The label column that is associated with this table - either set using the ``"label_column"`` key in configuration or automatically detected, see :ref:`table_configuration_label_column`. ``None`` if the table has no label column, or if its label is a :ref:`label template <table_configuration_label_template>` that combines several columns - use ``table_label()`` for those.
+    The label column that is associated with this table - either saved using :ref:`datasette_set_label_column`, set using the ``"label_column"`` key in configuration or automatically detected, see :ref:`table_configuration_label_column`. ``None`` if the table has no label column, or if its label is a :ref:`label template <table_configuration_label_template>` that combines several columns - use ``table_label()`` for those.
 
 .. _database_table_label:
 
-``await db.table_label(table)`` - ``TableLabel`` or None
-    How the rows of this table are labelled, or ``None`` if they have no label. A ``datasette.labels.TableLabel`` has these properties and methods:
+``await db.table_label(table, ignore_saved=False)`` - ``TableLabel`` or None
+    How the rows of this table are labelled, or ``None`` if they have no label. ``ignore_saved=True`` returns the label the table would use without a label saved using :ref:`datasette_set_label_column`. A ``datasette.labels.TableLabel`` has these properties and methods:
 
     ``.column`` - string or None
         The label column, or ``None`` if the label is a template.
@@ -2673,7 +2705,7 @@ The ``Database`` class also provides properties and methods for introspecting th
     ``.columns`` - list of strings
         The columns the label uses.
     ``.source`` - string
-        ``"configured"`` or ``"detected"``.
+        ``"saved"``, ``"configured"`` or ``"detected"``.
     ``.sql(alias=None)`` - string
         A SQL expression for the label, which can be used in a ``select`` against the table. ``alias`` is the table alias to qualify its columns with.
     ``.render(row)`` - string or None
@@ -2695,7 +2727,7 @@ The ``Database`` class also provides properties and methods for introspecting th
             )
 
 ``await db.detected_label_column(table)`` - string or None
-    The label column that Datasette detects for this table, ignoring any configured label column.
+    The label column that Datasette detects for this table, ignoring any saved or configured label column.
 
 ``await db.foreign_keys_for_table(table)`` - list of dictionaries
     Details of columns in this table which are foreign keys to other tables. A list of dictionaries where each dictionary is shaped like this: ``{"column": string, "other_table": string, "other_column": string}``.
@@ -3212,6 +3244,12 @@ The internal database schema is as follows:
     );
     CREATE INDEX queries_owner_idx
         ON queries(owner_id);
+    CREATE TABLE label_columns (
+        database_name TEXT NOT NULL,
+        resource_name TEXT NOT NULL,
+        label_column TEXT NOT NULL,
+        PRIMARY KEY (database_name, resource_name)
+    );
 
 .. [[[end]]]
 

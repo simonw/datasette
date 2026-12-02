@@ -727,6 +727,43 @@ The available table extras are listed below.
           }
         }
 
+``set_label_column_ui``
+    Information needed to build an interface for setting the table's :ref:`label column <table_configuration_label_column>`, or ``None`` if unavailable. (``null`` unless the current actor is allowed to use the :ref:`set label column API <TableSetLabelColumnView>` for this table.)
+
+    Shape abbreviated to five columns, as seen by an actor with ``set-label-column`` permission. ``saved`` is the label column or template saved with the API, ``configured`` is the ``label_column`` table configuration, ``detected`` is the label column Datasette detects. ``default`` is the label the table uses without a saved one, from its configuration if that can be used, otherwise the detected label column. ``current`` is the label in use.
+
+    .. code-block:: json
+
+        {
+          "path": "/fixtures/facetable/-/set-label-column",
+          "saved": null,
+          "configured": null,
+          "detected": "state",
+          "default": {
+            "label_column": "state",
+            "label_template": null,
+            "columns": [
+              "state"
+            ],
+            "source": "detected"
+          },
+          "current": {
+            "label_column": "state",
+            "label_template": null,
+            "columns": [
+              "state"
+            ],
+            "source": "detected"
+          },
+          "columns": [
+            "pk",
+            "created",
+            "planet_int",
+            "on_earth",
+            "state"
+          ]
+        }
+
 ``metadata``
     Metadata dictionary for the table, database or stored query. Table and row metadata include a ``columns`` dictionary mapping column names to descriptions; stored query metadata returns the stored query configuration. (See :ref:`metadata` for how to attach metadata to tables.)
 
@@ -3798,6 +3835,58 @@ To clear an existing column type assignment, set ``column_type`` to ``null``:
 This API stores the assignment in Datasette's internal database, so it can be used with immutable databases as well as mutable ones.
 
 Any errors will use the :ref:`standard error format <json_api_errors>`, with a ``400`` status code for a bad input or a ``403`` status code for an authentication or permission error.
+
+.. _TableSetLabelColumnView:
+
+Setting the label column
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+To set the :ref:`label column <table_configuration_label_column>` of a table, make a ``POST`` to ``/<database>/<table>/-/set-label-column``. This requires the :ref:`actions_set_label_column` permission.
+
+::
+
+    POST /<database>/<table>/-/set-label-column
+    Content-Type: application/json
+    Authorization: Bearer dstok_<rest-of-token>
+
+``label_column`` can be a column name, a :ref:`label template <table_configuration_label_template>` or a list of column names:
+
+.. code-block:: json
+
+    {
+        "label_column": "{app_label}: {model}"
+    }
+
+This will return a ``200`` response like this:
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "database": "data",
+        "table": "django_content_type",
+        "label_column": "{app_label}: {model}",
+        "label": {
+            "label_column": null,
+            "label_template": "{app_label}: {model}",
+            "columns": ["app_label", "model"],
+            "source": "saved"
+        }
+    }
+
+``label_column`` is the label that was saved, with column names spelled as they are in the table, and a list of column names turned into a template. ``label`` is the label the table now uses: ``label_column`` for a single column or ``label_template`` for a template, the ``columns`` it uses, and its ``source``, which is ``"saved"``, ``"configured"`` or ``"detected"``. ``label`` is ``null`` if the table has no label.
+
+A saved label takes priority over the ``label_column`` table configuration. To remove it, so that the table uses its configured or detected label column again, set ``label_column`` to ``null``:
+
+.. code-block:: json
+
+    {
+        "label_column": null
+    }
+
+This API stores the label in Datasette's internal database, so it can be used with immutable databases as well as mutable ones. It lasts across restarts only if the internal database is a file, see :ref:`internals_internal`. If a column the saved label uses is later removed from the table, the label is ignored.
+
+Any errors will use the :ref:`standard error format <json_api_errors>`, with a ``400`` status code for a label column that is not a column of the table, a template that cannot be parsed or a view, a ``403`` status code for an authentication or permission error, or a ``404`` if the table does not exist.
 
 .. _TableDropView:
 

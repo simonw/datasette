@@ -1154,17 +1154,27 @@ class Database:
 
         return await self._cached_schema_lookup(("fts_table", table), _fts_table, table)
 
-    async def table_label(self, table) -> TableLabel | None:
+    async def table_label(self, table, ignore_saved=False) -> TableLabel | None:
         """
         How the rows of ``table`` are labelled, as a ``TableLabel``, or None
         if they have no label. That is the first of:
 
+        - a label saved with the set label column API, see
+          ``Datasette.set_label_column()``
         - the ``label_column`` table configuration
         - the label column that ``detected_label_column()`` finds
 
-        A configured label that names a column the table does not have is
-        ignored, with a warning in the log.
+        A saved or configured label that names a column the table does not
+        have is ignored, with a warning in the log. ``ignore_saved`` skips the
+        saved label, for the label the table uses without one.
         """
+        saved = (
+            None if ignore_saved else await self.ds.get_label_column(self.name, table)
+        )
+        if saved is not None:
+            label = await self._label_from_spec(table, saved, "saved")
+            if label:
+                return label
         configured = (await self.ds.table_config(self.name, table)).get("label_column")
         if configured:
             label = await self._label_from_spec(table, configured, "configured")

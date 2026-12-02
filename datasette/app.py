@@ -48,6 +48,7 @@ from .context_debug import build_context_debug, context_as_json
 from .csrf import CrossOriginProtectionMiddleware
 from .database import Database, QueryInterrupted, _schema_checks
 from .events import Event
+from .labels import LabelTemplateError, resolve_label
 from .plugins import DEFAULT_PLUGINS, get_plugins, pm
 from .renderer import json_renderer
 from .resources import DatabaseResource, TableResource
@@ -166,6 +167,7 @@ from .views.table import (
     TableFragmentView,
     TableInsertView,
     TableSetColumnTypeView,
+    TableSetLabelColumnView,
     TableUpsertView,
     table_view,
 )
@@ -525,6 +527,9 @@ class Datasette:
         self.databases = collections.OrderedDict()
         self.actions = {}  # .invoke_startup() will populate this
         self._column_types = {}  # .invoke_startup() will populate this
+        # {(database, table): label_column} saved with set_label_column(),
+        # read from the internal database the first time it is needed
+        self._saved_label_columns = None
         self._setup_db_done = False
         self._suppress_background_tasks = False
         try:
@@ -1539,6 +1544,60 @@ class Datasette:
             "WHERE database_name = ? AND resource_name = ? AND column_name = ?",
             [database, resource, column],
         )
+
+    async def _label_columns(self) -> dict:
+        if self._saved_label_columns is None:
+            rows = await self.get_internal_database().execute(
+                "SELECT database_name, resource_name, label_column FROM label_columns"
+            )
+            self._saved_label_columns = {
+                (database, table): label_column
+                for database, table, label_column in rows.rows
+            }
+        return self._saved_label_columns
+
+    async def get_label_column(self, database: str, table: str) -> str | None:
+        """
+        The label column or label template saved for a table with
+        ``set_label_column()``, or None. See ``Database.table_label()`` for
+        the label a table actually uses.
+        """
+        if not self.internal_db_created:
+            return None
+        return (await self._label_columns()).get((database, table))
+
+    async def set_label_column(
+        self, database: str, table: str, label_column: str | list | None
+    ) -> None:
+        """
+        Save the label for a table: a column name, a label template such as
+        ``"{app_label}: {model}"`` or a list of column names. This takes
+        priority over the ``label_column`` table configuration. Pass None to
+        remove it. Raises ``LabelTemplateError`` if it cannot be used for
+        the table.
+        """
+        if not self.internal_db_created:
+            await self.refresh_schemas(force=True)
+        internal_db = self.get_internal_database()
+        if label_column is None:
+            await internal_db.execute_write(
+                "DELETE FROM label_columns "
+                "WHERE database_name = ? AND resource_name = ?",
+                [database, table],
+            )
+            (await self._label_columns()).pop((database, table), None)
+            return
+        db = self.get_database(database)
+        names = (await db.table_column_details(table)).names
+        if not names:
+            raise LabelTemplateError(f"Table not found: {table}")
+        spec = resolve_label(label_column, names, "saved").spec
+        await internal_db.execute_write(
+            "INSERT OR REPLACE INTO label_columns "
+            "(database_name, resource_name, label_column) VALUES (?, ?, ?)",
+            [database, table, spec],
+        )
+        (await self._label_columns())[(database, table)] = spec
 
     def capped_time_limit_ms(self, time_limit_ms):
         """
@@ -3227,6 +3286,10 @@ ORDER BY allowed.parent, allowed.child
         add_route(
             TableSetColumnTypeView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/set-column-type$",
+        )
+        add_route(
+            TableSetLabelColumnView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/set-label-column$",
         )
         add_route(
             TableCountView.as_view(self),

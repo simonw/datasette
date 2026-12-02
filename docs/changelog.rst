@@ -40,13 +40,18 @@ Breaking changes
 
 - **Backwards incompatible, since 1.0a45:** ``?_col=`` is now the complete list of the table page's columns, relationship columns included. With ``?_col=``, many-to-many columns it does not list are not shown, and the :ref:`m2m extra <json_api_m2m_extra>` only returns the relationships it lists, so ``?_col=title&_extra=m2m`` returns none. Previously ``?_col=`` did not affect relationships. This only changes the many-to-many columns added in 1.0a45.
 - **Backwards incompatible, since 1.0a45:** the ``?_nom2m=1`` argument added in 1.0a45 has been removed. Use ``?_nocol=m2m:NAME`` or a ``?_col=`` list to hide relationship columns, or ``"m2m": false`` in the :ref:`table configuration <table_configuration_m2m>` to turn them off.
-- **Backwards incompatible, since 1.0a45:** tables with more than 10 detected many-to-many relationships and no ``m2m`` configuration list still show only the first 10, but the table and row pages no longer say so, and the ``m2m`` extra no longer adds a top-level ``m2m_capped`` key. ``?_col=m2m:NAME`` shows one beyond the first 10. See :ref:`many_to_many_detection_limit`.
+- **Backwards incompatible, since 1.0a45:** tables with more than 10 detected many-to-many relationships and no ``m2m`` configuration list still show only the first 10, but the table and row pages no longer say so, and the ``m2m`` extra no longer adds a top-level ``m2m_capped`` key. ``?_col=m2m:NAME`` shows one beyond the first 10. See :ref:`at most 10 relationships for each table <many_to_many_detection_limit>`.
 - **Backwards incompatible, since 1.0a45 and 1.0a46:** template variables for relationships have changed, for :ref:`custom templates <customization_custom_templates>`. Table templates get ``table_columns``, every column in the order shown with its ``kind`` (``col``, ``m2m`` or ``ref``), and each row has ``row.table_cells`` in the same order, replacing ``m2m_columns`` and ``row.m2m_cells`` from 1.0a45. Row templates get ``related_rows``, one list of sections for the "Related rows" section, replacing ``m2m_sections`` from 1.0a45 and ``referenced_by`` from 1.0a46. ``m2m_capped`` has been removed from both.
 
 Other changes
 ~~~~~~~~~~~~~
 
 - The column actions menu now shows the column's type beside its name, such as "TEXT" or "VARCHAR(255) NOT NULL", instead of in a footer below the actions. This applies to table pages and to the column menus on SQL query results.
+
+Security fix
+~~~~~~~~~~~~
+
+- Fixed a security issue where the labels of rows in a table an actor could not view were shown to them on other pages. In the :ref:`"Related rows" section <many_to_many_row_page>` of the row page, added in :ref:`1.0a46 <v1_0_a46>`, a table with no label column of its own has its rows labelled by the row that its other foreign key points to, and that label was used without checking that the actor could view the table it came from. For example, with a private ``users`` table, a visitor who could view ``movies`` and ``reviews`` saw the names of the users who wrote each review. Those rows are now labelled by their own primary key unless the actor can view the other table.
 
 .. _v1_0_a46:
 

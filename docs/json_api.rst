@@ -1830,7 +1830,7 @@ If the relationships themselves cannot be worked out, for example because readin
 
 The same happens, without logging anything, on a build of SQLite that does not have its :ref:`JSON functions <many_to_many_json>`: the ``m2m`` extra is ``{}`` and ``m2m_error`` is ``"Many-to-many relationships are not shown: displaying them needs SQLite's JSON functions, which this build of SQLite does not have"``. Unlike a failure to work out the relationships, the write APIs still work on such a build.
 
-If the table has more than 10 relationships and no ``m2m`` configuration list, the ``m2m`` extra has at most the first 10 detected. See :ref:`many_to_many_detection_limit`.
+If the table has more than 10 relationships and no ``m2m`` configuration list, the ``m2m`` extra has at most the first 10 detected. See :ref:`at most 10 relationships for each table <many_to_many_detection_limit>`.
 
 .. _json_api_m2m_links:
 

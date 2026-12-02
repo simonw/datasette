@@ -1118,7 +1118,7 @@ You can also specify :ref:`array <facet_by_json_array>`, :ref:`date <facet_by_da
 ``m2m``
 ^^^^^^^
 
-Datasette automatically shows :ref:`many-to-many relationships <many_to_many>` on the table and row pages for any junction tables it detects, as described in :ref:`many_to_many_detection`, up to 10 of them for each table: see :ref:`many_to_many_detection_limit`. The ``m2m`` key controls which relationships are shown for a table.
+Datasette automatically shows :ref:`many-to-many relationships <many_to_many>` on the table and row pages for any junction tables it detects, as described in :ref:`many_to_many_detection`, up to 10 of them for each table: see :ref:`at most 10 relationships for each table <many_to_many_detection_limit>`. The ``m2m`` key controls which relationships are shown for a table.
 
 Set it to ``false`` to show no relationships for that table:
 

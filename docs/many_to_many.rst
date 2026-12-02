@@ -162,7 +162,7 @@ See :ref:`many_to_many_creating` for the junction tables that are created and th
 Configuration
 -------------
 
-Relationships are shown without any configuration, up to 10 for each table: the first 10 that are detected, see :ref:`many_to_many_detection_limit`. The ``m2m`` table configuration key turns them off for a table, with ``false``, or lists exactly which ones to show, in order, however many there are:
+Relationships are shown without any configuration, up to 10 for each table: the first 10 that are detected, see :ref:`at most 10 relationships for each table <many_to_many_detection_limit>`. The ``m2m`` table configuration key turns them off for a table, with ``false``, or lists exactly which ones to show, in order, however many there are:
 
 .. [[[cog
     from metadata_doc import config_example
@@ -387,7 +387,7 @@ The extra columns of links through a :ref:`repeatable junction table <many_to_ma
 Configuring relationships
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The ``m2m`` table configuration key controls which relationships are shown for a table. Without it a table shows the first 10 that are detected, see :ref:`many_to_many_detection_limit`. Set it to ``false`` to show none, or to a list of relationship names to show exactly those, in that order, however many there are, with optional labels and :ref:`pill columns <many_to_many_pill_columns>`. Listing a relationship also lets its links be added and removed from the rows they link when it goes through a :ref:`repeatable junction table <many_to_many_repeatable>`. See :ref:`table_configuration_m2m`.
+The ``m2m`` table configuration key controls which relationships are shown for a table. Without it a table shows the first 10 that are detected, see :ref:`at most 10 relationships for each table <many_to_many_detection_limit>`. Set it to ``false`` to show none, or to a list of relationship names to show exactly those, in that order, however many there are, with optional labels and :ref:`pill columns <many_to_many_pill_columns>`. Listing a relationship also lets its links be added and removed from the rows they link when it goes through a :ref:`repeatable junction table <many_to_many_repeatable>`. See :ref:`table_configuration_m2m`.
 
 .. _many_to_many_labels:
 
@@ -758,7 +758,7 @@ Limits
    * - Relationships created with one create table request
      - 20
    * - Relationships shown for a table without an ``m2m`` configuration list
-     - 10, the first detected: list them in the :ref:`configuration <table_configuration_m2m>` to show more, see :ref:`many_to_many_detection_limit`
+     - 10, the first detected: list them in the :ref:`configuration <table_configuration_m2m>` to show more, see :ref:`at most 10 relationships for each table <many_to_many_detection_limit>`
 
 .. _many_to_many_json:
 

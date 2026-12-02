@@ -10092,6 +10092,72 @@ def test_show_all_columns_after_hiding_one_in_place(page, datasette_server):
     assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") is None
 
 
+KNOWN_KEY = "datasette:columns-known:/data/projects"
+
+
+@pytest.mark.playwright
+def test_remembered_columns_show_columns_added_since(page, datasette_server):
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.goto(table_url)
+    # Remembered when the table had no notes column: it was not hidden, it
+    # was not there. metadata, logo and score were there, and were hidden
+    page.evaluate(f"""() => {{
+        localStorage.setItem({LAYOUT_KEY!r}, '["title"]');
+        localStorage.setItem(
+            {KNOWN_KEY!r}, '["id","title","metadata","logo","score"]'
+        );
+    }}""")
+    page.goto(table_url)
+    expect(page).to_have_url(table_url + "?_col=title&_col=notes")
+    assert _shown_columns(page) == ["id", "title", "notes"]
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") == (
+        '["title","notes"]'
+    )
+    # Hiding it now is remembered: it does not come back
+    page.locator('th[data-column="notes"] .column-menu-trigger').click()
+    page.locator("#column-actions-menu").get_by_role(
+        "menuitem", name="Hide this column", exact=True
+    ).click()
+    expect(page.locator('th[data-column="notes"]')).to_have_count(0)
+    page.goto(table_url)
+    expect(page).to_have_url(table_url + "?_col=title")
+
+
+@pytest.mark.playwright
+def test_alter_table_with_chosen_columns(page, datasette_server):
+    # Renaming a column that the URL lists must not reload onto a 400 error,
+    # and a column that is added is shown
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.goto(table_url)
+    page.locator('th[data-column="metadata"] .column-menu-trigger').click()
+    page.locator("#column-actions-menu").get_by_role(
+        "menuitem", name="Hide this column", exact=True
+    ).click()
+    expect(page).to_have_url(table_url + "?_col=title&_col=logo&_col=notes&_col=score")
+    page.locator("details.actions-menu-links summary").click()
+    page.locator('button[data-table-action="alter-table"]').click()
+    dialog = page.locator("#table-alter-dialog")
+    dialog.wait_for()
+    names = dialog.locator(".table-alter-column-name")
+    index = [names.nth(i).input_value() for i in range(names.count())].index("notes")
+    names.nth(index).fill("remarks")
+    dialog.locator(".table-alter-add-column").click()
+    dialog.locator(".table-alter-column-name").last.fill("status")
+    dialog.locator(".table-alter-save").click()
+    dialog.locator(".table-alter-review").wait_for()
+    dialog.locator(".table-alter-save").click()
+    # The remembered columns, without the one that is gone and with the two
+    # that are new
+    expect(page).to_have_url(
+        table_url + "?_col=title&_col=logo&_col=score&_col=remarks&_col=status"
+    )
+    assert _shown_columns(page) == ["id", "title", "logo", "score", "remarks", "status"]
+
+
 def _drag_handle(page, column):
     return page.locator(f'th[data-column="{column}"] .column-drag-handle')
 

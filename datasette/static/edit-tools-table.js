@@ -3981,6 +3981,25 @@ async function applyTableAlterChanges(state, result) {
     if (tableAlterResultRenamesTable(result) && tableUrl) {
       window.location.href = tableUrl;
     } else {
+      // A URL that lists columns could name one that has just been renamed
+      // or dropped, which is an error, and would not show one just added
+      var url = new URL(location.href);
+      url.searchParams.delete("_col");
+      url.searchParams.delete("_nocol");
+      if (url.href !== location.href) {
+        // Table pages can be cached for a few seconds (default_cache_ttl),
+        // and a cached copy of that page would list the old columns
+        try {
+          await fetch(url.href, {
+            cache: "reload",
+            credentials: "same-origin",
+          });
+        } catch (err) {
+          // Go there anyway
+        }
+        location.replace(url.href);
+        return;
+      }
       location.reload();
     }
   } catch (error) {

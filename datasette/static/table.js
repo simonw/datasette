@@ -1285,10 +1285,27 @@ function savedColumnLayout() {
   }
 }
 
+/* Every column that could be chosen when the columns were saved, so that a
+   column added to the table later can be told from one that was hidden */
+function columnsKnownKey() {
+  return "datasette:columns-known:" + location.pathname;
+}
+
 function saveColumnLayout(cols) {
   try {
-    if (cols) localStorage.setItem(columnLayoutKey(), JSON.stringify(cols));
-    else localStorage.removeItem(columnLayoutKey());
+    if (cols) {
+      var data = window._columnChooserData || {};
+      var known = (data.allColumns || []).concat(
+        ((data.relationships || {}).choices || []).map(function (choice) {
+          return choice.value;
+        }),
+      );
+      localStorage.setItem(columnLayoutKey(), JSON.stringify(cols));
+      localStorage.setItem(columnsKnownKey(), JSON.stringify(known));
+    } else {
+      localStorage.removeItem(columnLayoutKey());
+      localStorage.removeItem(columnsKnownKey());
+    }
   } catch (err) {
     // Storage is unavailable or full: the columns are still in the URL
   }

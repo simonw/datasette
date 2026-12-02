@@ -8,12 +8,15 @@
 {#- The columns remembered for this table in this browser, see table.js. A
     URL that says which columns to show is always obeyed. One that does not
     shows the remembered ones, by going to the URL that lists them, before
-    the page is drawn. Columns that are no longer there are forgotten. #}
+    the page is drawn. Columns that are no longer there are forgotten, and
+    columns added to the table since they were remembered are shown, at the
+    end: the ones that were not there to be chosen or hidden. #}
 <script>
 (function () {
   var params = new URLSearchParams(location.search);
   if (params.has("_col") || params.has("_nocol")) return;
   var key = "datasette:columns:" + location.pathname;
+  var knownKey = "datasette:columns-known:" + location.pathname;
   var saved;
   try {
     saved = JSON.parse(localStorage.getItem(key));
@@ -22,15 +25,24 @@
   }
   if (!Array.isArray(saved)) return;
   var valid = {{ (all_columns + (relationship_column_choices or {}).get("choices", [])|map(attribute="value")|list)|tojson }};
+  var shownByDefault = {{ (all_columns + (relationship_column_choices or {}).get("default", []))|tojson }};
   var cols = saved.filter(function (value) {
     return valid.indexOf(value) !== -1;
   });
   try {
     if (saved.length && !cols.length) {
       localStorage.removeItem(key);
+      localStorage.removeItem(knownKey);
       return;
     }
-    if (cols.length !== saved.length) localStorage.setItem(key, JSON.stringify(cols));
+    var known = JSON.parse(localStorage.getItem(knownKey));
+    if (Array.isArray(known)) {
+      shownByDefault.forEach(function (value) {
+        if (known.indexOf(value) === -1 && cols.indexOf(value) === -1) cols.push(value);
+      });
+    }
+    if (JSON.stringify(cols) !== JSON.stringify(saved)) localStorage.setItem(key, JSON.stringify(cols));
+    localStorage.setItem(knownKey, JSON.stringify(valid));
   } catch (err) {
     return;
   }

@@ -269,8 +269,6 @@ The time limit in milliseconds Datasette allows for calculating a facet. You can
 
     datasette mydatabase.db --setting facet_time_limit_ms 1000
 
-This setting can be higher than :ref:`setting_sql_time_limit_ms`, allowing requested facets more time without increasing the limit for the main query. The ``?_timelimit=`` query string argument does not affect facet calculations.
-
 .. _setting_facet_suggest_time_limit_ms:
 
 facet_suggest_time_limit_ms

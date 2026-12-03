@@ -24,6 +24,20 @@ async def ds():
     return ds
 
 
+def pill(key, label=None):
+    if label is None:
+        return f'<span class="filter-pill">{key}</span>'
+    return (
+        '<span class="filter-pill filter-pill-split">'
+        f'<span class="filter-pill-key">{key} </span>'
+        f'<span class="filter-pill-label">{label}</span></span>'
+    )
+
+
+PARKS = pill(2, "Parks &amp; &lt;Rec&gt;")
+WORKS = pill(1, "Public Works")
+
+
 def summary(html):
     return (
         html.split('<span class="table-summary-description">')[1]
@@ -39,9 +53,7 @@ async def test_foreign_key_filter_is_described_with_a_pill(ds):
     )
     assert response.status_code == 200
     assert summary(response.text) == (
-        'where agency_id = <span class="filter-pill" title="2">'
-        "Parks &amp; &lt;Rec&gt;</span> "
-        "and category = &#34;Pothole&#34;"
+        f"where agency_id = {PARKS} and category = &#34;Pothole&#34;"
     )
     # The page title and the JSON description still have the key
     assert "where agency_id = 2 and category = &#34;Pothole&#34;</title>" in (
@@ -57,20 +69,12 @@ async def test_foreign_key_filter_is_described_with_a_pill(ds):
     assert 'data-labels=\'{"2": "Parks \\u0026 \\u003cRec\\u003e"}\'' in (response.text)
 
 
-def pill(key, label):
-    return f'<span class="filter-pill" title="{key}">{label}</span>'
-
-
-PARKS = pill(2, "Parks &amp; &lt;Rec&gt;")
-WORKS = pill(1, "Public Works")
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "query,expected",
     (
         # A key with no row is shown as it is
-        ("agency_id__in=1,2,9", f"where agency_id in {WORKS} {PARKS} {pill(9, 9)}"),
+        ("agency_id__in=1,2,9", f"where agency_id in {WORKS} {PARKS} {pill(9)}"),
         ("agency_id__not=1", f"where agency_id != {WORKS}"),
         # Other operators compare the key itself
         ("agency_id__gt=1", "where agency_id &gt; 1"),

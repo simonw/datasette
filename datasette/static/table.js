@@ -1910,11 +1910,26 @@ function filterPillKeys(wrapper) {
   );
 }
 
+// A pill is split into its key and its label, "25 | West Portal", or is
+// the key alone while the label is not known
 function setFilterPillLabel(pill, label) {
-  pill.querySelector(".filter-value-pill-label").textContent = label;
+  var key = pill.dataset.key;
+  var split = !!label && label !== key;
+  var keyText = pill.querySelector(".filter-value-pill-key");
+  if (split && !keyText) {
+    keyText = document.createElement("span");
+    keyText.className = "filter-value-pill-key";
+    pill.insertBefore(keyText, pill.firstChild);
+  } else if (!split && keyText) {
+    keyText.remove();
+  }
+  if (split) {
+    keyText.textContent = key;
+  }
+  pill.querySelector(".filter-value-pill-label").textContent = label || key;
   pill
     .querySelector(".filter-value-pill-remove")
-    .setAttribute("aria-label", "Remove " + label);
+    .setAttribute("aria-label", "Remove " + (label || key));
 }
 
 // The label of a key that was typed, or came from a link
@@ -1958,8 +1973,6 @@ function setFilterPills(row, keys) {
     var pill = document.createElement("span");
     pill.className = "filter-value-pill";
     pill.dataset.key = key;
-    // The key, which the pill shows the label of
-    pill.title = key;
     var text = document.createElement("span");
     text.className = "filter-value-pill-label";
     var remove = document.createElement("button");
@@ -1968,7 +1981,7 @@ function setFilterPills(row, keys) {
     remove.textContent = "×";
     pill.appendChild(text);
     pill.appendChild(remove);
-    setFilterPillLabel(pill, label || key);
+    setFilterPillLabel(pill, label);
     wrapper.insertBefore(pill, input);
     if (!label) {
       resolveFilterPillLabel(src, key, pill);

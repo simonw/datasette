@@ -7475,8 +7475,8 @@ def test_m2m_filter_form_label_follows_key(page, m2m_server):
     assert filter_pill_labels(row) == ["Person 7"]
     assert (search.input_value(), key.input_value()) == ("", "7")
     assert search.get_attribute("name") is None
-    # The key is the pill's tooltip
-    assert row.locator(".filter-value-pill").get_attribute("title") == "7"
+    # The pill is split into the key and the label
+    assert row.locator(".filter-value-pill-key").inner_text() == "7"
 
     # "has" takes one row: choosing another replaces it
     search.click()
@@ -7550,8 +7550,8 @@ def test_m2m_filter_form_has_any_of_completes_a_list(page, m2m_server):
         "Person 12",
     ]
     assert page.locator(".table-summary .filter-pill").all_inner_texts() == [
-        "Person 7",
-        "Person 12",
+        "7 Person 7",
+        "12 Person 12",
     ]
 
     # Back to "has", which takes one row: the first of them
@@ -10612,9 +10612,9 @@ def test_filter_form_foreign_key_shows_label_and_submits_key(
     assert key.input_value() == "1"
     assert key.get_attribute("name") == "_filter_value_1"
     summary = page.locator(".table-summary-description")
-    assert summary.inner_text() == "where agency_id = Public Works sorted by id"
-    assert summary.locator(".filter-pill").all_inner_texts() == ["Public Works"]
-    assert summary.locator(".filter-pill").get_attribute("title") == "1"
+    assert summary.inner_text() == "where agency_id = 1 Public Works sorted by id"
+    assert summary.locator(".filter-pill-key").inner_text().strip() == "1"
+    assert summary.locator(".filter-pill-label").inner_text() == "Public Works"
 
     # A key means nothing in another column
     column.select_option("category")
@@ -10684,7 +10684,9 @@ def test_filter_form_in_and_not_in_complete_a_list(page, filter_values_server):
     expect(page.locator("table.rows-and-columns tbody tr")).to_have_count(20)
     assert filter_pill_labels(row) == ["Parks", "Unused"]
     summary = page.locator(".table-summary-description")
-    assert summary.inner_text() == "where agency_id not in Parks Unused sorted by id"
+    assert summary.inner_text() == (
+        "where agency_id not in 2 Parks 3 Unused sorted by id"
+    )
 
 
 @pytest.mark.playwright

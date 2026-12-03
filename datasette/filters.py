@@ -300,10 +300,17 @@ class HumanDescription(str):
 
 
 def filter_pill(key, label=None):
-    "A related row in a description of the filters: its label, or its key"
-    return Markup('<span class="filter-pill" title="{}">{}</span>').format(
-        key, label if label not in (None, "") else key
-    )
+    """
+    A related row in a description of the filters, as a pill split into
+    its key and its label, or its key alone if it has no label
+    """
+    if label in (None, "") or str(label) == str(key):
+        return Markup('<span class="filter-pill">{}</span>').format(key)
+    return Markup(
+        '<span class="filter-pill filter-pill-split">'
+        '<span class="filter-pill-key">{} </span>'
+        '<span class="filter-pill-label">{}</span></span>'
+    ).format(key, label)
 
 
 def filter_pills(keys, labels):

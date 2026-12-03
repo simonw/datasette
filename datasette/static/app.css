@@ -1674,7 +1674,8 @@ button.core[type=button] {
     align-items: center;
     min-width: 0;
     max-width: 100%;
-    padding-left: 0.6rem;
+    /* Clips the halves of a split pill to the rounded outline */
+    overflow: hidden;
     border: 1px solid var(--m2m-rule);
     border-radius: 999px;
     background: var(--m2m-paper);
@@ -1683,9 +1684,19 @@ button.core[type=button] {
     line-height: 1.4;
     cursor: default;
 }
+/* The key of a split pill, "25 | West Portal", as in the split pills of
+   relationship columns */
+.filter-value-pill-key {
+    flex: none;
+    padding: 1px 0.4rem 1px 0.55rem;
+    border-right: 1px solid var(--m2m-rule);
+    background: #f8fbff;
+    color: #5b7fb0;
+    font-variant-numeric: tabular-nums;
+}
 .filter-value-pill-label {
     min-width: 0;
-    padding: 1px 0;
+    padding: 1px 0 1px 0.45rem;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1766,6 +1777,19 @@ input.filter-date-picker {
     padding: 0.02em 0.5em 0.06em;
     font-size: 0.92em;
     white-space: nowrap;
+}
+/* Split into its key and its label: "25 | West Portal" */
+.table-summary .filter-pill-split {
+    padding-left: 0;
+}
+.table-summary .filter-pill-key {
+    margin-right: 0.35em;
+    padding: 0.02em 0.1em 0.06em 0.5em;
+    border-right: 1px solid var(--m2m-rule);
+    border-radius: 999px 0 0 999px;
+    background: #fff;
+    color: color-mix(in srgb, currentColor 62%, transparent);
+    font-variant-numeric: tabular-nums;
 }
 .filters input.filter-value:focus {
     border-color: var(--filter-accent);

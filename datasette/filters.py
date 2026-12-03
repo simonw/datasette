@@ -660,7 +660,9 @@ class Filters:
         """
         human_description_en() as HTML, with a pill for each key of a
         foreign key column in value_labels and for each related row in a
-        HumanDescription from a plugin
+        HumanDescription from a plugin. Those pills are split into a key
+        and a label; each value of an in or not in list of another column
+        is a plain pill.
         """
         bits = [getattr(bit, "html", None) or escape(bit) for bit in extra or []]
         for column, lookup, value in self.selections():
@@ -674,6 +676,20 @@ class Filters:
                         column,
                         self.label_lookups[lookup],
                         filter_pills(self.label_values(lookup, value), labels),
+                    )
+                )
+            elif lookup in ("in", "notin"):
+                bits.append(
+                    Markup("{} {} {}").format(
+                        column,
+                        self.label_lookups[lookup],
+                        filter_pills(
+                            [
+                                "null" if v is None else v
+                                for v in filter.split_value(value)
+                            ],
+                            {},
+                        ),
                     )
                 )
             else:

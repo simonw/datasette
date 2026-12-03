@@ -36,6 +36,8 @@ def pill(key, label=None):
 
 PARKS = pill(2, "Parks &amp; &lt;Rec&gt;")
 WORKS = pill(1, "Public Works")
+TREE = pill("Tree")
+POTHOLE = pill("Pothole")
 
 
 def summary(html):
@@ -76,6 +78,15 @@ async def test_foreign_key_filter_is_described_with_a_pill(ds):
         # A key with no row is shown as it is
         ("agency_id__in=1,2,9", f"where agency_id in {WORKS} {PARKS} {pill(9)}"),
         ("agency_id__not=1", f"where agency_id != {WORKS}"),
+        # The values of a list are pills too, but not split ones
+        (
+            "category__in=Tree,Pothole&agency_id=1",
+            f"where agency_id = {WORKS} and category in {TREE} {POTHOLE}",
+        ),
+        (
+            'category__notin=["a, b", 3]',
+            f"where category not in {pill('a, b')} {pill(3)}",
+        ),
         # Other operators compare the key itself
         ("agency_id__gt=1", "where agency_id &gt; 1"),
         ("category=Tree", "where category = &#34;Tree&#34;"),

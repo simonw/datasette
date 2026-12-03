@@ -1005,16 +1005,8 @@ function upgradeM2MFilterValue(row, option, keyValue, label) {
   parent.insertBefore(key, wrapper.nextSibling);
 }
 
-// Back to a plain named input holding value
-function downgradeM2MFilterValue(row, value) {
-  var wrapper = row.querySelector(
-    "datasette-autocomplete.filter-value-autocomplete",
-  );
-  var key = row.querySelector("input.filter-value-key");
-  if (!wrapper || !key) {
-    return;
-  }
-  var input = wrapper.querySelector("input.filter-value");
+// Undo what <datasette-autocomplete> did to the input it wrapped
+function stripAutocompleteAttributes(input) {
   [
     "role",
     "aria-autocomplete",
@@ -1027,6 +1019,19 @@ function downgradeM2MFilterValue(row, value) {
   if (input.id && input.id.indexOf("datasette-autocomplete-") === 0) {
     input.removeAttribute("id");
   }
+}
+
+// Back to a plain named input holding value
+function downgradeM2MFilterValue(row, value) {
+  var wrapper = row.querySelector(
+    "datasette-autocomplete.filter-value-autocomplete",
+  );
+  var key = row.querySelector("input.filter-value-key");
+  if (!wrapper || !key) {
+    return;
+  }
+  var input = wrapper.querySelector("input.filter-value");
+  stripAutocompleteAttributes(input);
   input.name = key.name;
   input.value = value;
   input.setAttribute("aria-label", "Filter value");
@@ -1194,7 +1199,16 @@ function initM2MFilterRows(manager) {
       clearFilterRowError(ev.target.closest(filterRowSelector(manager)));
     }
   });
+}
 
+// Rows with a hidden input.filter-value-key show a label and submit a key.
+// Text typed without choosing a suggestion is looked up here before the
+// form is submitted.
+function initFilterValueKeySubmit(manager) {
+  var form = document.querySelector("form.filters");
+  if (!form) {
+    return;
+  }
   form.addEventListener("submit", async (ev) => {
     var pending = Array.from(
       form.querySelectorAll("input.filter-value-key"),
@@ -1896,6 +1910,7 @@ document.addEventListener("datasette_init", function (evt) {
 
   // Other UI functions with interactive JS needs
   initM2MFilterRows(manager);
+  initFilterValueKeySubmit(manager);
   addButtonsToFilterRows(manager);
   initAutocompleteForFilterValues(manager);
 });

@@ -6417,6 +6417,18 @@ dialog.table-alter-dialog {
     .filters .filter-controls-row-two-buttons button.filter-row-remove:not([hidden]) {
         margin-right: var(--filter-remove-button-offset);
     }
+    /* A row with nothing in the place of its value, such as "is null":
+       its buttons go beside the selects, not on a line of their own */
+    .filters .filter-controls-row:has(.filter-value-note:empty) {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) max-content;
+    }
+    .filters .filter-controls-row .filter-value-note:empty {
+        display: none;
+    }
+    .filters .filter-controls-row:has(.filter-value-note:empty) button.filter-row-icon {
+        grid-row: 1;
+        grid-column: 3;
+    }
     .filters .filter-actions-row {
         justify-content: flex-start;
     }

@@ -2319,6 +2319,22 @@ Special table arguments
 
     This replaces the ``?_through={json}`` parameter from earlier releases. For now a table URL with ``?_through={"table": "TABLE", "column": "COLUMN", "value": "value"}`` redirects to the same URL with ``?_m2m.TABLE.COLUMN=value`` in its place, see the :ref:`upgrade guide <upgrade_guide_v1_through>`. This redirect will be removed in a later release.
 
+.. _json_api_table_ref:
+
+``?_ref.TABLE.COLUMN=1``
+    Filter rows by whether another table has rows that point at them. ``TABLE`` is a table with a foreign key column ``COLUMN`` that references the primary key of the current table.
+
+    * ``?_ref.TABLE.COLUMN=1``: rows that at least one row of ``TABLE`` points at.
+    * ``?_ref.TABLE.COLUMN=0``: rows that no row of ``TABLE`` points at.
+
+    For example, if ``requests`` has an ``agency_id`` foreign key to ``agencies``, ``/city/agencies?_ref.requests.agency_id=0`` shows the agencies that have no requests.
+
+    Any other value is a ``400`` error. ``?_ref.TABLE.COLUMN__exact=1`` means the same as ``?_ref.TABLE.COLUMN=1``.
+
+    These are the same foreign keys that the table page can show as a column listing the rows that point at each row. The current table must have a single-column primary key, the foreign key must be a single column that references it, that column must have an index and the actor must have permission to view ``TABLE``. Anything else is a ``400`` error, including a table the actor cannot view. Like those columns, these filters need SQLite's :ref:`JSON functions <many_to_many_json>`.
+
+    Table and column names that contain a full stop must be :ref:`tilde encoded <internals_tilde_encoding>`, so ``.`` is written as ``~2E``.
+
 ``?_next=TOKEN``
     Pagination by continuation token - pass the token that was returned in the
     ``"next"`` property by the previous page.

@@ -210,6 +210,62 @@ def m2m_filters(request, database, table, datasette):
     return inner
 
 
+@hookimpl(specname="filters_from_request")
+def ref_filters(request, database, table, datasette):
+    # ?_ref.other_table.column=1 for rows that other_table points at, =0
+    # for rows it does not
+    async def inner():
+        from datasette.relationship_columns import (
+            parse_ref_filter_key,
+            table_relationships,
+        )
+
+        where_clauses = []
+        human_descriptions = []
+        for key in request.args:
+            parsed = parse_ref_filter_key(key)
+            if parsed is None:
+                continue
+            other_table, other_column = parsed
+            db = datasette.get_database(database)
+            relationships = await table_relationships(datasette, request, db, table)
+            fk = next(
+                (
+                    fk
+                    for fk in await relationships.available_incoming()
+                    if fk["other_table"] == other_table
+                    and fk["other_column"] == other_column
+                ),
+                None,
+            )
+            if fk is None:
+                raise BadRequest(
+                    f"Invalid {key}: {other_table}.{other_column} is not an "
+                    f"indexed foreign key to {table} that you can view"
+                )
+            pk = escape_sqlite(fk["column"] or (await db.primary_keys(table))[0])
+            # Not correlated, so it reads the same wherever the clause is
+            # used, and a table that points at itself is not ambiguous
+            subquery = "select {column} from {other} where {column} is not null".format(
+                column=escape_sqlite(other_column), other=escape_sqlite(other_table)
+            )
+            for value in request.args.getlist(key):
+                if value == "1":
+                    where_clauses.append(f"{pk} in ({subquery})")
+                    human_descriptions.append(f"{other_table} exist")
+                elif value == "0":
+                    where_clauses.append(f"{pk} not in ({subquery})")
+                    human_descriptions.append(f"no {other_table} exist")
+                else:
+                    raise BadRequest(
+                        f"Invalid {key}: use 1 for rows that have "
+                        f"{other_table}, 0 for rows that have none"
+                    )
+        return FilterArguments(where_clauses, {}, human_descriptions)
+
+    return inner
+
+
 def _split_m2m_values(value):
     if value.startswith("["):
         try:

@@ -24,6 +24,7 @@ from datasette.m2m import (
     displayed_m2m_relations_for_table,
     incoming_foreign_keys_for_table,
     m2m_display_available,
+    m2m_relation_name,
     parse_m2m_name,
 )
 from datasette.resources import TableResource
@@ -100,6 +101,28 @@ def choose(kind, available, default, selection):
                 )
             )
     return [name for name in dict.fromkeys(names) if name not in hidden]
+
+
+# ?_ref.TABLE.COLUMN=1 keeps the rows that TABLE has rows pointing at through
+# its foreign key COLUMN, =0 the rows it has none for. TABLE and COLUMN are
+# tilde-encoded, as in ?_m2m. filters.
+REF_FILTER_PREFIX = "_ref."
+REF_FILTER_LOOKUPS = (("exact__1", "has any"), ("exact__0", "has none"))
+
+
+def ref_filter_key(fk):
+    return REF_FILTER_PREFIX + m2m_relation_name(fk["other_table"], fk["other_column"])
+
+
+def parse_ref_filter_key(key):
+    "``(table, column)`` for a ``?_ref.TABLE.COLUMN`` key, or None"
+    if not key.startswith(REF_FILTER_PREFIX):
+        return None
+    name = key[len(REF_FILTER_PREFIX) :].removesuffix("__exact")
+    table, column = parse_m2m_name(name)
+    if column is None:
+        raise BadRequest(f"Invalid {key}: it needs a table and a column")
+    return table, column
 
 
 def incoming_name(fk):

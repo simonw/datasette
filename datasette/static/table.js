@@ -1962,7 +1962,8 @@ async function initPagePosition() {
    a multiple one that completes the last item in the list. A value that
    cannot be written in that list, as it has a comma in it, is not
    suggested. A foreign key column lists "Label (key)" suggestions but its
-   input holds the keys themselves. */
+   input holds the keys themselves, as does a related table's "has any of"
+   and "has none of". */
 var COLUMN_VALUES_LOOKUPS = ["exact", "not", "in", "notin"];
 var COLUMN_VALUES_LIST_LOOKUPS = ["in", "notin"];
 var COLUMN_VALUES_SELECTOR =
@@ -1973,16 +1974,17 @@ var FOREIGN_KEY_VALUES_SELECTOR =
 function columnValuesSrc(row) {
   var data = window._datasetteTableData || {};
   var option = filterRowColumnOption(row);
-  if (
-    !data.tableUrl ||
-    !option ||
-    !option.value ||
-    isM2MFilterOption(option) ||
-    isRefFilterOption(option)
-  ) {
+  if (!data.tableUrl || !option || !option.value || isRefFilterOption(option)) {
     return null;
   }
   var op = row.querySelector(".filter-op select").value;
+  if (isM2MFilterOption(option)) {
+    // "has" and "does not have" are set up by initM2MFilterRows(); "has
+    // any of" and "has none of" take a list of the related table's keys
+    return COLUMN_VALUES_LIST_LOOKUPS.indexOf(op) !== -1
+      ? option.dataset.m2mAutocomplete || null
+      : null;
+  }
   if (COLUMN_VALUES_LOOKUPS.indexOf(op) === -1) {
     return null;
   }

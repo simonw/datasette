@@ -7500,6 +7500,36 @@ def test_m2m_filter_form_label_follows_key(page, m2m_server):
 
 
 @pytest.mark.playwright
+def test_m2m_filter_form_has_any_of_completes_a_list(page, m2m_server):
+    from playwright.sync_api import expect
+
+    page.goto(f"{m2m_server}m2m/movies?_m2m.movie_actors=7")
+    row = page.locator(".filter-row-m2m")
+    value = row.locator("input.filter-value")
+    op = row.locator(".filter-op select")
+    options = row.locator(".datasette-autocomplete-option")
+
+    op.select_option("in")
+    expect(row.locator("datasette-autocomplete[multiple]")).to_have_count(1)
+    assert value.input_value() == "7"
+    assert value.get_attribute("name") is not None
+    value.click()
+    page.keyboard.press("End")
+    page.keyboard.type(", Person 12")
+    expect(options.first).to_have_text("Person 12 (12)")
+    page.keyboard.press("Enter")
+    assert value.input_value() == "7, 12, "
+    with page.expect_navigation():
+        page.locator(".filters input[type=submit]").click()
+    assert m2m_filter_query(page) == [("_m2m.movie_actors__in", "7,12")]
+
+    # Back to "has", which shows a label and submits one key
+    page.locator(".filter-row-m2m .filter-op select").select_option("exact")
+    expect(row.locator("datasette-autocomplete[multiple]")).to_have_count(0)
+    expect(row.locator("input.filter-value-key")).to_have_count(1)
+
+
+@pytest.mark.playwright
 def test_m2m_filter_form_add_change_remove(page, m2m_server):
     page.goto(f"{m2m_server}m2m/movies")
     blank = page.locator(".filter-row").filter(

@@ -1921,8 +1921,8 @@ async function initPagePosition() {
 
 /* Column value suggestions for filter rows.
 
-   When a filter row's operator is = or != the value input is wrapped in
-   <datasette-autocomplete>, which asks /-/column-values for the column's
+   When a filter row's operator is =, !=, in or not in the value input is
+   wrapped in <datasette-autocomplete>, which asks /-/column-values for the column's
    values. Focusing the empty input lists every value if the column only
    has a few; typing searches the values of any column. The input keeps its
    name, as the suggestion is the value itself.
@@ -1930,8 +1930,15 @@ async function initPagePosition() {
    A foreign key column searches the rows of the table it references
    instead, using that table's /-/autocomplete as the row edit dialog does.
    Like a many-to-many row, the visible input shows "Label (key)" and has
-   no name, and a hidden input.filter-value-key submits the key alone. */
-var COLUMN_VALUES_LOOKUPS = ["exact", "not"];
+   no name, and a hidden input.filter-value-key submits the key alone.
+
+   "in" and "not in" take a comma-separated list, so their autocomplete is
+   a multiple one that completes the last item in the list. A value that
+   cannot be written in that list, as it has a comma in it, is not
+   suggested. A foreign key column lists "Label (key)" suggestions but its
+   input holds the keys themselves. */
+var COLUMN_VALUES_LOOKUPS = ["exact", "not", "in", "notin"];
+var COLUMN_VALUES_LIST_LOOKUPS = ["in", "notin"];
 var COLUMN_VALUES_SELECTOR =
   "datasette-autocomplete.filter-value-column-values";
 var FOREIGN_KEY_VALUES_SELECTOR =
@@ -1962,6 +1969,37 @@ function columnValuesSrc(row) {
     "/-/column-values?column=" +
     encodeURIComponent(option.value)
   );
+}
+
+function filterRowTakesList(row) {
+  return (
+    COLUMN_VALUES_LIST_LOOKUPS.indexOf(
+      row.querySelector(".filter-op select").value,
+    ) !== -1
+  );
+}
+
+// "a, b, " is submitted as "a,b": an empty item would match empty strings
+function tidyFilterValueList(value) {
+  if (value.trim().charAt(0) === "[") {
+    return value;
+  }
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .join(",");
+}
+
+function columnValuesListRowsFromResponse(data) {
+  return columnValuesRowsFromResponse(data).filter((row) => {
+    var value = String(row.pks.value);
+    return (
+      value.indexOf(",") === -1 &&
+      value.charAt(0) !== "[" &&
+      value === value.trim()
+    );
+  });
 }
 
 function columnValuesRowsFromResponse(data) {
@@ -2014,13 +2052,19 @@ function addColumnValuesAutocomplete(row, src) {
   if (!input || input.closest("datasette-autocomplete")) {
     return;
   }
-  var isForeignKey = src.indexOf("/-/column-values?") === -1;
+  var takesList = filterRowTakesList(row);
+  var searchesTable = src.indexOf("/-/column-values?") === -1;
+  // A list of keys is edited as it is, without a hidden input
+  var isForeignKey = searchesTable && !takesList;
   var hadFocus = document.activeElement === input;
   input.removeAttribute("list");
   var wrapper = document.createElement("datasette-autocomplete");
   wrapper.className = "filter-value-column-values";
   wrapper.setAttribute("src", src);
   wrapper.setAttribute("suggest-on-focus", "");
+  if (takesList) {
+    wrapper.setAttribute("multiple", "");
+  }
   var key = null;
   if (isForeignKey) {
     wrapper.classList.add("filter-value-foreign-key");
@@ -2032,8 +2076,10 @@ function addColumnValuesAutocomplete(row, src) {
     // The text that stands for the current key, see the submit handler
     key.dataset.text = input.value;
     input.removeAttribute("name");
-  } else {
-    wrapper.rowsFromResponse = columnValuesRowsFromResponse;
+  } else if (!searchesTable) {
+    wrapper.rowsFromResponse = takesList
+      ? columnValuesListRowsFromResponse
+      : columnValuesRowsFromResponse;
   }
   var parent = input.parentNode;
   var next = input.nextSibling;
@@ -2127,8 +2173,17 @@ function initColumnValuesForFilters(manager) {
           row.querySelector("input.filter-value").value = "";
           clearFilterRowError(row);
         }
-      } else if (!columnValuesSrc(row)) {
-        removeColumnValuesAutocomplete(row);
+      } else {
+        // Also when switching between one value and a list of them, which
+        // the handler below sets up again
+        var wrapper = row.querySelector(COLUMN_VALUES_SELECTOR);
+        if (
+          !columnValuesSrc(row) ||
+          (wrapper &&
+            wrapper.hasAttribute("multiple") !== filterRowTakesList(row))
+        ) {
+          removeColumnValuesAutocomplete(row);
+        }
       }
     },
     true,
@@ -2155,6 +2210,16 @@ function initColumnValuesForFilters(manager) {
     input.value = ev.detail.label;
     key.dataset.text = input.value;
     clearFilterRowError(row);
+  });
+
+  form.addEventListener("submit", () => {
+    form
+      .querySelectorAll(
+        COLUMN_VALUES_SELECTOR + "[multiple] input.filter-value",
+      )
+      .forEach((input) => {
+        input.value = tidyFilterValueList(input.value);
+      });
   });
 
   form.addEventListener("input", (ev) => {

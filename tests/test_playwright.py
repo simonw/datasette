@@ -10553,6 +10553,68 @@ def test_filter_form_foreign_key_shows_label_and_submits_key(
 
 
 @pytest.mark.playwright
+def test_filter_form_in_and_not_in_complete_a_list(page, filter_values_server):
+    from playwright.sync_api import expect
+
+    page.goto(f"{filter_values_server}city/requests")
+    row = page.locator(".filter-controls-row").first
+    column = row.locator("select").first
+    op = row.locator(".filter-op select")
+    value = row.locator("input.filter-value")
+    key = row.locator("input.filter-value-key")
+    options = row.locator(".datasette-autocomplete-option")
+    submit = page.locator(".filters input[type=submit]")
+
+    column.select_option("category")
+    op.select_option("in")
+    value.click()
+    expect(options).to_have_text(["Graffiti 20", "Pothole 15", "Tree 5"])
+    page.keyboard.type("po")
+    expect(options).to_have_text(["Pothole 15"])
+    page.keyboard.press("Enter")
+    assert value.input_value() == "Pothole, "
+    # The next item is completed, without values already in the list
+    page.keyboard.press("ArrowDown")
+    expect(options).to_have_text(["Graffiti 20", "Tree 5"])
+    page.keyboard.type("tr")
+    expect(options).to_have_text(["Tree 5"])
+    page.keyboard.press("Enter")
+    assert value.input_value() == "Pothole, Tree, "
+    # The trailing comma is not submitted as an empty value
+    with page.expect_navigation():
+        submit.click()
+    assert filter_values_query(page) == [("category__in", "Pothole,Tree")]
+    expect(page.locator("table.rows-and-columns tbody tr")).to_have_count(20)
+
+    # A list stays as it is when the operator changes to a single value
+    op.select_option("exact")
+    assert value.input_value() == "Pothole,Tree"
+    expect(row.locator("datasette-autocomplete[multiple]")).to_have_count(0)
+
+    # A foreign key column suggests labels and lists keys
+    column.select_option("agency_id")
+    value.click()
+    page.keyboard.type("par")
+    expect(options).to_have_text(["Parks (2)"])
+    page.keyboard.press("Enter")
+    assert (value.input_value(), key.input_value()) == ("Parks (2)", "2")
+    op.select_option("notin")
+    assert value.input_value() == "2"
+    assert key.count() == 0
+    assert value.get_attribute("name") == "_filter_value_1"
+    value.click()
+    page.keyboard.press("End")
+    page.keyboard.type(", unu")
+    expect(options).to_have_text(["Unused (3)"])
+    page.keyboard.press("Enter")
+    assert value.input_value() == "2, 3, "
+    with page.expect_navigation():
+        submit.click()
+    assert filter_values_query(page) == [("agency_id__notin", "2,3")]
+    expect(page.locator("table.rows-and-columns tbody tr")).to_have_count(20)
+
+
+@pytest.mark.playwright
 def test_filter_form_tables_that_link_here(page, filter_values_server):
     from playwright.sync_api import expect
 

@@ -1615,10 +1615,11 @@ button.core[type=button] {
 }
 
 /* "has any", "has none", "is null" and the like say it all: there is no
-   value to type */
+   value to type. The input keeps its space, so the row's buttons stay in
+   line with those of the other rows. */
 .filters .filter-row-ref input.filter-value,
 .filters .filter-row-no-value input.filter-value {
-    display: none;
+    visibility: hidden;
 }
 .filters input.filter-value:focus {
     border-color: var(--filter-accent);

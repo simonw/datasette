@@ -120,6 +120,7 @@ class TableContext(Context):
     filters: Filters = from_extra()
     form_hidden_args: list = from_extra()
     human_description_en: str = from_extra()
+    human_description_html: str = from_extra()
     is_view: bool = from_extra()
     table_columns: list = from_extra()
     relationship_column_choices: dict | None = from_extra()
@@ -2518,6 +2519,7 @@ async def table_view_traced(datasette, request):
             filters=data["filters"],
             form_hidden_args=data["form_hidden_args"],
             human_description_en=data["human_description_en"],
+            human_description_html=data["human_description_html"],
             filter_description_en=data["filter_description_en"],
             sort_description_en=data["sort_description_en"],
             is_view=data["is_view"],

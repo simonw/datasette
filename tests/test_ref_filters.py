@@ -70,8 +70,8 @@ async def test_ref_filter_form(ds):
     assert response.status_code == 200
     assert '<optgroup label="Tables that link here">' in response.text
     assert (
-        '<option value="_ref.requests.agency_id">requests (where agency_id = this)'
-        in response.text
+        '<option value="_ref.requests.agency_id" data-ref-table="requests">'
+        "requests (where agency_id = this)" in response.text
     )
     # The form redirects to the filter
     response = await ds.client.get(

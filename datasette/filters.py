@@ -3,6 +3,8 @@ import math
 import re
 from typing import ClassVar
 
+from markupsafe import Markup, escape
+
 from datasette import hookimpl
 from datasette.m2m import m2m_value_labels, parse_m2m_key, resolve_m2m_relation
 from datasette.resources import DatabaseResource, TableResource
@@ -203,7 +205,14 @@ def m2m_filters(request, database, table, datasette):
                 }[lookup]
                 if lookup in ("in", "notin"):
                     described = f"[{described}]"
-                human_descriptions.append(f"{relation.other_table} {verb} {described}")
+                human_descriptions.append(
+                    HumanDescription(
+                        f"{relation.other_table} {verb} {described}",
+                        Markup("{} {} {}").format(
+                            relation.other_table, verb, filter_pills(values, labels)
+                        ),
+                    )
+                )
 
         return FilterArguments(where_clauses, params, human_descriptions)
 
@@ -276,6 +285,29 @@ def _split_m2m_values(value):
             raise BadRequest("Invalid _m2m: value must be a non-empty JSON list")
         return [str(v) for v in values]
     return [v.strip() for v in value.split(",")]
+
+
+class HumanDescription(str):
+    """
+    A description of a filter that also has an HTML version, ``.html``, in
+    which values that stand for rows of another table are pills.
+    """
+
+    def __new__(cls, text, html):
+        description = super().__new__(cls, text)
+        description.html = Markup(html)
+        return description
+
+
+def filter_pill(key, label=None):
+    "A related row in a description of the filters: its label, or its key"
+    return Markup('<span class="filter-pill" title="{}">{}</span>').format(
+        key, label if label not in (None, "") else key
+    )
+
+
+def filter_pills(keys, labels):
+    return Markup(" ").join(filter_pill(key, labels.get(str(key))) for key in keys)
 
 
 class FilterArguments:
@@ -582,8 +614,25 @@ class Filters:
     )
     _filters_by_key: ClassVar[dict[str, Filter]] = {f.key: f for f in _filters}
 
+    # Lookups whose values are keys when the column is a foreign key
+    label_lookups: ClassVar[dict[str, str]] = {
+        "exact": "=",
+        "not": "!=",
+        "in": "in",
+        "notin": "not in",
+    }
+
     def __init__(self, pairs):
         self.pairs = pairs
+        # {column: {str(value): label}} for foreign key columns, set by the
+        # table page so that it can show labels for the keys in its filters
+        self.value_labels = {}
+
+    def label_values(self, lookup, value):
+        "The keys in the value of a lookup that label_lookups lists"
+        if lookup in ("in", "notin"):
+            return [str(v) for v in self._filters_by_key[lookup].split_value(value)]
+        return [value]
 
     def lookups(self):
         """Yields (lookup, display, no_argument) pairs"""
@@ -598,17 +647,47 @@ class Filters:
             filter = self._filters_by_key.get(lookup, None)
             if filter:
                 bits.append(filter.human_clause(column, value))
+        return self._join_description(bits, ", ", " and ", "where {}")
+
+    def human_description_html(self, extra=None):
+        """
+        human_description_en() as HTML, with a pill for each key of a
+        foreign key column in value_labels and for each related row in a
+        HumanDescription from a plugin
+        """
+        bits = [getattr(bit, "html", None) or escape(bit) for bit in extra or []]
+        for column, lookup, value in self.selections():
+            filter = self._filters_by_key.get(lookup, None)
+            if not filter:
+                continue
+            labels = self.value_labels.get(column)
+            if labels is not None and lookup in self.label_lookups:
+                bits.append(
+                    Markup("{} {} {}").format(
+                        column,
+                        self.label_lookups[lookup],
+                        filter_pills(self.label_values(lookup, value), labels),
+                    )
+                )
+            else:
+                bits.append(escape(filter.human_clause(column, value)))
+        return self._join_description(
+            bits, Markup(", "), Markup(" and "), Markup("where {}")
+        )
+
+    @staticmethod
+    def _join_description(bits, comma, and_, where):
         # Comma separated, with an ' and ' at the end
         and_bits = []
         commas, tail = bits[:-1], bits[-1:]
         if commas:
-            and_bits.append(", ".join(commas))
+            and_bits.append(comma.join(commas))
         if tail:
             and_bits.append(tail[0])
-        s = " and ".join(and_bits)
+        s = and_.join(and_bits)
         if not s:
             return ""
-        return f"where {s}"
+        return where.format(s)
 
     def selections(self):
         """Yields (column, lookup, value) tuples"""

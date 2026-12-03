@@ -387,6 +387,9 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 ``human_description_en`` - ``str``
     Human-readable description of the filters
 
+``human_description_html`` - ``str``
+    ``human_description_en`` as HTML for the table page. Filter values that are keys of rows in other tables are shown as their labels, in ``<span class="filter-pill">`` elements. Resolving this also sets ``filters.value_labels``, the labels for the keys in filters on foreign key columns, which the filter form shows.
+
 ``is_sortable`` - ``bool``
     True if any of the displayed columns can be used to sort
 

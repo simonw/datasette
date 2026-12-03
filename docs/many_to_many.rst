@@ -588,7 +588,7 @@ The filter form at the top of the table page lists relationships in a "Related t
 - "has any of" (``?_m2m.NAME__in=value1,value2``) - rows related to at least one of the listed keys.
 - "has none of" (``?_m2m.NAME__notin=value1,value2``) - rows related to none of them.
 
-For "has" and "does not have", the value box searches the related table by :ref:`label <many_to_many_labels>` and filters by the key of the row that is chosen. Text typed without choosing a suggestion is matched against labels (ignoring case) and keys when the form is submitted: if nothing matches exactly, the form says so and is not submitted. "has any of" and "has none of" take a comma-separated list of keys.
+The value box searches the related table by :ref:`label <many_to_many_labels>`. Each row that is chosen becomes a pill showing its label, and the filter uses its key: one row for "has" and "does not have", any number for "has any of" and "has none of". Text typed without choosing a suggestion is matched against labels (ignoring case) and keys when the form is submitted: if nothing matches exactly, the form says so and is not submitted. The sentence above the form that describes the page's filters shows the same rows as pills.
 
 The list includes every relationship that the actor can use as a filter: first the relationships shown as columns on the table page, then any others that ``?_m2m.`` accepts for the table, such as junction tables with more than two foreign keys.
 

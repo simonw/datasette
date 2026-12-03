@@ -11,11 +11,12 @@ Table filter form
 ~~~~~~~~~~~~~~~~~
 
 - The value box of a filter on the table page now suggests the column's values, for the ``=``, ``!=``, ``in`` and ``not in`` operators. Focusing the empty box lists every value with its row count, most common first, if the column has no more values than :ref:`setting_default_facet_size`. Typing searches the values of any column.
-- A filter on a foreign key column searches the rows of the table it points at instead. Choosing one shows its label and key, such as "West Portal (25)", and submits the key alone. Each suggestion says how many rows of the table being filtered point at it.
-- For ``in`` and ``not in`` the suggestions complete the last item of the comma-separated list, and leave out values that are already in it.
+- A filter on a foreign key column searches the rows of the table it points at instead. The row that is chosen is shown as a pill with its label, such as "West Portal", and the filter uses its key. Each suggestion says how many rows of the table being filtered point at it.
+- For ``in`` and ``not in`` the suggestions complete the last item of the comma-separated list, and leave out values that are already in it. On a foreign key column they take any number of pills instead, as do "has any of" and "has none of" for a :ref:`related table <many_to_many_filter_form>`, which previously took a list of keys.
+- The sentence that describes the filters on a table page, such as "773 rows where neighborhood_id = West Portal", now shows the rows that foreign key and related table filters refer to as pills with their labels, in ``<span class="filter-pill">`` elements. ``human_description_en`` is unchanged, and the HTML is the new ``human_description_html`` :ref:`template variable <template_context>`.
 - New ``/<database>/<table>/-/column-values?column=`` JSON endpoint, which the suggestions use. See :ref:`TableColumnValuesView`.
 - Tables can be filtered by whether other tables have rows that point at them. ``?_ref.TABLE.COLUMN=1`` returns the rows that have at least one, and ``?_ref.TABLE.COLUMN=0`` the rows that have none, such as ``/db/agencies?_ref.requests.agency_id=0`` for the agencies with no requests. These are in the filter form under "Tables that link here", with "has any" and "has none". See :ref:`json_api_table_ref`.
-- Choosing the ``date`` operator turns the value box into the browser's date picker, and operators that take no value, such as ``is null``, hide it.
+- The ``date`` operator takes a ``yyyy-mm-dd`` date with a button that opens the browser's date picker. Operators that take no value, such as ``is null``, have no value box, and "has any" and "has none" say what they mean in its place, such as "neighborhoods with at least one row in requests".
 - The "Apply filters" button is now pale until the form differs from the filters and sort order on the page, when it fades to its usual blue. A new filter counts once it has a value. The button then says how many rows the form would return, such as "Apply filters · 78 rows", using the :ref:`count endpoint <TableCountView>`.
 
 .. _v1_0_a47:

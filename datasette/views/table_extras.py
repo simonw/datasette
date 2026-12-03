@@ -2,6 +2,8 @@ import itertools
 from dataclasses import dataclass, field
 from typing import ClassVar
 
+from markupsafe import Markup
+
 from datasette.column_types import SQLiteType
 from datasette.database import QueryInterrupted
 from datasette.extras import Extra, ExtraExample, ExtraRegistry, ExtraScope, Provider
@@ -352,6 +354,65 @@ class HumanDescriptionEnExtra(Extra):
                 [b for b in [human_description_en, sorted_by] if b]
             )
         return human_description_en
+
+
+class HumanDescriptionHtmlExtra(Extra):
+    name = "human_description_html"
+    description = (
+        "``human_description_en`` as HTML for the table page. Filter values "
+        "that are keys of rows in other tables are shown as their labels, in "
+        '``<span class="filter-pill">`` elements. Resolving this also sets '
+        "``filters.value_labels``, the labels for the keys in filters on "
+        "foreign key columns, which the filter form shows."
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+    public = False
+
+    async def resolve(self, context):
+        filters = context.filters
+        if not getattr(context, "is_view", False):
+            filters.value_labels = await filter_value_labels(
+                context.datasette,
+                context.request,
+                context.db,
+                context.table_name,
+                filters,
+            )
+        description = filters.human_description_html(
+            extra=context.extra_human_descriptions
+        )
+        if context.sort or context.sort_desc:
+            sorted_by = Markup("sorted by {}{}").format(
+                (context.sort or context.sort_desc),
+                " descending" if context.sort_desc else "",
+            )
+            description = Markup(" ").join(b for b in [description, sorted_by] if b)
+        return description
+
+
+async def filter_value_labels(datasette, request, db, table, filters):
+    """
+    ``{column: {str(key): label}}`` for the filters on foreign key columns
+    whose values are keys: =, !=, in and not in
+    """
+    foreign_key_columns = {
+        fk["column"] for fk in await db.foreign_keys_for_table(table)
+    }
+    value_labels = {}
+    for column, lookup, value in filters.selections():
+        if column not in foreign_key_columns or lookup not in filters.label_lookups:
+            continue
+        try:
+            keys = filters.label_values(lookup, value)
+        except BadRequest:
+            continue
+        expanded = await datasette.expand_foreign_keys(
+            request.actor, db.name, table, column, keys
+        )
+        value_labels.setdefault(column, {}).update(
+            {str(key): str(label) for (_, key), label in expanded.items()}
+        )
+    return value_labels
 
 
 class ColumnsExtra(Extra):
@@ -1873,6 +1934,7 @@ TABLE_EXTRA_BUNDLES = {
         "count",
         "count_sql",
         "human_description_en",
+        "human_description_html",
         "metadata",
         "query",
         "columns",
@@ -1946,6 +2008,7 @@ TABLE_EXTRA_CLASSES = [
     ForeignKeyTablesExtra,
     ForeignKeyDetailsExtra,
     FormHiddenArgsExtra,
+    HumanDescriptionHtmlExtra,
     M2MExtra,
     M2MThroughExtra,
     TableColumnsExtra,

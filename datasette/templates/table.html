@@ -135,7 +135,7 @@
         <button type="button" class="count-all" data-count-url="{{ urls.table(database, table) }}/-/count">count all</button>
         <span class="count-error" role="alert"></span>
         {% elif count or count == 0 %}{{ "{:,}".format(count) }} row{% if count == 1 %}{% else %}s{% endif %}{% endif %}
-        {% if human_description_en %}<span class="table-summary-description">{{ human_description_en }}</span>{% endif %}
+        {% if human_description_en %}<span class="table-summary-description">{{ human_description_html or human_description_en }}</span>{% endif %}
     </h3>
 {% endif %}
 
@@ -161,7 +161,7 @@
         {% if m2m_filter_data.incoming %}
             <optgroup label="Tables that link here">
             {% for relation in m2m_filter_data.incoming %}
-                <option value="{{ relation.value }}"{% if relation.value == selected %} selected{% endif %}>{{ relation.label }}</option>
+                <option value="{{ relation.value }}" data-ref-table="{{ relation.table }}"{% if relation.value == selected %} selected{% endif %}>{{ relation.label }}</option>
             {% endfor %}
             </optgroup>
         {% endif %}
@@ -192,7 +192,7 @@
                 <select name="_filter_op_{{ loop.index }}" aria-label="Filter operator">
                     {{ column_lookup_options(lookup) }}
                 </select>
-            </div><input type="{% if lookup == "date" %}date{% else %}text{% endif %}" name="_filter_value_{{ loop.index }}" class="filter-value" value="{{ value }}" aria-label="Filter value">
+            </div><input type="text" name="_filter_value_{{ loop.index }}" class="filter-value" value="{{ value }}" aria-label="Filter value"{% if filters.value_labels.get(column) %} data-labels='{{ filters.value_labels[column]|tojson }}'{% endif %}>
         </div>
     {% endfor %}
     {#- One row for each ?_m2m.NAME[__lookup]=value. Without JavaScript the
@@ -210,7 +210,7 @@
                 <select name="_filter_op_{{ number }}" aria-label="Filter operator">
                     {{ m2m_lookup_options(m2m_row.lookup) }}
                 </select>
-            </div><input type="text" name="_filter_value_{{ number }}" class="filter-value" value="{{ m2m_row.value }}" aria-label="Filter value"{% if m2m_row.label %} data-m2m-label="{{ m2m_row.label }}" data-m2m-label-for="{{ m2m_row.value }}" title="{{ m2m_row.label }}"{% endif %}>
+            </div><input type="text" name="_filter_value_{{ number }}" class="filter-value" value="{{ m2m_row.value }}" aria-label="Filter value"{% if m2m_row.label %} data-m2m-label="{{ m2m_row.label }}" data-m2m-label-for="{{ m2m_row.value }}" title="{{ m2m_row.label }}"{% endif %}{% if m2m_row.labels %} data-labels='{{ m2m_row.labels|tojson }}'{% endif %}>
         </div>
     {% endfor %}
     {#- One row for each ?_ref.TABLE.COLUMN=1 or =0: the operator is has any

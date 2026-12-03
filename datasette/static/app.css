@@ -7951,6 +7951,29 @@ a.m2m-total:is(:link, :visited) {
     font-weight: 400;
 }
 
+.row-related-insert {
+    min-height: 1.75rem;
+    max-width: 100%;
+    margin-inline-start: 0.4rem;
+    padding: 0.1rem 0.5rem;
+    border: 1px solid var(--rule, #d8e6f5);
+    border-radius: 6px;
+    background: transparent;
+    color: var(--accent, #1a56db);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 400;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+.row-related-insert:hover {
+    background: #eef6ff;
+}
+.row-related-insert:focus-visible {
+    outline: 2px solid var(--accent, #1a56db);
+    outline-offset: 1px;
+}
+
 /* Editing many-to-many links in the row edit and insert dialogs */
 .m2m-editor {
     display: grid;

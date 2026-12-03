@@ -65,6 +65,47 @@ function autocompleteRowPk(row) {
   return pks[keys[0]];
 }
 
+function foreignKeyAutocompleteInputValue(row) {
+  return row?._exactIntegerKey ?? autocompleteRowPk(row);
+}
+
+function exactForeignKeyAutocompleteResults(rows) {
+  return rows.map(function (row) {
+    var pk = autocompleteRowPk(row);
+    if (!Number.isInteger(pk) || Number.isSafeInteger(pk)) {
+      return row;
+    }
+    // The JSON number has already been rounded by the browser. For
+    // integer primary keys, the server's URL path preserves the digits.
+    var match = /^(?:i:)?(-?\d+)$/.exec(row.path || "");
+    if (match && Number(match[1]) === pk) {
+      return Object.assign({}, row, { _exactIntegerKey: match[1] });
+    }
+    return row;
+  });
+}
+
+function foreignKeyAutocompleteNumberLiteral(row, pk) {
+  if (row._exactIntegerKey !== undefined) {
+    return row._exactIntegerKey;
+  }
+  var decimal = JSON.stringify(pk);
+  var path = row.path || "";
+  if (path.startsWith("f:")) {
+    // The typed URL key says the number was stored as a REAL.
+    return /^-?\d+$/.test(decimal) ? decimal + ".0" : decimal;
+  }
+  var key = tildeDecode(path.replace(/^i:/, ""));
+  try {
+    if (JSON.parse(key) === pk) {
+      return key;
+    }
+  } catch (_error) {
+    // The path is not a JSON number.
+  }
+  return decimal;
+}
+
 function foreignKeyRowUrl(autocompleteUrl, row) {
   var url = new URL(autocompleteUrl, location.href);
   if (!/\/-\/autocomplete\/?$/.test(url.pathname)) {
@@ -82,7 +123,7 @@ function foreignKeyRowUrl(autocompleteUrl, row) {
 }
 
 function foreignKeyLabelText(row) {
-  var pk = autocompleteRowPk(row);
+  var pk = foreignKeyAutocompleteInputValue(row);
   var label = row && row.label;
   if (
     label !== null &&
@@ -140,7 +181,7 @@ function setForeignKeyMetaLink(meta, autocompleteUrl, row) {
   }
   var pkSpan = wrap.querySelector(".row-edit-fk-pk");
   var link = wrap.querySelector("a");
-  var pk = autocompleteRowPk(row);
+  var pk = foreignKeyAutocompleteInputValue(row);
   var url =
     pk === null || typeof pk === "undefined"
       ? null
@@ -169,7 +210,13 @@ function setForeignKeyMetaLink(meta, autocompleteUrl, row) {
   updateRowEditFieldMetaHidden(meta);
 }
 
-async function resolveForeignKeyMetaLink(control, autocompleteUrl, meta) {
+async function resolveForeignKeyMetaLink(
+  control,
+  autocompleteUrl,
+  meta,
+  prepareResults,
+  isCurrent,
+) {
   var value = control.value.trim();
   if (!value) {
     setForeignKeyMetaLink(meta, autocompleteUrl, null);
@@ -188,17 +235,20 @@ async function resolveForeignKeyMetaLink(control, autocompleteUrl, meta) {
       throw new Error("HTTP " + response.status);
     }
     var data = await response.json();
-    if (control.value.trim() !== value) {
+    if (!isCurrent() || control.value.trim() !== value) {
       return;
     }
     var rows = (data && data.rows) || [];
+    if (prepareResults) {
+      rows = prepareResults(rows);
+    }
     var row = rows.find(function (candidate) {
-      var pk = autocompleteRowPk(candidate);
+      var pk = foreignKeyAutocompleteInputValue(candidate);
       return pk !== null && typeof pk !== "undefined" && String(pk) === value;
     });
     setForeignKeyMetaLink(meta, autocompleteUrl, row || null);
   } catch (_error) {
-    if (control.value.trim() === value) {
+    if (isCurrent() && control.value.trim() === value) {
       setForeignKeyMetaLink(meta, autocompleteUrl, null);
     }
   }
@@ -384,6 +434,54 @@ function rowDialogContextFromPage(button, manager) {
   };
 }
 
+// A form loaded for another table supplies every part of the insert
+// context that would otherwise come from the table page.
+function rowInsertDialogContext(button, manager, options) {
+  var context = rowDialogContextFromPage(button, manager);
+  if (!options.formUrl) {
+    return context;
+  }
+  var data = {};
+  return Object.assign(context, {
+    setInsertData: function (insertData) {
+      data = insertData;
+    },
+    pageData: function () {
+      return data;
+    },
+    insertData: function () {
+      return data;
+    },
+    tableIdentity: function () {
+      return {
+        database: data.database,
+        table: data.tableName,
+        tableUrl: data.tableUrl,
+      };
+    },
+    foreignKeyAutocompleteUrl: function (column) {
+      return (data.foreignKeys || {})[column] || null;
+    },
+    m2mColumns: function () {
+      return data.m2mColumns || [];
+    },
+    tableUrl: function () {
+      return context.resolveUrl(data.tableUrl).toString();
+    },
+    insertUrl: function () {
+      return data.path && context.resolveUrl(data.path).toString();
+    },
+    upsertUrl: function () {
+      return data.upsertPath && context.resolveUrl(data.upsertPath).toString();
+    },
+    rowInserted: function (state, insertedRowId) {
+      state.modal.close({ restoreFocus: false });
+      var tableUrl = context.tableUrl();
+      location.href = insertedRowId ? tableUrl + "/" + insertedRowId : tableUrl;
+    },
+  });
+}
+
 function isBase64JsonValue(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return false;
@@ -560,7 +658,7 @@ function rowEditValueKind(value) {
   if (value === null || typeof value === "undefined") {
     return "null";
   }
-  if (typeof value === "number") {
+  if (typeof value === "number" || typeof value === "bigint") {
     return "number";
   }
   if (typeof value === "boolean") {
@@ -1144,7 +1242,10 @@ function createRowEditField(column, value, isPk, columnType, index, options) {
   var controlWrap = _E("div", { class: "row-edit-control-wrap" });
 
   var context = columnFormControlContext(column, isPk, columnType, options);
-  var isBinaryField = shouldUseBinaryControl(value, options);
+  var isBinaryField =
+    options.prefilled && value !== null
+      ? isBase64JsonValue(value)
+      : shouldUseBinaryControl(value, options);
   var pluginControl = isBinaryField
     ? null
     : makeColumnField(options.manager, context);
@@ -1197,6 +1298,25 @@ function createRowEditField(column, value, isPk, columnType, index, options) {
   } else {
     controlWrap.appendChild(controlElement);
   }
+  if (options.initialLabel) {
+    var initialLabel = _E("span", {
+      class: "row-edit-fk-initial-label",
+      text: options.initialLabel,
+    });
+    if (meta.dataset.baseMeta) {
+      initialLabel.prepend(document.createTextNode(" · "));
+    }
+    meta.appendChild(initialLabel);
+    meta.hidden = false;
+    control.addEventListener(
+      "input",
+      function () {
+        initialLabel.remove();
+        updateRowEditFieldMetaHidden(meta);
+      },
+      { once: true },
+    );
+  }
   if (meta.textContent || options.autocompleteUrl) {
     controlWrap.appendChild(meta);
   }
@@ -1222,7 +1342,7 @@ function createRowEditFieldControl(column, value, isPk, columnType, parts) {
   var control = useTextarea ? _E("textarea") : _E("input");
   var initialValue = isBinaryField
     ? binaryEncodedValue(value)
-    : valueToEditText(value);
+    : (options.initialNumberLiteral ?? valueToEditText(value));
   var initialValueKind = options.valueKind || rowEditValueKind(value);
   if (isBinaryField) {
     initialValueKind = isBase64JsonValue(value) ? "binary" : "null";
@@ -1231,6 +1351,10 @@ function createRowEditFieldControl(column, value, isPk, columnType, parts) {
   control.id = fieldId;
   control.name = column;
   control.value = initialValue;
+  setRowEditNumberLiteral(control, options.initialNumberLiteral);
+  if (options.prefilled) {
+    control.dataset.prefilled = "1";
+  }
   control.setAttribute("aria-describedby", metaId);
   control.dataset.initialValue = initialValue;
   control.dataset.initialValueKind = initialValueKind;
@@ -1246,7 +1370,10 @@ function createRowEditFieldControl(column, value, isPk, columnType, parts) {
   if (useSqliteDefault) {
     control.disabled = true;
   }
-  if (options.omitIfBlank || (isBinaryField && options.mode === "insert")) {
+  if (
+    options.omitIfBlank ||
+    (isBinaryField && options.mode === "insert" && !options.prefilled)
+  ) {
     control.dataset.omitIfBlank = "1";
   }
 
@@ -1329,23 +1456,52 @@ function createRowEditFieldMeta(value, control, isPk, columnType, parts) {
 
 // Keep the foreign key link in a column's meta in step with its value
 function bindRowEditForeignKeyMetaLink(control, controlElement, meta, options) {
+  var prepareResults;
+  if (options.prefilled && options.mode === "insert") {
+    prepareResults = exactForeignKeyAutocompleteResults;
+    controlElement.prepareResults = prepareResults;
+  }
+  var linkRequestId = 0;
+  function resolveLink() {
+    var requestId = ++linkRequestId;
+    resolveForeignKeyMetaLink(
+      control,
+      options.autocompleteUrl,
+      meta,
+      prepareResults,
+      function () {
+        return requestId === linkRequestId;
+      },
+    );
+  }
   control.addEventListener("input", function () {
+    linkRequestId += 1;
+    setRowEditNumberLiteral(control);
     setForeignKeyMetaLink(meta, options.autocompleteUrl, null);
   });
-  control.addEventListener("change", function () {
-    resolveForeignKeyMetaLink(control, options.autocompleteUrl, meta);
-  });
+  control.addEventListener("change", resolveLink);
   controlElement.addEventListener(
     "datasette-autocomplete-select",
     function (ev) {
-      setForeignKeyMetaLink(
-        meta,
-        options.autocompleteUrl,
-        ev.detail && ev.detail.row,
-      );
+      linkRequestId += 1;
+      var row = ev.detail && ev.detail.row;
+      if (prepareResults && row) {
+        var pk = autocompleteRowPk(row);
+        control.value = row._exactIntegerKey ?? valueToEditText(pk);
+        control.dataset.currentValueKind = rowEditValueKind(pk);
+        setRowEditNumberLiteral(
+          control,
+          typeof pk === "number"
+            ? foreignKeyAutocompleteNumberLiteral(row, pk)
+            : undefined,
+        );
+      }
+      setForeignKeyMetaLink(meta, options.autocompleteUrl, row);
     },
   );
-  resolveForeignKeyMetaLink(control, options.autocompleteUrl, meta);
+  if (!options.initialLabel) {
+    resolveLink();
+  }
 }
 
 // The "default <expression>" block with its "Set value" button, shown while
@@ -1440,7 +1596,8 @@ function syncRowEditInsertModeUi(state) {
   state.bulkInsertPanel.hidden = !isMultiple;
   state.bulkInsertEditor.hidden = !isMultiple || state.bulkInsertPreviewReady;
   state.bulkInsertPreview.hidden = !isMultiple || !state.bulkInsertPreviewReady;
-  state.bulkInsertLink.hidden = !isInsert || isMultiple;
+  state.bulkInsertLink.hidden =
+    !isInsert || isMultiple || state.insertOptions.allowMultiple === false;
   state.singleInsertLink.hidden = !isInsert || !isMultiple;
 }
 
@@ -1469,7 +1626,9 @@ function updateRowEditDialogButtons(state) {
         !state.bulkInsertInserted
       ? "Back"
       : state.bulkInsertInserted
-        ? "Close and view table"
+        ? state.insertOptions.onSaved
+          ? "Close"
+          : "Close and view table"
         : "Cancel";
   var saveLabel = rowEditIsMultipleInsert(state)
     ? state.bulkInsertInserted
@@ -1510,16 +1669,37 @@ function setRowEditDialogSaving(state, isSaving) {
   updateRowEditDialogButtons(state);
 }
 
+function setRowEditNumberLiteral(control, literal) {
+  if (literal === undefined) {
+    delete control.dataset.numberLiteral;
+    delete control.dataset.numberLiteralValue;
+  } else {
+    control.dataset.numberLiteral = literal;
+    control.dataset.numberLiteralValue = control.value;
+  }
+}
+
 function valueFromRowEditControl(control) {
   var value = control.value;
-  if (rowEditControlValueKind(control) === "binary") {
+  var kind = rowEditControlValueKind(control);
+  if (kind === "binary") {
     return rowEditBinaryValue(value);
   }
-  return valueFromRowEditText(
-    control.name,
-    value,
-    rowEditControlValueKind(control),
-  );
+  var trimmed = value.trim();
+  if (
+    control.dataset.prefilled === "1" &&
+    kind === "number" &&
+    /^[+-]?\d+$/.test(trimmed) &&
+    !Number.isSafeInteger(Number(trimmed))
+  ) {
+    // A prefilled foreign key can be edited from a small number to another
+    // SQLite integer that cannot be represented by a JavaScript Number.
+    var integer = BigInt(trimmed);
+    if (integer >= -9223372036854775808n && integer <= 9223372036854775807n) {
+      return integer;
+    }
+  }
+  return valueFromRowEditText(control.name, value, kind);
 }
 
 function valueFromRowEditText(name, value, initialValueKind) {
@@ -1644,7 +1824,7 @@ function rowEditControlHasChanged(control) {
 }
 
 function collectRowFormValues(state) {
-  var values = {};
+  var values = Object.create(null);
   state.fields.querySelectorAll(".row-edit-input").forEach(function (control) {
     // Fields for a many-to-many link's extra columns are saved with the link
     if (control.closest(".m2m-editor")) {
@@ -1675,7 +1855,12 @@ function collectRowFormValues(state) {
     ) {
       return;
     }
-    var value = valueFromRowEditControl(control);
+    var value =
+      state.mode === "insert" &&
+      rowEditControlValueKind(control) === "number" &&
+      control.value === control.dataset.numberLiteralValue
+        ? new RowInsertNumberLiteral(control.dataset.numberLiteral)
+        : valueFromRowEditControl(control);
     if (state.mode === "edit") {
       try {
         if (
@@ -1736,7 +1921,12 @@ function setRowInsertDialogTitle(state) {
 }
 
 function showMultipleRowInsert(state) {
-  if (!state || state.mode !== "insert" || state.isSaving) {
+  if (
+    !state ||
+    state.mode !== "insert" ||
+    state.isSaving ||
+    state.insertOptions.allowMultiple === false
+  ) {
     return;
   }
   state.insertMode = "multiple";
@@ -2629,8 +2819,12 @@ async function insertBulkPreviewRows(state) {
   if (stats.rowsSent > 0 || stats.status === "complete") {
     // Some rows are in the table now, so this is as far as the dialog goes
     state.bulkInsertInserted = true;
-    state.shouldReloadOnClose = stats.rowsSent > 0;
-    state.redirectOnCloseUrl = state.context.tableUrl();
+    if (state.insertOptions.onSaved) {
+      state.insertSavedResult = stats;
+    } else {
+      state.shouldReloadOnClose = stats.rowsSent > 0;
+      state.redirectOnCloseUrl = state.context.tableUrl();
+    }
   } else if (stats.status === "failed") {
     showRowEditDialogError(state, stats.error);
   }
@@ -2808,6 +3002,61 @@ function buildRowEditSaveRequest(
   return { url: url, payload: payload };
 }
 
+// Keep a numeric foreign key's original JSON literal, so an integral SQLite
+// REAL such as 2.0 doesn't become the INTEGER 2, and a large INTEGER doesn't
+// lose precision. A literal is used only while the field remains unchanged.
+class RowInsertNumberLiteral {
+  constructor(text) {
+    this.text = text;
+  }
+
+  value() {
+    var number = JSON.parse(this.text);
+    return /^-?\d+$/.test(this.text) && !Number.isSafeInteger(number)
+      ? BigInt(this.text)
+      : number;
+  }
+}
+
+function rowEditSaveBody(payload) {
+  if (
+    !payload.row ||
+    !Object.values(payload.row).some(function (value) {
+      return (
+        typeof value === "bigint" || value instanceof RowInsertNumberLiteral
+      );
+    })
+  ) {
+    return JSON.stringify(payload);
+  }
+  var fields = Object.entries(payload.row).map(function ([name, value]) {
+    var json;
+    if (value instanceof RowInsertNumberLiteral) {
+      json = value.text;
+    } else if (typeof value === "bigint") {
+      json = value.toString();
+    } else {
+      json = JSON.stringify(value);
+    }
+    return JSON.stringify(name) + ":" + json;
+  });
+  return (
+    "{" +
+    Object.entries(payload)
+      .map(function ([name, value]) {
+        return (
+          JSON.stringify(name) +
+          ":" +
+          (name === "row"
+            ? "{" + fields.join(",") + "}"
+            : JSON.stringify(value))
+        );
+      })
+      .join(",") +
+    "}"
+  );
+}
+
 // POST the save request; returns the response JSON, or throws an error
 // describing what failed
 async function sendRowEditSaveRequest(url, payload, m2mChanges) {
@@ -2817,7 +3066,7 @@ async function sendRowEditSaveRequest(url, payload, m2mChanges) {
       "Content-Type": "application/json",
       Accept: "application/json",
     },
-    body: JSON.stringify(payload),
+    body: rowEditSaveBody(payload),
   });
   var data = null;
   try {
@@ -2833,6 +3082,11 @@ async function sendRowEditSaveRequest(url, payload, m2mChanges) {
 
 // After a row was inserted: the context shows it, and closes the dialog
 async function handleRowInsertSaved(state, data) {
+  if (state.insertOptions.onSaved) {
+    state.insertSavedResult = data;
+    state.modal.close();
+    return;
+  }
   // The insert API returns the path of each row it returns
   var insertedRowId =
     data && data.row_paths && data.row_paths.length ? data.row_paths[0] : null;
@@ -2987,6 +3241,15 @@ function renderRowEditFields(state, data) {
 function renderRowInsertFields(state, data) {
   var columns = data.columns || [];
   var bulkColumns = data.bulkColumns || columns;
+  var initialValues = state.insertOptions.initialValues || {};
+  var initialLabels = state.insertOptions.initialLabels || {};
+  // The usual form leaves out an auto-assigned primary key. It still needs
+  // a field if the caller prefilled it, e.g. a one-to-one relationship.
+  columns = columns.concat(
+    bulkColumns.filter(function (column) {
+      return column.is_auto_pk && Object.hasOwn(initialValues, column.name);
+    }),
+  );
 
   state.insertMode = "single";
   state.bulkInsertColumnDetails = bulkColumns.slice();
@@ -3004,10 +3267,17 @@ function renderRowInsertFields(state, data) {
   resetBulkInsertPreview(state);
   destroyRowEditFields(state);
   columns.forEach(function (column, index) {
+    var prefilled = Object.hasOwn(initialValues, column.name);
+    var value = prefilled ? initialValues[column.name] : "";
+    var initialNumberLiteral;
+    if (value instanceof RowInsertNumberLiteral) {
+      initialNumberLiteral = value.text;
+      value = value.value();
+    }
     state.fields.appendChild(
       createRowEditField(
         column.name,
-        "",
+        value,
         !!column.is_pk,
         column.column_type,
         index,
@@ -3017,13 +3287,19 @@ function renderRowInsertFields(state, data) {
           dialog: state.dialog,
           form: state.form,
           defaultExpression: column.default,
+          initialLabel:
+            prefilled && Object.hasOwn(initialLabels, column.name)
+              ? initialLabels[column.name]
+              : null,
+          initialNumberLiteral: initialNumberLiteral,
           manager: state.manager,
           mode: state.mode,
           notnull: column.notnull,
+          prefilled: prefilled,
           primaryKeyReadonly: false,
           sqliteType: column.sqlite_type,
-          useSqliteDefault: column.default !== null,
-          valueKind: column.value_kind,
+          useSqliteDefault: column.default !== null && !prefilled,
+          valueKind: prefilled ? rowEditValueKind(value) : column.value_kind,
         },
       ),
     );
@@ -3408,6 +3684,9 @@ function bindRowEditDialogCloseEvents(modal, dialog) {
     var state = rowEditDialogState;
     var shouldReloadOnClose = state.shouldReloadOnClose;
     var redirectOnCloseUrl = state.redirectOnCloseUrl;
+    var onSaved = state.insertOptions.onSaved;
+    var savedResult = state.insertSavedResult;
+    state.insertSavedResult = null;
     state.loadId += 1;
     state.bulkInsertLiveValidationError = null;
     state.shouldReloadOnClose = false;
@@ -3421,7 +3700,15 @@ function bindRowEditDialogCloseEvents(modal, dialog) {
     destroyRowEditFields(state);
     setRowEditDialogLoading(state, false);
     setRowEditDialogSaving(state, false);
-    if (shouldReloadOnClose) {
+    if (savedResult && onSaved) {
+      // Wait for close cleanup before calling a plugin that could reopen
+      // the same dialog. Treat a callback failure separately from a write.
+      Promise.resolve()
+        .then(function () {
+          return onSaved(savedResult);
+        })
+        .catch(console.error);
+    } else if (shouldReloadOnClose) {
       state.context.reloadAfterClose(redirectOnCloseUrl);
     }
   });
@@ -3441,6 +3728,8 @@ async function openRowEditDialog(button, manager) {
   state.context = context;
   state.manager = context.manager;
   state.mode = "edit";
+  state.insertOptions = {};
+  state.loading.textContent = "Loading row...";
   state.currentRow = row;
   state.currentRowId = context.rowId();
   state.currentPkPath = context.rowLabel();
@@ -3501,10 +3790,11 @@ async function openRowEditDialog(button, manager) {
   }
 }
 
-function openRowInsertDialog(button, manager) {
-  var context = rowDialogContextFromPage(button, manager);
+async function openRowInsertDialog(button, manager, options) {
+  options = options || {};
+  var context = rowInsertDialogContext(button, manager, options);
   var insertData = context.insertData();
-  if (!insertData) {
+  if (!insertData && !options.formUrl) {
     return;
   }
   var state = ensureRowEditDialog(manager);
@@ -3515,6 +3805,8 @@ function openRowInsertDialog(button, manager) {
   state.context = context;
   state.manager = context.manager;
   state.mode = "insert";
+  state.insertOptions = options;
+  state.loading.textContent = "Loading insert form...";
   state.currentRow = null;
   state.currentRowId = null;
   state.currentPkPath = null;
@@ -3533,24 +3825,158 @@ function openRowInsertDialog(button, manager) {
 
   state.hasLoaded = false;
   state.loadId += 1;
-
-  if (state.currentInsertUrl) {
-    state.form.action = context.resolveUrl(state.currentInsertUrl).toString();
-  } else {
-    state.form.removeAttribute("action");
-  }
+  var loadId = state.loadId;
+  state.form.removeAttribute("action");
 
   clearRowEditDialogError(state);
-  setRowEditDialogLoading(state, false);
+  setRowEditDialogLoading(state, !!options.formUrl);
   destroyRowEditFields(state);
-  state.dialog.removeAttribute("aria-describedby");
+  state.summary.hidden = !options.context;
+  state.summary.textContent = options.context || "";
+  if (options.context) {
+    state.dialog.setAttribute("aria-describedby", state.summary.id);
+  } else {
+    state.dialog.removeAttribute("aria-describedby");
+  }
   setRowInsertDialogTitle(state);
-  state.summary.hidden = true;
-  state.summary.textContent = "";
-  syncRowEditInsertModeUi(state);
 
   state.modal.show({ returnFocusTo: context.returnFocusTo });
+  if (options.formUrl) {
+    state.cancelButton.focus();
+    try {
+      var response = await fetch(options.formUrl, {
+        headers: { Accept: "application/json" },
+      });
+      insertData = await response.json().catch(function () {
+        return null;
+      });
+      if (!response.ok) {
+        throw rowMutationRequestError(response, insertData);
+      }
+      if (
+        !insertData ||
+        !insertData.path ||
+        !Array.isArray(insertData.columns)
+      ) {
+        throw new Error("Invalid insert form definition");
+      }
+      if (
+        Object.keys(insertData.foreignKeys || {}).length ||
+        (insertData.m2mColumns || []).some(function (relation) {
+          return relation.can_add && relation.autocomplete_url;
+        })
+      ) {
+        await window.datasetteLoadEditToolsAutocomplete();
+      }
+      if (loadId !== state.loadId || !state.dialog.open) {
+        return;
+      }
+      context.setInsertData(insertData);
+    } catch (error) {
+      if (loadId === state.loadId && state.dialog.open) {
+        setRowEditDialogLoading(state, false);
+        showRowEditDialogError(
+          state,
+          "Could not load the insert form. " + error.message,
+        );
+      }
+      return;
+    }
+  }
+
+  state.currentInsertUrl = context.insertUrl();
+  state.currentUpsertUrl = context.upsertUrl();
+  if (state.currentInsertUrl) {
+    state.form.action = state.currentInsertUrl;
+  }
+  setRowEditDialogLoading(state, false);
+  setRowInsertDialogTitle(state);
   renderRowInsertFields(state, insertData);
+}
+
+function openRelatedRowInsertDialog(button, manager) {
+  var link = button
+    .closest(".row-m2m-reference")
+    .querySelector(".row-m2m-total");
+  var tableUrl = new URL(link.href);
+  tableUrl.search = "";
+  var column = button.dataset.column;
+  var rawValue = button.dataset.value;
+  var value = JSON.parse(rawValue);
+  if (typeof value === "number") {
+    value = new RowInsertNumberLiteral(rawValue);
+  }
+  return openRowInsertDialog(button, manager, {
+    formUrl: button.dataset.formUrl,
+    initialValues: { [column]: value },
+    initialLabels: { [column]: button.dataset.label },
+    context: button.dataset.context,
+    allowMultiple: false,
+    onSaved: function (data) {
+      return showInsertedRelatedRow(button, manager, tableUrl, data);
+    },
+  });
+}
+
+var relatedRowsRefreshId = 0;
+
+async function showInsertedRelatedRow(button, manager, tableUrl, data) {
+  var refreshId = ++relatedRowsRefreshId;
+  var table = button.closest(".row-m2m-reference").dataset.referencedBy;
+  var rowPath = data.row_paths && data.row_paths[0];
+  var status = showRowMutationStatus(
+    manager,
+    "Inserted " + table + " row",
+    false,
+  );
+  if (rowPath) {
+    status.append(
+      " ",
+      _E("a", {
+        href: tableUrl.toString() + "/" + rowPath,
+        text: rowPath,
+      }),
+    );
+  }
+  // Reuse the row page's counts and pills. Recount every visible reference:
+  // a row can point here through a different column after the user edits it.
+  try {
+    var response = await fetch(location.href, { cache: "no-cache" });
+    if (!response.ok) {
+      throw new Error("Could not refresh related rows");
+    }
+    var doc = new DOMParser().parseFromString(
+      await response.text(),
+      "text/html",
+    );
+    if (refreshId !== relatedRowsRefreshId) {
+      return;
+    }
+    var references = Array.from(doc.querySelectorAll(".row-m2m-reference"));
+    document.querySelectorAll(".row-m2m-reference").forEach(function (section) {
+      var updated = references.find(function (candidate) {
+        return (
+          candidate.dataset.referencedBy === section.dataset.referencedBy &&
+          candidate.dataset.referencedByColumn ===
+            section.dataset.referencedByColumn
+        );
+      });
+      if (!updated) {
+        return;
+      }
+      var total = section.querySelector(".row-m2m-total");
+      if (total) {
+        total.replaceWith(updated.querySelector(".row-m2m-total"));
+      }
+      section
+        .querySelector(".row-m2m-reference-items")
+        .replaceWith(updated.querySelector(".row-m2m-reference-items"));
+    });
+  } catch (_error) {
+    if (refreshId === relatedRowsRefreshId) {
+      status.append(". Could not refresh related rows.");
+    }
+  }
 }
 
 // After the row itself has been saved, treat its current values as the
@@ -3569,5 +3995,6 @@ function markRowEditFieldsSaved(state) {
 // Called by edit-tools-loader.js when the corresponding buttons are clicked
 window.datasetteEditTools = Object.assign(window.datasetteEditTools || {}, {
   openRowInsertDialog: openRowInsertDialog,
+  openRelatedRowInsertDialog: openRelatedRowInsertDialog,
   openRowEditDialog: openRowEditDialog,
 });

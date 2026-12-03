@@ -513,6 +513,65 @@ async def test_relationship_time_limit_is_shared_by_the_page(ds, monkeypatch):
     assert [cell.text.strip() for cell in cells] == ["timed out"] * 3
 
 
+async def test_row_reference_count_and_pills_use_child_index(monkeypatch):
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_row_reference_index", name="data")
+    await db.execute_write_script("""
+        create table parents (id integer primary key);
+        create table children (id integer primary key, parent_id integer references parents(id));
+        create index children_parent_id on children(parent_id);
+        insert into parents values (1);
+        insert into children values (2, 1);
+        """)
+    execute = db.execute
+    plans = []
+
+    async def inspect_queries(sql, *args, **kwargs):
+        if "parents p" in sql and "children t" in sql:
+            plan = await execute("explain query plan " + sql, *args, **kwargs)
+            plans.append([row[-1] for row in plan.rows])
+        return await execute(sql, *args, **kwargs)
+
+    monkeypatch.setattr(db, "execute", inspect_queries)
+    try:
+        soup = await _soup(ds, "/data/parents/1")
+        assert soup.select_one(".row-m2m-reference .row-m2m-total").text == "1 total"
+        assert (
+            soup.select_one(".row-m2m-reference .m2m-item")["href"]
+            == "/data/children/2"
+        )
+        assert len(plans) == 2, plans
+        for plan in plans:
+            assert any(
+                "SEARCH" in detail and "children_parent_id" in detail for detail in plan
+            ), plan
+    finally:
+        ds.remove_database("data")
+
+
+async def test_row_references_compare_using_parent_affinity():
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_row_reference_affinity", name="data")
+    await db.execute_write_script("""
+        create table parents (id integer primary key, code text unique);
+        create table children (id integer primary key, parent_code integer references parents(code));
+        insert into parents values (1, '01'), (2, '1');
+        insert into children values (3, 1);
+        """)
+    try:
+        first = await _soup(ds, "/data/parents/1")
+        assert first.select_one(".row-m2m-empty-references").text == (
+            "No children rows point here"
+        )
+        second = await _soup(ds, "/data/parents/2")
+        assert second.select_one(".row-m2m-reference .row-m2m-total").text == "1 total"
+        assert second.select_one(".row-m2m-reference .m2m-item")["href"] == (
+            "/data/children/3"
+        )
+    finally:
+        ds.remove_database("data")
+
+
 async def test_binary_values_do_not_break_the_pages():
     # JSON cannot hold binary values. A binary label falls back to the row's
     # primary key, and a table whose rows have a binary primary key gets no

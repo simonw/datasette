@@ -4,6 +4,11 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+- The "Related rows" section on the :ref:`row page <RowView>` can insert rows into tables with foreign keys pointing to the current row. The insert dialog starts with the matching column prefilled and refreshes the related rows after saving. (:issue:`3136`)
+
 .. _v1_0_a47:
 
 1.0a47 (2026-12-02)

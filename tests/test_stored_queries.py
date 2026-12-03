@@ -486,6 +486,24 @@ async def test_stored_write_custom_template(stored_write_client):
     )
 
 
+async def test_post_to_read_only_stored_query_is_forbidden(stored_write_client):
+    # https://github.com/simonw/datasette/issues/3172
+    response = await stored_write_client.post(
+        "/data/stored_read",
+        data={"name": "Hello"},
+        cookies={"ds_actor": stored_write_client.actor_cookie({"id": "root"})},
+    )
+    assert response.status_code == 403
+    assert "not a write query" in response.text
+    response = await stored_write_client.post(
+        "/data/stored_read.json",
+        json={"name": "Hello"},
+        cookies={"ds_actor": stored_write_client.actor_cookie({"id": "root"})},
+    )
+    assert response.status_code == 403
+    assert (await stored_write_client.get("/data/names.json?_shape=array")).json() == []
+
+
 async def test_stored_write_query_disabled_for_immutable_database(
     stored_write_immutable_client,
 ):

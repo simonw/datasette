@@ -60,9 +60,8 @@
 {#- The row edit and insert dialogs search the other table to add many-to-many links #}
 {#- The filter form searches the other table for many-to-many filters #}
 {#- The alter table dialog's Relationships section searches the database's tables #}
-{% if table_alter_ui or table_page_data.foreignKeys or ((table_insert_ui or row_mutation_ui) and (table_columns or [])|selectattr("kind", "equalto", "m2m")|map(attribute="header")|selectattr("can_add")|list) or ((m2m_filters or {}).relations or [])|selectattr("autocomplete_url")|list %}
+{#- The filter form suggests the values of columns that have few of them #}
 <script src="{{ static('autocomplete.js') }}" defer></script>
-{% endif %}
 {% if table_insert_ui or table_alter_ui or row_mutation_ui %}
 {% include "_edit_tools_loader.html" %}
 {% endif %}

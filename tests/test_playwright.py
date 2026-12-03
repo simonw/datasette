@@ -10365,3 +10365,125 @@ def test_clicking_a_drag_handle_near_the_left_edge_hides_nothing(
     expect(page.locator('th[data-column="title"]')).to_have_count(1)
     expect(page).to_have_url(table_url)
     assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") is None
+
+
+@pytest.fixture
+def filter_values_server(tmp_path):
+    db_path = tmp_path / "city.db"
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript("""
+            create table agencies (id integer primary key, name text);
+            create table requests (
+                id integer primary key,
+                category text,
+                reference text,
+                agency_id integer references agencies(id)
+            );
+            create index requests_agency_id on requests(agency_id);
+            insert into agencies values
+                (1, 'Public Works'), (2, 'Parks'), (3, 'Unused');
+            """)
+        categories = ["Graffiti"] * 20 + ["Pothole"] * 15 + ["Tree"] * 5
+        conn.executemany(
+            "insert into requests (category, reference, agency_id) values (?, ?, ?)",
+            [
+                (category, f"REF-{i:03d}", 1 if i % 2 else 2)
+                for i, category in enumerate(categories)
+            ],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    port = find_free_port()
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "datasette",
+            str(db_path),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        wait_for_server(process, url)
+        yield url
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+
+def filter_values_query(page):
+    # The filter form also submits the sort order, ?_sort=id
+    return [
+        (key, value)
+        for key, value in urllib.parse.parse_qsl(urllib.parse.urlparse(page.url).query)
+        if key != "_sort"
+    ]
+
+
+@pytest.mark.playwright
+def test_filter_form_suggests_column_values(page, filter_values_server):
+    from playwright.sync_api import expect
+
+    page.goto(f"{filter_values_server}city/requests")
+    row = page.locator(".filter-controls-row").first
+    column = row.locator("select").first
+    op = row.locator(".filter-op select")
+    value = row.locator("input.filter-value")
+    options = row.locator(".datasette-autocomplete-option")
+    wrapper = row.locator("datasette-autocomplete.filter-value-column-values")
+
+    # A column with few values lists them all, most common first
+    column.select_option("category")
+    value.click()
+    expect(options).to_have_text(["Graffiti 20", "Pothole 15", "Tree 5"])
+    page.keyboard.type("po")
+    expect(options).to_have_text(["Pothole 15"])
+    page.keyboard.press("Enter")
+    assert value.input_value() == "Pothole"
+
+    # Only = and != suggest values
+    op.select_option("contains")
+    expect(wrapper).to_have_count(0)
+    assert value.input_value() == "Pothole"
+    assert value.get_attribute("name") == "_filter_value"
+    assert value.get_attribute("role") is None
+    op.select_option("not")
+    expect(wrapper).to_have_count(1)
+
+    # A column with many values lists nothing until something is typed
+    column.select_option("reference")
+    value.fill("")
+    with page.expect_response(re.compile(r"/-/column-values\?column=reference")):
+        value.click()
+    expect(options).to_have_count(0)
+    page.keyboard.type("REF-01")
+    expect(options).to_have_count(10)
+    expect(options.first).to_have_text("REF-010 1")
+    page.keyboard.press("Escape")
+
+    column.select_option("category")
+    op.select_option("exact")
+    value.fill("Tree")
+    page.keyboard.press("Escape")
+    with page.expect_navigation():
+        page.locator(".filters input[type=submit]").click()
+    assert filter_values_query(page) == [("category__exact", "Tree")]
+    # The row for the filter in the URL suggests values too
+    expect(
+        page.locator(".filter-controls-row").first.locator(
+            "datasette-autocomplete.filter-value-column-values"
+        )
+    ).to_have_count(1)

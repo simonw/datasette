@@ -717,6 +717,7 @@ function setFilterRowNumber(row, number) {
 }
 
 function resetFilterRow(row) {
+  removeColumnValuesAutocomplete(row);
   downgradeM2MFilterValue(row, "");
   setFilterRowOperators(row, "column");
   row.dataset.m2mRelation = "";
@@ -885,8 +886,12 @@ function initAutocompleteForFilterValues(manager) {
       var valueInput = event.target
         .closest(filterRowSelector(manager))
         .querySelector(".filter-value");
-      if (event.target.value.startsWith(M2M_FILTER_PREFIX)) {
-        // Related tables search the other table instead, see below
+      if (
+        event.target.value.startsWith(M2M_FILTER_PREFIX) ||
+        valueInput.closest("datasette-autocomplete")
+      ) {
+        // Related tables search the other table instead, see below, and
+        // initColumnValuesForFilters() suggests the column's values
         valueInput.removeAttribute("list");
       } else {
         valueInput.setAttribute("list", "datalist-" + event.target.value);
@@ -1897,6 +1902,143 @@ async function initPagePosition() {
   }
 }
 
+/* Column value suggestions for filter rows.
+
+   When a filter row's operator is = or != the value input is wrapped in
+   <datasette-autocomplete>, which asks /-/column-values for the column's
+   values. Focusing the empty input lists every value if the column only
+   has a few; typing searches the values of any column. The input keeps its
+   name, as the suggestion is the value itself. Foreign key columns are
+   left alone, as their values are keys rather than labels. */
+var COLUMN_VALUES_LOOKUPS = ["exact", "not"];
+var COLUMN_VALUES_SELECTOR =
+  "datasette-autocomplete.filter-value-column-values";
+
+function columnValuesSrc(row) {
+  var data = window._datasetteTableData || {};
+  var option = filterRowColumnOption(row);
+  if (!data.tableUrl || !option || !option.value || isM2MFilterOption(option)) {
+    return null;
+  }
+  if ((data.foreignKeys || {})[option.value]) {
+    return null;
+  }
+  var op = row.querySelector(".filter-op select").value;
+  if (COLUMN_VALUES_LOOKUPS.indexOf(op) === -1) {
+    return null;
+  }
+  return (
+    data.tableUrl +
+    "/-/column-values?column=" +
+    encodeURIComponent(option.value)
+  );
+}
+
+function columnValuesRowsFromResponse(data) {
+  return ((data && data.values) || []).map((item) => {
+    var row = { pks: { value: item.value } };
+    if (item.count !== null && item.count !== undefined) {
+      row._note = Number(item.count).toLocaleString();
+    }
+    return row;
+  });
+}
+
+function addColumnValuesAutocomplete(row, src) {
+  if (row.querySelector(COLUMN_VALUES_SELECTOR)) {
+    return;
+  }
+  var input = row.querySelector("input.filter-value");
+  if (!input || input.closest("datasette-autocomplete")) {
+    return;
+  }
+  var hadFocus = document.activeElement === input;
+  input.removeAttribute("list");
+  var wrapper = document.createElement("datasette-autocomplete");
+  wrapper.className = "filter-value-column-values";
+  wrapper.setAttribute("src", src);
+  wrapper.setAttribute("suggest-on-focus", "");
+  wrapper.rowsFromResponse = columnValuesRowsFromResponse;
+  var parent = input.parentNode;
+  var next = input.nextSibling;
+  // Inside before the element is connected, so connectedCallback finds it
+  wrapper.appendChild(input);
+  parent.insertBefore(wrapper, next);
+  if (hadFocus) {
+    input.focus();
+  }
+}
+
+// Back to a plain input
+function removeColumnValuesAutocomplete(row) {
+  var wrapper = row.querySelector(COLUMN_VALUES_SELECTOR);
+  if (!wrapper) {
+    return;
+  }
+  var input = wrapper.querySelector("input.filter-value");
+  var hadFocus = document.activeElement === input;
+  wrapper.parentNode.insertBefore(input, wrapper);
+  wrapper.remove();
+  stripAutocompleteAttributes(input);
+  // Back to the values of the column's facet, if it is on the page
+  var column = row.querySelector("select").value;
+  if (column && document.getElementById("datalist-" + column)) {
+    input.setAttribute("list", "datalist-" + column);
+  }
+  if (hadFocus) {
+    input.focus();
+  }
+}
+
+function initColumnValuesForFilters(manager) {
+  var form = document.querySelector("form.filters");
+  if (
+    !form ||
+    !window.customElements ||
+    !customElements.get("datasette-autocomplete")
+  ) {
+    return;
+  }
+  function changed(ev) {
+    var name = ev.target.name || "";
+    var column = name.indexOf("_filter_column") === 0;
+    if (!column && name.indexOf("_filter_op") !== 0) {
+      return null;
+    }
+    var row = ev.target.closest(filterRowSelector(manager));
+    return row ? { row: row, column: column } : null;
+  }
+  filterRowsWithControls(manager).forEach((row) => {
+    var src = columnValuesSrc(row);
+    if (src) {
+      addColumnValuesAutocomplete(row, src);
+    }
+  });
+  // Unwrapped before initM2MFilterRows() sees the change, so that a row
+  // switching to a related table starts from a plain input...
+  form.addEventListener(
+    "change",
+    (ev) => {
+      var change = changed(ev);
+      if (!change) {
+        return;
+      }
+      if (change.column || !columnValuesSrc(change.row)) {
+        removeColumnValuesAutocomplete(change.row);
+      }
+    },
+    true,
+  );
+  // ...and wrapped after it, once a row switching back has one again
+  form.addEventListener("change", (ev) => {
+    var change = changed(ev);
+    var src = change && columnValuesSrc(change.row);
+    if (src) {
+      addColumnValuesAutocomplete(change.row, src);
+    }
+  });
+}
+
 // Ensures Table UI is initialized only after the Manager is ready.
 document.addEventListener("datasette_init", function (evt) {
   const { detail: manager } = evt;
@@ -1913,6 +2055,7 @@ document.addEventListener("datasette_init", function (evt) {
   initFilterValueKeySubmit(manager);
   addButtonsToFilterRows(manager);
   initAutocompleteForFilterValues(manager);
+  initColumnValuesForFilters(manager);
 });
 
 function onTableColumnsReady() {

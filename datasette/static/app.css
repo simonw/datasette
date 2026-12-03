@@ -1614,8 +1614,10 @@ button.core[type=button] {
     padding: 7px 9px;
 }
 
-/* "has any" and "has none" say it all: there is no value to type */
-.filters .filter-row-ref input.filter-value {
+/* "has any", "has none", "is null" and the like say it all: there is no
+   value to type */
+.filters .filter-row-ref input.filter-value,
+.filters .filter-row-no-value input.filter-value {
     display: none;
 }
 .filters input.filter-value:focus {

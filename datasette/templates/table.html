@@ -192,7 +192,7 @@
                 <select name="_filter_op_{{ loop.index }}" aria-label="Filter operator">
                     {{ column_lookup_options(lookup) }}
                 </select>
-            </div><input type="text" name="_filter_value_{{ loop.index }}" class="filter-value" value="{{ value }}" aria-label="Filter value">
+            </div><input type="{% if lookup == "date" %}date{% else %}text{% endif %}" name="_filter_value_{{ loop.index }}" class="filter-value" value="{{ value }}" aria-label="Filter value">
         </div>
     {% endfor %}
     {#- One row for each ?_m2m.NAME[__lookup]=value. Without JavaScript the

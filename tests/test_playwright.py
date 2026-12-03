@@ -10615,6 +10615,42 @@ def test_filter_form_in_and_not_in_complete_a_list(page, filter_values_server):
 
 
 @pytest.mark.playwright
+def test_filter_form_value_input_suits_the_operator(page, filter_values_server):
+    from playwright.sync_api import expect
+
+    page.goto(f"{filter_values_server}city/requests")
+    row = page.locator(".filter-controls-row").first
+    column = row.locator("select").first
+    op = row.locator(".filter-op select")
+    value = row.locator("input.filter-value")
+    submit = page.locator(".filters input[type=submit]")
+
+    column.select_option("reference")
+    assert value.get_attribute("type") == "text"
+    # "date" uses the browser's date picker
+    op.select_option("date")
+    assert value.get_attribute("type") == "date"
+    value.fill("2024-01-02")
+    with page.expect_navigation():
+        submit.click()
+    assert filter_values_query(page) == [("reference__date", "2024-01-02")]
+    assert value.get_attribute("type") == "date"
+    assert value.input_value() == "2024-01-02"
+    op.select_option("contains")
+    assert value.get_attribute("type") == "text"
+
+    # Operators that take no value have no input
+    op.select_option("notnull__1")
+    expect(value).to_be_hidden()
+    with page.expect_navigation():
+        submit.click()
+    assert filter_values_query(page) == [("reference__notnull", "1")]
+    expect(value).to_be_hidden()
+    op.select_option("exact")
+    expect(value).to_be_visible()
+
+
+@pytest.mark.playwright
 def test_filter_form_tables_that_link_here(page, filter_values_server):
     from playwright.sync_api import expect
 

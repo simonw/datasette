@@ -725,6 +725,32 @@ function resetFilterRow(row) {
   row.querySelector("select").value = "";
   row.querySelector(".filter-op select").value = "exact";
   row.querySelector("input.filter-value").value = "";
+  updateFilterValueInput(row);
+}
+
+// The value input suits the operator: the browser's date picker for
+// "date", and nothing at all for an operator that takes no value, such as
+// "is null" - those have the value they submit in their option, "isnull__1"
+function updateFilterValueInput(row) {
+  var op = row.querySelector(".filter-op select").value;
+  var input = row.querySelector("input.filter-value");
+  if (!input) {
+    return;
+  }
+  row.classList.toggle("filter-row-no-value", op.indexOf("__") !== -1);
+  var type = op === "date" ? "date" : "text";
+  if (input.type !== type) {
+    // Text that is not a date is cleared by the browser
+    input.type = type;
+  }
+  if (type === "date") {
+    input.removeAttribute("list");
+  } else if (!input.closest("datasette-autocomplete")) {
+    var column = row.querySelector("select").value;
+    if (column && document.getElementById("datalist-" + column)) {
+      input.setAttribute("list", "datalist-" + column);
+    }
+  }
 }
 
 function updateFilterRowButtons(manager) {
@@ -2146,6 +2172,7 @@ function initColumnValuesForFilters(manager) {
     return row ? { row: row, column: column } : null;
   }
   filterRowsWithControls(manager).forEach((row) => {
+    updateFilterValueInput(row);
     var src = columnValuesSrc(row);
     if (src) {
       addColumnValuesAutocomplete(row, src);
@@ -2191,7 +2218,11 @@ function initColumnValuesForFilters(manager) {
   // ...and wrapped after it, once a row switching back has one again
   form.addEventListener("change", (ev) => {
     var change = changed(ev);
-    var src = change && columnValuesSrc(change.row);
+    if (!change) {
+      return;
+    }
+    updateFilterValueInput(change.row);
+    var src = columnValuesSrc(change.row);
     if (src) {
       addColumnValuesAutocomplete(change.row, src);
     }

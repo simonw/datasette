@@ -5,13 +5,13 @@ from typing import Any
 from datasette.rows import Row
 from datasette.utils import (
     CustomJSONEncoder,
+    ValueAsBooleanError,
     error_body,
     path_from_row_pks,
     remove_infinites,
     row_has_null_primary_key,
     untyped_columns,
     value_as_boolean,
-    ValueAsBooleanError,
 )
 from datasette.utils.asgi import Response
 

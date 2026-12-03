@@ -2114,6 +2114,113 @@ class TableAutocompleteView(BaseView):
         )
 
 
+COLUMN_VALUES_TIME_LIMIT_MS = 500
+COLUMN_VALUES_SEARCH_LIMIT = 10
+
+
+class TableColumnValuesView(BaseView):
+    """
+    Distinct values of a column, to suggest as filter values.
+
+    ``?column=name`` returns every value if the column has no more than
+    ``default_facet_size`` distinct values, otherwise none and
+    ``"truncated": true``. ``?column=name&q=text`` returns up to 10 values
+    containing that text, values starting with it first.
+    """
+
+    name = "table-column-values"
+
+    async def get(self, request):
+        resolved = await self.ds.resolve_table(request)
+        db = resolved.db
+        database_name = db.name
+        table_name = resolved.table
+        visible, _ = await self.ds.check_visibility(
+            request.actor,
+            action="view-table",
+            resource=TableResource(database=database_name, table=table_name),
+        )
+        if not visible:
+            raise Forbidden("You do not have permission to view this table")
+
+        column = request.args.get("column") or ""
+        if column not in await db.table_columns(table_name):
+            raise BadRequest("column= must be a column of this table")
+
+        col = escape_sqlite(column)
+        table = escape_sqlite(table_name)
+        where = f"{col} is not null and typeof({col}) != 'blob' and {col} != ''"
+        time_limit_ms = db.ds.capped_time_limit_ms(COLUMN_VALUES_TIME_LIMIT_MS)
+        q = request.args.get("q") or ""
+
+        def respond(values, truncated=False, timed_out=False):
+            return Response.json(
+                {
+                    "ok": True,
+                    "column": column,
+                    "values": values,
+                    "truncated": truncated,
+                    "timed_out": timed_out,
+                }
+            )
+
+        async def execute(sql, params=None):
+            return await db.execute(sql, params or {}, custom_time_limit=time_limit_ms)
+
+        def with_counts(rows):
+            return [{"value": row[0], "count": row[1]} for row in rows]
+
+        def without_counts(rows):
+            return [{"value": row[0], "count": None} for row in rows]
+
+        if not q:
+            limit = self.ds.setting("default_facet_size")
+            # Cheap check first: this stops as soon as it has seen too many
+            # distinct values, so a high cardinality column answers quickly
+            try:
+                distinct = await execute(
+                    f"select distinct {col} from {table} where {where} limit {limit + 1}"
+                )
+            except QueryInterrupted:
+                return respond([], timed_out=True)
+            if len(distinct.rows) > limit:
+                return respond([], truncated=True)
+            try:
+                counted = await execute(
+                    f"select {col}, count(*) as n from {table} where {where} group by {col} order by n desc, {col} limit {limit}"
+                )
+            except QueryInterrupted:
+                return respond(without_counts(sorted(distinct.rows, key=str)))
+            return respond(with_counts(counted.rows))
+
+        limit = COLUMN_VALUES_SEARCH_LIMIT
+        params = {
+            "like": f"%{_escape_like(q)}%",
+            "prefix": f"{_escape_like(q)}%",
+        }
+        try:
+            results = await execute(
+                f"select {col}, count(*) as n from {table} "
+                f"where {where} and {_autocomplete_like(col)} "
+                f"group by {col} "
+                f"order by case when {_autocomplete_prefix_like(column)} "
+                f"then 0 else 1 end, n desc, {col} limit {limit + 1}",
+                params,
+            )
+            values = with_counts(results.rows)
+        except QueryInterrupted:
+            # Without counts, and only values that start with the text
+            try:
+                results = await execute(
+                    f"select distinct {col} from {table} where {where} and {_autocomplete_prefix_like(column)} limit {limit + 1}",
+                    params,
+                )
+            except QueryInterrupted:
+                return respond([], timed_out=True)
+            values = without_counts(results.rows)
+        return respond(values[:limit], truncated=len(values) > limit)
+
+
 async def _columns_to_select(table_columns, pks, request):
     columns = list(table_columns)
     if "_col" in request.args:

@@ -51,8 +51,9 @@ Some JSON endpoints are **exempt** from this promise:
   :ref:`/-/tasks <JsonDataView_tasks>`,
   :ref:`/-/actions <JsonDataView_actions>`,
   the :ref:`permission debug endpoints <PermissionsDebugView>`
-  (``/-/allowed``, ``/-/rules``, ``/-/check``) and the
-  :ref:`table autocomplete endpoint <TableAutocompleteView>`.
+  (``/-/allowed``, ``/-/rules``, ``/-/check``), the
+  :ref:`table autocomplete endpoint <TableAutocompleteView>` and the
+  :ref:`column values endpoint <TableColumnValuesView>`.
 - Response keys explicitly labeled as unstable in this documentation, such
   as the ``"analysis"`` block returned by :ref:`execute-write <ExecuteWriteView>`
   and the ``debug`` and ``request`` extras.
@@ -2076,6 +2077,60 @@ where a label column is available.
 The initial search runs with a 500ms time limit. If that query times out,
 Datasette falls back to a prefix match against the first primary key column so
 SQLite can use the primary key index.
+
+.. _TableColumnValuesView:
+
+Column values
+-------------
+
+The ``/<database>/<table>/-/column-values`` endpoint returns the distinct values
+of one column of a table or view, with the number of rows that have each value.
+The filter form on the table page uses it to suggest values for a filter.
+
+::
+
+    GET /<database>/<table>/-/column-values?column=category
+    GET /<database>/<table>/-/column-values?column=category&q=search
+
+The ``column`` parameter is required and must be a column of the table,
+otherwise the endpoint returns a ``400`` error. It needs the same
+:ref:`actions_view_table` permission as the table itself.
+
+Without ``q``, the endpoint returns every value of the column, most common
+first, provided the column has no more than :ref:`setting_default_facet_size`
+distinct values. A column with more values than that returns an empty
+``"values"`` list and ``"truncated": true``.
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "column": "category",
+        "values": [
+            {
+                "value": "Graffiti",
+                "count": 16152
+            },
+            {
+                "value": "Pothole",
+                "count": 13227
+            }
+        ],
+        "truncated": false,
+        "timed_out": false
+    }
+
+With ``q``, the endpoint returns up to 10 values that contain that text,
+whatever the number of distinct values in the column. Values that start with
+the text come first, then the most common. ``"truncated"`` is ``true`` if more
+than 10 values matched.
+
+Null values, empty strings and binary values are never returned.
+
+Each query runs with a 500ms time limit. If counting the rows for each value
+takes longer than that the values are returned with a ``"count"`` of ``null``,
+and a search then only returns values that start with ``q``. If that takes too
+long as well, ``"values"`` is empty and ``"timed_out"`` is ``true``.
 
 .. _table_arguments:
 

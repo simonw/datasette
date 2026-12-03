@@ -1644,6 +1644,15 @@ async def test_table_insert_action_button_and_data():
         assert button.find_parent("div", class_="table-row-toolbar") is not None
 
         insert_data = table_data_from_soup(soup)["insertRow"]
+        for path, headers in (
+            ("/data/items/-/insert", {"Accept": "application/json"}),
+            ("/data/items/-/insert.json", {}),
+        ):
+            form = await ds.client.get(path, headers=headers, actor={"id": "root"})
+            assert form.status_code == 200, form.text
+            assert {key: form.json()[key] for key in insert_data} == insert_data
+        denied = await ds.client.get("/data/items/-/insert.json")
+        assert denied.status_code == 403
         assert insert_data["path"] == "/data/items/-/insert"
         assert insert_data["tableName"] == "items"
         assert insert_data["primaryKeys"] == ["id"]

@@ -25,7 +25,11 @@ from datasette.m2m import (
 )
 from datasette.m2m_html import row_m2m_sections
 from datasette.plugins import pm
-from datasette.referenced_by import related_rows
+from datasette.referenced_by import (
+    parent_reference_match,
+    reference_filter_url,
+    related_rows,
+)
 from datasette.resources import TableResource
 from datasette.rows import label_rows
 from datasette.utils import (
@@ -129,7 +133,7 @@ class RowContext(Context):
     )
     related_rows: dict = field(
         metadata={
-            "help": 'The "Related rows" section: ``sections``, the many-to-many relationships and then the tables with rows that point at this one through a foreign key, leaving out the junction tables of those relationships, and ``empty_names``, the tables with no rows that point here, as names for a sentence, with ``(column)`` added for a table that points here through more than one column. Every section has ``kind`` (``m2m`` or ``ref``), ``label``, ``via``, ``via_url``, ``total_text``, ``total_url`` and the rendered pills as ``html``. A many-to-many section also has ``name``, ``junction``, ``table``, ``can_add``, ``can_remove``, ``can_update``, ``write_path_template``, ``row_path`` and ``entry`` (the row\'s entry from the ``m2m`` extra), and a table that points here has ``table`` and ``column``.'
+            "help": 'The "Related rows" section: ``sections``, the many-to-many relationships and then tables that point here through a foreign key and have rows or an insert button, leaving out the junction tables of those relationships, and ``empty_names``, the tables with neither rows that point here nor an insert button, as names for a sentence, with ``(column)`` added for a table that points here through more than one column. Every section has ``kind`` (``m2m`` or ``ref``), ``label``, ``via``, ``via_url``, ``total_text``, ``total_url`` and the rendered pills as ``html``. A many-to-many section also has ``name``, ``junction``, ``table``, ``can_add``, ``can_remove``, ``can_update``, ``write_path_template``, ``row_path`` and ``entry`` (the row\'s entry from the ``m2m`` extra), and a table that points here has ``table``, ``column``, ``can_insert`` and ``insert_path``. For a writable reference ``insert_value`` is the JSON-encoded value of the referenced column.'
         }
     )
     row_actions: list = field(
@@ -356,7 +360,9 @@ class RowView(BaseView):
                         self.ds,
                         request,
                         context["database"],
-                        context["primary_key_values"][0],
+                        context["table"],
+                        (context["primary_keys"] or ["rowid"])[0],
+                        context["rows"][0],
                         context["m2m_sections"],
                         context["foreign_key_tables"],
                     ),
@@ -615,7 +621,12 @@ class RowView(BaseView):
                 ),
                 "columns": [d[0] for d in display_description],
                 "foreign_key_tables": await self.foreign_key_tables(
-                    database, table, pk_values, actor=request.actor
+                    database,
+                    table,
+                    pk_values,
+                    rows[0],
+                    actor=request.actor,
+                    include_value=True,
                 ),
                 "database_color": db.color,
                 "display_columns": display_columns,
@@ -701,7 +712,9 @@ class RowView(BaseView):
             ),
         )
 
-    async def incoming_foreign_keys(self, database, table, pk_values, *, actor):
+    async def incoming_foreign_keys(
+        self, database, table, pk_values, *, actor, include_insert_permissions=False
+    ):
         """
         The foreign keys that reference this row, from tables ``actor`` can
         view. Empty unless the table has a single-column primary key. Reads
@@ -717,17 +730,36 @@ class RowView(BaseView):
         for fk in await incoming_foreign_keys_for_table(db, table):
             other_table = fk["other_table"]
             if other_table not in table_permissions:
-                table_permissions[other_table] = await self.ds.allowed(
-                    action="view-table",
-                    resource=TableResource(database=database, table=other_table),
-                    actor=actor,
-                )
-            if table_permissions[other_table]:
+                resource = TableResource(database=database, table=other_table)
+                if include_insert_permissions and db.is_mutable:
+                    table_permissions[other_table] = await self.ds.allowed_many(
+                        actions=["view-table", "insert-row"],
+                        resource=resource,
+                        actor=actor,
+                    )
+                else:
+                    table_permissions[other_table] = {
+                        "view-table": await self.ds.allowed(
+                            action="view-table", resource=resource, actor=actor
+                        )
+                    }
+            permissions = table_permissions[other_table]
+            if permissions["view-table"]:
+                if include_insert_permissions:
+                    fk = {**fk, "can_insert": permissions.get("insert-row", False)}
                 foreign_keys.append(fk)
         return foreign_keys
 
     async def foreign_key_tables(
-        self, database, table, pk_values, *, actor, incoming_foreign_keys=None
+        self,
+        database,
+        table,
+        pk_values,
+        row,
+        *,
+        actor,
+        incoming_foreign_keys=None,
+        include_value=False,
     ):
         """
         Tables with foreign keys that reference this row, with a ``count``
@@ -738,56 +770,87 @@ class RowView(BaseView):
         facet_time_limit_ms time limit. A timeout gives ``count: None`` for
         every item.
         """
-        foreign_keys = await (incoming_foreign_keys or self.incoming_foreign_keys)(
-            database, table, pk_values, actor=actor
-        )
+        if include_value:
+            foreign_keys = await self.incoming_foreign_keys(
+                database, table, pk_values, actor=actor, include_insert_permissions=True
+            )
+        else:
+            foreign_keys = await (incoming_foreign_keys or self.incoming_foreign_keys)(
+                database, table, pk_values, actor=actor
+            )
         if len(foreign_keys) == 0:
             return []
         db = self.ds.databases[database]
         count_cap = FOREIGN_KEY_TABLES_COUNT_CAP
-        sql = "select " + ", ".join(
-            [
-                "(select count(*) from (select 1 from {table} where {column}=:id "
-                "limit :count_limit))".format(
-                    table=escape_sqlite(fk["other_table"]),
-                    column=escape_sqlite(fk["other_column"]),
-                )
-                for fk in foreign_keys
+        # A foreign key can reference a UNIQUE column instead of the primary key.
+        row_values = {key.lower(): value for key, value in dict(row).items()}
+        pk = (await db.primary_keys(table) or ["rowid"])[0]
+        referenced_columns = [(fk["column"] or pk).lower() for fk in foreign_keys]
+        values = [row_values.get(column) for column in referenced_columns]
+        params = {"count_limit": count_cap + 1}
+        source = ""
+        if include_value:
+            # Use the parent column for the row page's counts and pills. An
+            # otherwise valid child value can differ in case or storage type.
+            source = f" from {escape_sqlite(table)} p where p.{escape_sqlite(pk)} = :id"
+            params["id"] = row[pk]
+            conditions = [
+                await parent_reference_match(db, table, fk, pk) for fk in foreign_keys
             ]
-        )
-        params = {"id": pk_values[0], "count_limit": count_cap + 1}
-        try:
-            counts = list(
+        else:
+            # Preserve the comparison used by the row delete dialog, which
+            # can clear the rows matching these column/value pairs.
+            keys = {
+                name: f"id{i}"
+                for i, name in enumerate(dict.fromkeys(referenced_columns))
+            }
+            params.update({keys[name]: row_values.get(name) for name in keys})
+            conditions = [
+                f"t.{escape_sqlite(fk['other_column'])} = :{keys[name]}"
+                for fk, name in zip(foreign_keys, referenced_columns)
+            ]
+        counts_sql = [
+            (
                 (
-                    await db.execute(
-                        sql,
-                        params,
-                        custom_time_limit=self.ds.capped_time_limit_ms(
-                            self.ds.setting("facet_time_limit_ms")
-                        ),
-                    )
-                ).rows[0]
+                    "(select count(*) from (select 1 "
+                    f"from {escape_sqlite(fk['other_table'])} t where {condition} "
+                    "limit :count_limit))"
+                )
+                if value is not None
+                else "0"
             )
+            for fk, condition, value in zip(foreign_keys, conditions, values)
+        ]
+        sql = "select " + ", ".join(counts_sql) + source
+        try:
+            result = (
+                await db.execute(
+                    sql,
+                    params,
+                    custom_time_limit=self.ds.capped_time_limit_ms(
+                        self.ds.setting("facet_time_limit_ms")
+                    ),
+                )
+            ).first()
+            counts = list(result) if result is not None else [0] * len(foreign_keys)
         except QueryInterrupted:
             # Almost certainly hit the timeout
             counts = [None] * len(foreign_keys)
 
         foreign_key_tables = []
-        for fk, count in zip(foreign_keys, counts):
+        for fk, count, value in zip(foreign_keys, counts, values):
             count_capped = count is not None and count > count_cap
             if count_capped:
                 count = count_cap
-            key = fk["other_column"]
-            if key.startswith("_"):
-                key += "__exact"
-            link = "{}?{}={}".format(
-                self.ds.urls.table(database, fk["other_table"]),
-                key,
-                ",".join(str(value) for value in pk_values),
-            )
-            foreign_key_tables.append(
-                {**fk, "count": count, "count_capped": count_capped, "link": link}
-            )
+            item = {
+                **fk,
+                "count": count,
+                "count_capped": count_capped,
+                "link": reference_filter_url(self.ds, database, fk, value),
+            }
+            if include_value:
+                item["value"] = value
+            foreign_key_tables.append(item)
         return foreign_key_tables
 
 

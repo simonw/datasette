@@ -1825,6 +1825,112 @@ async def test_permission_debug_tabs_with_query_string(ds_client):
         ds_client.ds.root_enabled = original_root_enabled
 
 
+@pytest.mark.parametrize("immutable", (False, True))
+async def test_insert_related_row_permissions_and_context(tmp_path, immutable):
+    path = tmp_path / "data.db"
+    with sqlite3.connect(path) as conn:
+        conn.executescript("""
+            create table parent (id integer primary key, name text, code text collate nocase unique);
+            create table notes (
+                id integer primary key,
+                parent_id integer references parent,
+                parent_code text references parent(code),
+                prior_id integer references notes(id)
+            );
+            create table private_notes (parent_id integer references parent(id));
+            create table read_only_notes (parent_id integer references parent(id));
+            create view notes_view as select * from notes;
+            insert into parent values (1, 'One', 'a&b+ c');
+            insert into notes (parent_code) values ('A&B+ C');
+        """)
+    contributor = {"id": "writer"}
+    ds = Datasette(
+        [] if immutable else [str(path)],
+        immutables=[str(path)] if immutable else [],
+        config={
+            "settings": {"template_debug": True, "base_url": "/prefix/"},
+            "databases": {
+                "data": {
+                    "tables": {
+                        "notes": {"permissions": {"insert-row": contributor}},
+                        "private_notes": {
+                            "permissions": {
+                                "view-table": False,
+                                "insert-row": contributor,
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    )
+    try:
+        path = "/data/parent/1"
+        html = await ds.client.get(path, actor=contributor)
+        assert html.status_code == 200
+        soup = Soup(html.text, "html.parser")
+        assert not soup.select('[data-referenced-by="private_notes"]')
+        buttons = [
+            template.button
+            for template in soup.select("template[data-related-insert-button]")
+        ]
+        context = await ds.client.get(path + "?_context_json=1", actor=contributor)
+        context_data = json.loads(Soup(context.text, "html.parser").pre.text)
+        refs = {
+            section["column"]: section
+            for section in context_data["related_rows"]["sections"]
+        }
+        assert refs["parent_code"]["total_text"] == "1 total"
+        assert (
+            soup.select_one('[data-referenced-by-column="parent_code"] .m2m-item')[
+                "href"
+            ]
+            == "/prefix/data/notes/1"
+        )
+        assert (
+            refs["parent_code"]["total_url"]
+            == "/prefix/data/notes?parent_code=a%26b%2B+c"
+        )
+        expected_form = "/prefix/data/notes/-/insert.json"
+        if immutable:
+            assert not buttons
+            assert refs["parent_code"]["can_insert"] is False
+            assert refs["parent_code"]["insert_path"] is None
+        else:
+            assert {
+                button["data-column"]: json.loads(button["data-value"])
+                for button in buttons
+            } == {
+                "parent_code": "a&b+ c",
+                "parent_id": 1,
+            }
+            assert all(button["data-form-url"] == expected_form for button in buttons)
+            assert refs["parent_code"]["can_insert"] is True
+            assert refs["parent_id"]["insert_path"] == expected_form
+            assert not soup.select("button[data-row-action]")
+
+        anon = await ds.client.get(path + "?_context_json=1")
+        anon_data = json.loads(Soup(anon.text, "html.parser").pre.text)
+        [ref] = anon_data["related_rows"]["sections"]
+        assert ref["can_insert"] is False and ref["insert_path"] is None
+
+        form = await ds.client.get("/data/notes/-/insert.json", actor=contributor)
+        assert form.status_code == (403 if immutable else 200), form.text
+        if not immutable:
+            assert form.json()["foreignKeys"] == {
+                "parent_id": "/prefix/data/parent/-/autocomplete",
+                "prior_id": "/prefix/data/notes/-/autocomplete",
+            }
+        for name in ("missing", "private_notes", "notes_view"):
+            response = await ds.client.get(
+                f"/data/{name}/-/insert.json", actor=contributor
+            )
+            assert response.status_code == 404, response.text
+            assert response.json()["error"] == "Table not found"
+    finally:
+        ds.close()
+
+
 async def test_row_tables_with_no_rows_pointing_here():
     # Tables with no rows that point at this row are listed in one sentence,
     # with the column only for a table that points here through more than one

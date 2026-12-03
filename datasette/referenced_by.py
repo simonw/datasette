@@ -9,6 +9,7 @@ import sqlite3
 import urllib.parse
 from dataclasses import dataclass
 
+from datasette.column_types import SQLiteType
 from datasette.database import QueryInterrupted
 from datasette.m2m import (
     M2M_COUNT_CAP,
@@ -18,7 +19,7 @@ from datasette.m2m import (
 )
 from datasette.m2m_html import m2m_items_html
 from datasette.resources import TableResource
-from datasette.utils import escape_sqlite, path_from_row_pks
+from datasette.utils import CustomJSONEncoder, escape_sqlite, path_from_row_pks
 
 # Pills shown for each referencing table on the row page, the most recent by
 # primary key: the same number as each many-to-many section there
@@ -26,7 +27,14 @@ REFERENCED_BY_PILLS = M2M_ROW_DEFAULT_SIZE
 
 
 async def related_rows(
-    ds, request, database, pk_value, m2m_sections, foreign_key_tables
+    ds,
+    request,
+    database,
+    parent_table,
+    parent_pk,
+    parent_row,
+    m2m_sections,
+    foreign_key_tables,
 ):
     """
     The row page's "Related rows" section: ``{"sections", "empty_names"}``.
@@ -37,13 +45,13 @@ async def related_rows(
     None), ``total_text`` and ``total_url`` (the "N total" link, or None) and
     the rendered pills as ``html``. A many-to-many section also has the keys
     of its entry in ``m2m_sections``, and a table that points here has its
-    ``table`` and ``column``.
+    ``table``, ``column``, ``can_insert``, ``insert_path``, and ``insert_value``.
 
     The junction table of a many-to-many relationship is not repeated as a
     table that points here: its heading links to its rows. ``empty_names``
-    lists the tables with no rows that point here, as names for a sentence,
-    with ``(column)`` added for a table that points here through more than
-    one column - including one whose other column has rows.
+    lists tables with no rows that point here and no insert button, as names
+    for a sentence. It includes ``(column)`` if a table points here through
+    more than one column, including one whose other column has rows.
     """
     db = ds.databases[database]
     sections = []
@@ -63,9 +71,14 @@ async def related_rows(
         )
     junctions = {section["junction"] for section in m2m_sections or []}
     pointing = [fk for fk in foreign_key_tables if fk["other_table"] not in junctions]
-    empty = [fk for fk in pointing if fk["count"] == 0]
+    empty = []
     for fk in pointing:
-        if fk["count"] == 0:
+        table = fk["other_table"]
+        value = fk["value"]
+        # NULL in the referenced column cannot be pointed to by an FK.
+        can_insert = value is not None and fk["can_insert"]
+        if fk["count"] == 0 and not can_insert:
+            empty.append(fk)
             continue
         if fk["count"] is None:
             total_text = "all rows"
@@ -73,15 +86,15 @@ async def related_rows(
             total_text = "{:,}{} total".format(
                 fk["count"], "+" if fk["count_capped"] else ""
             )
-        try:
-            entry = (
-                await rows_pointing_at(
-                    ds, request, db, fk, [pk_value], REFERENCED_BY_PILLS
+        items = []
+        if _json_key(value) and fk["count"] != 0:
+            try:
+                items = await row_reference_pills(
+                    ds, request, db, fk, parent_table, parent_pk, parent_row[parent_pk]
                 )
-            ).get(pk_value)
-        except (QueryInterrupted, sqlite3.Error):
-            # The heading and its link to the rows are still shown
-            entry = None
+            except (QueryInterrupted, sqlite3.Error):
+                # The heading and its link to the rows are still shown
+                pass
         sections.append(
             {
                 "kind": "ref",
@@ -91,12 +104,21 @@ async def related_rows(
                 "total_text": total_text,
                 "total_url": fk["link"],
                 "html": (
-                    m2m_items_html(entry, include_total=False)
-                    if entry and entry["items"]
+                    m2m_items_html({"items": items}, include_total=False)
+                    if items
                     else ""
                 ),
-                "table": fk["other_table"],
+                "table": table,
                 "column": fk["other_column"],
+                "can_insert": can_insert,
+                "insert_path": (
+                    f"{ds.urls.table(database, table)}/-/insert.json"
+                    if can_insert
+                    else None
+                ),
+                "insert_value": (
+                    json.dumps(value, cls=CustomJSONEncoder) if can_insert else None
+                ),
             }
         )
     tables = [fk["other_table"] for fk in pointing]
@@ -131,7 +153,13 @@ async def _borrowed_label(ds, db, table, filter_column, actor):
             resource=TableResource(database=db.name, table=fk["other_table"]),
             actor=actor,
         ):
-            return fk["column"], fk["other_table"], fk["other_column"], label_sql
+            other_column = fk["other_column"]
+            if other_column is None:
+                pks = await db.primary_keys(fk["other_table"])
+                if len(pks) != 1:
+                    continue
+                other_column = pks[0]
+            return fk["column"], fk["other_table"], other_column, label_sql
     return None
 
 
@@ -192,7 +220,71 @@ def pill_for_row(ds, database, query, row):
     }
 
 
-def _filter_url(ds, database, fk, value):
+async def _column_affinity(db, table, name):
+    columns = await db.table_column_details(table)
+    column = next((col for col in columns if col.name.lower() == name.lower()), None)
+    if column is None or (column.type or "").strip().upper() == "ANY":
+        # ANY has different affinity in strict and non-strict tables.
+        return None
+    return SQLiteType.from_declared_type(column.type)
+
+
+async def parent_reference_match(db, parent_table, fk, parent_pk):
+    # SQLite applies the parent column's affinity and collation when it
+    # compares a foreign key. Putting the parent on the left supplies its
+    # collation. Preserve a plain child column when normal comparison also
+    # uses the parent's affinity, so SQLite can search an index on it.
+    referenced = fk["column"] or parent_pk
+    parent_affinity = await _column_affinity(db, parent_table, referenced)
+    use_child = parent_affinity in (
+        SQLiteType.INTEGER,
+        SQLiteType.REAL,
+        SQLiteType.NUMERIC,
+    )
+    if parent_affinity in (SQLiteType.TEXT, SQLiteType.BLOB):
+        child_affinity = await _column_affinity(
+            db, fk["other_table"], fk["other_column"]
+        )
+        use_child = child_affinity in (parent_affinity, SQLiteType.BLOB)
+    # Otherwise unary + removes the child's affinity without converting its value.
+    child = f"t.{escape_sqlite(fk['other_column'])}"
+    if not use_child:
+        child = "+" + child
+    return f"p.{escape_sqlite(referenced)} = {child}"
+
+
+async def row_reference_pills(ds, request, db, fk, parent_table, parent_pk, parent_id):
+    query = await pill_query(
+        ds, db, fk["other_table"], fk["other_column"], request.actor
+    )
+    match = await parent_reference_match(db, parent_table, fk, parent_pk)
+    sql = f"""
+        select {", ".join(query.select)}
+        from {escape_sqlite(parent_table)} p
+        join {escape_sqlite(query.table)} t on {match}
+        {query.join}
+        where p.{escape_sqlite(parent_pk)} = :id
+        order by {query.order}
+        limit :size
+    """
+    results = await db.execute(
+        sql,
+        {"id": parent_id, "size": REFERENCED_BY_PILLS},
+        custom_time_limit=relationship_time_left_ms(ds, request),
+    )
+    items = []
+    for row in results.dicts():
+        # As with the table page's pills, skip a section when its row keys
+        # cannot be represented by the JSON relationship data.
+        if any(isinstance(row[key], bytes) for key in query.key_columns):
+            return []
+        if isinstance(row.get("_label"), bytes):
+            row["_label"] = None
+        items.append(pill_for_row(ds, db.name, query, row))
+    return items
+
+
+def reference_filter_url(ds, database, fk, value):
     key = fk["other_column"]
     if key.startswith("_"):
         key += "__exact"
@@ -275,6 +367,6 @@ async def rows_pointing_at(ds, request, db, fk, values, size):
             "total": total,
             "total_capped": total_capped,
             "truncated": total > len(items),
-            "url": _filter_url(ds, db.name, fk, row["id"]),
+            "url": reference_filter_url(ds, db.name, fk, row["id"]),
         }
     return entries

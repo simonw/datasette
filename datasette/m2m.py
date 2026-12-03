@@ -554,7 +554,9 @@ async def incoming_foreign_keys_for_table(db, table):
         for fk in index.by_other_table.get(table.lower(), ())
         if fk.other_table == table and len(fk.columns) == 1
     ]
-    incoming.sort(key=lambda fk: (fk["other_table"], fk["column"], fk["other_column"]))
+    incoming.sort(
+        key=lambda fk: (fk["other_table"], fk["column"] or "", fk["other_column"])
+    )
     return incoming
 
 

@@ -191,6 +191,11 @@ Note that this URL includes the encoded primary key of the record.
 
 Rows that are related to other rows through a junction table show those rows in a "Related rows" section - see :ref:`many_to_many_row_page`.
 
+In "Related rows", each direct foreign key reference with an **Insert** button opens the usual insert dialog for that referencing table, even if no rows point here yet.
+The referencing column starts with the current row's value and can be edited.
+After saving, Datasette refreshes the related row counts and links on the page and shows a link to the inserted row.
+These buttons require permission to view and :ref:`insert rows <actions_insert_row>` in the referencing table, a mutable database and JavaScript.
+
 The "Export data" button on a row page offers that row as TSV, CSV or JSON, to view, download or copy - see :ref:`csv_export`.
 
 Here's that same page as JSON:

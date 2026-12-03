@@ -23,6 +23,11 @@
 // datasette-autocomplete-select.
 (function () {
   function autocompleteValueFromRow(row) {
+    // Related-row forms can supply the exact integer from the server's
+    // row path when the JSON primary key exceeded JavaScript precision.
+    if (row && typeof row._exactIntegerKey === "string") {
+      return row._exactIntegerKey;
+    }
     var pks = (row && row.pks) || {};
     var keys = Object.keys(pks);
     if (!keys.length) {

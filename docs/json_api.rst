@@ -2505,6 +2505,20 @@ Errors use the :ref:`standard Datasette error format <json_api_errors>`:
         "status": 403
     }
 
+.. _TableInsertFormView:
+
+Insert form definition
+~~~~~~~~~~~~~~~~~~~~~~
+
+``GET /<database>/<table>/-/insert.json`` returns the definition used by the :ref:`JavaScript insert dialog <javascript_plugins_insert_dialog>`.
+You can also use ``GET /<database>/<table>/-/insert`` with an ``Accept: application/json`` header.
+
+The definition includes the write URL (``path``), table identity, primary keys, column types and default expressions, foreign key autocomplete URLs, and many-to-many relationship metadata.
+The structure is intended for Datasette's insert dialog and may change.
+
+The database must be mutable and the actor needs :ref:`actions_insert_row` on the table, otherwise the response is ``403``.
+A missing table or a table the actor cannot view returns ``404``.
+
 .. _TableInsertView:
 
 Inserting rows

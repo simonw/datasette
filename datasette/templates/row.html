@@ -10,6 +10,8 @@
 {% if table_page_data.foreignKeys or related_rows.sections|selectattr("kind", "equalto", "m2m")|selectattr("can_add")|list %}
 <script src="{{ static('autocomplete.js') }}" defer></script>
 {% endif %}
+{% endif %}
+{% if row_mutation_ui or related_rows.sections|selectattr("can_insert", "defined")|selectattr("can_insert")|list %}
 {% include "_edit_tools_loader.html" %}
 {% endif %}
 <script src="{{ static('row-fields.js') }}" defer></script>
@@ -53,8 +55,11 @@
     {% else %}
     <div class="row-m2m-relationship row-m2m-reference" data-referenced-by="{{ section.table }}" data-referenced-by-column="{{ section.column }}">
     {% endif %}
-        <h3><span class="row-m2m-label">{{ section.label }}</span> {% if section.via_url %}<a class="row-m2m-via" href="{{ section.via_url }}">{{ section.via }}</a>{% else %}<span class="row-m2m-via">{{ section.via }}</span>{% endif %}{% if section.total_url %} <a class="row-m2m-total" href="{{ section.total_url }}">{{ section.total_text }}</a>{% endif %}</h3>
-        {% if section.kind == "m2m" %}<div class="row-m2m-items m2m-col" data-m2m="{{ section.name }}" data-row-path="{{ section.row_path }}">{{ section.html }}</div>{% else %}{{ section.html }}{% endif %}
+        <h3><span class="row-m2m-label">{{ section.label }}</span> {% if section.via_url %}<a class="row-m2m-via" href="{{ section.via_url }}">{{ section.via }}</a>{% else %}<span class="row-m2m-via">{{ section.via }}</span>{% endif %}{% if section.total_url %} <a class="row-m2m-total" href="{{ section.total_url }}">{{ section.total_text }}</a>{% endif %}{% if section.kind == "ref" and section.can_insert %}
+            {% set key = primary_key_values|map("key_value_display")|join(", ") %}
+            <template data-related-insert-button><button type="button" class="row-related-insert" data-insert-related data-form-url="{{ section.insert_path }}" data-column="{{ section.column }}" data-value="{{ section.insert_value }}" data-label="{{ row_label or '' }}" data-context="Linked to {{ table }} row {{ key }}{% if row_label and row_label != key %} ({{ row_label }}){% endif %} through {{ section.column }}">Insert {{ section.table }} row</button></template>
+        {% endif %}</h3>
+        {% if section.kind == "m2m" %}<div class="row-m2m-items m2m-col" data-m2m="{{ section.name }}" data-row-path="{{ section.row_path }}">{{ section.html }}</div>{% else %}<div class="row-m2m-reference-items">{{ section.html }}</div>{% endif %}
     </div>
     {% endfor %}
     {% if related_rows.empty_names %}

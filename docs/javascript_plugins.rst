@@ -522,6 +522,47 @@ Custom fields are responsible for preserving the accessibility of the form:
 
 Plugins should not submit the row themselves from inside ``makeColumnField()`` controls. Datasette owns the insert/edit dialog lifecycle, form submission, API call, error handling and row refresh.
 
+.. _javascript_plugins_insert_dialog:
+
+Opening the insert row dialog
+=============================
+
+Call ``window.datasetteEditTools.openRowInsertDialog(button, manager, options)`` to open Datasette's insert dialog.
+Pass the button (which receives focus when the dialog closes) and the manager from :ref:`datasette_init <javascript_datasette_init>`.
+The editing tools are loaded on demand.
+Pages with built-in table or row editing controls already include the loader.
+To make the function available on any other page, include the loader once in the template's ``extra_head`` block.
+The loader makes the function available by the time the ``datasette_init`` event fires and loads the dialog code when called.
+
+.. code-block:: jinja
+
+    {% block extra_head %}
+        {{ super() }}
+        {% include "_edit_tools_loader.html" %}
+    {% endblock %}
+
+The optional third argument is an object with these keys:
+
+* ``formUrl`` is the :ref:`insert form definition URL <TableInsertFormView>` for the target table. If omitted, the dialog uses the current table page's embedded form definition.
+* ``initialValues`` maps column names to editable starting values, which override the columns' SQLite defaults.
+* ``initialLabels`` maps prefilled columns to display labels, for example the label of a referenced row.
+* ``context`` is text shown below the dialog title.
+* ``allowMultiple`` defaults to ``true``. Set it to ``false`` to offer single-row insert only.
+* ``onSaved`` is called after the dialog closes and returns focus to the button. It receives the JSON response for a single-row insert, or the import summary for a bulk insert (including ``status``, ``rowsSent``, ``rowsIgnored`` and ``rowsSkipped``). The page stays in place so the caller can update it. Without this callback, a dialog opened with ``formUrl`` navigates to the new row, or to the target table after a bulk insert or if no row URL was returned.
+
+For example, given a button and the manager:
+
+.. code-block:: javascript
+
+    window.datasetteEditTools.openRowInsertDialog(button, manager, {
+        formUrl: "/data/reviews/-/insert.json",
+        initialValues: {user_id: 21},
+        initialLabels: {user_id: "Hi"},
+        context: "Linked to users row 21 (Hi) through user_id",
+        allowMultiple: false,
+        onSaved: (result) => console.log(result.row_paths),
+    });
+
 .. _javascript_plugins_modals:
 
 Reusable modal dialogs

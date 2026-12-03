@@ -224,16 +224,15 @@ async def test_relationships_beyond_the_limit_cost_nothing(monkeypatch):
     small = await measure(12, "/data/hub")
     large = await measure(30, "/data/hub")
     assert small["displayed"] == large["displayed"] == 10
-    # The row page. Its "Related rows" section checks view-table once for
-    # each table that references the row's table, junction tables included,
-    # whether or not they are relationships. A junction table that is not
-    # shown as a relationship has no label column, so its pills borrow the
-    # label of the rows it links to, which needs a second check: that the
-    # actor can view that other table
+    # The row page checks view-table and insert-row together for each table
+    # referencing it, including junctions outside the relationship limit.
+    # Those junctions borrow labels from the row on the other side, which
+    # still requires a separate view-table check.
     small = await measure(12, "/data/hub/1")
     large = await measure(30, "/data/hub/1")
     assert small["displayed"] == large["displayed"] == 10
-    assert large["allowed"] - small["allowed"] == 2 * (30 - 12)
+    assert large["allowed"] - small["allowed"] == 30 - 12
+    assert large["allowed_many"] - small["allowed_many"] == 2 * (30 - 12)
     # A URL that chooses columns, as a remembered layout does, resolves the
     # relationships it names and no others
     for path in (

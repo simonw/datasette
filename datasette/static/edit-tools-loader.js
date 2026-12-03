@@ -64,6 +64,14 @@
       },
     },
     {
+      selector: "button[data-insert-related]",
+      open: "openRelatedRowInsertDialog",
+      files: ["rows", "links"],
+      enabled: function () {
+        return !!document.querySelector("button[data-insert-related]");
+      },
+    },
+    {
       selector: 'button[data-row-action="edit"]',
       open: "openRowEditDialog",
       files: ["rows", "links"],
@@ -125,6 +133,13 @@
     return loadScriptFrom("data-" + name + "-src", name + ".js");
   }
 
+  window.datasetteLoadEditToolsAutocomplete = function () {
+    if (customElements.get("datasette-autocomplete")) {
+      return Promise.resolve();
+    }
+    return loadScriptFrom("data-autocomplete-src", "autocomplete.js");
+  };
+
   function isLoaded(tools, action) {
     return !!(
       tools &&
@@ -158,9 +173,9 @@
       if (tools[action.open]) {
         return;
       }
-      var opener = function (button, manager) {
+      var opener = function (button, manager, options) {
         return loadEditTools(action).then(function (tools) {
-          return tools[action.open](button, manager);
+          return tools[action.open](button, manager, options);
         });
       };
       opener.loadsFirst = true;
@@ -232,6 +247,11 @@
     });
   }
 
+  if (window.fetch && window.HTMLDialogElement) {
+    window.datasetteEditTools = window.datasetteEditTools || {};
+    addLoadingOpeners(window.datasetteEditTools);
+  }
+
   document.addEventListener("datasette_init", function (evt) {
     var manager = evt.detail;
     registerBuiltinColumnFieldPlugins(manager);
@@ -239,6 +259,11 @@
     if (!window.fetch || !window.HTMLDialogElement) {
       return;
     }
+    document
+      .querySelectorAll("template[data-related-insert-button]")
+      .forEach(function (template) {
+        template.replaceWith(template.content.cloneNode(true));
+      });
     var actions = ACTIONS.filter(function (action) {
       return !action.enabled || action.enabled();
     });

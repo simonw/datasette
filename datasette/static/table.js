@@ -1206,9 +1206,9 @@ function initM2MFilterRows(manager) {
   });
 }
 
-// Rows with a hidden input.filter-value-key show a label and submit a key.
-// Text typed without choosing a suggestion is looked up here before the
-// form is submitted.
+// Rows with a hidden input.filter-value-key show a label and submit a key:
+// many-to-many rows and foreign key rows. Text typed without choosing a
+// suggestion is looked up here before the form is submitted.
 function initFilterValueKeySubmit(manager) {
   var form = document.querySelector("form.filters");
   if (!form) {
@@ -1908,11 +1908,17 @@ async function initPagePosition() {
    <datasette-autocomplete>, which asks /-/column-values for the column's
    values. Focusing the empty input lists every value if the column only
    has a few; typing searches the values of any column. The input keeps its
-   name, as the suggestion is the value itself. Foreign key columns are
-   left alone, as their values are keys rather than labels. */
+   name, as the suggestion is the value itself.
+
+   A foreign key column searches the rows of the table it references
+   instead, using that table's /-/autocomplete as the row edit dialog does.
+   Like a many-to-many row, the visible input shows "Label (key)" and has
+   no name, and a hidden input.filter-value-key submits the key alone. */
 var COLUMN_VALUES_LOOKUPS = ["exact", "not"];
 var COLUMN_VALUES_SELECTOR =
   "datasette-autocomplete.filter-value-column-values";
+var FOREIGN_KEY_VALUES_SELECTOR =
+  COLUMN_VALUES_SELECTOR + ".filter-value-foreign-key";
 
 function columnValuesSrc(row) {
   var data = window._datasetteTableData || {};
@@ -1920,12 +1926,13 @@ function columnValuesSrc(row) {
   if (!data.tableUrl || !option || !option.value || isM2MFilterOption(option)) {
     return null;
   }
-  if ((data.foreignKeys || {})[option.value]) {
-    return null;
-  }
   var op = row.querySelector(".filter-op select").value;
   if (COLUMN_VALUES_LOOKUPS.indexOf(op) === -1) {
     return null;
+  }
+  var foreignKeySrc = (data.foreignKeys || {})[option.value];
+  if (foreignKeySrc) {
+    return foreignKeySrc;
   }
   return (
     data.tableUrl +
@@ -1944,6 +1951,38 @@ function columnValuesRowsFromResponse(data) {
   });
 }
 
+// Show "Label (key)" for the key a foreign key row started with
+async function showForeignKeyFilterLabel(src, key, input) {
+  var value = key.value;
+  try {
+    var url = new URL(src, location.href);
+    url.searchParams.set("q", value);
+    var response = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+    });
+    var data = await response.json();
+    var match = ((data && data.rows) || []).find(
+      (result) => m2mAutocompleteKey(result) === value,
+    );
+    if (
+      match &&
+      match.label !== null &&
+      match.label !== undefined &&
+      String(match.label) !== "" &&
+      String(match.label) !== value &&
+      // Unless the row has been changed or removed in the meantime
+      key.isConnected &&
+      key.value === value &&
+      input.value === value
+    ) {
+      input.value = match.label + " (" + value + ")";
+      key.dataset.text = input.value;
+    }
+  } catch (_error) {
+    // The key stays on show
+  }
+}
+
 function addColumnValuesAutocomplete(row, src) {
   if (row.querySelector(COLUMN_VALUES_SELECTOR)) {
     return;
@@ -1952,24 +1991,44 @@ function addColumnValuesAutocomplete(row, src) {
   if (!input || input.closest("datasette-autocomplete")) {
     return;
   }
+  var isForeignKey = src.indexOf("/-/column-values?") === -1;
   var hadFocus = document.activeElement === input;
   input.removeAttribute("list");
   var wrapper = document.createElement("datasette-autocomplete");
   wrapper.className = "filter-value-column-values";
   wrapper.setAttribute("src", src);
   wrapper.setAttribute("suggest-on-focus", "");
-  wrapper.rowsFromResponse = columnValuesRowsFromResponse;
+  var key = null;
+  if (isForeignKey) {
+    wrapper.classList.add("filter-value-foreign-key");
+    key = document.createElement("input");
+    key.type = "hidden";
+    key.className = "filter-value-key";
+    key.name = input.name;
+    key.value = input.value;
+    // The text that stands for the current key, see the submit handler
+    key.dataset.text = input.value;
+    input.removeAttribute("name");
+  } else {
+    wrapper.rowsFromResponse = columnValuesRowsFromResponse;
+  }
   var parent = input.parentNode;
   var next = input.nextSibling;
   // Inside before the element is connected, so connectedCallback finds it
   wrapper.appendChild(input);
   parent.insertBefore(wrapper, next);
+  if (key) {
+    parent.insertBefore(key, wrapper.nextSibling);
+    if (key.value) {
+      showForeignKeyFilterLabel(src, key, input);
+    }
+  }
   if (hadFocus) {
     input.focus();
   }
 }
 
-// Back to a plain input
+// Back to a plain named input, holding the key if it was a foreign key
 function removeColumnValuesAutocomplete(row) {
   var wrapper = row.querySelector(COLUMN_VALUES_SELECTOR);
   if (!wrapper) {
@@ -1980,6 +2039,15 @@ function removeColumnValuesAutocomplete(row) {
   wrapper.parentNode.insertBefore(input, wrapper);
   wrapper.remove();
   stripAutocompleteAttributes(input);
+  var key = row.querySelector("input.filter-value-key");
+  if (key) {
+    input.name = key.name;
+    // Text that was typed but never looked up is kept as it is
+    if (input.value.trim() === (key.dataset.text || "").trim()) {
+      input.value = key.value;
+    }
+    key.remove();
+  }
   // Back to the values of the column's facet, if it is on the page
   var column = row.querySelector("select").value;
   if (column && document.getElementById("datalist-" + column)) {
@@ -2023,8 +2091,21 @@ function initColumnValuesForFilters(manager) {
       if (!change) {
         return;
       }
-      if (change.column || !columnValuesSrc(change.row)) {
-        removeColumnValuesAutocomplete(change.row);
+      var row = change.row;
+      if (change.column) {
+        // A key from one table means nothing in another column
+        var wasForeignKey = !!row.querySelector(FOREIGN_KEY_VALUES_SELECTOR);
+        var data = window._datasetteTableData || {};
+        var isForeignKey = !!(data.foreignKeys || {})[
+          row.querySelector("select").value
+        ];
+        removeColumnValuesAutocomplete(row);
+        if (wasForeignKey || isForeignKey) {
+          row.querySelector("input.filter-value").value = "";
+          clearFilterRowError(row);
+        }
+      } else if (!columnValuesSrc(row)) {
+        removeColumnValuesAutocomplete(row);
       }
     },
     true,
@@ -2035,6 +2116,27 @@ function initColumnValuesForFilters(manager) {
     var src = change && columnValuesSrc(change.row);
     if (src) {
       addColumnValuesAutocomplete(change.row, src);
+    }
+  });
+
+  form.addEventListener("datasette-autocomplete-select", (ev) => {
+    var wrapper = ev.target.closest(FOREIGN_KEY_VALUES_SELECTOR);
+    if (!wrapper) {
+      return;
+    }
+    var row = wrapper.closest(filterRowSelector(manager));
+    var key = row.querySelector("input.filter-value-key");
+    var input = wrapper.querySelector("input.filter-value");
+    key.value = ev.detail.value;
+    // "Label (key)", or the key alone for a row without a label
+    input.value = ev.detail.label;
+    key.dataset.text = input.value;
+    clearFilterRowError(row);
+  });
+
+  form.addEventListener("input", (ev) => {
+    if (ev.target.closest(FOREIGN_KEY_VALUES_SELECTOR)) {
+      clearFilterRowError(ev.target.closest(filterRowSelector(manager)));
     }
   });
 }

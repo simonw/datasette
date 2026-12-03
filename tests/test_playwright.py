@@ -10491,3 +10491,62 @@ def test_filter_form_suggests_column_values(page, filter_values_server):
             "datasette-autocomplete.filter-value-column-values"
         )
     ).to_have_count(1)
+
+
+@pytest.mark.playwright
+def test_filter_form_foreign_key_shows_label_and_submits_key(
+    page, filter_values_server
+):
+    from playwright.sync_api import expect
+
+    page.goto(f"{filter_values_server}city/requests")
+    row = page.locator(".filter-controls-row").first
+    column = row.locator("select").first
+    op = row.locator(".filter-op select")
+    value = row.locator("input.filter-value")
+    key = row.locator("input.filter-value-key")
+    options = row.locator(".datasette-autocomplete-option")
+
+    # A foreign key column searches the table it points at
+    column.select_option("agency_id")
+    value.click()
+    page.keyboard.type("par")
+    expect(options).to_have_text(["Parks (2)"])
+    page.keyboard.press("Enter")
+    assert (value.input_value(), key.input_value()) == ("Parks (2)", "2")
+    assert value.get_attribute("name") is None
+    assert key.get_attribute("name") == "_filter_value"
+
+    # Other operators compare the key, so the input holds it
+    op.select_option("gt")
+    assert value.input_value() == "2"
+    assert value.get_attribute("name") == "_filter_value"
+    assert key.count() == 0
+    # Back to =: the label is looked up for the key
+    op.select_option("exact")
+    expect(value).to_have_value("Parks (2)")
+    assert key.input_value() == "2"
+
+    # Text that matches nothing is not submitted
+    value.fill("nothing like this")
+    page.locator(".filters input[type=submit]").click()
+    expect(row.locator(".filter-value-error")).to_contain_text(
+        "No row matches “nothing like this”"
+    )
+    assert filter_values_query(page) == []
+
+    # A label typed without choosing a suggestion is looked up
+    value.fill("public works")
+    with page.expect_navigation():
+        page.locator(".filters input[type=submit]").click()
+    assert filter_values_query(page) == [("agency_id__exact", "1")]
+    # The row for the filter in the URL shows the label for its key
+    expect(value).to_have_value("Public Works (1)")
+    assert key.input_value() == "1"
+    assert key.get_attribute("name") == "_filter_value_1"
+
+    # A key means nothing in another column
+    column.select_option("category")
+    assert value.input_value() == ""
+    assert key.count() == 0
+    assert value.get_attribute("name") == "_filter_value_1"

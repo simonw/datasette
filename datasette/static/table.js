@@ -2261,8 +2261,11 @@ function initColumnValuesForFilters(manager) {
 }
 
 /* The "Apply filters" button is quiet until the form differs from the
-   filters and sort order the page was loaded with */
-function filterFormState(manager, form) {
+   filters and sort order the page was loaded with. A row with no value
+   yet does not count, unless its operator takes none or the page was
+   loaded with it. */
+function filterFormState(manager, form, applied) {
+  var appliedRows = applied ? JSON.parse(applied)[0] : null;
   var rows = filterRowsWithControls(manager)
     .map((row) => {
       var column = row.querySelector("select").value;
@@ -2282,7 +2285,16 @@ function filterFormState(manager, form) {
       } else if (input && input.closest("datasette-autocomplete[multiple]")) {
         value = tidyFilterValueList(value);
       }
-      return JSON.stringify([column, op, value]);
+      var state = JSON.stringify([column, op, value]);
+      if (
+        value === "" &&
+        op.indexOf("__") === -1 &&
+        appliedRows &&
+        appliedRows.indexOf(state) === -1
+      ) {
+        return null;
+      }
+      return state;
     })
     .filter(Boolean)
     .sort();
@@ -2304,7 +2316,7 @@ function initApplyFiltersState(manager) {
   function update() {
     form.classList.toggle(
       "filters-unchanged",
-      filterFormState(manager, form) === applied,
+      filterFormState(manager, form, applied) === applied,
     );
   }
   update();

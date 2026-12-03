@@ -10667,8 +10667,15 @@ def test_filter_form_apply_button_is_quiet_until_something_changes(
     expect(value).to_have_value("Parks (2)")
     expect(form).to_have_class(unchanged)
 
-    # Choosing a column for a new filter is, and taking it back is not
+    # A new filter is a change once it has a value
     blank.locator("select").first.select_option("category")
+    expect(form).to_have_class(unchanged)
+    blank.locator("input.filter-value").fill("Tree")
+    expect(form).not_to_have_class(unchanged)
+    blank.locator("input.filter-value").fill("")
+    expect(form).to_have_class(unchanged)
+    # ...or straight away, if its operator takes no value
+    blank.locator(".filter-op select").select_option("isnull__1")
     expect(form).not_to_have_class(unchanged)
     blank.locator("select").first.select_option("")
     expect(form).to_have_class(unchanged)

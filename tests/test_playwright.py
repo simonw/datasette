@@ -7586,7 +7586,11 @@ def test_m2m_filter_form_add_change_remove(page, m2m_server):
     row = page.locator(".filters .filter-controls-row").first
     row.locator("select").first.select_option("title")
     assert "contains" in row.locator(".filter-op option").all_inner_texts()
-    assert row.locator("datasette-autocomplete").count() == 0
+    # It no longer searches the related table: it suggests the column's
+    # values instead, with no hidden input for a key
+    assert row.locator("datasette-autocomplete.filter-value-autocomplete").count() == 0
+    assert row.locator("input.filter-value-key").count() == 0
+    assert row.locator("datasette-autocomplete.filter-value-column-values").count() == 1
     assert row.locator("input.filter-value").get_attribute("name") == (
         "_filter_value_1"
     )

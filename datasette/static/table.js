@@ -2260,6 +2260,67 @@ function initColumnValuesForFilters(manager) {
   });
 }
 
+/* The "Apply filters" button is quiet until the form differs from the
+   filters and sort order the page was loaded with */
+function filterFormState(manager, form) {
+  var rows = filterRowsWithControls(manager)
+    .map((row) => {
+      var column = row.querySelector("select").value;
+      if (!column) {
+        return null;
+      }
+      var op = row.querySelector(".filter-op select").value;
+      var input = row.querySelector("input.filter-value");
+      var key = row.querySelector("input.filter-value-key");
+      var value = input ? input.value : "";
+      if (op.indexOf("__") !== -1) {
+        // The operator has its value in it
+        value = "";
+      } else if (key && value.trim() === (key.dataset.text || "").trim()) {
+        // The label on show stands for this key
+        value = key.value;
+      } else if (input && input.closest("datasette-autocomplete[multiple]")) {
+        value = tidyFilterValueList(value);
+      }
+      return JSON.stringify([column, op, value]);
+    })
+    .filter(Boolean)
+    .sort();
+  var sort = form.querySelector("select[name=_sort]");
+  var desc = form.querySelector("input[name=_sort_by_desc]");
+  return JSON.stringify([
+    rows,
+    sort ? sort.value : "",
+    !!(desc && desc.checked),
+  ]);
+}
+
+function initApplyFiltersState(manager) {
+  var form = document.querySelector("form.filters");
+  if (!form) {
+    return;
+  }
+  var applied = filterFormState(manager, form);
+  function update() {
+    form.classList.toggle(
+      "filters-unchanged",
+      filterFormState(manager, form) === applied,
+    );
+  }
+  update();
+  // After the handlers that add, remove and rewrite rows
+  function later() {
+    window.setTimeout(update, 0);
+  }
+  ["input", "change", "click", "datasette-autocomplete-select"].forEach(
+    (type) => {
+      form.addEventListener(type, later);
+    },
+  );
+  // A page restored from the back/forward cache keeps what was typed
+  window.addEventListener("pageshow", later);
+}
+
 // Ensures Table UI is initialized only after the Manager is ready.
 document.addEventListener("datasette_init", function (evt) {
   const { detail: manager } = evt;
@@ -2277,6 +2338,7 @@ document.addEventListener("datasette_init", function (evt) {
   addButtonsToFilterRows(manager);
   initAutocompleteForFilterValues(manager);
   initColumnValuesForFilters(manager);
+  initApplyFiltersState(manager);
 });
 
 function onTableColumnsReady() {

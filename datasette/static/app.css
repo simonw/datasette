@@ -1662,6 +1662,28 @@ button.core[type=button] {
     border-color: #1949b8;
 }
 
+.filters input[type=submit] {
+    transition: background-color 0.2s ease, border-color 0.2s ease,
+        color 0.2s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+    .filters input[type=submit] {
+        transition: none;
+    }
+}
+/* Quieter while the form matches the filters on the page: table.js sets
+   this class, and takes it away once there is something to apply */
+.filters.filters-unchanged input[type=submit] {
+    background: #e8effc;
+    border-color: #c3d3f5;
+    color: var(--filter-accent);
+}
+.filters.filters-unchanged input[type=submit]:hover,
+.filters.filters-unchanged input[type=submit]:focus {
+    background: #d9e5fb;
+    border-color: #a9c0f0;
+}
+
 /* Secondary action: same treatment as the filter row remove buttons */
 .filters a.filters-clear {
     display: inline-block;

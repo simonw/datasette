@@ -10651,6 +10651,43 @@ def test_filter_form_value_input_suits_the_operator(page, filter_values_server):
 
 
 @pytest.mark.playwright
+def test_filter_form_apply_button_is_quiet_until_something_changes(
+    page, filter_values_server
+):
+    from playwright.sync_api import expect
+
+    page.goto(f"{filter_values_server}city/requests?agency_id=2")
+    form = page.locator("form.filters")
+    unchanged = re.compile(r"\bfilters-unchanged\b")
+    row = page.locator(".filter-controls-row").first
+    value = row.locator("input.filter-value")
+    blank = page.locator(".filter-controls-row").last
+
+    # The label that replaces the key is not a change
+    expect(value).to_have_value("Parks (2)")
+    expect(form).to_have_class(unchanged)
+
+    # Choosing a column for a new filter is, and taking it back is not
+    blank.locator("select").first.select_option("category")
+    expect(form).not_to_have_class(unchanged)
+    blank.locator("select").first.select_option("")
+    expect(form).to_have_class(unchanged)
+
+    value.fill("Public")
+    expect(form).not_to_have_class(unchanged)
+    value.fill("Parks (2)")
+    expect(form).to_have_class(unchanged)
+
+    page.locator("input[name=_sort_by_desc]").check()
+    expect(form).not_to_have_class(unchanged)
+    page.locator("input[name=_sort_by_desc]").uncheck()
+    expect(form).to_have_class(unchanged)
+
+    row.locator(".filter-row-remove").click()
+    expect(form).not_to_have_class(unchanged)
+
+
+@pytest.mark.playwright
 def test_filter_form_tables_that_link_here(page, filter_values_server):
     from playwright.sync_api import expect
 

@@ -10725,6 +10725,43 @@ def test_filter_form_apply_button_is_quiet_until_something_changes(
 
 
 @pytest.mark.playwright
+def test_filter_form_apply_button_counts_rows(page, filter_values_server):
+    from playwright.sync_api import expect
+
+    page.goto(f"{filter_values_server}city/requests?agency_id=2")
+    submit = page.locator(".filters input[type=submit]")
+    blank = page.locator(".filter-controls-row").last
+    expect(submit).to_have_value("Apply filters")
+
+    # 20 rows have agency 2, 10 of them are Graffiti
+    blank.locator("select").first.select_option("category")
+    blank.locator("input.filter-value").fill("Graffiti")
+    expect(submit).to_have_value("Apply filters · 10 rows")
+    blank.locator(".filter-op select").select_option("not")
+    expect(submit).to_have_value("Apply filters · 10 rows")
+    blank.locator(".filter-op select").select_option("isnull__1")
+    expect(submit).to_have_value("Apply filters · 0 rows")
+    blank.locator(".filter-op select").select_option("in")
+    blank.locator("input.filter-value").fill("Graffiti, Tree, ")
+    expect(submit).to_have_value("Apply filters · 12 rows")
+    page.keyboard.press("Escape")
+
+    # Back to the filters on the page: nothing to apply, so no count
+    blank.locator("select").first.select_option("")
+    expect(submit).to_have_value("Apply filters")
+
+    # The count is the number of rows the button leads to
+    first = page.locator(".filter-controls-row").first
+    first.locator(".filter-op select").select_option("not")
+    expect(submit).to_have_value("Apply filters · 20 rows")
+    with page.expect_navigation():
+        submit.click()
+    assert filter_values_query(page) == [("agency_id__not", "2")]
+    expect(page.locator("table.rows-and-columns tbody tr")).to_have_count(20)
+    expect(page.locator(".filters input[type=submit]")).to_have_value("Apply filters")
+
+
+@pytest.mark.playwright
 def test_filter_form_tables_that_link_here(page, filter_values_server):
     from playwright.sync_api import expect
 

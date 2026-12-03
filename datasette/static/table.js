@@ -2265,7 +2265,11 @@ function initColumnValuesForFilters(manager) {
 /* The "Apply filters" button is quiet until the form differs from the
    filters and sort order the page was loaded with. A row with no value
    yet does not count, unless its operator takes none or the page was
-   loaded with it. */
+   loaded with it.
+
+   Once it differs the button also says how many rows the form would
+   return, "Apply filters · 78 rows", using /-/count. A count that fails or
+   times out leaves the button without one. */
 function filterFormState(manager, form, applied) {
   var appliedRows = applied ? JSON.parse(applied)[0] : null;
   var rows = filterRowsWithControls(manager)
@@ -2287,7 +2291,11 @@ function filterFormState(manager, form, applied) {
       } else if (input && input.closest("datasette-autocomplete[multiple]")) {
         value = tidyFilterValueList(value);
       }
-      var state = JSON.stringify([column, op, value]);
+      // Text still to be looked up for its key when the form is submitted
+      var pending = !!key && value !== key.value && op.indexOf("__") === -1;
+      var state = JSON.stringify(
+        pending ? [column, op, value, true] : [column, op, value],
+      );
       if (
         value === "" &&
         op.indexOf("__") === -1 &&
@@ -2302,11 +2310,50 @@ function filterFormState(manager, form, applied) {
     .sort();
   var sort = form.querySelector("select[name=_sort]");
   var desc = form.querySelector("input[name=_sort_by_desc]");
+  var search = form.querySelector("input[name=_search]");
   return JSON.stringify([
     rows,
     sort ? sort.value : "",
     !!(desc && desc.checked),
+    search ? search.value.trim() : "",
   ]);
+}
+
+// The query string the table page would have for this state of the form,
+// without its sort order, or null if that cannot be known yet
+function filterFormCountQuery(form, state) {
+  var params = new URLSearchParams();
+  new FormData(form).forEach((value, name) => {
+    if (
+      typeof value === "string" &&
+      value !== "" &&
+      name.indexOf("_filter_") !== 0 &&
+      name !== "_sort" &&
+      name !== "_sort_by_desc"
+    ) {
+      params.append(name, value);
+    }
+  });
+  var rows = JSON.parse(state)[0].map((row) => JSON.parse(row));
+  for (var row of rows) {
+    var column = row[0];
+    var op = row[1];
+    var value = row[2];
+    if (row[3]) {
+      return null;
+    }
+    if (op.indexOf("__") !== -1) {
+      // "isnull__1" is the isnull operator and the value 1
+      value = op.slice(op.indexOf("__") + 2);
+      op = op.slice(0, op.indexOf("__"));
+    }
+    var bare =
+      op === "exact" &&
+      (column.indexOf(M2M_FILTER_PREFIX) === 0 ||
+        column.indexOf(REF_FILTER_PREFIX) === 0);
+    params.append(bare ? column : column + "__" + op, value);
+  }
+  return params.toString();
 }
 
 function initApplyFiltersState(manager) {
@@ -2315,11 +2362,58 @@ function initApplyFiltersState(manager) {
     return;
   }
   var applied = filterFormState(manager, form);
+  var submit = form.querySelector("input[type=submit]");
+  var label = submit ? submit.value : "";
+  var data = window._datasetteTableData || {};
+  var counted = null;
+  var countTimer = null;
+  var countId = 0;
+
+  function showCount(count) {
+    if (!submit) {
+      return;
+    }
+    submit.value =
+      count === null
+        ? label
+        : label +
+          " · " +
+          count.toLocaleString("en-US") +
+          (count === 1 ? " row" : " rows");
+  }
+
+  async function count(query, id) {
+    try {
+      var response = await fetch(data.tableUrl + "/-/count?" + query, {
+        method: "POST",
+        headers: { Accept: "application/json" },
+      });
+      var result = await response.json();
+      if (id === countId && response.ok && result.ok) {
+        showCount(result.count);
+      }
+    } catch (_error) {
+      // No count on the button
+    }
+  }
+
   function update() {
-    form.classList.toggle(
-      "filters-unchanged",
-      filterFormState(manager, form, applied) === applied,
-    );
+    var state = filterFormState(manager, form, applied);
+    var unchanged = state === applied;
+    form.classList.toggle("filters-unchanged", unchanged);
+    var query =
+      unchanged || !data.tableUrl ? null : filterFormCountQuery(form, state);
+    if (query === counted) {
+      return;
+    }
+    counted = query;
+    countId += 1;
+    window.clearTimeout(countTimer);
+    showCount(null);
+    if (query !== null) {
+      var id = countId;
+      countTimer = window.setTimeout(() => count(query, id), 300);
+    }
   }
   update();
   // After the handlers that add, remove and rewrite rows

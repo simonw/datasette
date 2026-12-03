@@ -16,7 +16,7 @@ Table filter form
 - New ``/<database>/<table>/-/column-values?column=`` JSON endpoint, which the suggestions use. See :ref:`TableColumnValuesView`.
 - Tables can be filtered by whether other tables have rows that point at them. ``?_ref.TABLE.COLUMN=1`` returns the rows that have at least one, and ``?_ref.TABLE.COLUMN=0`` the rows that have none, such as ``/db/agencies?_ref.requests.agency_id=0`` for the agencies with no requests. These are in the filter form under "Tables that link here", with "has any" and "has none". See :ref:`json_api_table_ref`.
 - Choosing the ``date`` operator turns the value box into the browser's date picker, and operators that take no value, such as ``is null``, hide it.
-- The "Apply filters" button is now pale until the form differs from the filters and sort order on the page, when it fades to its usual blue. A new filter counts once it has a value.
+- The "Apply filters" button is now pale until the form differs from the filters and sort order on the page, when it fades to its usual blue. A new filter counts once it has a value. The button then says how many rows the form would return, such as "Apply filters · 78 rows", using the :ref:`count endpoint <TableCountView>`.
 
 .. _v1_0_a47:
 

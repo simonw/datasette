@@ -1832,9 +1832,27 @@ function columnValuesRowsFromResponse(data) {
   });
 }
 
+// The form's other filters as a query string, so that the counts beside a
+// row's suggestions are of the rows those filters leave
+var filterFormManager = null;
+
+function otherFiltersQuery(row) {
+  var form = row.closest("form.filters");
+  if (!form || !filterFormManager) {
+    return "";
+  }
+  return (
+    filterFormCountQuery(
+      form,
+      filterFormState(filterFormManager, form, null, row),
+      true,
+    ) || ""
+  );
+}
+
 // How many rows of this table point at each suggested row of the table a
 // foreign key column references, shown after its label
-function foreignKeyRowCounter(column) {
+function foreignKeyRowCounter(column, row) {
   var data = window._datasetteTableData || {};
   return async function (rows) {
     var keys = rows
@@ -1846,8 +1864,12 @@ function foreignKeyRowCounter(column) {
     }
     var params = new URLSearchParams({ column: column });
     keys.forEach((key) => params.append("value", key));
+    var others = otherFiltersQuery(row);
     var response = await fetch(
-      data.tableUrl + "/-/column-values?" + params.toString(),
+      data.tableUrl +
+        "/-/column-values?" +
+        params.toString() +
+        (others ? "&" + others : ""),
       { headers: { Accept: "application/json" } },
     );
     var result = await response.json();
@@ -2035,7 +2057,7 @@ function setUpRelationValue(row, input, kind) {
     wrapper.setAttribute("suggest-on-focus", "");
   }
   var counter = kind.countColumn
-    ? foreignKeyRowCounter(kind.countColumn)
+    ? foreignKeyRowCounter(kind.countColumn, row)
     : null;
   wrapper.prepareResults = async function (rows) {
     if (kind.multiple) {
@@ -2074,6 +2096,8 @@ function setUpColumnValues(row, input, kind) {
   var wrapper = document.createElement("datasette-autocomplete");
   wrapper.className = "filter-value-column-values";
   wrapper.setAttribute("src", kind.src);
+  // The form's other filters are added to this when it is focused
+  wrapper.dataset.src = kind.src;
   wrapper.setAttribute("suggest-on-focus", "");
   if (kind.multiple) {
     wrapper.setAttribute("multiple", "");
@@ -2212,7 +2236,24 @@ function initFilterValues(manager) {
   function rowOf(element) {
     return element.closest(filterRowSelector(manager));
   }
+  filterFormManager = manager;
   filterRowsWithControls(manager).forEach(setUpFilterValue);
+
+  // Suggested values are counted among the rows the other filters leave.
+  // This runs before the search that focusing or typing starts.
+  function countWithOtherFilters(ev) {
+    var wrapper =
+      ev.target.closest && ev.target.closest(COLUMN_VALUES_SELECTOR);
+    if (wrapper && wrapper.dataset.src) {
+      var others = otherFiltersQuery(rowOf(wrapper));
+      wrapper.setAttribute(
+        "src",
+        wrapper.dataset.src + (others ? "&" + others : ""),
+      );
+    }
+  }
+  form.addEventListener("focusin", countWithOtherFilters);
+  form.addEventListener("input", countWithOtherFilters, true);
 
   // After initM2MFilterRows() has switched the row's operators
   form.addEventListener("change", (ev) => {
@@ -2358,12 +2399,12 @@ function initFilterValues(manager) {
    Once it differs the button also says how many rows the form would
    return, "Apply filters · 78 rows", using /-/count. A count that fails or
    times out leaves the button without one. */
-function filterFormState(manager, form, applied) {
+function filterFormState(manager, form, applied, withoutRow) {
   var appliedRows = applied ? JSON.parse(applied)[0] : null;
   var rows = filterRowsWithControls(manager)
     .map((row) => {
       var column = row.querySelector("select").value;
-      if (!column) {
+      if (!column || row === withoutRow) {
         return null;
       }
       var op = row.querySelector(".filter-op select").value;
@@ -2409,8 +2450,9 @@ function filterFormState(manager, form, applied) {
 }
 
 // The query string the table page would have for this state of the form,
-// without its sort order, or null if that cannot be known yet
-function filterFormCountQuery(form, state) {
+// without its sort order, or null if that cannot be known yet. If lenient,
+// rows that are not finished are left out instead.
+function filterFormCountQuery(form, state, lenient) {
   var params = new URLSearchParams();
   new FormData(form).forEach((value, name) => {
     if (
@@ -2429,7 +2471,14 @@ function filterFormCountQuery(form, state) {
     var op = row[1];
     var value = row[2];
     if (row[3]) {
-      return null;
+      if (!lenient) {
+        return null;
+      }
+      // The pills, without the text that is still being typed
+      value = value.split("\n")[0];
+    }
+    if (lenient && value === "" && op.indexOf("__") === -1) {
+      continue;
     }
     if (op.indexOf("__") !== -1) {
       // "isnull__1" is the isnull operator and the value 1

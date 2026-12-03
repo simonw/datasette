@@ -2118,6 +2118,8 @@ class TableAutocompleteView(BaseView):
 COLUMN_VALUES_TIME_LIMIT_MS = 500
 COLUMN_VALUES_SEARCH_LIMIT = 10
 COLUMN_VALUES_COUNT_LIMIT = 100
+# Its own arguments: the rest of the query string filters the table
+COLUMN_VALUES_ARGUMENTS = ("column", "q", "value", "_initial")
 
 
 class TableColumnValuesView(BaseView):
@@ -2130,6 +2132,9 @@ class TableColumnValuesView(BaseView):
     containing that text, values starting with it first.
     ``?column=name&value=a&value=b`` returns the number of rows that have
     each of those values.
+
+    Any other query string arguments filter the rows that are considered,
+    as they would filter the table page.
     """
 
     name = "table-column-values"
@@ -2154,6 +2159,34 @@ class TableColumnValuesView(BaseView):
         col = escape_sqlite(column)
         table = escape_sqlite(table_name)
         where = f"{col} is not null and typeof({col}) != 'blob' and {col} != ''"
+
+        # The rest of the query string filters the rows, as on the table page
+        filter_args = [
+            (key, value)
+            for key in request.args
+            if key not in COLUMN_VALUES_ARGUMENTS
+            for value in request.args.getlist(key)
+        ]
+        filter_where = ""
+        filter_params = {}
+        if filter_args:
+            filter_request = Request(
+                {
+                    **request.scope,
+                    "query_string": urllib.parse.urlencode(filter_args).encode(
+                        "latin-1"
+                    ),
+                },
+                request.receive,
+            )
+            _, where_clauses, filter_params, _, _ = await _table_filters(
+                self.ds, filter_request, database_name, table_name
+            )
+            if where_clauses:
+                filter_where = " and " + " and ".join(
+                    f"({clause})" for clause in where_clauses
+                )
+                where += filter_where
         time_limit_ms = db.ds.capped_time_limit_ms(COLUMN_VALUES_TIME_LIMIT_MS)
         q = request.args.get("q") or ""
 
@@ -2169,7 +2202,11 @@ class TableColumnValuesView(BaseView):
             )
 
         async def execute(sql, params=None):
-            return await db.execute(sql, params or {}, custom_time_limit=time_limit_ms)
+            return await db.execute(
+                sql,
+                {**filter_params, **(params or {})},
+                custom_time_limit=time_limit_ms,
+            )
 
         def with_counts(rows):
             return [{"value": row[0], "count": row[1]} for row in rows]
@@ -2186,7 +2223,7 @@ class TableColumnValuesView(BaseView):
             try:
                 results = await execute(
                     f"select cast({col} as text), count(*) from {table} "
-                    f"where {col} in ({placeholders}) group by {col}",
+                    f"where {col} in ({placeholders}){filter_where} group by {col}",
                     params,
                 )
             except QueryInterrupted:

@@ -95,6 +95,35 @@ async def test_column_values_counts_for_given_values(ds):
 
 
 @pytest.mark.asyncio
+async def test_column_values_of_the_rows_other_filters_leave(ds):
+    # The rest of the query string filters the table
+    response = await ds.client.get(
+        "/column_values/requests/-/column-values?column=category&ref__in=r1,r3,r6"
+    )
+    assert response.json()["values"] == [
+        {"value": "Graffiti", "count": 1},
+        {"value": "Pothole", "count": 1},
+    ]
+    response = await ds.client.get(
+        "/column_values/requests/-/column-values?column=category&q=g&ref=r2"
+    )
+    assert response.json()["values"] == [{"value": "Graffiti", "count": 1}]
+    response = await ds.client.get(
+        "/column_values/requests/-/column-values"
+        "?column=category&value=Graffiti&value=Pothole&ref__not=r1"
+    )
+    assert response.json()["values"] == [
+        {"value": "Graffiti", "count": 1},
+        {"value": "Pothole", "count": 1},
+    ]
+    # A bad filter is an error, as it is for the table
+    response = await ds.client.get(
+        "/column_values/requests/-/column-values?column=category&ref__in=[1"
+    )
+    assert response.status_code == 400
+
+
+@pytest.mark.asyncio
 async def test_column_values_unknown_column(ds):
     response = await ds.client.get(
         "/column_values/requests/-/column-values?column=nope"

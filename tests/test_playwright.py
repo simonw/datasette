@@ -10819,6 +10819,41 @@ def test_filter_form_apply_button_counts_rows(page, filter_values_server):
 
 
 @pytest.mark.playwright
+def test_filter_form_suggestions_count_rows_the_other_filters_leave(
+    page, filter_values_server
+):
+    from playwright.sync_api import expect
+
+    # 5 rows are Tree: 3 for agency 1 and 2 for agency 2
+    page.goto(f"{filter_values_server}city/requests?category=Tree")
+    blank = page.locator(".filter-controls-row").last
+    options = blank.locator(".datasette-autocomplete-option")
+    blank.locator("select").first.select_option("agency_id")
+    blank.locator("input.filter-value").click()
+    expect(options.filter(has_text="Public Works (1)")).to_have_text(
+        "Public Works (1) 3"
+    )
+    expect(options.filter(has_text="Parks (2)")).to_have_text("Parks (2) 2")
+    page.keyboard.press("Escape")
+    # A filter that has not been applied yet counts too
+    first = page.locator(".filter-controls-row").first
+    first.locator("input.filter-value").fill("Graffiti")
+    page.keyboard.press("Escape")
+    blank.locator("input.filter-value").click()
+    page.keyboard.type("par")
+    expect(options).to_have_text(["Parks (2) 10"])
+    page.keyboard.press("Enter")
+
+    # The values of a column are counted the same way, without that
+    # column's own filter
+    first.locator("input.filter-value").fill("")
+    first.locator("input.filter-value").click()
+    expect(first.locator(".datasette-autocomplete-option")).to_have_text(
+        ["Graffiti 10", "Pothole 8", "Tree 2"]
+    )
+
+
+@pytest.mark.playwright
 def test_filter_form_tables_that_link_here(page, filter_values_server):
     from playwright.sync_api import expect
 

@@ -2140,6 +2140,14 @@ foreign key column.
 If that takes longer than the time limit every ``"count"`` is ``null`` and
 ``"timed_out"`` is ``true``.
 
+Any other query string arguments filter the rows that are counted and searched,
+in the same way as they filter :ref:`the table <table_arguments>`:
+``?column=category&agency_id=2`` returns the categories of the rows with that
+``agency_id``. The filter form sends its other filters, so the counts beside
+its suggestions are of the rows those filters leave. To filter by a column
+that is itself called ``column``, ``q`` or ``value``, use the ``__exact`` form,
+such as ``?column=category&value__exact=3``.
+
 Each query runs with a 500ms time limit. If counting the rows for each value
 takes longer than that the values are returned with a ``"count"`` of ``null``,
 and a search then only returns values that start with ``q``. If that takes too

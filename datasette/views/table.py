@@ -2116,6 +2116,7 @@ class TableAutocompleteView(BaseView):
 
 COLUMN_VALUES_TIME_LIMIT_MS = 500
 COLUMN_VALUES_SEARCH_LIMIT = 10
+COLUMN_VALUES_COUNT_LIMIT = 100
 
 
 class TableColumnValuesView(BaseView):
@@ -2126,6 +2127,8 @@ class TableColumnValuesView(BaseView):
     ``default_facet_size`` distinct values, otherwise none and
     ``"truncated": true``. ``?column=name&q=text`` returns up to 10 values
     containing that text, values starting with it first.
+    ``?column=name&value=a&value=b`` returns the number of rows that have
+    each of those values.
     """
 
     name = "table-column-values"
@@ -2172,6 +2175,30 @@ class TableColumnValuesView(BaseView):
 
         def without_counts(rows):
             return [{"value": row[0], "count": None} for row in rows]
+
+        wanted = request.args.getlist("value")[:COLUMN_VALUES_COUNT_LIMIT]
+        if wanted:
+            # In the order they were asked for, 0 for a value with no rows
+            wanted = list(dict.fromkeys(wanted))
+            params = {f"v{i}": value for i, value in enumerate(wanted)}
+            placeholders = ", ".join(f":{key}" for key in params)
+            try:
+                results = await execute(
+                    f"select cast({col} as text), count(*) from {table} "
+                    f"where {col} in ({placeholders}) group by {col}",
+                    params,
+                )
+            except QueryInterrupted:
+                return respond(
+                    [{"value": value, "count": None} for value in wanted],
+                    timed_out=True,
+                )
+            counts = {}
+            for value, count in results.rows:
+                counts[value] = counts.get(value, 0) + count
+            return respond(
+                [{"value": value, "count": counts.get(value, 0)} for value in wanted]
+            )
 
         if not q:
             limit = self.ds.setting("default_facet_size")

@@ -2040,6 +2040,41 @@ function columnValuesRowsFromResponse(data) {
   });
 }
 
+// How many rows of this table point at each suggested row of the table a
+// foreign key column references, shown after its label
+function foreignKeyRowCounter(column) {
+  var data = window._datasetteTableData || {};
+  return async function (rows) {
+    var keys = rows
+      .filter((row) => !row._action)
+      .map(m2mAutocompleteKey)
+      .filter((key) => key !== null);
+    if (!keys.length) {
+      return rows;
+    }
+    var params = new URLSearchParams({ column: column });
+    keys.forEach((key) => params.append("value", key));
+    var response = await fetch(
+      data.tableUrl + "/-/column-values?" + params.toString(),
+      { headers: { Accept: "application/json" } },
+    );
+    var result = await response.json();
+    var counts = {};
+    ((result && result.values) || []).forEach((item) => {
+      if (item.count !== null && item.count !== undefined) {
+        counts[item.value] = item.count;
+      }
+    });
+    rows.forEach((row) => {
+      var key = m2mAutocompleteKey(row);
+      if (!row._action && key !== null && key in counts) {
+        row._note = Number(counts[key]).toLocaleString();
+      }
+    });
+    return rows;
+  };
+}
+
 // Show "Label (key)" for the key a foreign key row started with
 async function showForeignKeyFilterLabel(src, key, input) {
   var value = key.value;
@@ -2104,7 +2139,12 @@ function addColumnValuesAutocomplete(row, src) {
     // The text that stands for the current key, see the submit handler
     key.dataset.text = input.value;
     input.removeAttribute("name");
-  } else if (!searchesTable) {
+  }
+  var option = filterRowColumnOption(row);
+  if (searchesTable && !isM2MFilterOption(option)) {
+    wrapper.prepareResults = foreignKeyRowCounter(option.value);
+  }
+  if (!searchesTable) {
     wrapper.rowsFromResponse = takesList
       ? columnValuesListRowsFromResponse
       : columnValuesRowsFromResponse;

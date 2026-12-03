@@ -68,6 +68,33 @@ async def test_column_values_search_puts_prefix_matches_first(ds):
 
 
 @pytest.mark.asyncio
+async def test_column_values_counts_for_given_values(ds):
+    response = await ds.client.get(
+        "/column_values/requests/-/column-values"
+        "?column=category&value=Pothole&value=Nope&value=Graffiti"
+    )
+    assert response.json() == {
+        "ok": True,
+        "column": "category",
+        "values": [
+            {"value": "Pothole", "count": 1},
+            {"value": "Nope", "count": 0},
+            {"value": "Graffiti", "count": 2},
+        ],
+        "truncated": False,
+        "timed_out": False,
+    }
+    # Values are strings in the query string, whatever the column's type
+    response = await ds.client.get(
+        "/column_values/requests/-/column-values?column=id&value=2&value=99"
+    )
+    assert response.json()["values"] == [
+        {"value": "2", "count": 1},
+        {"value": "99", "count": 0},
+    ]
+
+
+@pytest.mark.asyncio
 async def test_column_values_unknown_column(ds):
     response = await ds.client.get(
         "/column_values/requests/-/column-values?column=nope"

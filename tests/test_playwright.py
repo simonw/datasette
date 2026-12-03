@@ -10541,7 +10541,7 @@ def test_filter_form_foreign_key_shows_label_and_submits_key(
     column.select_option("agency_id")
     value.click()
     page.keyboard.type("par")
-    expect(options).to_have_text(["Parks (2)"])
+    expect(options).to_have_text(["Parks (2) 20"])
     page.keyboard.press("Enter")
     assert (value.input_value(), key.input_value()) == ("Parks (2)", "2")
     assert value.get_attribute("name") is None
@@ -10625,7 +10625,7 @@ def test_filter_form_in_and_not_in_complete_a_list(page, filter_values_server):
     column.select_option("agency_id")
     value.click()
     page.keyboard.type("par")
-    expect(options).to_have_text(["Parks (2)"])
+    expect(options).to_have_text(["Parks (2) 20"])
     page.keyboard.press("Enter")
     assert (value.input_value(), key.input_value()) == ("Parks (2)", "2")
     op.select_option("notin")
@@ -10635,7 +10635,7 @@ def test_filter_form_in_and_not_in_complete_a_list(page, filter_values_server):
     value.click()
     page.keyboard.press("End")
     page.keyboard.type(", unu")
-    expect(options).to_have_text(["Unused (3)"])
+    expect(options).to_have_text(["Unused (3) 0"])
     page.keyboard.press("Enter")
     assert value.input_value() == "2, 3, "
     with page.expect_navigation():

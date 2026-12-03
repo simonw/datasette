@@ -2127,6 +2127,19 @@ than 10 values matched.
 
 Null values, empty strings and binary values are never returned.
 
+One or more ``value`` parameters ask for the number of rows that have each of
+those values instead, up to 100 of them. They are returned in the order they
+were asked for, with a ``"count"`` of ``0`` for a value that no row has. The
+filter form uses this to show how many rows point at each row it suggests for a
+foreign key column.
+
+::
+
+    GET /<database>/<table>/-/column-values?column=agency_id&value=1&value=2
+
+If that takes longer than the time limit every ``"count"`` is ``null`` and
+``"timed_out"`` is ``true``.
+
 Each query runs with a 500ms time limit. If counting the rows for each value
 takes longer than that the values are returned with a ``"count"`` of ``null``,
 and a search then only returns values that start with ``q``. If that takes too

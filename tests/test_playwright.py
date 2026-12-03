@@ -4477,11 +4477,12 @@ def test_export_data_dialog(page, datasette_server):
     tsv = dialog.get_by_role("group", name="TSV", exact=True)
     expect(tsv.get_by_role("button", name="Copy", exact=True)).to_be_focused()
     array = dialog.get_by_role("group", name="JSON array", exact=True)
+    # View pretty-prints the JSON
     expect(array.get_by_role("link", name="View")).to_have_attribute(
-        "href", "/fixtures/facetable.json?state=CA&_labels=on&_shape=array"
+        "href", "/fixtures/facetable.json?state=CA&_labels=on&_shape=array&_pretty=1"
     )
 
-    # Copy URL copies the absolute URL
+    # Copy URL copies the absolute URL, without ?_pretty=1
     array.get_by_role("button", name="Copy URL").click()
     expect(array.get_by_role("button", name="Copied")).to_be_visible()
     assert page.evaluate("clipboardText") == (

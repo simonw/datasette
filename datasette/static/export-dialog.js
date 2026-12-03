@@ -78,9 +78,11 @@
     const row = el.closest(".export-option");
     const form = el.closest(".export-csv-form");
     if (!form) {
-      // The View or Download link: binary formats have no View, and web
-      // pages no Download
-      const link = row.querySelector("a.export-action[href]");
+      // The Download link, or View for web pages, which have no Download.
+      // Not View otherwise: for JSON it adds ?_pretty=1
+      const link =
+        row.querySelector('a[data-export-action="download"]') ||
+        row.querySelector("a.export-action[href]");
       return new URL(link.getAttribute("href"), location.href).href;
     }
     // Binary formats have no View button, so look at Download as well

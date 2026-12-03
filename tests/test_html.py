@@ -513,7 +513,9 @@ async def test_row_json_export_link(ds_client):
     view = soup.select_one(
         '#export-dialog [data-export-format="json"] a[data-export-action="view"]'
     )
-    assert view["href"] == "/fixtures/simple_primary_key/1.json"
+    assert view["href"] == "/fixtures/simple_primary_key/1.json?_pretty=1"
+    download = view.find_next_sibling("a", {"data-export-action": "download"})
+    assert download["href"] == "/fixtures/simple_primary_key/1.json"
 
 
 async def test_query_export_dialog(ds_client):
@@ -548,11 +550,11 @@ async def test_query_export_dialog(ds_client):
         ("CSV", None),
         (
             "JSON",
-            "/fixtures/-/query.json?sql=select+:name+as+n&name=hello&_hide_sql=1",
+            "/fixtures/-/query.json?sql=select+:name+as+n&name=hello&_hide_sql=1&_pretty=1",
         ),
         (
             "JSON array",
-            "/fixtures/-/query.json?sql=select+:name+as+n&name=hello&_hide_sql=1&_shape=array",
+            "/fixtures/-/query.json?sql=select+:name+as+n&name=hello&_hide_sql=1&_shape=array&_pretty=1",
         ),
         (
             "Newline-delimited JSON",

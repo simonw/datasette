@@ -680,23 +680,25 @@ async def test_table_csv_json_export_interface(ds_client):
         format: (view["href"], download["href"], download["download"])
         for format, (view, download) in links.items()
     } == {
+        # View pretty-prints the JSON, Download does not
         "json": (
-            "/fixtures/simple_primary_key.json?id__gt=2",
+            "/fixtures/simple_primary_key.json?id__gt=2&_pretty=1",
             "/fixtures/simple_primary_key.json?id__gt=2",
             "simple_primary_key.json",
         ),
         "json-array": (
-            "/fixtures/simple_primary_key.json?id__gt=2&_shape=array",
+            "/fixtures/simple_primary_key.json?id__gt=2&_shape=array&_pretty=1",
             "/fixtures/simple_primary_key.json?id__gt=2&_shape=array",
             "simple_primary_key.json",
         ),
+        # ?_pretty=1 has no effect on newline-delimited JSON
         "json-nl": (
             "/fixtures/simple_primary_key.json?id__gt=2&_shape=array&_nl=on",
             "/fixtures/simple_primary_key.json?id__gt=2&_shape=array&_nl=on",
             "simple_primary_key.jsonl",
         ),
         "json-object": (
-            "/fixtures/simple_primary_key.json?id__gt=2&_shape=object",
+            "/fixtures/simple_primary_key.json?id__gt=2&_shape=object&_pretty=1",
             "/fixtures/simple_primary_key.json?id__gt=2&_shape=object",
             "simple_primary_key.json",
         ),
@@ -823,7 +825,9 @@ async def test_base_url_export_links_are_not_double_prefixed(ds_client_base_url_
         assert response.status_code == 200
         soup = Soup(response.text, "html.parser")
         hrefs = _export_urls(soup)
-        assert expected_json in hrefs
+        # View adds ?_pretty=1 to the JSON URL
+        sep = "&" if "?" in expected_json else "?"
+        assert f"{expected_json}{sep}_pretty=1" in hrefs
         assert expected_csv in hrefs
         assert expected_csv.replace(".csv", ".tsv") in hrefs
         assert not [href for href in hrefs if href.startswith("/prefix/prefix/")]
@@ -841,7 +845,7 @@ async def test_base_url_export_links_when_database_matches_prefix():
         )
         assert response.status_code == 200
         hrefs = _export_urls(Soup(response.text, "html.parser"))
-        assert "/data/data/simple_primary_key.json?id__gt=2" in hrefs
+        assert "/data/data/simple_primary_key.json?id__gt=2&_pretty=1" in hrefs
         assert "/data/data/simple_primary_key.csv" in hrefs
         assert "/data/data/simple_primary_key.tsv" in hrefs
         assert response.headers["link"] == (
@@ -858,10 +862,10 @@ async def test_csv_json_export_links_include_labels_if_foreign_keys(ds_client):
     expected = [
         "/fixtures/facetable.tsv",
         "/fixtures/facetable.csv",
-        "/fixtures/facetable.json?_labels=on",
-        "/fixtures/facetable.json?_labels=on&_shape=array",
+        "/fixtures/facetable.json?_labels=on&_pretty=1",
+        "/fixtures/facetable.json?_labels=on&_shape=array&_pretty=1",
         "/fixtures/facetable.json?_labels=on&_shape=array&_nl=on",
-        "/fixtures/facetable.json?_labels=on&_shape=object",
+        "/fixtures/facetable.json?_labels=on&_shape=object&_pretty=1",
         "/fixtures/facetable.testall?_labels=on",
         "/fixtures/facetable.testnone?_labels=on",
         "/fixtures/facetable.testresponse?_labels=on",
@@ -2425,7 +2429,7 @@ async def test_export_dialog_on_later_pages(
     dialog = soup.select_one("dialog#export-dialog")
     # Exports are of the rows on this page, so they keep the ?_next= cursor
     assert dialog.select_one('a[data-export-action="view"]')["href"] == (
-        f"/fixtures/facetable.json?_size={size}&_next={next_token}&_labels=on"
+        f"/fixtures/facetable.json?_size={size}&_next={next_token}&_labels=on&_pretty=1"
     )
     assert [
         (input["name"], input["value"])
@@ -2468,7 +2472,7 @@ async def test_export_dialog_keeps_blank_filter_values(ds_client):
         for input in dialog.select("form input[type=hidden]")
     ] == [("content", ""), ("_size", "max")]
     assert dialog.select_one('a[data-export-action="view"]')["href"] == (
-        "/fixtures/simple_primary_key.json?content="
+        "/fixtures/simple_primary_key.json?content=&_pretty=1"
     )
     assert _export_rows(dialog)["csv"] == ("All 1 row", False)
 
@@ -2523,7 +2527,7 @@ async def test_export_dialog_no_csv_without_rows(ds_client):
     dialog = soup.select_one("dialog#export-dialog")
     # JSON is still offered for an empty result, TSV and CSV are not
     assert dialog.select_one('a[data-export-action="view"]')["href"] == (
-        "/fixtures/simple_primary_key.json?id=999"
+        "/fixtures/simple_primary_key.json?id=999&_pretty=1"
     )
     assert dialog.select_one("form.export-csv-form") is None
 
@@ -2564,7 +2568,7 @@ async def test_row_export_dialog(ds_client):
     assert _export_urls(soup)[:3] == [
         "/fixtures/simple_primary_key/1.tsv",
         "/fixtures/simple_primary_key/1.csv",
-        "/fixtures/simple_primary_key/1.json",
+        "/fixtures/simple_primary_key/1.json?_pretty=1",
     ]
     assert dialog.select_one('a[data-export-action="download"]')["download"] == (
         "simple_primary_key.json"

@@ -28,6 +28,8 @@ from datasette.m2m import (
 from datasette.m2m_html import m2m_cells_for_rows
 from datasette.plugins import pm
 from datasette.relationship_columns import (
+    REF_FILTER_PREFIX,
+    ref_filter_ui,
     relationship_column_choices,
     table_columns,
     table_relationships,
@@ -1135,6 +1137,9 @@ class FormHiddenArgsExtra(Extra):
                     for value in context.request.args.getlist(key):
                         form_hidden_args.append((key, value))
                 continue
+            # As are ?_ref. filters
+            if key.startswith(REF_FILTER_PREFIX):
+                continue
             if (
                 key.startswith("_")
                 and key not in ("_sort", "_sort_desc", "_search", "_next")
@@ -1164,7 +1169,12 @@ class M2MFiltersExtra(Extra):
         "``junction``, ``table`` and ``autocomplete_url`` keys, ``rows`` has "
         "one ``relation``, ``lookup``, ``value`` and ``label`` for each "
         "``?_m2m.`` filter in the URL, and ``lookups`` lists the "
-        "``(lookup, display)`` operators."
+        "``(lookup, display)`` operators. ``incoming`` lists the tables "
+        "with a foreign key to this one that can be chosen too, each with "
+        "``value`` (``_ref.TABLE.COLUMN``), ``label``, ``table`` and "
+        "``column``, ``incoming_rows`` has one ``relation`` and ``value`` "
+        "for each ``?_ref.`` filter in the URL and ``incoming_lookups`` "
+        "lists their operators."
     )
     scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
     public = False
@@ -1176,12 +1186,21 @@ class M2MFiltersExtra(Extra):
         if getattr(context, "is_view", False) or not m2m_display_available():
             return {"relations": [], "rows": [], "lookups": []}
         try:
-            return await m2m_filter_ui(
+            data = await m2m_filter_ui(
                 context.datasette,
                 context.request,
                 context.database_name,
                 context.table_name,
             )
+            data.update(
+                await ref_filter_ui(
+                    context.datasette,
+                    context.request,
+                    context.datasette.get_database(context.database_name),
+                    context.table_name,
+                )
+            )
+            return data
         except BadRequest:
             raise
         except Exception as e:  # noqa: BLE001

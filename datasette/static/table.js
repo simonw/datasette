@@ -915,6 +915,10 @@ function initAutocompleteForFilterValues(manager) {
    submitted: an exact match for a label (ignoring case) or a key is used,
    otherwise the form is not submitted and the row says nothing matched. */
 var M2M_FILTER_PREFIX = "_m2m.";
+// A column select value of "_ref.TABLE.COLUMN" filters by whether TABLE has
+// rows that point at each row: the operators are "has any" and "has none"
+// and the value input is hidden, as the operator says it all
+var REF_FILTER_PREFIX = "_ref.";
 var M2M_AUTOCOMPLETE_LOOKUPS = ["exact", "not"];
 
 function filterOpTemplate(kind) {
@@ -930,6 +934,10 @@ function filterRowColumnOption(row) {
 
 function isM2MFilterOption(option) {
   return !!option && option.value.indexOf(M2M_FILTER_PREFIX) === 0;
+}
+
+function isRefFilterOption(option) {
+  return !!option && option.value.indexOf(REF_FILTER_PREFIX) === 0;
 }
 
 // Switch the operator select between column and many-to-many operators,
@@ -949,10 +957,13 @@ function setFilterRowOperators(row, kind) {
   opSelect.appendChild(template.content.cloneNode(true));
   opSelect.value = previous;
   if (opSelect.selectedIndex < 0 || opSelect.value !== previous) {
-    opSelect.value = "exact";
+    // = for a column, has for a related table, has any for a table that
+    // links here
+    opSelect.selectedIndex = 0;
   }
   row.dataset.filterKind = kind;
   row.classList.toggle("filter-row-m2m", kind === "m2m");
+  row.classList.toggle("filter-row-ref", kind === "ref");
 }
 
 function clearFilterRowError(row) {
@@ -1072,10 +1083,11 @@ function setM2MFilterLabel(input, key, label) {
 function updateFilterRowForColumn(row, columnChanged) {
   var option = filterRowColumnOption(row);
   var isM2M = isM2MFilterOption(option);
-  var relation = isM2M ? option.value : "";
+  var isRef = isRefFilterOption(option);
+  var relation = isM2M || isRef ? option.value : "";
   var previousRelation = row.dataset.m2mRelation || "";
   var valueInput = row.querySelector("input.filter-value");
-  setFilterRowOperators(row, isM2M ? "m2m" : "column");
+  setFilterRowOperators(row, isM2M ? "m2m" : isRef ? "ref" : "column");
   var keyValue = filterValueInput(row).value;
   var label = m2mFilterLabel(valueInput, keyValue);
   if (columnChanged && relation !== previousRelation) {
@@ -1159,9 +1171,14 @@ function initM2MFilterRows(manager) {
   filterRowsWithControls(manager).forEach((row) => {
     row.dataset.filterKind = row.classList.contains("filter-row-m2m")
       ? "m2m"
-      : "column";
+      : row.classList.contains("filter-row-ref")
+        ? "ref"
+        : "column";
     var option = filterRowColumnOption(row);
-    row.dataset.m2mRelation = isM2MFilterOption(option) ? option.value : "";
+    row.dataset.m2mRelation =
+      isM2MFilterOption(option) || isRefFilterOption(option)
+        ? option.value
+        : "";
     updateFilterRowForColumn(row, false);
   });
 
@@ -1923,7 +1940,13 @@ var FOREIGN_KEY_VALUES_SELECTOR =
 function columnValuesSrc(row) {
   var data = window._datasetteTableData || {};
   var option = filterRowColumnOption(row);
-  if (!data.tableUrl || !option || !option.value || isM2MFilterOption(option)) {
+  if (
+    !data.tableUrl ||
+    !option ||
+    !option.value ||
+    isM2MFilterOption(option) ||
+    isRefFilterOption(option)
+  ) {
     return null;
   }
   var op = row.querySelector(".filter-op select").value;

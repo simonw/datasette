@@ -62,3 +62,30 @@ async def test_ref_filter(ds, value, expected, description):
 async def test_ref_filter_errors(ds, query):
     response = await ds.client.get(f"/ref_filters/agencies.json?{query}")
     assert response.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_ref_filter_form(ds):
+    response = await ds.client.get("/ref_filters/agencies")
+    assert response.status_code == 200
+    assert '<optgroup label="Tables that link here">' in response.text
+    assert (
+        '<option value="_ref.requests.agency_id">requests (where agency_id = this)'
+        in response.text
+    )
+    # The form redirects to the filter
+    response = await ds.client.get(
+        "/ref_filters/agencies?_filter_column=_ref.requests.agency_id"
+        "&_filter_op=exact__0&_filter_value="
+    )
+    assert response.status_code == 302
+    assert response.headers["location"].endswith("?_ref.requests.agency_id=0")
+    # Which is shown as a row of the form, not a hidden field
+    response = await ds.client.get("/ref_filters/agencies?_ref.requests.agency_id=0")
+    assert response.status_code == 200
+    assert 'class="filter-row filter-controls-row filter-row-ref"' in response.text
+    assert '<option value="exact__0" selected>has none</option>' in response.text
+    filters_form = response.text.split('<form class="core filters"')[1].split(
+        "</form>"
+    )[0]
+    assert 'name="_ref.requests.agency_id"' not in filters_form

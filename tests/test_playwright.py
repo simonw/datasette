@@ -10550,3 +10550,47 @@ def test_filter_form_foreign_key_shows_label_and_submits_key(
     assert value.input_value() == ""
     assert key.count() == 0
     assert value.get_attribute("name") == "_filter_value_1"
+
+
+@pytest.mark.playwright
+def test_filter_form_tables_that_link_here(page, filter_values_server):
+    from playwright.sync_api import expect
+
+    page.goto(f"{filter_values_server}city/agencies")
+    row = page.locator(".filter-controls-row").first
+    column = row.locator("select").first
+    op = row.locator(".filter-op select")
+    value = row.locator("input.filter-value")
+
+    # The same words as the heading of the column for those rows
+    assert column.locator(
+        'optgroup[label="Tables that link here"] option'
+    ).all_inner_texts() == ["requests (where agency_id = this)"]
+    column.select_option("_ref.requests.agency_id")
+    assert op.locator("option").all_inner_texts() == ["has any", "has none"]
+    # There is no value to type, and nothing to suggest
+    expect(value).to_be_hidden()
+    assert row.locator("datasette-autocomplete").count() == 0
+
+    op.select_option(label="has none")
+    with page.expect_navigation():
+        page.locator(".filters input[type=submit]").click()
+    assert filter_values_query(page) == [("_ref.requests.agency_id", "0")]
+    assert page.locator("table.rows-and-columns tbody tr").count() == 1
+    # The filter in the URL is a row of the form
+    assert column.input_value() == "_ref.requests.agency_id"
+    assert op.input_value() == "exact__0"
+    expect(value).to_be_hidden()
+
+    op.select_option(label="has any")
+    with page.expect_navigation():
+        page.locator(".filters input[type=submit]").click()
+    assert filter_values_query(page) == [("_ref.requests.agency_id", "1")]
+    assert page.locator("table.rows-and-columns tbody tr").count() == 2
+
+    # Back to a column: its operators and a value to type
+    column.select_option("name")
+    assert "contains" in op.locator("option").all_inner_texts()
+    assert op.input_value() == "exact"
+    expect(value).to_be_visible()
+    assert value.input_value() == ""

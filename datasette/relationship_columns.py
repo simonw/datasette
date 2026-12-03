@@ -125,6 +125,40 @@ def parse_ref_filter_key(key):
     return table, column
 
 
+async def ref_filter_ui(datasette, request, db, table):
+    """
+    Data for the filter form: ``incoming`` lists the tables that point here
+    that can be chosen in its column select, ``incoming_rows`` has one entry
+    for each ``?_ref.`` filter in the URL.
+    """
+    relationships = await table_relationships(datasette, request, db, table)
+    by_value = {}
+    for fk in await relationships.available_incoming():
+        by_value[ref_filter_key(fk)] = {
+            "value": ref_filter_key(fk),
+            "label": "{} (where {} = this)".format(
+                fk["other_table"], fk["other_column"]
+            ),
+            "table": fk["other_table"],
+            "column": fk["other_column"],
+        }
+    rows = []
+    for key in request.args:
+        parsed = parse_ref_filter_key(key)
+        if parsed is None:
+            continue
+        entry = by_value.get(REF_FILTER_PREFIX + m2m_relation_name(*parsed))
+        if entry is None:
+            continue
+        for value in request.args.getlist(key):
+            rows.append({"relation": entry, "value": value})
+    return {
+        "incoming": list(by_value.values()),
+        "incoming_rows": rows,
+        "incoming_lookups": list(REF_FILTER_LOOKUPS),
+    }
+
+
 def incoming_name(fk):
     "The name of an incoming foreign key's column, such as books.author_id"
     return "{}.{}".format(fk["other_table"], fk["other_column"])

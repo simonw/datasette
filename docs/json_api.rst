@@ -2331,6 +2331,8 @@ Special table arguments
 
     Any other value is a ``400`` error. ``?_ref.TABLE.COLUMN__exact=1`` means the same as ``?_ref.TABLE.COLUMN=1``.
 
+    The filter form on the HTML table page lists these foreign keys in its column menu as "Tables that link here", with the operators "has any" and "has none".
+
     These are the same foreign keys that the table page can show as a column listing the rows that point at each row. The current table must have a single-column primary key, the foreign key must be a single column that references it, that column must have an index and the actor must have permission to view ``TABLE``. Anything else is a ``400`` error, including a table the actor cannot view. Like those columns, these filters need SQLite's :ref:`JSON functions <many_to_many_json>`.
 
     Table and column names that contain a full stop must be :ref:`tilde encoded <internals_tilde_encoding>`, so ``.`` is written as ``~2E``.

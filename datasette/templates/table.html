@@ -158,6 +158,18 @@
             {% endfor %}
             </optgroup>
         {% endif %}
+        {% if m2m_filter_data.incoming %}
+            <optgroup label="Tables that link here">
+            {% for relation in m2m_filter_data.incoming %}
+                <option value="{{ relation.value }}"{% if relation.value == selected %} selected{% endif %}>{{ relation.label }}</option>
+            {% endfor %}
+            </optgroup>
+        {% endif %}
+    {% endmacro %}
+    {% macro ref_lookup_options(selected) %}
+        {% for key, display in m2m_filter_data.incoming_lookups %}
+            <option value="{{ key }}"{% if key == selected %} selected{% endif %}>{{ display }}</option>
+        {% endfor %}
     {% endmacro %}
     {% macro column_lookup_options(selected) %}
         {% for key, display, no_argument in filters.lookups() %}
@@ -201,6 +213,23 @@
             </div><input type="text" name="_filter_value_{{ number }}" class="filter-value" value="{{ m2m_row.value }}" aria-label="Filter value"{% if m2m_row.label %} data-m2m-label="{{ m2m_row.label }}" data-m2m-label-for="{{ m2m_row.value }}" title="{{ m2m_row.label }}"{% endif %}>
         </div>
     {% endfor %}
+    {#- One row for each ?_ref.TABLE.COLUMN=1 or =0: the operator is has any
+        or has none and there is no value to type #}
+    {% for ref_row in m2m_filter_data.incoming_rows %}
+        {% set number = column_selections|length + m2m_filter_data.rows|length + loop.index %}
+        <div class="filter-row filter-controls-row filter-row-ref">
+            <div class="select-wrapper">
+                <select name="_filter_column_{{ number }}" aria-label="Filter column">
+                    <option value="">- remove filter -</option>
+                    {{ filter_column_options(ref_row.relation.value) }}
+                </select>
+            </div><div class="select-wrapper filter-op">
+                <select name="_filter_op_{{ number }}" aria-label="Filter operator">
+                    {{ ref_lookup_options("exact__" ~ ref_row.value) }}
+                </select>
+            </div><input type="text" name="_filter_value_{{ number }}" class="filter-value" value="{{ ref_row.value }}" aria-label="Filter value">
+        </div>
+    {% endfor %}
     <div class="filter-row filter-controls-row">
         <div class="select-wrapper">
             <select name="_filter_column" aria-label="Filter column">
@@ -213,11 +242,12 @@
             </select>
         </div><input type="text" name="_filter_value" class="filter-value" aria-label="Filter value">
     </div>
-    {% if m2m_filter_data.relations %}
+    {% if m2m_filter_data.relations or m2m_filter_data.incoming %}
         {#- Operator options for table.js to switch between when the column
             select changes between a column and a related table #}
         <template class="filter-op-options" data-kind="column">{{ column_lookup_options(none) }}</template>
         <template class="filter-op-options" data-kind="m2m">{{ m2m_lookup_options(none) }}</template>
+        <template class="filter-op-options" data-kind="ref">{{ ref_lookup_options(none) }}</template>
     {% endif %}
     <div class="filter-row filter-actions-row">
         {% if is_sortable %}

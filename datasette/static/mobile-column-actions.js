@@ -1,3 +1,6 @@
+import { DatasetteModal } from "datasette/modal.js";
+import { saveColumnLayout } from "datasette/table.js";
+
 var MOBILE_COLUMN_BREAKPOINT = 576;
 var MOBILE_COLUMN_DIALOG_ID = "mobile-column-actions-dialog";
 var MOBILE_COLUMN_DIALOG_TITLE_ID = "mobile-column-actions-title";
@@ -166,7 +169,7 @@ function initMobileColumnActions(manager) {
       showAllColumns.textContent = "Show all columns";
       // Forget the remembered columns too, or they would come straight back
       showAllColumns.addEventListener("click", function () {
-        if (typeof saveColumnLayout === "function") saveColumnLayout(null);
+        saveColumnLayout(null);
       });
 
       topActions.appendChild(showAllColumns);

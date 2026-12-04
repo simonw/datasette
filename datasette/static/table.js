@@ -1,3 +1,7 @@
+import { DatasetteModal } from "datasette/modal.js";
+import * as menus from "datasette/menus.js";
+import { countTableRows } from "datasette/table-count.js";
+
 var DROPDOWN_HTML = `<div class="datasette-menu-heading" role="presentation">
 <strong class="datasette-menu-title"></strong>
 <span class="dropdown-column-type"></span>
@@ -349,16 +353,18 @@ function openSetColumnTypeDialog(th) {
   }
 }
 
+// The dialog builds SQL, so it needs permission to execute SQL
 function canShowColumnStatistics(th) {
+  var tableData = window._datasetteTableData;
   return !!(
-    window.DatasetteColumnStats &&
-    window.DatasetteColumnStats.isAvailable() &&
+    tableData &&
+    tableData.executeSql &&
     th.dataset.column &&
     th.dataset.isLinkColumn !== "1"
   );
 }
 
-function openColumnStatistics(th, returnFocusTo) {
+async function openColumnStatistics(th, returnFocusTo) {
   if (!returnFocusTo) {
     var active = document.activeElement;
     returnFocusTo =
@@ -367,7 +373,8 @@ function openColumnStatistics(th, returnFocusTo) {
         : document.querySelector(".column-actions-mobile") ||
           th.querySelector(".column-menu-trigger");
   }
-  window.DatasetteColumnStats.open({
+  var stats = await import("datasette/column-stats.js");
+  stats.open({
     column: th.dataset.column,
     columnType: th.dataset.columnType || null,
     returnFocusTo: returnFocusTo,
@@ -435,6 +442,8 @@ function buildColumnActionItems(manager, th, options) {
   }
 
   if (canShowColumnStatistics(th)) {
+    // Start loading the dialog while the menu is open
+    import("datasette/column-stats.js").catch(function () {});
     columnActions.push({
       label: "Column statistics",
       href: "#",
@@ -475,7 +484,7 @@ function buildColumnActionItems(manager, th, options) {
         if (!window._columnChooserData) return;
         ev.preventDefault();
         // Not back to the heading, which is about to go
-        if (window.DatasetteMenu) window.DatasetteMenu.close();
+        menus.close();
         var where = th.getBoundingClientRect();
         showColumns(
           shownColumnValues().filter(function (value) {
@@ -567,23 +576,23 @@ const initDatasetteTable = function (manager) {
     return;
   }
   function closeMenu() {
-    window.DatasetteMenu.close({ restoreFocus: true });
+    menus.close({ restoreFocus: true });
   }
 
   const tableWrapper = document.querySelector(manager.selectors.tableWrapper);
   if (tableWrapper) {
-    tableWrapper.addEventListener("scroll", () => window.DatasetteMenu.close());
+    tableWrapper.addEventListener("scroll", () => menus.close());
   }
 
   function onTableHeaderClick(ev) {
     ev.preventDefault();
     ev.stopPropagation();
     const trigger = ev.currentTarget;
-    if (ev.type === "click" && window.DatasetteMenu.isOpenFor(trigger)) {
+    if (ev.type === "click" && menus.isOpenFor(trigger)) {
       closeMenu();
       return;
     }
-    window.DatasetteMenu.close();
+    menus.close();
     const th = trigger.closest("th");
     menu.innerHTML = DROPDOWN_HTML;
     menu.setAttribute("role", "menu");
@@ -634,7 +643,7 @@ const initDatasetteTable = function (manager) {
     } else {
       columnDescriptionP.style.display = "none";
     }
-    window.DatasetteMenu.open({
+    menus.open({
       trigger,
       panel: menu,
       focusLast: ev.key === "ArrowUp",
@@ -1560,11 +1569,13 @@ if (stackedLayout.addEventListener) {
 // Not every browser reports the change, so check on resize as well
 window.addEventListener("resize", onStackedLayoutChange);
 
-/** Open the column-chooser web component */
-function openColumnChooser() {
+/** Open the column-chooser web component, which is defined by
+    column-chooser.js the first time it is used */
+async function openColumnChooser() {
   var chooser = document.querySelector("column-chooser");
   var data = window._columnChooserData;
   if (!chooser || !data) return;
+  await import("datasette/column-chooser.js");
 
   var nonPkColumns = data.allColumns.filter(function (col) {
     return data.primaryKeys.indexOf(col) === -1;
@@ -1593,45 +1604,6 @@ function openColumnChooser() {
         ? resetColumnLayout
         : null,
   });
-}
-
-var tableCount = null;
-
-/* Count the rows matching this page's filters. The "count all" button and the
-   export dialog (export-dialog.js) share this one request, and the count is
-   shown in the page header whichever of them asked for it. Failed counts are
-   forgotten so that they can be retried. */
-function countTableRows(countUrl) {
-  if (!tableCount) {
-    tableCount = fetch(countUrl + location.search, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-      },
-    }).then(async function (response) {
-      var data = await response.json();
-      if (!response.ok || !data.ok) {
-        throw new Error((data.errors || ["Count failed"]).join(" "));
-      }
-      return data.count;
-    });
-    tableCount.then(showTableCount, function () {
-      tableCount = null;
-    });
-  }
-  return tableCount;
-}
-
-function showTableCount(count) {
-  var countEl = document.querySelector(".table-summary .table-count");
-  if (countEl) {
-    countEl.textContent =
-      count.toLocaleString("en-US") + (count === 1 ? " row" : " rows");
-  }
-  var button = document.querySelector(".count-all");
-  if (button) {
-    button.remove();
-  }
 }
 
 function initCountAll() {
@@ -2593,9 +2565,27 @@ document.addEventListener("datasette_init", function (evt) {
 function onTableColumnsReady() {
   updateColumnsButton();
   announceAfterLoad();
+  var columnsButton = document.querySelector(".columns-button");
+  if (columnsButton) {
+    columnsButton.addEventListener("click", function () {
+      // Safari does not focus a clicked button, and the dialog returns focus
+      // to the element that had it
+      columnsButton.focus();
+      openColumnChooser();
+    });
+  }
 }
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", onTableColumnsReady);
 } else {
   onTableColumnsReady();
 }
+
+// column-drag.js moves columns using these
+export { columnValueForHeader, showColumns };
+
+// mobile-column-actions.js forgets the remembered columns with this
+export { saveColumnLayout };
+
+// For tests
+export { openColumnChooser, openColumnStatistics, openSetColumnTypeDialog };

@@ -5,9 +5,9 @@
     <link rel="stylesheet" href="{{ static('app.css') }}">
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
     <meta name="robots" content="noindex">
-    <script src="{{ static('menus.js') }}" defer></script>
-    <script src="{{ static('modal.js') }}" defer></script>
-    <script src="{{ static('export-dialog.js') }}" defer></script>
+    <script type="importmap">{{ import_map()|tojson }}</script>
+    <script type="module" src="{{ static('menus.js') }}"></script>
+    <script type="module" src="{{ static('ds-module.js') }}"></script>
 </head>
 <body>
 
@@ -250,7 +250,7 @@
       <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 18 6-6-6-6"></path><path d="m8 6-6 6 6 6"></path></svg>
       <span>View and edit SQL</span>
     </a>
-    <button type="button" class="quiet-button export-data-button" aria-haspopup="dialog" aria-controls="export-dialog" commandfor="export-dialog" command="show-modal">
+    <button type="button" class="quiet-button export-data-button" aria-haspopup="dialog" aria-controls="export-dialog" commandfor="export-dialog" command="show-modal" data-ds-module="datasette/export-dialog.js">
       <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3"></path><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m7 10 5 5 5-5"></path></svg>
       <span>Export data</span>
     </button>
@@ -461,7 +461,7 @@
 <section class="content">
     <h1 style="padding-left: 10px; border-left: 10px solid #ff0000">roadside_attractions: 2</h1>
     <div class="table-tools">
-      <button type="button" class="quiet-button export-data-button" aria-haspopup="dialog" aria-controls="export-dialog" commandfor="export-dialog" command="show-modal">
+      <button type="button" class="quiet-button export-data-button" aria-haspopup="dialog" aria-controls="export-dialog" commandfor="export-dialog" command="show-modal" data-ds-module="datasette/export-dialog.js">
         <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3"></path><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m7 10 5 5 5-5"></path></svg>
         <span>Export data</span>
       </button>
@@ -521,8 +521,7 @@
         About Datasette</a>
 </footer>
 
-<script src="{{ static('navigation-search.js') }}" defer></script>
-<navigation-search url="{{ urls.path("/-/jump") }}"></navigation-search>
+{% include "_navigation_search.html" %}
 
 </body>
 </html>

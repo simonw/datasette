@@ -1,3 +1,5 @@
+import { DatasetteModal } from "datasette/modal.js";
+
 document.addEventListener("datasette_init", () => {
     const openButton = document.createElement("button");
     openButton.type = "button";

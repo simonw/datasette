@@ -1,6 +1,29 @@
 // The create table and alter table dialogs, including their
 // "Relationships" sections. Needs edit-tools.js; see the notes there.
 
+import { DatasetteModal } from "datasette/modal.js";
+import * as dragReorder from "datasette/drag-reorder.js";
+import {
+  _E,
+  bulkInsertPreviewValue,
+  confirmDiscardInDialog,
+  datasetteManager,
+  delimiterPreviewRows,
+  IMPORT_TOOLS_LOAD_ERROR,
+  importTools,
+  importToolsLoaded,
+  loadImportTools,
+  m2mFetchJson,
+  m2mJoinNames,
+  m2mLinksEditableByDefault,
+  m2mNumberText,
+  parseJsonObjectRows,
+  readTextFile,
+  rowMutationRequestError,
+  tablePageData,
+  tildeEncode,
+} from "datasette/edit-tools.js";
+
 var TABLE_CREATE_DIALOG_ID = "table-create-dialog";
 
 var tableCreateDialogState = null;
@@ -234,7 +257,7 @@ function createSchemaDialogIconButton(prefix, modifier, ariaLabel, title, svg) {
 
 // The handle a column row is dragged by to reorder it, see drag-reorder.js
 function createSchemaDialogDragHandle(prefix) {
-  var handle = DatasetteDragReorder.createHandle({ label: "Reorder column" });
+  var handle = dragReorder.createHandle({ label: "Reorder column" });
   handle.classList.add(prefix + "-drag-handle");
   handle.dataset.defaultTitle = handle.title;
   return handle;
@@ -298,7 +321,7 @@ function updateSchemaDialogDragHandles(state, prefix) {
 // Dragging a column row's handle, or pressing the arrow keys with it
 // focused, moves the row
 function bindSchemaDialogColumnReorder(state, prefix) {
-  DatasetteDragReorder.attach(state.columnList, {
+  dragReorder.attach(state.columnList, {
     itemSelector: "." + prefix + "-column-row",
     onReorder: function () {
       clearSchemaDialogError(state);
@@ -1900,10 +1923,10 @@ function tableCreateJsonPreview(text) {
 // readImportSample(). Column types are detected from the sample's rows.
 function tableCreateDelimitedPreview(sample) {
   var delimiter = detectCreateTableDataDelimiter(sample.text);
-  var parsed = parseImportSample(sample, delimiter, {
-    maxRowChars: importMaxRowChars(tableCreateMaxPostBodyBytes()),
+  var parsed = importTools.parseImportSample(sample, delimiter, {
+    maxRowChars: importTools.importMaxRowChars(tableCreateMaxPostBodyBytes()),
     // One more for the header row
-    limit: IMPORT_SAMPLE_ROWS + 1,
+    limit: importTools.IMPORT_SAMPLE_ROWS + 1,
   });
   if (!parsed.rows.length) {
     throw new Error("No rows found to preview.");
@@ -1955,30 +1978,30 @@ function tableCreateTextPreview(text) {
   if (!text.trim()) {
     throw new Error("Paste rows before previewing.");
   }
-  if (importTextLooksLikeJson(text)) {
+  if (importTools.importTextLooksLikeJson(text)) {
     return tableCreateJsonPreview(text);
   }
-  var complete = text.length <= IMPORT_SAMPLE_BYTES;
+  var complete = text.length <= importTools.IMPORT_SAMPLE_BYTES;
   return tableCreateDelimitedPreview({
-    text: complete ? text : text.slice(0, IMPORT_SAMPLE_BYTES),
+    text: complete ? text : text.slice(0, importTools.IMPORT_SAMPLE_BYTES),
     complete: complete,
   });
 }
 
 // The preview of a file, which reads only the start of it unless it is JSON
 async function tableCreateFilePreview(file) {
-  var sample = await readImportSample(file);
+  var sample = await importTools.readImportSample(file);
   if (sample.complete) {
     if (!sample.text.trim()) {
       throw new Error("That file is empty.");
     }
     return tableCreateTextPreview(sample.text);
   }
-  if (importTextLooksLikeJson(sample.text)) {
-    if (file.size > IMPORT_JSON_MAX_BYTES) {
+  if (importTools.importTextLooksLikeJson(sample.text)) {
+    if (file.size > importTools.IMPORT_JSON_MAX_BYTES) {
       throw new Error(
         "JSON files larger than " +
-          importBytesText(IMPORT_JSON_MAX_BYTES) +
+          importTools.importBytesText(importTools.IMPORT_JSON_MAX_BYTES) +
           " cannot be imported. CSV and TSV files can be any size.",
       );
     }
@@ -2018,7 +2041,7 @@ function tableCreatePreviewValues(preview, limit) {
 }
 
 function tableCreateDataRecommendedPrimaryKey(preview) {
-  var rows = tableCreatePreviewValues(preview, IMPORT_SAMPLE_ROWS);
+  var rows = tableCreatePreviewValues(preview, importTools.IMPORT_SAMPLE_ROWS);
   var candidates = [];
   preview.columns.forEach(function (column, columnIndex) {
     if (column.skip) {
@@ -2066,7 +2089,7 @@ function tableCreateDataRecommendedPrimaryKey(preview) {
 }
 
 function tableCreateDataPreviewSummary(state, preview) {
-  var shown = Math.min(preview.rows.length, IMPORT_PREVIEW_ROWS);
+  var shown = Math.min(preview.rows.length, importTools.IMPORT_PREVIEW_ROWS);
   if (preview.complete) {
     if (shown === preview.rows.length) {
       return "Previewing " + shown + " row" + (shown === 1 ? "." : "s.");
@@ -2075,7 +2098,7 @@ function tableCreateDataPreviewSummary(state, preview) {
       "Previewing the first " +
       shown +
       " of " +
-      importRowsText(preview.rows.length) +
+      importTools.importRowsText(preview.rows.length) +
       "."
     );
   }
@@ -2084,17 +2107,17 @@ function tableCreateDataPreviewSummary(state, preview) {
     shown +
     " rows of " +
     (state.dataFile
-      ? "this " + importBytesText(state.dataFile.size) + " file."
+      ? "this " + importTools.importBytesText(state.dataFile.size) + " file."
       : "this data.") +
     " Column types are detected from the first " +
-    importRowsText(preview.rows.length) +
+    importTools.importRowsText(preview.rows.length) +
     "."
   );
 }
 
 function renderTableCreateDataPreviewRows(tbody, preview) {
   tbody.textContent = "";
-  tableCreatePreviewValues(preview, IMPORT_PREVIEW_ROWS).forEach(
+  tableCreatePreviewValues(preview, importTools.IMPORT_PREVIEW_ROWS).forEach(
     function (row) {
       var tr = _E("tr");
       row.forEach(function (value, index) {
@@ -2305,7 +2328,7 @@ function syncTableCreateDataFileUi(state) {
   state.dataTextarea.hidden = !!file;
   state.dataFileInfo.hidden = !file;
   state.dataFileName.textContent = file
-    ? file.name + " (" + importBytesText(file.size) + ")"
+    ? file.name + " (" + importTools.importBytesText(file.size) + ")"
     : "";
 }
 
@@ -2332,7 +2355,7 @@ async function loadTableCreateDataTextFile(state, file) {
   }
   try {
     var text = null;
-    if (file.size <= IMPORT_TEXTAREA_MAX_BYTES) {
+    if (file.size <= importTools.IMPORT_TEXTAREA_MAX_BYTES) {
       text = await readTextFile(file);
     }
     var tableName = tableCreateTableNameFromFileName(file.name);
@@ -2563,7 +2586,7 @@ function renderTableCreateDataImportSummary(state, stats, mismatches) {
   var preview = state.dataPreviewData;
   summary.textContent = "";
   var ignored = stats.rowsIgnored || 0;
-  var rows = importRowsText(stats.rowsSent - ignored);
+  var rows = importTools.importRowsText(stats.rowsSent - ignored);
   var were = stats.rowsSent - ignored === 1 ? " was" : " were";
   var text;
   if (stats.status === "complete") {
@@ -2589,7 +2612,7 @@ function renderTableCreateDataImportSummary(state, stats, mismatches) {
   if (ignored) {
     text +=
       " " +
-      importRowsText(ignored) +
+      importTools.importRowsText(ignored) +
       (ignored === 1 ? " was" : " were") +
       " left out as " +
       (ignored === 1 ? "a duplicate." : "duplicates.");
@@ -2597,7 +2620,7 @@ function renderTableCreateDataImportSummary(state, stats, mismatches) {
   if (stats.rowsSkipped) {
     text +=
       " " +
-      importRowsText(stats.rowsSkipped) +
+      importTools.importRowsText(stats.rowsSkipped) +
       (stats.rowsSkipped === 1 ? " was skipped." : " were skipped.");
   }
   summary.appendChild(
@@ -2621,7 +2644,7 @@ function renderTableCreateDataImportSummary(state, stats, mismatches) {
             text:
               column.name +
               ": " +
-              importNumberText(mismatches[index]) +
+              importTools.importNumberText(mismatches[index]) +
               (mismatches[index] === 1 ? " value is" : " values are") +
               " not " +
               (column.type === "integer" ? "an integer" : "a number"),
@@ -2755,7 +2778,7 @@ async function createTableFromDataPreview(state) {
   state.dataPhase = "import";
   if (!state.dataImportPanel) {
     // The progress of an import, then what happened to it
-    state.dataImportPanel = createImportProgressPanel("imported");
+    state.dataImportPanel = importTools.createImportProgressPanel("imported");
     state.dataImportSummary = _E("div", {
       class: "table-create-data-import-summary",
       attrs: { role: "status" },
@@ -2774,18 +2797,20 @@ async function createTableFromDataPreview(state) {
   var columns = payload.columns.map(function (column) {
     return column.name;
   });
-  var stopWarning = warnBeforeLeavingDuringImport();
+  var stopWarning = importTools.warnBeforeLeavingDuringImport();
   var stats;
   try {
-    stats = await runRowImport({
+    stats = await importTools.runRowImport({
       source:
         preview.kind === "json"
-          ? arrayImportSource(preview.rows)
-          : delimitedImportSource(
+          ? importTools.arrayImportSource(preview.rows)
+          : importTools.delimitedImportSource(
               tableCreateDataBlob(state),
               preview.delimiter,
               {
-                maxRowChars: importMaxRowChars(data.maxPostBodyBytes),
+                maxRowChars: importTools.importMaxRowChars(
+                  data.maxPostBodyBytes,
+                ),
                 skipRows: 1,
               },
             ),
@@ -6292,8 +6317,14 @@ function validateTableCreateM2M(state, payload) {
   return m2mSchemaDuplicateNameError(tableCreateM2MPlan(state), payload.table);
 }
 
-// Called by edit-tools-loader.js when the corresponding buttons are clicked
-window.datasetteEditTools = Object.assign(window.datasetteEditTools || {}, {
-  openTableCreateDialog: openTableCreateDialog,
-  openTableAlterDialog: openTableAlterDialog,
-});
+// Called by ds-module.js when the Create table or Alter table button is
+// clicked
+export default function (button) {
+  if (button.dataset.tableAction === "alter-table") {
+    if (tablePageData().alterTable) {
+      openTableAlterDialog(button, datasetteManager());
+    }
+  } else if ((window._datasetteDatabaseData || {}).createTable) {
+    openTableCreateDialog(button, datasetteManager());
+  }
+}

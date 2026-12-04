@@ -11,7 +11,7 @@
                 <small>Signed in as {{ display_actor(actor) }}</small>
             </div>{% endif %}
             <ul role="none">
-                <li role="none"><button type="button" class="button-as-link" role="menuitem" data-navigation-search-open aria-haspopup="dialog" aria-expanded="false" aria-keyshortcuts="/">Jump to... <kbd class="keyboard-shortcut" aria-hidden="true" title="Keyboard shortcut: press / to open Jump to">/</kbd></button></li>
+                <li role="none"><button type="button" class="button-as-link" role="menuitem" data-navigation-search-open data-ds-module="datasette/navigation-search.js" aria-haspopup="dialog" aria-expanded="false" aria-keyshortcuts="/">Jump to... <kbd class="keyboard-shortcut" aria-hidden="true" title="Keyboard shortcut: press / to open Jump to">/</kbd></button></li>
                 {% for link in links %}
                 <li role="none"><a href="{{ link.href }}" role="menuitem">{{ link.label }}</a></li>
                 {% endfor %}

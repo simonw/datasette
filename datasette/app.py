@@ -447,6 +447,19 @@ def _resolve_static_asset_path(root_path, path):
     return full_path
 
 
+IMPORT_MAP_EXTENSIONS = (".js", ".mjs", ".css")
+
+
+def _import_map_files(root_path):
+    "Paths relative to root_path of the files that go in the import map"
+    root = Path(root_path)
+    return sorted(
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*")
+        if path.suffix in IMPORT_MAP_EXTENSIONS and path.is_file()
+    )
+
+
 # Documentation for the variables Datasette.render_template() adds to the
 # context for every page. This is part of the documented template contract:
 # keys added in render_template() must be documented here - the contract
@@ -573,6 +586,7 @@ class Datasette:
 
         self.cache_headers = cache_headers
         self._static_asset_hashes = {}
+        self._import_map = None
         self.cors = cors
         config_files = []
         metadata_files = []
@@ -726,6 +740,7 @@ class Datasette:
         environment.filters["quote_plus"] = urllib.parse.quote_plus
         environment.globals["csrftoken"] = _legacy_template_csrftoken
         environment.globals["static"] = self.static
+        environment.globals["import_map"] = self.import_map
         self._jinja_env = environment
         environment.filters["escape_sqlite"] = escape_sqlite
         environment.filters["to_css_class"] = to_css_class
@@ -1705,6 +1720,41 @@ class Datasette:
         hash_value = self._static_asset_hash(filepath)
         separator = "&" if "?" in url else "?"
         return url + separator + urllib.parse.urlencode({"_hash": hash_value})
+
+    def import_map(self):
+        """
+        The import map Datasette adds to every page, so that JavaScript
+        modules can import Datasette's and plugins' static files without
+        knowing their cache-busting hashes.
+
+        Datasette's own files are available as ``datasette/NAME.js``. A
+        plugin's files are available as ``PLUGIN-NAME/PATH`` and at their
+        ``/-/static-plugins/`` URLs, so relative imports between them work
+        too. Each one maps to its URL from static(), including the hash.
+        """
+        if self.cache_headers and self._import_map is not None:
+            return self._import_map
+        imports = {}
+        core_root = app_root / "datasette" / "static"
+        for path in _import_map_files(core_root):
+            imports[f"datasette/{path}"] = self.static(path)
+        for plugin in get_plugins():
+            if not plugin["static_path"]:
+                continue
+            # Plugin static files are served with the plugin's name as it
+            # is and with underscores for hyphens, see add_route() calls
+            url_names = dict.fromkeys(
+                (plugin["name"], plugin["name"].replace("-", "_"))
+            )
+            for path in _import_map_files(plugin["static_path"]):
+                url = self.static(path, plugin=plugin["name"])
+                imports[f"{plugin['name']}/{path}"] = url
+                for url_name in url_names:
+                    imports[self.urls.static_plugins(url_name, path)] = url
+        import_map = {"imports": imports}
+        if self.cache_headers:
+            self._import_map = import_map
+        return import_map
 
     def _prepare_connection(self, conn, database):
         conn.row_factory = connection_row_factory()

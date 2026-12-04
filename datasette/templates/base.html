@@ -2,18 +2,19 @@
 <html lang="en">
 <head>
     <title>{% block title %}{% endblock %}</title>
-    <link rel="stylesheet" href="{{ static('app.css') }}">
+    <link rel="stylesheet" href="{{ static('app.css') }}" data-ds-stylesheet>
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+    <script type="importmap">{{ import_map()|tojson }}</script>
 {% for url in extra_css_urls %}
     <link rel="stylesheet" href="{{ url.url }}"{% if url.get("sri") %} integrity="{{ url.sri }}" crossorigin="anonymous"{% endif %}>
 {% endfor %}
 <script>window.datasetteVersion = '{{ datasette_version }}';
 window.datasetteRecentContext = {{ {"base": urls.path("/"), "actor": (actor or {}).get("id")}|tojson }};</script>
-<script src="{{ static('recent.js') }}" defer></script>
-<script src="{{ static('modal.js') }}" defer></script>
-<script src="{{ static('copy-button.js') }}" defer></script>
-<script src="{{ static('menus.js') }}" defer></script>
+<script type="module" src="{{ static('recent.js') }}"></script>
+<script type="module" src="{{ static('copy-button.js') }}"></script>
+<script type="module" src="{{ static('menus.js') }}"></script>
 <script src="{{ static('datasette-manager.js') }}" defer></script>
+<script type="module" src="{{ static('ds-module.js') }}"></script>
 {% for url in extra_js_urls %}
     <script {% if url.module %}type="module" {% endif %}src="{{ url.url }}"{% if url.get("sri") %} integrity="{{ url.sri }}" crossorigin="anonymous"{% endif %}></script>
 {% endfor %}
@@ -49,7 +50,6 @@ window.datasetteRecentContext = {{ {"base": urls.path("/"), "actor": (actor or {
 {% endfor %}
 
 {% if select_templates %}<!-- Templates considered: {{ select_templates|join(", ") }} -->{% endif %}
-<script src="{{ static('navigation-search.js') }}" defer></script>
-<navigation-search url="{{ urls.path("/-/jump") }}"></navigation-search>
+{% include "_navigation_search.html" %}
 </body>
 </html>

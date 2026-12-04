@@ -14,7 +14,7 @@ from datasette.utils import allowed_pragmas
 from datasette.utils.sqlite import sqlite_version
 
 from .fixtures import get_unprefixed, make_ds, make_ds_on_disk
-from .utils import assert_footer_links, inner_html
+from .utils import assert_footer_links, inner_html, without_import_map
 
 
 async def test_homepage(ds_client_two_attached_databases):
@@ -577,9 +577,8 @@ async def test_query_export_dialog(ds_client):
     ]
     # export-dialog.js is loaded when the dialog first opens, not up front
     assert not soup.find("script", src=re.compile(r"export-dialog\.js"))
-    assert re.search(
-        r'const src = "/-/static/export-dialog\.js\?_hash=\w+";', response.text
-    )
+    button = soup.select_one(".export-data-button")
+    assert button["data-ds-module"] == "datasette/export-dialog.js"
 
 
 async def test_query_export_dialog_truncated(ds_client):
@@ -986,8 +985,7 @@ async def test_query_page_column_statistics_data(ds_client):
         "/fixtures/-/query?" + urllib.parse.urlencode({"sql": sql, "skip": "world"})
     )
     assert response.status_code == 200
-    assert "/column-stats.js" in response.text
-    assert "/query-column-actions.js" in response.text
+    assert "/query-column-actions.js" in without_import_map(response.text)
     assert query_page_data(response) == {
         "database": "fixtures",
         "executeSql": {
@@ -1033,8 +1031,7 @@ async def test_query_page_column_statistics_not_available(ds_client, path):
     response = await ds_client.get(path)
     assert response.status_code == 200
     assert query_page_data(response) is None
-    assert "/column-stats.js" not in response.text
-    assert "/query-column-actions.js" not in response.text
+    assert "/query-column-actions.js" not in without_import_map(response.text)
 
 
 @pytest.mark.parametrize("path", ["/404", "/fixtures/404"])
@@ -1548,12 +1545,9 @@ async def test_navigation_menu_links(
         search_button.find("kbd")["title"]
         == "Keyboard shortcut: press / to open Jump to"
     )
-    navigation_search_script = soup.find(
-        "script", {"src": re.compile(r"navigation-search\.js")}
-    )
-    assert navigation_search_script["src"] == ds_client.ds.static(
-        "navigation-search.js"
-    )
+    # navigation-search.js is loaded when Jump to is first used
+    assert search_button["data-ds-module"] == "datasette/navigation-search.js"
+    assert not soup.find("script", {"src": re.compile(r"navigation-search\.js")})
     assert details.find("li").find("button") == search_button
     if not actor_id:
         # The app menu is always visible, but anonymous users do not see logout

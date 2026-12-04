@@ -623,6 +623,39 @@ def upsert_item_row(datasette_server, pk):
     return rows[0]
 
 
+def open_column_chooser(page):
+    page.evaluate("""async () => {
+        const table = await import("datasette/table.js");
+        await table.openColumnChooser();
+    }""")
+
+
+def expose_datasette_modal(page):
+    # modal.js is a module, so tests that call DatasetteModal directly
+    # import it and make it available to their page.evaluate() code
+    page.evaluate("""async () => {
+        const { DatasetteModal } = await import("datasette/modal.js");
+        window.DatasetteModal = DatasetteModal;
+    }""")
+
+
+# Whether the dialogs have imported edit-tools-import.js
+IMPORT_TOOLS_LOADED = """async () => {
+    const editTools = await import("datasette/edit-tools.js");
+    return editTools.importToolsLoaded();
+}"""
+
+
+def set_import_batch_rows(page, rows):
+    page.evaluate(
+        """async (rows) => {
+            const importTools = await import("datasette/edit-tools-import.js");
+            importTools.setImportBatchRows(rows);
+        }""",
+        rows,
+    )
+
+
 def open_bulk_insert_dialog(page, url):
     page.goto(url)
     page.locator('button[data-table-action="insert-row"]').click()
@@ -631,7 +664,7 @@ def open_bulk_insert_dialog(page, url):
     dialog.locator(".row-edit-bulk-insert").click()
     # The import tools are fetched when the dialog is switched to multiple
     # rows. What is typed before they arrive is checked once they have.
-    page.wait_for_function("typeof runRowImport === 'function'")
+    page.wait_for_function(IMPORT_TOOLS_LOADED)
     return dialog
 
 
@@ -915,9 +948,9 @@ def _open_create_table_from_data(page, datasette_server):
     dialog = page.locator("#table-create-dialog")
     dialog.wait_for()
     # The import tools are only fetched once the dialog is used for data
-    assert page.evaluate("typeof runRowImport") == "undefined"
+    assert not page.evaluate(IMPORT_TOOLS_LOADED)
     dialog.locator(".table-create-from-data").click()
-    page.wait_for_function("typeof runRowImport === 'function'")
+    page.wait_for_function(IMPORT_TOOLS_LOADED)
     return dialog
 
 
@@ -944,7 +977,11 @@ def test_import_parser_matches_parser_for_pasted_text(page, datasette_server):
     # createDelimitedParser() is given text a piece at a time. Whatever the
     # pieces, it has to find the rows that splitDelimitedRows() finds.
     _open_create_table_from_data(page, datasette_server)
-    result = page.evaluate("""() => {
+    result = page.evaluate("""async () => {
+        const { splitDelimitedRows } = await import("datasette/edit-tools.js");
+        const { createDelimitedParser } = await import(
+            "datasette/edit-tools-import.js"
+        );
         const alphabet = ["a", "b", ",", ",", '"', '"', "\\n", "\\r", "\\r\\n", "\\t", " ", "é", '""'];
         let seed = 7;
         const random = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
@@ -1018,7 +1055,7 @@ def test_create_table_from_large_csv_file(page, datasette_server):
 
     dialog = _open_create_table_from_data(page, datasette_server)
     # Several batches, without needing a file of many megabytes
-    page.evaluate("IMPORT_BATCH_ROWS = 3000")
+    set_import_batch_rows(page, 3000)
 
     def rows(padding):
         # score is blank for more rows than types are detected from, and
@@ -1205,7 +1242,7 @@ def test_create_table_from_csv_retries_after_lost_response(page, datasette_serve
     from playwright.sync_api import expect
 
     dialog = _open_create_table_from_data(page, datasette_server)
-    page.evaluate("IMPORT_BATCH_ROWS = 10")
+    set_import_batch_rows(page, 10)
     dialog.locator(".table-create-table-name").fill("lost_response")
     dialog.locator(".table-create-data-textarea").fill(
         "name,score\n" + "\n".join(f"Name {i},{i}" for i in range(1, 36))
@@ -1259,7 +1296,7 @@ def test_create_table_from_csv_stop_import_button(page, datasette_server):
     from playwright.sync_api import expect
 
     dialog = _open_create_table_from_data(page, datasette_server)
-    page.evaluate("IMPORT_BATCH_ROWS = 10")
+    set_import_batch_rows(page, 10)
     dialog.locator(".table-create-table-name").fill("stopped_early")
     dialog.locator(".table-create-data-textarea").fill(
         "name,score\n" + "\n".join(f"Name {i},{i}" for i in range(1, 501))
@@ -1959,6 +1996,7 @@ def test_alter_table_cancel_skips_discard_prompt(page, datasette_server):
         return dialog
 
     page.goto(f"{datasette_server}data/projects")
+    expose_datasette_modal(page)
     page.evaluate("""
         () => {
             window.__discardConfirmMessages = [];
@@ -2084,7 +2122,9 @@ def test_navigation_search_created_from_javascript(page, datasette_server):
     from playwright.sync_api import expect
 
     page.goto(datasette_server)
-    page.evaluate("""() => {
+    page.evaluate("""async () => {
+        // The element is defined the first time Jump to is used
+        await import("datasette/navigation-search.js");
         const search = document.createElement('navigation-search');
         search.id = 'additional-search';
         search.setAttribute('items', JSON.stringify([
@@ -2120,7 +2160,8 @@ def test_column_chooser_selection_and_drag_in_document(page, datasette_server):
 
     page.goto(datasette_server + "data/projects")
     page.emulate_media(reduced_motion="reduce")
-    page.evaluate("""() => {
+    page.evaluate("""async () => {
+        await import("datasette/column-chooser.js");
         const chooser = document.createElement('column-chooser');
         chooser.id = 'additional-chooser';
         document.body.append(chooser);
@@ -2188,12 +2229,10 @@ def test_edit_tools_js_loaded_on_demand(page, datasette_server):
     page.goto(f"{datasette_server}data/projects")
     page.wait_for_load_state("networkidle")
     assert requested == []
-    assert page.evaluate("typeof window.datasetteEditTools") == "undefined"
 
     page.locator('button[data-table-action="insert-row"]').click()
     page.locator("#row-edit-dialog").wait_for()
     assert len(requested) == 1
-    assert page.evaluate("typeof window.datasetteEditTools") == "object"
 
 
 @pytest.mark.playwright
@@ -2445,11 +2484,11 @@ def test_bulk_insert_large_csv_file_upserts(page, datasette_server):
     dialog = page.locator("#row-edit-dialog")
     dialog.wait_for()
     # The import tools are only fetched for inserting multiple rows
-    assert page.evaluate("typeof runRowImport") == "undefined"
+    assert not page.evaluate(IMPORT_TOOLS_LOADED)
     dialog.locator(".row-edit-bulk-insert").click()
-    page.wait_for_function("typeof runRowImport === 'function'")
+    page.wait_for_function(IMPORT_TOOLS_LOADED)
     # Several batches, without needing a file of many megabytes
-    page.evaluate("IMPORT_BATCH_ROWS = 2500")
+    set_import_batch_rows(page, 2500)
 
     def rows(padding):
         return [f"existing,Updated by file,{padding}"] + [
@@ -2990,6 +3029,7 @@ def test_modal_lifecycle(page, datasette_server):
     from playwright.sync_api import expect
 
     page.goto(datasette_server)
+    expose_datasette_modal(page)
     page.evaluate(
         """() => {
             const trigger = document.createElement('button');
@@ -3100,6 +3140,7 @@ def test_modal_nested_escape_and_cleanup(page, datasette_server):
     field = dialog.locator('input[name="title"]')
     expect(field).to_be_visible()
     field.fill("Unsaved title")
+    expose_datasette_modal(page)
     page.evaluate("""() => {
         window.confirmations = [];
         DatasetteModal.confirm = options => {
@@ -3119,6 +3160,7 @@ def test_modal_nested_escape_and_cleanup(page, datasette_server):
     assert page.evaluate("confirmations") == ["Discard unsaved changes to this row?"]
 
     # A nested native modal closes independently, then returns focus to its field.
+    expose_datasette_modal(page)
     field.evaluate("""node => {
         node.focus();
         window.nestedModal = DatasetteModal.create();
@@ -3173,16 +3215,22 @@ def test_modal_consumers_dismiss_and_restore_focus(page, datasette_server, name)
         # Open through its public API with a real, focused page control.
         trigger = page.locator("details.actions-menu-links summary")
         trigger.focus()
-        page.evaluate(
-            "document.querySelector('column-chooser').open({columns: ['id', 'title'], selected: ['id']})"
-        )
+        page.evaluate("""async () => {
+            await import("datasette/column-chooser.js");
+            document.querySelector("column-chooser").open(
+                {columns: ["id", "title"], selected: ["id"]}
+            );
+        }""")
         dialog = page.locator("column-chooser dialog")
     elif name == "type":
         trigger = page.locator("details.actions-menu-links summary")
         trigger.focus()
-        page.evaluate(
-            "openSetColumnTypeDialog(document.querySelector('th[data-column=title]'))"
-        )
+        page.evaluate("""async () => {
+            const table = await import("datasette/table.js");
+            table.openSetColumnTypeDialog(
+                document.querySelector("th[data-column=title]")
+            );
+        }""")
         dialog = page.locator("#set-column-type-dialog")
     else:
         trigger = page.locator(".column-actions-mobile")
@@ -3204,6 +3252,7 @@ def test_modal_disconnect_cleans_up_pending_escape(page, datasette_server):
     from playwright.sync_api import expect
 
     page.goto(datasette_server)
+    expose_datasette_modal(page)
     page.evaluate("""() => {
         window.detachable = DatasetteModal.create();
         detachable.dialog.setAttribute('aria-label', 'Detachable');
@@ -3229,6 +3278,7 @@ def test_modal_disconnect_cleans_up_pending_escape(page, datasette_server):
 @pytest.mark.playwright
 def test_modal_before_close_can_return_a_promise(page, datasette_server):
     page.goto(datasette_server)
+    expose_datasette_modal(page)
     result = page.evaluate("""async () => {
         const modal = DatasetteModal.create();
         modal.dialog.innerHTML = "<button>Close</button>";
@@ -3432,6 +3482,7 @@ def test_modal_alert(page, datasette_server):
 
     native_prompts = record_native_prompts(page)
     page.goto(datasette_server)
+    expose_datasette_modal(page)
     page.evaluate("""() => {
         const trigger = document.createElement('button');
         trigger.id = 'alert-trigger';
@@ -3516,6 +3567,7 @@ def test_modal_alert_on_top_of_another_dialog(page, datasette_server):
     from playwright.sync_api import expect
 
     page.goto(datasette_server)
+    expose_datasette_modal(page)
     page.evaluate("""() => {
         window.outerModal = DatasetteModal.create();
         outerModal.dialog.id = 'outer-modal';
@@ -3534,7 +3586,7 @@ def test_modal_alert_on_top_of_another_dialog(page, datasette_server):
 
 
 @pytest.mark.playwright
-def test_edit_tools_load_failure_is_shown_in_page(page, datasette_server):
+def test_edit_tools_load_failure_is_shown_in_page(page, datasette_server, browser_name):
     from playwright.sync_api import expect
 
     native_prompts = record_native_prompts(page)
@@ -3544,16 +3596,26 @@ def test_edit_tools_load_failure_is_shown_in_page(page, datasette_server):
     edit_button.click()
     alert = page.locator("dialog.modal-alert-dialog[open]")
     expect(alert.locator(".modal-confirm-message")).to_have_text(
-        "Could not load the editing tools. Please try again."
+        "Could not load this feature. Check your connection, then try again or "
+        "reload the page."
     )
     expect(page.locator("#row-edit-dialog")).to_have_count(0)
     alert.locator(".modal-alert-ok").click()
     expect(alert).to_have_count(0)
     expect(edit_button).not_to_have_attribute("aria-busy", "true")
 
-    # Trying again works once the script can be loaded
     page.unroute("**/edit-tools.js*")
     edit_button.click()
+    if browser_name == "webkit":
+        # WebKit keeps the failed module for the life of the page, so the
+        # error is shown again until the page is reloaded
+        expect(alert.locator(".modal-confirm-message")).to_contain_text(
+            "Could not load this feature"
+        )
+        alert.locator(".modal-alert-ok").click()
+        page.reload()
+        page.locator('tr[data-row="1"] button[data-row-action="edit"]').click()
+    # Trying again works once the script can be loaded
     expect(page.locator("#row-edit-dialog")).to_be_visible()
     assert native_prompts == []
 
@@ -4186,13 +4248,13 @@ def test_column_statistics_percentiles_match_python(page, datasette_server):
     import statistics
 
     page.goto(datasette_server + "data/stats_demo")
-    # column-stats.js is only loaded on demand
-    page.evaluate("DatasetteColumnStats.load()")
-    sql = page.evaluate("""() => DatasetteColumnStats.sql.percentiles(
-        DatasetteColumnStats.sql.source("t", "v", null),
+    sql = page.evaluate("""async () => {
+        const { sql } = await import("datasette/column-stats.js");
+        return sql.percentiles(
+        sql.source("t", "v", null),
         '"v"',
         `typeof("v") in ('integer', 'real')`
-    )""")
+    )}""")
     rng = random.Random(0)
     values = [rng.gauss(50, 20) for _ in range(997)] + [
         rng.randint(0, 9) for _ in range(5)
@@ -4270,10 +4332,10 @@ def test_column_statistics_filter_links_and_typed_params(page, datasette_server)
 @pytest.mark.playwright
 def test_column_statistics_inline_params(page, datasette_server):
     page.goto(datasette_server + "data/stats_demo")
-    page.evaluate("DatasetteColumnStats.load()")
-    inline = """([sql, params]) => {
+    inline = """async ([sql, params]) => {
+        const stats = await import("datasette/column-stats.js");
         try {
-            return DatasetteColumnStats.sql.inlineParams(sql, params);
+            return stats.sql.inlineParams(sql, params);
         } catch (error) {
             return "Error: " + error.message;
         }
@@ -5060,6 +5122,83 @@ def test_export_data_dialog_on_row_page(page, datasette_server):
     expect(trigger).to_be_focused()
 
 
+def data_module(source):
+    return "data:text/javascript," + urllib.parse.quote(source)
+
+
+# Counts how often it is imported and called
+COUNTING_MODULE = data_module("""
+window.imports = (window.imports || 0) + 1;
+export default function (element, event) {
+  window.calls = (window.calls || []).concat([[element.id, event.type]]);
+}
+""")
+
+
+def add_module_button(page, module, attrs=""):
+    page.evaluate(
+        """([module, attrs]) => {
+            document.querySelector("h1").insertAdjacentHTML(
+                "afterend",
+                `<button type="button" id="lazy" ${attrs}>Lazy</button>`
+            );
+            document.querySelector("#lazy").dataset.dsModule = module;
+        }""",
+        [module, attrs],
+    )
+    return page.locator("#lazy")
+
+
+@pytest.mark.playwright
+def test_ds_module_imports_on_click(page, datasette_server):
+    page.goto(datasette_server + "fixtures")
+    button = add_module_button(page, COUNTING_MODULE)
+    button.focus()
+    # Focusing it starts the import, without calling the module
+    page.wait_for_function("window.imports === 1")
+    assert page.evaluate("window.calls") is None
+    button.click()
+    page.wait_for_function("window.calls && window.calls.length === 1")
+    button.click()
+    page.wait_for_function("window.calls.length === 2")
+    assert page.evaluate("[window.imports, window.calls]") == [
+        1,
+        [["lazy", "click"], ["lazy", "click"]],
+    ]
+    assert button.get_attribute("aria-busy") is None
+
+
+@pytest.mark.playwright
+def test_ds_module_preloads_on_hover(page, datasette_server):
+    page.goto(datasette_server + "fixtures")
+    add_module_button(page, COUNTING_MODULE).hover()
+    page.wait_for_function("window.imports === 1")
+    assert page.evaluate("window.calls") is None
+
+
+@pytest.mark.playwright
+def test_ds_module_shows_an_error_if_it_cannot_load(page, datasette_server):
+    from playwright.sync_api import expect
+
+    page.goto(datasette_server + "fixtures")
+    add_module_button(page, "datasette/does-not-exist.js").click()
+    alert = page.get_by_role("alertdialog")
+    expect(alert).to_contain_text("Could not load this feature")
+
+
+@pytest.mark.playwright
+def test_ds_module_link_is_followed_if_it_cannot_load(page, datasette_server):
+    page.goto(datasette_server + "fixtures")
+    page.evaluate("""() => {
+        document.querySelector("h1").insertAdjacentHTML(
+            "afterend",
+            '<a id="lazy" href="/fixtures/facetable" data-ds-module="datasette/nope.js">Go</a>'
+        );
+    }""")
+    page.locator("#lazy").click()
+    page.wait_for_url(re.compile(r"/fixtures/facetable$"))
+
+
 @pytest.mark.playwright
 def test_export_data_dialog_loads_its_script_on_first_open(page, datasette_server):
     from playwright.sync_api import expect
@@ -5141,6 +5280,43 @@ def test_export_data_dialog_without_javascript(browser, datasette_server):
         assert page.locator("body").inner_text().startswith("pk\tcreated")
     finally:
         context.close()
+
+
+@pytest.mark.playwright
+def test_sql_editor_format_sql(page, datasette_server):
+    from playwright.sync_api import expect
+
+    formatter_requests = []
+    page.on(
+        "request",
+        lambda request: (
+            formatter_requests.append(request.url)
+            if "sql-formatter" in request.url
+            else None
+        ),
+    )
+    page.goto(datasette_server + "fixtures/-/query?sql=select+1+as+a,+2+as+b")
+    editor = page.locator(".cm-content")
+    expect(editor).to_have_text("select 1 as a, 2 as b")
+    page.wait_for_load_state("networkidle")
+    # The formatter is only loaded when it is used
+    assert formatter_requests == []
+    page.get_by_role("button", name="Format SQL").click()
+    page.wait_for_function(
+        "window.editor.state.doc.toString() === 'select\\n  1 as a,\\n  2 as b'"
+    )
+    assert len(formatter_requests) == 1
+
+
+@pytest.mark.playwright
+def test_read_only_sql_format_sql(page, datasette_server):
+    from playwright.sync_api import expect
+
+    page.goto(datasette_server + "data/project_titles")
+    sql = page.locator("pre#sql-query")
+    expect(sql).to_have_text("select title from projects")
+    page.get_by_role("button", name="Format SQL").click()
+    expect(sql).to_have_text("select\n  title\nfrom\n  projects")
 
 
 TEXT_CONTROL_FONT_SIZES_JS = """
@@ -5284,9 +5460,10 @@ def test_column_statistics_limits_concurrent_queries(page, datasette_server):
     def calls():
         return page.evaluate("queryCalls.map(call => call.sql)")
 
-    page.evaluate(
-        "openColumnStatistics(document.querySelector('th[data-column=score]'))"
-    )
+    page.evaluate("""async () => {
+        const table = await import("datasette/table.js");
+        table.openColumnStatistics(document.querySelector("th[data-column=score]"));
+    }""")
     page.wait_for_function("queryCalls.length === 1")
     assert "count(distinct" in calls()[0]
     page.evaluate("""queryCalls[0].finish([{
@@ -5422,14 +5599,14 @@ def test_column_statistics_script_loads_on_first_open(
         "request",
         lambda request: (
             script_requests.append(request.url)
-            if "/column-stats.js" in request.url
+            if "/column-stats." in request.url
             else None
         ),
     )
     page.goto(datasette_server + path)
     page.wait_for_load_state("networkidle")
-    # The column menus are ready, but the dialog's script is not loaded yet
-    assert page.evaluate("typeof DatasetteColumnStats.sql") == "undefined"
+    # The column menus are ready, but the dialog's script and styles are not
+    # loaded yet
     assert script_requests == []
     trigger = page.locator(trigger_selector)
     trigger.click()
@@ -5437,14 +5614,29 @@ def test_column_statistics_script_loads_on_first_open(
     dialog = page.locator("#column-stats-dialog")
     page.locator('#column-stats-dialog[data-loading="false"]').wait_for()
     expect(dialog.get_by_role("tab", selected=True)).to_contain_text(column)
-    assert len(script_requests) == 1
-    # Opening it again does not load the script a second time
+    assert sorted(url.split("?")[0].rsplit("/", 1)[1] for url in script_requests) == [
+        "column-stats.css",
+        "column-stats.js",
+    ]
+    # Its stylesheet goes right after app.css, before any custom CSS
+    assert (
+        page.evaluate("""() => [...document.querySelectorAll(
+        'link[rel=stylesheet]')].slice(0, 2).map(
+        link => new URL(link.href).pathname)""")
+        == [
+            "/-/static/app.css",
+            "/-/static/column-stats.css",
+        ]
+    )
+    # column-stats.css sets its width
+    assert dialog.evaluate("node => getComputedStyle(node).width") == "720px"
+    # Opening it again does not load anything a second time
     page.keyboard.press("Escape")
     expect(trigger).to_be_focused()
     trigger.click()
     page.get_by_role("menuitem", name="Column statistics", exact=True).click()
     expect(dialog).to_be_visible()
-    assert len(script_requests) == 1
+    assert len(script_requests) == 2
     assert page_errors == []
 
 
@@ -6781,7 +6973,9 @@ def test_m2m_edit_dialog_cannot_stage_a_hidden_link(page, m2m_server):
 
     # Every staged link is checked at save, not just an open form: a link
     # whose form was never confirmed stops the save and gets its form
-    page.evaluate("""() => {
+    page.evaluate("""async () => {
+        const { rowEditDialogState } = await import("datasette/edit-tools-rows.js");
+        const { m2mStageAdd } = await import("datasette/edit-tools-links.js");
         const item = rowEditDialogState.m2mEditors.find(
             (item) => item.relation.junction === "movie_crew"
         );
@@ -10135,7 +10329,7 @@ def test_chosen_columns_are_remembered(page, datasette_server):
     default = _shown_columns(page)
     assert default == ["id", "title", "metadata", "logo", "notes", "score"]
     # Nothing to reset yet
-    page.evaluate("openColumnChooser()")
+    open_column_chooser(page)
     dialog = page.locator("column-chooser dialog")
     expect(dialog).to_be_visible()
     expect(dialog.get_by_role("button", name="Reset to default")).to_be_hidden()
@@ -10216,7 +10410,7 @@ def test_reset_and_column_menu_update_remembered_columns(page, datasette_server)
         '["title","metadata","logo","score"]'
     )
     # Reset to default forgets them
-    page.evaluate("openColumnChooser()")
+    open_column_chooser(page)
     dialog = page.locator("column-chooser dialog")
     dialog.get_by_role("button", name="Reset to default").click()
     expect(page).to_have_url(table_url)

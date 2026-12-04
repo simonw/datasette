@@ -1,0 +1,22 @@
+{#- Jump to: navigation-search.js defines this element the first time it is
+    used. The Jump to menu item loads it with data-ds-module. #}
+<navigation-search url="{{ urls.path("/-/jump") }}"></navigation-search>
+<script type="module">
+// Pressing / opens Jump to, unless something you type into has the focus
+document.addEventListener("keydown", async (event) => {
+  const active = document.activeElement;
+  if (
+    event.key !== "/" ||
+    event.defaultPrevented ||
+    (active &&
+      (active.tagName === "INPUT" ||
+        active.tagName === "TEXTAREA" ||
+        active.isContentEditable))
+  ) {
+    return;
+  }
+  event.preventDefault();
+  const { default: openJumpTo } = await import("datasette/navigation-search.js");
+  openJumpTo();
+});
+</script>

@@ -14,6 +14,8 @@
 // - createImportProgressPanel() is the progress bar and those questions
 
 // How much of a file is read at a time
+import { _E, rowMutationRequestError } from "datasette/edit-tools.js";
+
 var IMPORT_CHUNK_BYTES = 1024 * 1024;
 // How much of the start of a file a preview reads, the most rows that
 // column types are detected from and the most rows a preview shows
@@ -24,6 +26,11 @@ var IMPORT_PREVIEW_ROWS = 100;
 // this many rows
 var IMPORT_BATCH_CHARS = 1000000;
 var IMPORT_BATCH_ROWS = 20000;
+
+// For tests, to send several batches without needing megabytes of data
+function setImportBatchRows(rows) {
+  IMPORT_BATCH_ROWS = rows;
+}
 // A file up to this size is put in the dialog's textarea, where it can be
 // edited. A larger one is kept as a file.
 var IMPORT_TEXTAREA_MAX_BYTES = 1024 * 1024;
@@ -876,3 +883,25 @@ function warnBeforeLeavingDuringImport() {
     window.removeEventListener("beforeunload", handler);
   };
 }
+
+export {
+  arrayImportSource,
+  createDelimitedParser,
+  createImportProgressPanel,
+  delimitedImportSource,
+  IMPORT_JSON_MAX_BYTES,
+  IMPORT_PREVIEW_ROWS,
+  IMPORT_SAMPLE_BYTES,
+  IMPORT_SAMPLE_ROWS,
+  IMPORT_TEXTAREA_MAX_BYTES,
+  importBytesText,
+  importMaxRowChars,
+  importNumberText,
+  importRowsText,
+  importTextLooksLikeJson,
+  parseImportSample,
+  readImportSample,
+  runRowImport,
+  setImportBatchRows,
+  warnBeforeLeavingDuringImport,
+};

@@ -14,6 +14,69 @@ There are no limitations on what this JavaScript can do. It is executed directly
 .. warning::
     Custom JavaScript has security implications, especially for authenticated Datasette instances where the JavaScript might run in the context of the authenticated user. It's important to carefully review any JavaScript you run in your Datasette instance.
 
+.. _javascript_modules:
+
+JavaScript modules
+------------------
+
+Datasette's own JavaScript is written as `JavaScript modules <https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Modules>`__, and plugins are encouraged to do the same.
+
+Every page includes an `import map <https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/script/type/importmap>`__ that gives each JavaScript and CSS file in Datasette's static directory, and in the ``static/`` directory of each installed plugin, a name that resolves to that file's cache-busted URL. Modules should import those files using their names:
+
+.. code-block:: javascript
+
+    import { something } from "datasette-your-plugin/helpers.js";
+
+Datasette's files are named ``datasette/FILENAME`` and a plugin's files are named ``PLUGIN-NAME/PATH``. Relative imports between a plugin's own modules, such as ``import "./helpers.js"``, resolve to the same cache-busted URLs. See :ref:`datasette_import_map` for details.
+
+Datasette sends files requested using those URLs with a ``Cache-Control`` header that lets browsers cache them indefinitely, so a module that is imported this way is only downloaded again once it has changed.
+
+.. _javascript_data_ds_module:
+
+Loading JavaScript when it is needed
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+JavaScript that is only used once someone clicks something, such as the code for a dialog, does not need to be loaded with the page. Add a ``data-ds-module`` attribute naming a module to the element that is clicked:
+
+.. code-block:: html
+
+    <button type="button" data-ds-module="datasette-your-plugin/dialog.js">
+      Open dialog
+    </button>
+
+The first time that element is clicked, Datasette imports the module and calls its default export, passing the element and the click event:
+
+.. code-block:: javascript
+
+    // datasette_your_plugin/static/dialog.js
+    import { helper } from "./helpers.js";
+
+    export default function open(button, event) {
+        // Show the dialog
+    }
+
+Later clicks call the same function again, without importing the module a second time. Datasette starts importing the module as soon as the pointer moves over the element or it gets the keyboard focus, so it has usually loaded by the time the click happens. Modules loaded this way should not do anything when they are imported apart from defining things, since they can be imported without being used.
+
+If the module cannot be loaded, a link with a ``data-ds-module`` attribute is followed and a button with a ``commandfor`` attribute runs its command, as they would if JavaScript was not available. Otherwise Datasette shows an error message. The next click tries again, but Safari remembers a module that failed to load, or one that imports a module that failed to load, until the page is reloaded.
+
+.. _javascript_load_stylesheet:
+
+Loading CSS when it is needed
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+CSS that is only used by something loaded this way, such as a dialog, can be loaded at the same time using ``loadStylesheet()`` from Datasette's ``stylesheets.js`` module. Pass it the stylesheet's name from the import map. It returns a promise that resolves once the stylesheet has loaded, so wait for it before showing what it styles:
+
+.. code-block:: javascript
+
+    import { loadStylesheet } from "datasette/stylesheets.js";
+
+    export default async function open(button) {
+        await loadStylesheet("datasette-your-plugin/dialog.css");
+        // Show the dialog
+    }
+
+Each stylesheet is only added to the page once. It goes after Datasette's own stylesheets, but before any stylesheets added using :ref:`extra_css_urls <plugin_hook_extra_css_urls>`, so custom CSS can still override it.
+
 .. _javascript_datasette_init:
 
 The datasette_init event
@@ -529,12 +592,26 @@ Reusable modal dialogs
 
 Plugins can use ``DatasetteModal`` to create dialogs with the same appearance and keyboard behavior as Datasette's built-in dialogs. The component provides a native modal dialog, shared styles, Escape and backdrop dismissal, busy-state dismissal guards and focus restoration.
 
+``DatasetteModal`` is exported by Datasette's ``modal.js`` :ref:`module <javascript_modules>`:
+
+.. code-block:: javascript
+
+    import { DatasetteModal } from "datasette/modal.js";
+
+JavaScript that is not a module can import it using ``import()``:
+
+.. code-block:: javascript
+
+    const { DatasetteModal } = await import("datasette/modal.js");
+
+Importing ``modal.js`` also defines the ``<datasette-modal>`` element, so import it before adding a ``<datasette-modal>`` to the page yourself.
+
 Creating a dialog
 ~~~~~~~~~~~~~~~~~
 
 ``DatasetteModal.create()`` returns a detached ``<datasette-modal>`` element containing a native ``<dialog>``. Access that native element through ``modal.dialog``. Populate its content before appending the wrapper to the page, then call ``modal.show()`` to open it.
 
-This example uses the :ref:`datasette_init event <javascript_datasette_init>` to add a button that opens a dialog:
+This example module uses the :ref:`datasette_init event <javascript_datasette_init>` to add a button that opens a dialog:
 
 .. literalinclude:: shots/modal-example.js
    :language: javascript

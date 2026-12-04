@@ -547,6 +547,7 @@ class RowView(BaseView):
                     "aria-label": f"Edit row {row_action_label}",
                     "data-row": row_path,
                     "data-row-action": "edit",
+                    "data-ds-module": "datasette/edit-tools-rows.js",
                 }
                 if row_label:
                     attrs["data-row-label"] = row_label
@@ -563,6 +564,7 @@ class RowView(BaseView):
                     "aria-label": f"Delete row {row_action_label}",
                     "data-row": row_path,
                     "data-row-action": "delete",
+                    "data-ds-module": "datasette/edit-tools-delete.js",
                 }
                 if row_label:
                     attrs["data-row-label"] = row_label

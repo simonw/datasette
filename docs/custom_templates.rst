@@ -138,6 +138,16 @@ adding a content hash:
 
     <link rel="stylesheet" href="{{ urls.path('/assets/styles.css') }}">
 
+Datasette's ``base.html`` template uses the ``import_map()`` template function to
+add an :ref:`import map <javascript_modules>` to every page, so that
+JavaScript modules can import Datasette's and plugins' static files by name. A
+custom template that does not extend ``base.html`` but loads those modules
+should include it too:
+
+.. code-block:: html+jinja
+
+    <script type="importmap">{{ import_map()|tojson }}</script>
+
 Serving files from a directory
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -365,7 +375,7 @@ Every column of the default table is in ``table_columns``, in the order it shows
 
 On the row page, the many-to-many relationships and the tables that point at the row are the ``sections`` of ``related_rows`` - see :ref:`template_context`.
 
-The stable hooks for styling or scripting this markup are the ``relationship-col``, ``m2m-col`` and ``m2m-col-NAME`` classes, the ``data-m2m="NAME"`` attribute and the ``junction_url`` of each relationship. The rest of the markup and CSS for relationships is internal and may change in any release: the pill elements and their classes, the ``--m2m-*`` CSS custom properties, the functions on ``window.datasetteEditTools`` and the attributes and properties that relationship editing adds to ``<datasette-autocomplete>``.
+The stable hooks for styling or scripting this markup are the ``relationship-col``, ``m2m-col`` and ``m2m-col-NAME`` classes, the ``data-m2m="NAME"`` attribute and the ``junction_url`` of each relationship. The rest of the markup and CSS for relationships is internal and may change in any release: the pill elements and their classes, the ``--m2m-*`` CSS custom properties, the editing dialogs' JavaScript modules and the attributes and properties that relationship editing adds to ``<datasette-autocomplete>``.
 
 If your custom table template should support Datasette's row editing UI, include
 ``data-row="{{ row.row_path }}"`` on the outer element that represents each row.

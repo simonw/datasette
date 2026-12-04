@@ -1,3 +1,7 @@
+// Defines the <datasette-modal> element this uses
+import "datasette/modal.js";
+import * as recentItems from "datasette/recent.js";
+
 let navigationSearchInstanceCounter = 0;
 
 class NavigationSearch extends HTMLElement {
@@ -64,25 +68,6 @@ class NavigationSearch extends HTMLElement {
     const closeButton = this.querySelector(".close-search");
     const resultsContainer = this.querySelector(".results-container");
 
-    // Global keyboard listener for "/"
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "/" && !this.isInputFocused() && !dialog.open) {
-        e.preventDefault();
-        this.openMenu();
-      }
-    });
-
-    document.addEventListener("click", (e) => {
-      const trigger = e.target.closest("[data-navigation-search-open]");
-      if (trigger) {
-        e.preventDefault();
-        const details = trigger.closest("details");
-        const restoreTarget = details?.querySelector("summary") || trigger;
-        details?.removeAttribute("open");
-        this.openMenu(restoreTarget);
-      }
-    });
-
     // Input event
     input.addEventListener("input", (e) => {
       this.handleSearch(e.target.value);
@@ -128,16 +113,6 @@ class NavigationSearch extends HTMLElement {
 
     // Initial load
     this.loadInitialData();
-  }
-
-  isInputFocused() {
-    const activeElement = document.activeElement;
-    return (
-      activeElement &&
-      (activeElement.tagName === "INPUT" ||
-        activeElement.tagName === "TEXTAREA" ||
-        activeElement.isContentEditable)
-    );
   }
 
   setElementAttribute(element, name, value) {
@@ -307,15 +282,11 @@ class NavigationSearch extends HTMLElement {
   // Recent items come from the visit history kept by recent.js, which
   // records every table, view, query and database page you open.
   loadRecentItems() {
-    const recent = window.datasetteRecent;
-    if (!recent || typeof recent.list !== "function") {
-      return [];
-    }
-    return recent.list({ limit: 5 }).map((item) => ({
+    return recentItems.list({ limit: 5 }).map((item) => ({
       name:
         item.type === "database"
-          ? recent.label(item)
-          : `${item.database}: ${recent.label(item)}`,
+          ? recentItems.label(item)
+          : `${item.database}: ${recentItems.label(item)}`,
       display_name: "",
       url: item.url,
       type: item.type,
@@ -324,9 +295,7 @@ class NavigationSearch extends HTMLElement {
   }
 
   clearRecentItems() {
-    if (window.datasetteRecent) {
-      window.datasetteRecent.clear();
-    }
+    recentItems.clear();
     this.renderResults();
     this.setStatus("Recent items cleared.");
   }
@@ -556,3 +525,13 @@ class NavigationSearch extends HTMLElement {
 
 // Register the custom element
 customElements.define("navigation-search", NavigationSearch);
+
+// Opens the page's Jump to dialog. ds-module.js calls this when the Jump to
+// menu item is clicked, passing that item, and _navigation_search.html when
+// / is pressed.
+export default function openJumpTo(trigger) {
+  const search = document.querySelector("navigation-search");
+  const details = trigger?.closest("details");
+  details?.removeAttribute("open");
+  search.openMenu(details?.querySelector("summary") || trigger);
+}

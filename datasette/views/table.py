@@ -892,14 +892,16 @@ async def display_columns_and_rows(
                     row_actions.append(
                         '<button type="button" class="row-inline-action row-inline-action-edit" '
                         f'aria-label="Edit row {markupsafe.escape(row_action_label)}" title="Edit row" '
-                        'data-row-action="edit">'
+                        'data-row-action="edit" '
+                        'data-ds-module="datasette/edit-tools-rows.js">'
                         f"{edit_icon}</button>"
                     )
                 if row_action_permissions.get("delete-row"):
                     row_actions.append(
                         '<button type="button" class="row-inline-action row-inline-action-delete" '
                         f'aria-label="Delete row {markupsafe.escape(row_action_label)}" title="Delete row" '
-                        'data-row-action="delete">'
+                        'data-row-action="delete" '
+                        'data-ds-module="datasette/edit-tools-delete.js">'
                         f"{delete_icon}</button>"
                     )
                 if row_actions:

@@ -431,13 +431,13 @@ a:link {
 	text-decoration: underline;
 }
 a:visited {
-	color: #54AC8E;
+	color: #4B2F78;
 	text-decoration: underline;
 }
 a:hover,
 a:focus,
 a:active  {
-	color: #67C98D;
+	color: #1F2328;
 	text-decoration: underline;
 }
 
@@ -579,7 +579,7 @@ button.button-as-link {
 }
 button.button-as-link:hover,
 button.button-as-link:focus {
-	color: #67C98D;
+	color: #1F2328;
 }
 
 code,
@@ -663,8 +663,8 @@ footer.ft .button-as-link:focus,
 header.hd a:hover,
 header.hd a:focus,
 header.hd a:active,
-button.button-as-link:hover,
-button.button-as-link:focus {
+header.hd .button-as-link:hover,
+header.hd .button-as-link:focus {
 	color: rgba(255,255,244,1);
 }
 
@@ -854,7 +854,7 @@ table.rows-and-columns {
     --card: #ffffff;
     --slate: #536978;
     --link: #276890;
-    --link-visited: #2d7a62;
+    --link-visited: #4B2F78;
     /* #f3f8ff over white, but translucent so the scroll-edge shadows
        still show through on the hovered row. */
     --row-hover: rgba(0, 110, 255, 0.047);
@@ -889,7 +889,7 @@ table.rows-and-columns td em.row-link-empty {
     font-style: italic;
 }
 /* Links keep Datasette's colour and its no-underline table style, with an
-   underline on hover. Visited is darkened from #54AC8E to pass AA. */
+   underline on hover. */
 table.rows-and-columns td a:link {
     color: var(--link);
     text-decoration: none;
@@ -6902,7 +6902,7 @@ button.column-menu-trigger[aria-expanded="true"] {
     --rule: #d8e6f5;
     --muted: #6b6b6b;
     --link: #276890;
-    --link-visited: #2d7a62;
+    --link-visited: #4B2F78;
     --accent: #1a56db;
     box-sizing: border-box;
     max-width: 60rem;

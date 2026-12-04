@@ -337,7 +337,7 @@ Default: ``on``
 
 .. [[[end]]]
 
-Should users be able to download the original SQLite database using a link on the database index page? Databases can only be downloaded if they are served in immutable mode and not in-memory. If downloading is unavailable for either of these reasons, the download link is hidden even if ``default_allow_download`` is on. To disable database downloads, use the following::
+Should users be able to download the original SQLite database using a link on the database index page? Databases can only be downloaded if they are served in immutable mode and not in-memory. If downloading is unavailable for either of these reasons, the download link is hidden even if ``default_allow_download`` is on. Database downloads support HTTP ``Range`` requests, so an interrupted download of a large database can be resumed. To disable database downloads, use the following::
 
     datasette mydatabase.db --setting default_allow_download off
 

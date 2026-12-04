@@ -36,6 +36,7 @@ from datasette.utils.asgi import (
     NotFound,
     Response,
     etag_matches,
+    if_range_matches,
 )
 from datasette.write_sql import QueryWriteRejected
 
@@ -579,17 +580,25 @@ async def database_download(request, datasette):
     filepath = db.path
     headers = {}
     datasette.add_cors_headers(request, headers)
+    etag = None
     if db.hash:
         etag = f'"{db.hash}"'
         headers["Etag"] = etag
         # Has user seen this already?
         if etag_matches(request.headers.get("if-none-match"), etag):
             return Response("", status=304, headers=headers)
+    # Only immutable databases can be downloaded, so a client can safely
+    # resume an interrupted download with a Range request
+    headers["Accept-Ranges"] = "bytes"
+    range_header = request.headers.get("range")
+    if not if_range_matches(request.headers.get("if-range"), etag):
+        range_header = None
     return AsgiFileDownload(
         filepath,
         filename=os.path.basename(filepath),
         content_type="application/octet-stream",
         headers=headers,
+        range_header=range_header,
     )
 
 

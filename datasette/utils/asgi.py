@@ -446,33 +446,111 @@ async def asgi_start(send, status, *, headers=None, content_type="text/plain"):
     )
 
 
+class RangeNotSatisfiable(Exception):
+    pass
+
+
+_BYTE_RANGE_RE = re.compile(r"\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*", re.IGNORECASE)
+
+
+def parse_byte_range(range_header, size):
+    """
+    Parse a Range request header for a file that is ``size`` bytes long.
+
+    Returns an inclusive ``(start, end)`` tuple, or ``None`` if the header
+    should be ignored and the whole file served: it is missing or malformed,
+    uses a unit other than bytes, or asks for more than one range (a server
+    may answer any of those with a normal 200 response). Raises
+    ``RangeNotSatisfiable`` if the range starts beyond the end of the file.
+    """
+    if not range_header:
+        return None
+    match = _BYTE_RANGE_RE.fullmatch(range_header)
+    if not match:
+        return None
+    first, last = match.groups()
+    if not first and not last:
+        return None
+    if not first:
+        # bytes=-N means the final N bytes
+        suffix_length = int(last)
+        if suffix_length == 0 or size == 0:
+            raise RangeNotSatisfiable()
+        return max(0, size - suffix_length), size - 1
+    start = int(first)
+    if last and int(last) < start:
+        return None
+    if start >= size:
+        raise RangeNotSatisfiable()
+    end = min(int(last), size - 1) if last else size - 1
+    return start, end
+
+
+def if_range_matches(if_range, etag):
+    """
+    Should a Range header be honored, given the request's If-Range header?
+
+    If-Range holds an ETag or a date. Only an exact match against a strong
+    ETag counts; Datasette sends no Last-Modified header, so a date never
+    matches and the whole file is served instead.
+    """
+    if not if_range:
+        return True
+    if not etag or etag.startswith("W/"):
+        return False
+    return if_range.strip() == etag
+
+
 async def asgi_send_file(
-    send, filepath, filename=None, *, content_type=None, chunk_size=4096, headers=None
+    send,
+    filepath,
+    filename=None,
+    *,
+    content_type=None,
+    chunk_size=4096,
+    headers=None,
+    range_header=None,
 ):
     headers = headers or {}
     if filename:
         headers["content-disposition"] = f'attachment; filename="{filename}"'
 
-    first = True
-    headers["content-length"] = str((await aiofiles.os.stat(str(filepath))).st_size)
+    size = (await aiofiles.os.stat(str(filepath))).st_size
+    status = 200
+    start, length = 0, size
+    try:
+        byte_range = parse_byte_range(range_header, size)
+    except RangeNotSatisfiable:
+        headers["content-range"] = f"bytes */{size}"
+        await asgi_send(send, "416: Range not satisfiable", 416, headers=headers)
+        return
+    if byte_range:
+        start, end = byte_range
+        length = end - start + 1
+        status = 206
+        headers["content-range"] = f"bytes {start}-{end}/{size}"
+    headers["content-length"] = str(length)
+
     async with aiofiles.open(str(filepath), mode="rb") as fp:
-        if first:
-            await asgi_start(
-                send,
-                200,
-                headers=headers,
-                content_type=content_type
-                or guess_type(str(filepath))[0]
-                or "text/plain",
-            )
-            first = False
-        more_body = True
-        while more_body:
-            chunk = await fp.read(chunk_size)
-            more_body = len(chunk) == chunk_size
+        await asgi_start(
+            send,
+            status,
+            headers=headers,
+            content_type=content_type or guess_type(str(filepath))[0] or "text/plain",
+        )
+        if start:
+            await fp.seek(start)
+        remaining = length
+        while True:
+            chunk = await fp.read(min(chunk_size, remaining)) if remaining else b""
+            remaining -= len(chunk)
+            # Stop early if the file shrank after it was measured
+            more_body = bool(chunk) and remaining > 0
             await send(
                 {"type": "http.response.body", "body": chunk, "more_body": more_body}
             )
+            if not more_body:
+                break
 
 
 HASHED_STATIC_CACHE_CONTROL = "max-age=31536000, immutable, public"
@@ -535,8 +613,16 @@ def asgi_static(root_path, *, chunk_size=4096, headers=None, content_type=None):
             headers["ETag"] = etag
             if etag_matches(request.headers.get("if-none-match"), etag):
                 return await asgi_send(send, "", 304, headers=headers)
+            headers["Accept-Ranges"] = "bytes"
+            range_header = request.headers.get("range")
+            if not if_range_matches(request.headers.get("if-range"), etag):
+                range_header = None
             await asgi_send_file(
-                send, full_path, chunk_size=chunk_size, headers=headers
+                send,
+                full_path,
+                chunk_size=chunk_size,
+                headers=headers,
+                range_header=range_header,
             )
         except FileNotFoundError:
             await asgi_send_html(send, "404: File not found", 404)
@@ -716,11 +802,13 @@ class AsgiFileDownload:
         *,
         content_type="application/octet-stream",
         headers=None,
+        range_header=None,
     ):
         self.headers = headers or {}
         self.filepath = filepath
         self.filename = filename
         self.content_type = content_type
+        self.range_header = range_header
 
     async def asgi_send(self, send):
         return await asgi_send_file(
@@ -729,6 +817,7 @@ class AsgiFileDownload:
             filename=self.filename,
             content_type=self.content_type,
             headers=self.headers,
+            range_header=self.range_header,
         )
 
 

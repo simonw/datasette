@@ -59,11 +59,10 @@ function ensureExtractDialog() {
             <p class="extract-problem extract-columns-problem" hidden></p>
           </fieldset>
           <fieldset class="extract-field extract-target">
-            <legend>Extract into</legend>
+            <legend class="extract-target-label">New table name</legend>
             <input class="extract-input extract-table-name" type="text" aria-label="Name of the new table" placeholder="new table name" autocomplete="off" autocapitalize="off" spellcheck="false">
             <div class="extract-existing" hidden>
               <span class="extract-existing-name"></span>
-              <span class="extract-existing-note">existing table</span>
               <button type="button" class="extract-existing-clear">New table instead</button>
             </div>
             <p class="extract-problem extract-table-problem" hidden></p>
@@ -108,6 +107,7 @@ function ensureExtractDialog() {
     columnList: dialog.querySelector(".extract-column-list"),
     columnsProblem: dialog.querySelector(".extract-columns-problem"),
     tableInput: dialog.querySelector(".extract-table-name"),
+    targetLabel: dialog.querySelector(".extract-target-label"),
     existingBox: dialog.querySelector(".extract-existing"),
     existingName: dialog.querySelector(".extract-existing-name"),
     existingClear: dialog.querySelector(".extract-existing-clear"),
@@ -371,6 +371,11 @@ function extractSetMode(state, mode, suggestion) {
   state.tableInput.hidden = existing;
   state.existingBox.hidden = !existing;
   state.existingName.textContent = existing ? suggestion.table : "";
+  // The label says what the control under it holds, since the name of a
+  // new table is filled in and so hides any placeholder
+  state.targetLabel.textContent = existing
+    ? "Existing table"
+    : "New table name";
   Array.from(state.columnList.querySelectorAll(".extract-column-row")).forEach(
     function (row) {
       row.querySelector(".extract-column-rename").hidden = existing;

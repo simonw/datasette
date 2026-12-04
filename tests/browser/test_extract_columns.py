@@ -22,6 +22,7 @@ def test_extract_columns_flow(page, datasette_server):
     dialog.locator('li[data-column="notes"] input[type=checkbox]').check()
     table_name = dialog.locator(".extract-table-name")
     fk_column = dialog.locator(".extract-fk-column")
+    expect(dialog.locator(".extract-target-label")).to_have_text("New table name")
     expect(table_name).to_have_value("notes")
     expect(fk_column).to_have_value("notes_id")
     expect(save).to_be_enabled()
@@ -118,6 +119,7 @@ def test_extract_columns_into_existing_table(page, datasette_server):
     expect(suggestions).to_have_attribute("aria-pressed", "true")
     expect(table_name).to_be_hidden()
     expect(dialog.locator(".extract-existing-name")).to_have_text("logos")
+    expect(dialog.locator(".extract-target-label")).to_have_text("Existing table")
     expect(dialog.locator(".extract-table-problem")).to_be_hidden()
 
     # The values go into the column of its unique key, and the foreign key

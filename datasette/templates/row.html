@@ -6,10 +6,6 @@
 {{- super() -}}
 {% if row_mutation_ui %}
 <script>window._datasetteTableData = {{ table_page_data|tojson }};</script>
-{#- The row edit dialog searches the other table to add many-to-many links #}
-{% if table_page_data.foreignKeys or related_rows.sections|selectattr("kind", "equalto", "m2m")|selectattr("can_add")|list %}
-<script type="module" src="{{ static('autocomplete.js') }}"></script>
-{% endif %}
 {#- The editing dialogs are loaded with data-ds-module when their buttons are clicked #}
 <script type="module" src="{{ static('json-column-field.js') }}"></script>
 {% endif %}

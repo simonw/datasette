@@ -4,6 +4,8 @@
 // and which builds its forms with the field functions here. See the notes
 // in edit-tools.js.
 
+// Defines the <datasette-autocomplete> element this uses
+import "datasette/autocomplete.js";
 import { DatasetteModal } from "datasette/modal.js";
 import {
   _E,

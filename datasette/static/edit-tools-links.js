@@ -10,6 +10,8 @@
 // changes with the row, as the m2m key of the row update or insert request,
 // {"<name>": {"add", "update", "remove"}}, so they are saved together.
 
+// Defines the <datasette-autocomplete> element this uses
+import "datasette/autocomplete.js";
 import {
   _E,
   m2mFetchJson,

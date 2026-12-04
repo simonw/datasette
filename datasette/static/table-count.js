@@ -1,4 +1,5 @@
-// The table page's row count, see countTableRows()
+// The table page's row count, see countTableRows(). The "count all" button
+// loads this module with data-ds-module, and the export dialog imports it.
 
 var tableCount = null;
 
@@ -36,5 +37,21 @@ function showTableCount(count) {
   var button = document.querySelector(".count-all");
   if (button) {
     button.remove();
+  }
+}
+
+// Called by ds-module.js when the "count all" button is clicked
+export default async function (button) {
+  var error = document.querySelector(".count-error");
+  button.disabled = true;
+  button.textContent = "Counting…";
+  error.textContent = "";
+  try {
+    // showTableCount() updates the header and removes this button
+    await countTableRows(button.dataset.countUrl);
+  } catch (ex) {
+    error.textContent = ex.message || "Count failed";
+    button.disabled = false;
+    button.textContent = "count all";
   }
 }

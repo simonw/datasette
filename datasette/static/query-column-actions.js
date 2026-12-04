@@ -1,6 +1,6 @@
 // Column action menus for query results, on SQL query and stored query pages.
 //
-// On table pages the "Column statistics" item lives in table.js's column
+// On table pages the "Column statistics" item lives in column-menu.js's column
 // menu. Query results have no other column actions, so this gives each
 // result column a cog menu with just that item, plus a button for narrow
 // screens where the table headers are hidden. column-stats.js, which builds

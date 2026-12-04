@@ -625,8 +625,8 @@ def upsert_item_row(datasette_server, pk):
 
 def open_column_chooser(page):
     page.evaluate("""async () => {
-        const table = await import("datasette/table.js");
-        await table.openColumnChooser();
+        const columns = await import("datasette/table-columns.js");
+        await columns.openColumnChooser();
     }""")
 
 
@@ -2217,6 +2217,110 @@ def test_column_chooser_selection_and_drag_in_document(page, datasette_server):
     assert page.evaluate("appliedColumns") == ["notes", "score", "title"]
 
 
+def _script_names(requests):
+    return sorted(
+        {
+            url.split("?")[0].rsplit("/", 1)[1]
+            for url in requests
+            if url.split("?")[0].endswith(".js")
+        }
+    )
+
+
+# What a table page loads before anything on it is used
+TABLE_PAGE_SCRIPTS = [
+    "copy-button.js",
+    "datasette-manager.js",
+    "ds-module.js",
+    "json-column-field.js",
+    "menus.js",
+    "recent.js",
+    "table-layout.js",
+    "table.js",
+]
+
+
+@pytest.mark.playwright
+def test_table_page_loads_javascript_when_it_is_needed(page, datasette_server):
+    from playwright.sync_api import expect
+
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
+    page.goto(f"{datasette_server}data/projects")
+    page.wait_for_load_state("networkidle")
+    assert _script_names(requests) == TABLE_PAGE_SCRIPTS
+    form = page.locator("form.filters")
+    # With no filters the Apply filters button is quiet from the start
+    expect(form).to_have_class(re.compile(r"\bfilters-unchanged\b"))
+
+    # A column's menu
+    del requests[:]
+    page.locator('th[data-column="title"] .column-menu-trigger').click()
+    expect(page.locator("#column-actions-menu")).to_be_visible()
+    assert "column-menu.js" in _script_names(requests)
+    page.keyboard.press("Escape")
+
+    # The filter form, when it is first used: here by a change to it, which
+    # is handled once its JavaScript has arrived
+    del requests[:]
+    row = page.locator(".filter-controls-row").first
+    row.locator("select").first.select_option("title")
+    expect(row.locator(".filter-row-add")).to_be_visible()
+    assert {"table-filters.js", "autocomplete.js"} <= set(_script_names(requests))
+    expect(form).not_to_have_class(re.compile(r"\bfilters-unchanged\b"))
+
+    # The Columns dialog
+    del requests[:]
+    page.locator(".table-tools .columns-button").click()
+    expect(page.locator("column-chooser dialog")).to_be_visible()
+    assert {"table-columns.js", "column-chooser.js"} <= set(_script_names(requests))
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize(
+    "query,module",
+    (
+        ("?title__contains=a", "table-filters.js"),
+        ("?_col=title&_col=score", "table-columns.js"),
+    ),
+)
+def test_table_page_loads_what_it_shows_with_the_page(
+    page, datasette_server, query, module
+):
+
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
+    page.goto(f"{datasette_server}data/projects{query}")
+    # A page with filters, or chosen columns, shows what that module adds as
+    # soon as it has loaded
+    assert module in _script_names(requests)
+    if module == "table-filters.js":
+        assert page.locator(".filter-row-remove").first.is_visible()
+    else:
+        assert page.locator(".columns-button-source").inner_text() == "from link"
+
+
+@pytest.mark.playwright
+def test_phone_table_page_loads_column_actions_when_used(page, datasette_server):
+    from playwright.sync_api import expect
+
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
+    page.set_viewport_size({"width": 390, "height": 800})
+    page.goto(f"{datasette_server}data/projects")
+    page.wait_for_load_state("networkidle")
+    assert _script_names(requests) == TABLE_PAGE_SCRIPTS
+    button = page.locator(".column-actions-mobile")
+    expect(button).to_have_attribute("aria-expanded", "false")
+    button.click()
+    dialog = page.locator("#mobile-column-actions-dialog")
+    expect(dialog).to_be_visible()
+    expect(button).to_have_attribute("aria-expanded", "true")
+    assert "mobile-column-actions.js" in _script_names(requests)
+    dialog.get_by_role("button", name="Done").click()
+    expect(dialog).not_to_be_visible()
+
+
 @pytest.mark.playwright
 def test_edit_tools_js_loaded_on_demand(page, datasette_server):
     requested = []
@@ -3226,8 +3330,8 @@ def test_modal_consumers_dismiss_and_restore_focus(page, datasette_server, name)
         trigger = page.locator("details.actions-menu-links summary")
         trigger.focus()
         page.evaluate("""async () => {
-            const table = await import("datasette/table.js");
-            table.openSetColumnTypeDialog(
+            const dialog = await import("datasette/set-column-type.js");
+            dialog.openSetColumnTypeDialog(
                 document.querySelector("th[data-column=title]")
             );
         }""")
@@ -3873,6 +3977,7 @@ def test_column_menu_actions_and_dialog_focus(page, datasette_server):
     # Choosing columns is the "Columns" button above the table, not an item
     # in each column's menu
     trigger.click()
+    expect(panel).to_be_visible()
     expect(panel.get_by_role("menuitem", name="Choose columns")).to_have_count(0)
     page.keyboard.press("Escape")
     columns_button = page.locator(".table-tools .columns-button")
@@ -5461,8 +5566,8 @@ def test_column_statistics_limits_concurrent_queries(page, datasette_server):
         return page.evaluate("queryCalls.map(call => call.sql)")
 
     page.evaluate("""async () => {
-        const table = await import("datasette/table.js");
-        table.openColumnStatistics(document.querySelector("th[data-column=score]"));
+        const menu = await import("datasette/column-menu.js");
+        menu.openColumnStatistics(document.querySelector("th[data-column=score]"));
     }""")
     page.wait_for_function("queryCalls.length === 1")
     assert "count(distinct" in calls()[0]
@@ -11063,7 +11168,8 @@ def test_filter_form_tables_that_link_here(page, filter_values_server):
         'optgroup[label="Tables that link here"] option'
     ).all_inner_texts() == ["requests (where agency_id = this)"]
     column.select_option("_ref.requests.agency_id")
-    assert op.locator("option").all_inner_texts() == ["has any", "has none"]
+    # The filter form's JavaScript is loaded when the form is first used
+    expect(op.locator("option")).to_have_text(["has any", "has none"])
     # There is no value to type, and nothing to suggest: a note says what
     # the filter means instead
     expect(value).to_be_hidden()

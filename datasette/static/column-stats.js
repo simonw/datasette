@@ -5,7 +5,7 @@
 // the current actor can execute arbitrary SQL against this database
 // (_datasetteTableData.executeSql or _datasetteQueryData.executeSql).
 //
-// Pages do not load this module up front: table.js and
+// Pages do not load this module up front: column-menu.js and
 // query-column-actions.js import it the first time the dialog is opened.
 import { DatasetteModal } from "datasette/modal.js";
 import { loadStylesheet } from "datasette/stylesheets.js";

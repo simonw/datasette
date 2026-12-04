@@ -1631,7 +1631,7 @@ button.core[type=button] {
 }
 
 /* "has any", "has none", "is null" and the like say it all: there is no
-   value to type. table.js puts a note in the input's place, which keeps
+   value to type. table-filters.js puts a note in the input's place, which keeps
    the row's buttons in line with those of the other rows; until it has,
    the input of a row the server rendered keeps its space. */
 .filters .filter-row-ref input.filter-value {
@@ -1814,7 +1814,7 @@ input.filter-date-picker {
 }
 
 /* Many-to-many filter rows: the value searches the related table, see
-   initM2MFilterRows() in table.js. Otherwise they look like other rows. */
+   initM2MFilterRows() in table-filters.js. Otherwise they look like other rows. */
 .filters :is(datasette-autocomplete.filter-value-relation, datasette-autocomplete.filter-value-column-values, .filter-value-date, .filter-value-note) {
     min-width: 0;
     max-width: none;
@@ -1859,7 +1859,8 @@ input.filter-date-picker {
     }
 }
 /* Quieter while the form matches the filters on the page: table.js sets
-   this class, and takes it away once there is something to apply */
+   this class, and table-filters.js takes it away once there is something
+   to apply */
 .filters.filters-unchanged input[type=submit] {
     background: #e8effc;
     border-color: #c3d3f5;
@@ -8608,7 +8609,7 @@ table.rows-and-columns.is-column-removing > thead > tr > th.column-drag-cell {
 }
 
 /* "Saved for this table", shown after columns change, which flies
-   into the "Columns" button, see announceColumnsSaved() in table.js */
+   into the "Columns" button, see announceColumnsSaved() in table-columns.js */
 .columns-saved-note {
     position: fixed;
     z-index: 1001;

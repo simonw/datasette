@@ -1,44 +1,20 @@
 /* Drag a table heading by its handle to move the whole column. The
    other columns slide aside as it passes them, and a red strip on the left
    of the screen hides the column. Dropping moves or removes the column's
-   cells without loading the page again, see showColumns() in table.js. */
+   cells without loading the page again, see showColumns() in
+   table-columns.js.
 
-import { columnValueForHeader, showColumns } from "datasette/table.js";
+   table.js adds the handles, and imports this module when one is first
+   used. */
+
+import { columnValueForHeader } from "datasette/table.js";
+import { showColumns } from "datasette/table-columns.js";
+
 var REMOVE_ZONE_WIDTH = 96;
 var SCROLL_EDGE = 60;
 var SCROLL_SPEED = 14;
 
-var GRIP =
-  '<svg width="8" height="14" viewBox="0 0 8 14" fill="currentColor" aria-hidden="true">' +
-  '<circle cx="2" cy="2" r="1.3"/><circle cx="6" cy="2" r="1.3"/>' +
-  '<circle cx="2" cy="7" r="1.3"/><circle cx="6" cy="7" r="1.3"/>' +
-  '<circle cx="2" cy="12" r="1.3"/><circle cx="6" cy="12" r="1.3"/></svg>';
-
 var drag = null;
-
-function init() {
-  var table = document.querySelector("table.rows-and-columns");
-  if (!table || !window._columnChooserData) return;
-  table.querySelectorAll("thead th").forEach(function (th) {
-    var value = columnValueForHeader(th);
-    if (value === null) return;
-    var handle = document.createElement("button");
-    handle.type = "button";
-    handle.className = "column-drag-handle";
-    handle.innerHTML = GRIP;
-    handle.setAttribute("aria-label", "Drag to move column " + headerName(th));
-    handle.title = "Drag to move or hide this column";
-    handle.addEventListener("pointerdown", function (e) {
-      start(e, table, th, handle);
-    });
-    // A click on the handle is not a click on the heading's sort link
-    handle.addEventListener("click", function (e) {
-      e.preventDefault();
-      e.stopPropagation();
-    });
-    th.insertBefore(handle, th.firstChild);
-  });
-}
 
 function headerName(th) {
   var label = th.querySelector(".m2m-header-label");
@@ -328,4 +304,6 @@ function cleanUp(d) {
   d.zone.remove();
 }
 
-init();
+// Called by table.js when a column's handle is pressed, and with any
+// movement of the pointer it saw before this module had loaded
+export { start, onMove as move };

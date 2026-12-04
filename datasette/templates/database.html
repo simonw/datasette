@@ -9,8 +9,6 @@
 {% include "_sql_parameter_styles.html" %}
 {% if database_page_data.createTable %}
 <script>window._datasetteDatabaseData = {{ database_page_data|tojson }};</script>
-{#- The create table dialog's Relationships section searches the database's tables #}
-<script type="module" src="{{ static('autocomplete.js') }}"></script>
 {#- The editing dialogs are loaded with data-ds-module when their buttons are clicked #}
 <script type="module" src="{{ static('json-column-field.js') }}"></script>
 {% endif %}

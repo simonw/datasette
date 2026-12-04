@@ -1,5 +1,14 @@
+// The "Column actions" dialog of the table page, which lists the actions
+// for every column on screens too narrow for the table's headings. Its
+// button loads this module with data-ds-module.
+
+import {
+  saveColumnLayout,
+  shouldShowShowAllColumns,
+  showAllColumnsUrl,
+} from "datasette/table-state.js";
+import { buildColumnActionState } from "datasette/column-menu.js";
 import { DatasetteModal } from "datasette/modal.js";
-import { saveColumnLayout } from "datasette/table.js";
 
 var MOBILE_COLUMN_BREAKPOINT = 576;
 var MOBILE_COLUMN_DIALOG_ID = "mobile-column-actions-dialog";
@@ -30,7 +39,7 @@ function createMobileColumnActionNode(itemConfig, closeDialog) {
   if (itemConfig.href) {
     actionNode = document.createElement("a");
     actionNode.href = itemConfig.href;
-    // Built from the address bar, so table.js leaves its columns alone
+    // Built from the address bar, so table-columns.js leaves its columns alone
     actionNode.dataset.keepColumns = "1";
   } else {
     actionNode = document.createElement("button");
@@ -51,26 +60,9 @@ function createMobileColumnActionNode(itemConfig, closeDialog) {
   return actionNode;
 }
 
-function initMobileColumnActions(manager) {
-  var triggerButton = document.querySelector(".column-actions-mobile");
-  if (!triggerButton) {
-    return;
-  }
-
-  if (
-    !window.URLSearchParams ||
-    !window.HTMLDialogElement ||
-    !manager.columnActions
-  ) {
-    triggerButton.style.display = "none";
-    return;
-  }
-
-  if (!mobileColumnHeaders(manager).length) {
-    triggerButton.style.display = "none";
-    return;
-  }
-
+// Creates the dialog, and returns the function that opens or closes it
+function setUp(triggerButton) {
+  var manager = window.__DATASETTE__;
   var modal = DatasetteModal.create();
   var dialog = modal.dialog;
   dialog.className = "mobile-column-actions-dialog";
@@ -157,14 +149,14 @@ function initMobileColumnActions(manager) {
     }`;
     listWrap.innerHTML = "";
 
-    if (manager.columnActions.shouldShowShowAllColumns()) {
+    if (shouldShowShowAllColumns()) {
       var topActions = document.createElement("div");
       topActions.className = "mobile-column-top-actions";
 
       var showAllColumns = document.createElement("a");
       showAllColumns.className =
         "modal-btn modal-btn-ghost mobile-column-top-action";
-      showAllColumns.href = manager.columnActions.showAllColumnsUrl();
+      showAllColumns.href = showAllColumnsUrl();
       showAllColumns.dataset.keepColumns = "1";
       showAllColumns.textContent = "Show all columns";
       // Forget the remembered columns too, or they would come straight back
@@ -178,7 +170,7 @@ function initMobileColumnActions(manager) {
 
     headers.forEach((th, index) => {
       var sectionId = `mobile-column-actions-${index}`;
-      var actionState = manager.columnActions.buildColumnActionState(th, {
+      var actionState = buildColumnActionState(manager, th, {
         includeShowAllColumns: false,
       });
       var section = document.createElement("section");
@@ -275,14 +267,6 @@ function initMobileColumnActions(manager) {
     focusTarget.focus();
   }
 
-  triggerButton.addEventListener("click", function () {
-    if (dialog.open) {
-      closeDialog();
-    } else {
-      openDialog();
-    }
-  });
-
   doneButton.addEventListener("click", function () {
     closeDialog();
   });
@@ -296,8 +280,20 @@ function initMobileColumnActions(manager) {
       closeDialog({ restoreFocus: false });
     }
   });
+
+  return function toggle() {
+    if (dialog.open) {
+      closeDialog();
+    } else {
+      openDialog();
+    }
+  };
 }
 
-document.addEventListener("datasette_init", function (evt) {
-  initMobileColumnActions(evt.detail);
-});
+var toggleDialog = null;
+
+// Called by ds-module.js when the Column actions button is clicked
+export default function (button) {
+  toggleDialog ??= setUp(button);
+  toggleDialog();
+}

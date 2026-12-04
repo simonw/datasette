@@ -1172,7 +1172,9 @@ async def test_mobile_column_actions_present(ds_client, path):
     assert button is not None
     assert button.text.strip() == "Column actions"
     assert button.find("svg") is not None
-    assert any(
+    # The dialog's JavaScript is loaded when the button is first used
+    assert button["data-ds-module"] == "datasette/mobile-column-actions.js"
+    assert not any(
         "mobile-column-actions.js" in (script.get("src") or "")
         for script in soup.find_all("script")
     )
@@ -1501,10 +1503,6 @@ async def test_table_alter_action_button_and_data():
         assert alter_data["m2mTableSearchPath"] == (
             "/-/jump.json?type=table&database=data"
         )
-        assert any(
-            "autocomplete.js" in script.get("src", "")
-            for script in soup.find_all("script")
-        )
         assert alter_data["defaultExpressions"] == DEFAULT_EXPRESSION_OPTIONS
         assert [option["name"] for option in alter_data["customColumnTypes"]] == [
             "email",
@@ -1776,7 +1774,9 @@ async def test_table_data_includes_foreign_key_autocomplete_urls():
             "author_id": "/data/authors/-/autocomplete",
             "implicit_author_id": "/data/authors/-/autocomplete",
         }
-        assert any(
+        # The filter form and the editing dialogs import autocomplete.js
+        # themselves, when they are used
+        assert not any(
             "autocomplete.js" in (script.get("src") or "")
             for script in soup.find_all("script")
         )

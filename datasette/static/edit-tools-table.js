@@ -1,6 +1,8 @@
 // The create table and alter table dialogs, including their
 // "Relationships" sections. Needs edit-tools.js; see the notes there.
 
+// Defines the <datasette-autocomplete> element this uses
+import "datasette/autocomplete.js";
 import { DatasetteModal } from "datasette/modal.js";
 import * as dragReorder from "datasette/drag-reorder.js";
 import {

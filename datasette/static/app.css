@@ -521,34 +521,50 @@ a:active  {
     line-height: 1.5;
 }
 
+/* A small chip beside the capped count in the table heading */
 button.count-all {
-    background: none;
-    border: none;
-    padding: 3px 0;
-    margin-left: 0.25rem;
-    color: #276890;
+    position: relative;
+    appearance: none;
+    border: 1px solid #c5d9f2;
+    border-radius: 999px;
+    background: #fff;
+    padding: 0.12em 0.7em 0.16em;
+    margin-left: 0.35rem;
+    color: #1e4f8f;
     font-family: inherit;
-    font-size: 0.8125rem;
-    font-weight: 400;
-    line-height: 1.5;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.4;
+    vertical-align: 0.18em;
+    white-space: nowrap;
     cursor: pointer;
+    transition: background-color 0.15s, border-color 0.15s;
 }
 
 button.count-all:hover,
 button.count-all:focus-visible {
-    text-decoration: underline;
+    border-color: #7fa8dc;
+    background: #eef4fd;
+}
+
+button.count-all:focus-visible {
+    outline: 2px solid #1a56db;
+    outline-offset: 2px;
 }
 
 button.count-all:disabled {
+    border-color: #d8dee9;
+    background: #f5f7fa;
     color: #596478;
     cursor: wait;
 }
 
+/* The chip stays small on touch screens; its tap target does not */
 @media (pointer: coarse) {
-    button.count-all {
-        min-height: 44px;
-        padding-left: 7px;
-        padding-right: 7px;
+    button.count-all::after {
+        content: "";
+        position: absolute;
+        inset: -12px -6px;
     }
 }
 

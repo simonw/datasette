@@ -10,6 +10,13 @@ You can deploy Datasette to other hosting providers using the instructions on th
 
 .. _deploying_fundamentals:
 
+Deploying to Weeny Cloud
+------------------------
+
+`Deploy Datasette on Weeny Cloud <https://weeny.cloud/deploy/datasette>`__ to browse SQLite databases over private HTTPS. The container reads databases from a persistent directory on your server. Copy a database into the directory over SSH, then restart Datasette to load it.
+
+The `Weeny Cloud Datasette guide <https://weeny.cloud/recipes/datasette>`__ covers adding a database and backing up the directory.
+
 Deployment fundamentals
 =======================
 

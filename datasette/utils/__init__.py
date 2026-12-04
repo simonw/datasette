@@ -1194,6 +1194,16 @@ def _filter_redirect_key(column, op):
             "table, use has (exact), does not have (not), has any of (in) or "
             "has none of (notin)"
         )
+    if column.startswith("_ref."):
+        # ?_ref.TABLE.COLUMN=1 for "has any", =0 for "has none"
+        if op in ("", "exact"):
+            return column
+        from datasette.utils.asgi import BadRequest
+
+        raise BadRequest(
+            f"Invalid _ref: the {op} operator cannot be used with a table "
+            "that links here, use has any or has none"
+        )
     return f"{column}__{op}"
 
 

@@ -76,8 +76,10 @@
                     </div>
 {% endmacro %}
 {#- kind is "binary" for Download and Copy URL only, "webpage" for View and
-    Copy URL only, or none for all four actions -#}
-{% macro export_option(id, name, description, url, filename, rows, kind=none) %}
+    Copy URL only, or none for all four actions. view_url replaces url for
+    View alone, so JSON can open with ?_pretty=1 while Copy, Copy URL and
+    Download use the compact URL. -#}
+{% macro export_option(id, name, description, url, filename, rows, kind=none, view_url=none) %}
             <li class="export-option" data-export-format="{{ id }}"{% if kind %} data-export-kind="{{ kind }}"{% endif %}>
                 <div class="export-option-text">
                     <div class="export-option-heading">
@@ -88,7 +90,7 @@
                 </div>
                 <div class="export-actions" role="group" aria-labelledby="export-{{ id }}-name"{% if rows %} aria-describedby="export-{{ id }}-rows"{% endif %}>
                     {% if not kind %}<button type="button" class="export-action" data-export-action="copy" hidden>Copy</button>{% endif %}
-                    {% if kind != "binary" %}<a class="export-action" data-export-action="view" href="{{ url }}">View</a>{% endif %}
+                    {% if kind != "binary" %}<a class="export-action" data-export-action="view" href="{{ view_url or url }}">View</a>{% endif %}
                     {% if kind != "webpage" %}<a class="export-action" data-export-action="download" href="{{ url }}" download="{{ filename }}">Download</a>{% endif %}
                     <button type="button" class="export-action" data-export-action="copy-url" hidden>Copy URL</button>
                 </div>
@@ -131,13 +133,13 @@
         {% endif %}
         <ul class="export-options">
             {% if export_single_row %}
-            {{ export_option("json", "JSON", "The row inside an object, with extra details", renderers['json'], export_base ~ ".json", export_rows) }}
+            {{ export_option("json", "JSON", "The row inside an object, with extra details", renderers['json'], export_base ~ ".json", export_rows, view_url=urls.modify(renderers['json'], add={'_pretty': '1'})) }}
             {% else %}
-            {{ export_option("json", "JSON", "Rows inside an object, with extra details", renderers['json'], export_base ~ ".json", export_rows) }}
-            {{ export_option("json-array", "JSON array", "Just the rows, as an array of objects", urls.modify(renderers['json'], add={'_shape': 'array'}), export_base ~ ".json", export_rows) }}
+            {{ export_option("json", "JSON", "Rows inside an object, with extra details", renderers['json'], export_base ~ ".json", export_rows, view_url=urls.modify(renderers['json'], add={'_pretty': '1'})) }}
+            {{ export_option("json-array", "JSON array", "Just the rows, as an array of objects", urls.modify(renderers['json'], add={'_shape': 'array'}), export_base ~ ".json", export_rows, view_url=urls.modify(renderers['json'], add={'_shape': 'array', '_pretty': '1'})) }}
             {{ export_option("json-nl", "Newline-delimited JSON", "One JSON object per line", urls.modify(renderers['json'], add={'_shape': 'array', '_nl': 'on'}), export_base ~ ".jsonl", export_rows) }}
             {% if primary_keys %}
-            {{ export_option("json-object", "JSON object", "Rows keyed by their primary key", urls.modify(renderers['json'], add={'_shape': 'object'}), export_base ~ ".json", export_rows) }}
+            {{ export_option("json-object", "JSON object", "Rows keyed by their primary key", urls.modify(renderers['json'], add={'_shape': 'object'}), export_base ~ ".json", export_rows, view_url=urls.modify(renderers['json'], add={'_shape': 'object', '_pretty': '1'})) }}
             {% endif %}
             {% endif %}
             {% for name, url in renderers.items() if name not in ("json", "csv") and not (name == "tsv" and url_tsv_path) and name not in streaming_extensions %}

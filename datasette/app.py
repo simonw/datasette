@@ -162,6 +162,7 @@ from .views.stored_queries import (
 )
 from .views.table import (
     TableAutocompleteView,
+    TableColumnValuesView,
     TableCountView,
     TableDropView,
     TableFragmentView,
@@ -3358,6 +3359,10 @@ ORDER BY allowed.parent, allowed.child
         add_route(
             TableAutocompleteView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/autocomplete$",
+        )
+        add_route(
+            TableColumnValuesView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/column-values$",
         )
         add_route(
             TableDropView.as_view(self),

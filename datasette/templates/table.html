@@ -57,9 +57,8 @@
 {#- The row edit and insert dialogs search the other table to add many-to-many links #}
 {#- The filter form searches the other table for many-to-many filters #}
 {#- The alter table dialog's Relationships section searches the database's tables #}
-{% if table_alter_ui or table_page_data.foreignKeys or ((table_insert_ui or row_mutation_ui) and (table_columns or [])|selectattr("kind", "equalto", "m2m")|map(attribute="header")|selectattr("can_add")|list) or ((m2m_filters or {}).relations or [])|selectattr("autocomplete_url")|list %}
+{#- The filter form suggests the values of columns that have few of them #}
 <script type="module" src="{{ static('autocomplete.js') }}"></script>
-{% endif %}
 {% if table_insert_ui or table_alter_ui or row_mutation_ui %}
 {#- The editing dialogs are loaded with data-ds-module when their buttons are clicked #}
 <script type="module" src="{{ static('json-column-field.js') }}"></script>
@@ -131,7 +130,7 @@
         <button type="button" class="count-all" data-count-url="{{ urls.table(database, table) }}/-/count">count all</button>
         <span class="count-error" role="alert"></span>
         {% elif count or count == 0 %}{{ "{:,}".format(count) }} row{% if count == 1 %}{% else %}s{% endif %}{% endif %}
-        {% if human_description_en %}<span class="table-summary-description">{{ human_description_en }}</span>{% endif %}
+        {% if human_description_en %}<span class="table-summary-description">{{ human_description_html or human_description_en }}</span>{% endif %}
     </h3>
 {% endif %}
 
@@ -154,6 +153,18 @@
             {% endfor %}
             </optgroup>
         {% endif %}
+        {% if m2m_filter_data.incoming %}
+            <optgroup label="Tables that link here">
+            {% for relation in m2m_filter_data.incoming %}
+                <option value="{{ relation.value }}" data-ref-table="{{ relation.table }}"{% if relation.value == selected %} selected{% endif %}>{{ relation.label }}</option>
+            {% endfor %}
+            </optgroup>
+        {% endif %}
+    {% endmacro %}
+    {% macro ref_lookup_options(selected) %}
+        {% for key, display in m2m_filter_data.incoming_lookups %}
+            <option value="{{ key }}"{% if key == selected %} selected{% endif %}>{{ display }}</option>
+        {% endfor %}
     {% endmacro %}
     {% macro column_lookup_options(selected) %}
         {% for key, display, no_argument in filters.lookups() %}
@@ -176,7 +187,7 @@
                 <select name="_filter_op_{{ loop.index }}" aria-label="Filter operator">
                     {{ column_lookup_options(lookup) }}
                 </select>
-            </div><input type="text" name="_filter_value_{{ loop.index }}" class="filter-value" value="{{ value }}" aria-label="Filter value">
+            </div><input type="text" name="_filter_value_{{ loop.index }}" class="filter-value" value="{{ value }}" aria-label="Filter value"{% if filters.value_labels.get(column) %} data-labels='{{ filters.value_labels[column]|tojson }}'{% endif %}>
         </div>
     {% endfor %}
     {#- One row for each ?_m2m.NAME[__lookup]=value. Without JavaScript the
@@ -194,7 +205,24 @@
                 <select name="_filter_op_{{ number }}" aria-label="Filter operator">
                     {{ m2m_lookup_options(m2m_row.lookup) }}
                 </select>
-            </div><input type="text" name="_filter_value_{{ number }}" class="filter-value" value="{{ m2m_row.value }}" aria-label="Filter value"{% if m2m_row.label %} data-m2m-label="{{ m2m_row.label }}" data-m2m-label-for="{{ m2m_row.value }}" title="{{ m2m_row.label }}"{% endif %}>
+            </div><input type="text" name="_filter_value_{{ number }}" class="filter-value" value="{{ m2m_row.value }}" aria-label="Filter value"{% if m2m_row.label %} data-m2m-label="{{ m2m_row.label }}" data-m2m-label-for="{{ m2m_row.value }}" title="{{ m2m_row.label }}"{% endif %}{% if m2m_row.labels %} data-labels='{{ m2m_row.labels|tojson }}'{% endif %}>
+        </div>
+    {% endfor %}
+    {#- One row for each ?_ref.TABLE.COLUMN=1 or =0: the operator is has any
+        or has none and there is no value to type #}
+    {% for ref_row in m2m_filter_data.incoming_rows %}
+        {% set number = column_selections|length + m2m_filter_data.rows|length + loop.index %}
+        <div class="filter-row filter-controls-row filter-row-ref">
+            <div class="select-wrapper">
+                <select name="_filter_column_{{ number }}" aria-label="Filter column">
+                    <option value="">- remove filter -</option>
+                    {{ filter_column_options(ref_row.relation.value) }}
+                </select>
+            </div><div class="select-wrapper filter-op">
+                <select name="_filter_op_{{ number }}" aria-label="Filter operator">
+                    {{ ref_lookup_options("exact__" ~ ref_row.value) }}
+                </select>
+            </div><input type="text" name="_filter_value_{{ number }}" class="filter-value" value="{{ ref_row.value }}" aria-label="Filter value">
         </div>
     {% endfor %}
     <div class="filter-row filter-controls-row">
@@ -209,11 +237,12 @@
             </select>
         </div><input type="text" name="_filter_value" class="filter-value" aria-label="Filter value">
     </div>
-    {% if m2m_filter_data.relations %}
+    {% if m2m_filter_data.relations or m2m_filter_data.incoming %}
         {#- Operator options for table.js to switch between when the column
             select changes between a column and a related table #}
         <template class="filter-op-options" data-kind="column">{{ column_lookup_options(none) }}</template>
         <template class="filter-op-options" data-kind="m2m">{{ m2m_lookup_options(none) }}</template>
+        <template class="filter-op-options" data-kind="ref">{{ ref_lookup_options(none) }}</template>
     {% endif %}
     <div class="filter-row filter-actions-row">
         {% if is_sortable %}

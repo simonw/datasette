@@ -4,6 +4,10 @@
 // typed in. Options, all optional:
 //
 // - suggest-on-focus attribute: suggest rows when the empty input is focused
+// - multiple attribute: the input holds a comma-separated list of keys. The
+//   last item is the one being completed, choosing a row replaces it and
+//   adds a comma, and rows already in the list are not suggested again.
+//   Nothing is suggested while the input holds a JSON array.
 // - empty-message attribute: text for a line that is shown, and cannot be
 //   chosen, when a search finds no rows, such as "No matching tags rows".
 //   Without it the list stays closed when nothing matches.
@@ -134,6 +138,18 @@
       this.scheduleSearch();
     }
 
+    // The text being completed, and for a multiple input the items that
+    // come before it in the list
+    listParts() {
+      var value = this.input.value;
+      if (!this.hasAttribute("multiple")) {
+        return { before: [], query: value.trim() };
+      }
+      var parts = value.split(",").map((part) => part.trim());
+      var query = parts.pop();
+      return { before: parts.filter(Boolean), query: query };
+    }
+
     handleFocus() {
       if (this.input.value.trim() || this.hasAttribute("suggest-on-focus")) {
         this.scheduleSearch();
@@ -198,9 +214,13 @@
     }
 
     async search() {
-      var query = this.input.value.trim();
+      var parts = this.listParts();
+      var query = parts.query;
       var initial = !query && this.hasAttribute("suggest-on-focus");
-      if (!query && !initial) {
+      var isJsonList =
+        this.hasAttribute("multiple") &&
+        this.input.value.trim().charAt(0) === "[";
+      if ((!query && !initial) || isJsonList) {
         this.cancelPending();
         this.close();
         this.status.textContent = "";
@@ -240,6 +260,13 @@
           typeof this.rowsFromResponse === "function"
             ? this.rowsFromResponse(data) || []
             : (data && data.rows) || [];
+        if (parts.before.length) {
+          rows = rows.filter(
+            (row) =>
+              row._action ||
+              parts.before.indexOf(autocompleteValueFromRow(row)) === -1,
+          );
+        }
         // Optional hook: an async function that can annotate rows with
         // disabled: true and note: "..." before they are shown
         if (typeof this.prepareResults === "function") {
@@ -474,7 +501,13 @@
       }
       var value = autocompleteValueFromRow(row);
       var label = autocompleteLabelFromRow(row);
-      this.input.value = value;
+      if (this.hasAttribute("multiple")) {
+        // Ready for the next item
+        this.input.value =
+          this.listParts().before.concat([value]).join(", ") + ", ";
+      } else {
+        this.input.value = value;
+      }
       this.input.dispatchEvent(new Event("change", { bubbles: true }));
       this.close();
       this.status.textContent = "Selected " + label;

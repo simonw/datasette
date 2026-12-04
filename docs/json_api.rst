@@ -51,8 +51,9 @@ Some JSON endpoints are **exempt** from this promise:
   :ref:`/-/tasks <JsonDataView_tasks>`,
   :ref:`/-/actions <JsonDataView_actions>`,
   the :ref:`permission debug endpoints <PermissionsDebugView>`
-  (``/-/allowed``, ``/-/rules``, ``/-/check``) and the
-  :ref:`table autocomplete endpoint <TableAutocompleteView>`.
+  (``/-/allowed``, ``/-/rules``, ``/-/check``), the
+  :ref:`table autocomplete endpoint <TableAutocompleteView>` and the
+  :ref:`column values endpoint <TableColumnValuesView>`.
 - Response keys explicitly labeled as unstable in this documentation, such
   as the ``"analysis"`` block returned by :ref:`execute-write <ExecuteWriteView>`
   and the ``debug`` and ``request`` extras.
@@ -2077,6 +2078,81 @@ The initial search runs with a 500ms time limit. If that query times out,
 Datasette falls back to a prefix match against the first primary key column so
 SQLite can use the primary key index.
 
+.. _TableColumnValuesView:
+
+Column values
+-------------
+
+The ``/<database>/<table>/-/column-values`` endpoint returns the distinct values
+of one column of a table or view, with the number of rows that have each value.
+The filter form on the table page uses it to suggest values for a filter.
+
+::
+
+    GET /<database>/<table>/-/column-values?column=category
+    GET /<database>/<table>/-/column-values?column=category&q=search
+
+The ``column`` parameter is required and must be a column of the table,
+otherwise the endpoint returns a ``400`` error. It needs the same
+:ref:`actions_view_table` permission as the table itself.
+
+Without ``q``, the endpoint returns every value of the column, most common
+first, provided the column has no more than :ref:`setting_default_facet_size`
+distinct values. A column with more values than that returns an empty
+``"values"`` list and ``"truncated": true``.
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "column": "category",
+        "values": [
+            {
+                "value": "Graffiti",
+                "count": 16152
+            },
+            {
+                "value": "Pothole",
+                "count": 13227
+            }
+        ],
+        "truncated": false,
+        "timed_out": false
+    }
+
+With ``q``, the endpoint returns up to 10 values that contain that text,
+whatever the number of distinct values in the column. Values that start with
+the text come first, then the most common. ``"truncated"`` is ``true`` if more
+than 10 values matched.
+
+Null values, empty strings and binary values are never returned.
+
+One or more ``value`` parameters ask for the number of rows that have each of
+those values instead, up to 100 of them. They are returned in the order they
+were asked for, with a ``"count"`` of ``0`` for a value that no row has. The
+filter form uses this to show how many rows point at each row it suggests for a
+foreign key column.
+
+::
+
+    GET /<database>/<table>/-/column-values?column=agency_id&value=1&value=2
+
+If that takes longer than the time limit every ``"count"`` is ``null`` and
+``"timed_out"`` is ``true``.
+
+Any other query string arguments filter the rows that are counted and searched,
+in the same way as they filter :ref:`the table <table_arguments>`:
+``?column=category&agency_id=2`` returns the categories of the rows with that
+``agency_id``. The filter form sends its other filters, so the counts beside
+its suggestions are of the rows those filters leave. To filter by a column
+that is itself called ``column``, ``q`` or ``value``, use the ``__exact`` form,
+such as ``?column=category&value__exact=3``.
+
+Each query runs with a 500ms time limit. If counting the rows for each value
+takes longer than that the values are returned with a ``"count"`` of ``null``,
+and a search then only returns values that start with ``q``. If that takes too
+long as well, ``"values"`` is empty and ``"timed_out"`` is ``true``.
+
 .. _table_arguments:
 
 Table arguments
@@ -2263,6 +2339,24 @@ Special table arguments
     The names used by these filters are the same :ref:`relationship names <many_to_many_names>` that Datasette uses when it shows :ref:`many-to-many relationships <many_to_many>` on table and row pages, and the "N total" links on those pages use these filters.
 
     This replaces the ``?_through={json}`` parameter from earlier releases. For now a table URL with ``?_through={"table": "TABLE", "column": "COLUMN", "value": "value"}`` redirects to the same URL with ``?_m2m.TABLE.COLUMN=value`` in its place, see the :ref:`upgrade guide <upgrade_guide_v1_through>`. This redirect will be removed in a later release.
+
+.. _json_api_table_ref:
+
+``?_ref.TABLE.COLUMN=1``
+    Filter rows by whether another table has rows that point at them. ``TABLE`` is a table with a foreign key column ``COLUMN`` that references the primary key of the current table.
+
+    * ``?_ref.TABLE.COLUMN=1``: rows that at least one row of ``TABLE`` points at.
+    * ``?_ref.TABLE.COLUMN=0``: rows that no row of ``TABLE`` points at.
+
+    For example, if ``requests`` has an ``agency_id`` foreign key to ``agencies``, ``/city/agencies?_ref.requests.agency_id=0`` shows the agencies that have no requests.
+
+    Any other value is a ``400`` error. ``?_ref.TABLE.COLUMN__exact=1`` means the same as ``?_ref.TABLE.COLUMN=1``.
+
+    The filter form on the HTML table page lists these foreign keys in its column menu as "Tables that link here", with the operators "has any" and "has none".
+
+    These are the same foreign keys that the table page can show as a column listing the rows that point at each row. The current table must have a single-column primary key, the foreign key must be a single column that references it, that column must have an index and the actor must have permission to view ``TABLE``. Anything else is a ``400`` error, including a table the actor cannot view. Like those columns, these filters need SQLite's :ref:`JSON functions <many_to_many_json>`.
+
+    Table and column names that contain a full stop must be :ref:`tilde encoded <internals_tilde_encoding>`, so ``.`` is written as ``~2E``.
 
 ``?_next=TOKEN``
     Pagination by continuation token - pass the token that was returned in the

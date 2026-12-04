@@ -2511,12 +2511,20 @@ async def m2m_filter_ui(datasette, request, database, table):
                 datasette, request, db, relation
             )
         values = request.args.getlist(key)
-        labels = {}
-        if lookup in ("exact", "not"):
-            labels = await m2m_value_labels(
-                datasette, request, database, relation, values
-            )
         for value in values:
+            # The keys in the value: several for has any of and has none of
+            keys = [value]
+            if lookup in ("in", "notin"):
+                if value.startswith("["):
+                    try:
+                        keys = [str(v) for v in json.loads(value)]
+                    except (ValueError, TypeError):
+                        keys = []
+                else:
+                    keys = [v.strip() for v in value.split(",")]
+            labels = await m2m_value_labels(
+                datasette, request, database, relation, keys
+            )
             label = labels.get(value)
             rows.append(
                 {
@@ -2524,6 +2532,7 @@ async def m2m_filter_ui(datasette, request, database, table):
                     "lookup": lookup,
                     "value": value,
                     "label": label if label not in (None, "", value) else None,
+                    "labels": labels,
                 }
             )
     return {

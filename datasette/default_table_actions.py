@@ -22,6 +22,17 @@ def table_actions(datasette, actor, database, table, request):
                     },
                 }
             )
+            actions.append(
+                {
+                    "type": "button",
+                    "label": "Extract columns",
+                    "description": "Move columns into another table, linked by a foreign key.",
+                    "attrs": {
+                        "aria-label": f"Extract columns from {table}",
+                        "data-table-action": "extract-columns",
+                    },
+                }
+            )
         # The label is saved in the internal database, so it can be set for
         # an immutable database too
         if await datasette.allowed(

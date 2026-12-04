@@ -1,0 +1,170 @@
+import pytest
+
+
+@pytest.mark.playwright
+def test_extract_columns_flow(page, datasette_server):
+    from playwright.sync_api import expect
+
+    page.goto(f"{datasette_server}data/projects")
+    page.locator("details.actions-menu-links summary").click()
+    page.locator('button[data-table-action="extract-columns"]').click()
+
+    dialog = page.locator("#extract-columns-dialog")
+    dialog.wait_for()
+    save = dialog.locator(".extract-save")
+    expect(save).to_be_disabled()
+    expect(dialog.locator(".extract-preview-empty-title")).to_have_text(
+        "Pick the columns to extract"
+    )
+    # A primary key cannot be extracted
+    expect(dialog.locator('li[data-column="id"] input[type=checkbox]')).to_be_disabled()
+
+    dialog.locator('li[data-column="notes"] input[type=checkbox]').check()
+    table_name = dialog.locator(".extract-table-name")
+    fk_column = dialog.locator(".extract-fk-column")
+    expect(table_name).to_have_value("notes")
+    expect(fk_column).to_have_value("notes_id")
+    expect(save).to_be_enabled()
+    expect(save).to_have_text("Extract column")
+    expect(dialog.locator(".extract-stat-value")).to_have_text(["1", "1"])
+    expect(dialog.locator(".extract-card-column-fk")).to_contain_text("notes_id")
+    expect(dialog.locator(".extract-sample-table tbody td").first).to_have_text(
+        "Initial notes"
+    )
+
+    # The foreign key column follows the table name until it is edited
+    table_name.fill("projects")
+    expect(fk_column).to_have_value("projects_id")
+    expect(dialog.locator(".extract-table-problem")).to_contain_text(
+        "projects already exists: pick a different name"
+    )
+    expect(save).to_be_disabled()
+
+    # Deleting a name leaves it empty while the field is being edited. It
+    # goes back to the default only once the field is left empty
+    table_name.fill("")
+    expect(table_name).to_have_value("")
+    expect(fk_column).to_have_value("")
+    table_name.press("p")
+    expect(table_name).to_have_value("p")
+    expect(fk_column).to_have_value("p_id")
+    table_name.fill("")
+    fk_column.focus()
+    expect(table_name).to_have_value("notes")
+    expect(fk_column).to_have_value("notes_id")
+
+    table_name.fill("project_notes")
+    fk_column.fill("")
+    expect(fk_column).to_have_value("")
+    fk_column.press("x")
+    expect(fk_column).to_have_value("x")
+    fk_column.fill("")
+    table_name.focus()
+    expect(fk_column).to_have_value("project_notes_id")
+    dialog.locator('li[data-column="notes"] .extract-column-rename').fill("text")
+    expect(dialog.locator(".extract-table-problem")).to_be_hidden()
+    expect(dialog.locator(".extract-card-column-new")).to_have_text("text")
+    expect(save).to_be_enabled()
+    save.click()
+
+    expect(dialog.locator(".extract-done-title")).to_have_text(
+        "Created project_notes with 1 row"
+    )
+    expect(dialog.locator(".extract-done-view")).to_have_attribute(
+        "href", f"{datasette_server}data/project_notes"
+    )
+    dialog.locator(".extract-done-close").click()
+
+    # The page reloads to show the foreign key in place of the column
+    expect(page.locator('th[data-column="project_notes_id"]')).to_be_visible()
+    expect(page.locator('th[data-column="notes"]')).to_have_count(0)
+    expect(page.locator("td.col-project_notes_id a")).to_have_text("Initial notes")
+
+
+@pytest.mark.playwright
+def test_extract_columns_into_existing_table(page, datasette_server):
+    from playwright.sync_api import expect
+
+    page.goto(f"{datasette_server}data/projects")
+    page.locator("details.actions-menu-links summary").click()
+    page.locator('button[data-table-action="extract-columns"]').click()
+
+    dialog = page.locator("#extract-columns-dialog")
+    dialog.wait_for()
+    suggestions = dialog.locator(".extract-suggestion")
+    expect(dialog.locator(".extract-suggestions")).to_be_hidden()
+
+    # Existing tables are suggested if they have a unique key that suits
+    # the selected columns: logos does for a text column, drop_demo has no
+    # unique key and no table has one for an integer column
+    dialog.locator('li[data-column="score"] input[type=checkbox]').check()
+    expect(dialog.locator(".extract-stat-value")).to_have_text(["1", "1"])
+    expect(suggestions).to_have_count(0)
+    dialog.locator('li[data-column="score"] input[type=checkbox]').uncheck()
+    dialog.locator('li[data-column="logo"] input[type=checkbox]').check()
+    expect(suggestions).to_have_count(1)
+    expect(suggestions.locator(".extract-suggestion-table")).to_have_text("logos")
+
+    # A name that is typed has to be unused
+    table_name = dialog.locator(".extract-table-name")
+    table_name.fill("logos")
+    expect(dialog.locator(".extract-table-problem")).to_have_text(
+        "logos already exists: pick a different name, or choose it from "
+        "the existing tables below"
+    )
+    expect(dialog.locator(".extract-save")).to_be_disabled()
+
+    suggestions.click()
+    expect(suggestions).to_have_attribute("aria-pressed", "true")
+    expect(table_name).to_be_hidden()
+    expect(dialog.locator(".extract-existing-name")).to_have_text("logos")
+    expect(dialog.locator(".extract-table-problem")).to_be_hidden()
+
+    # The values go into the column of its unique key, and the foreign key
+    # is named for the column it replaces
+    column_map = dialog.locator('li[data-column="logo"] .extract-column-map')
+    expect(column_map).to_have_value("name")
+    expect(dialog.locator(".extract-fk-column")).to_have_value("logo_id")
+    expect(dialog.locator(".extract-card-badge")).to_have_text("existing")
+    expect(dialog.locator(".extract-stat-value")).to_have_text(["1", "1"])
+    expect(dialog.locator(".extract-sample-badge")).to_have_text("new")
+
+    # Selecting a second column leaves nothing in logos to match, so it
+    # goes back to a new table
+    dialog.locator('li[data-column="notes"] input[type=checkbox]').check()
+    expect(table_name).to_be_visible()
+    expect(suggestions).to_have_count(0)
+    dialog.locator('li[data-column="notes"] input[type=checkbox]').uncheck()
+    suggestions.click()
+
+    save = dialog.locator(".extract-save")
+    expect(save).to_be_enabled()
+    save.click()
+    expect(dialog.locator(".extract-done-title")).to_have_text("Added 1 row to logos")
+    dialog.locator(".extract-done-close").click()
+    expect(page.locator('th[data-column="logo_id"]')).to_be_visible()
+    expect(page.locator("td.col-logo_id a")).to_have_text("asset-original")
+
+
+@pytest.mark.playwright
+def test_extract_this_column_from_column_menu(page, datasette_server):
+    from playwright.sync_api import expect
+
+    page.goto(f"{datasette_server}data/projects")
+    page.locator('th[data-column="score"] .column-menu-trigger').click()
+    page.get_by_role("menuitem", name="Extract this column").click()
+
+    dialog = page.locator("#extract-columns-dialog")
+    dialog.wait_for()
+    expect(
+        dialog.locator('li[data-column="score"] input[type=checkbox]')
+    ).to_be_checked()
+    expect(dialog.locator(".extract-table-name")).to_have_value("score")
+    expect(dialog.locator(".extract-table-name")).to_be_focused()
+    expect(dialog.locator(".extract-save")).to_be_enabled()
+
+    # The primary key's menu does not offer it
+    dialog.locator(".extract-cancel").click()
+    page.locator('th[data-column="id"] .column-menu-trigger').click()
+    expect(page.get_by_role("menuitem", name="Sort descending")).to_be_visible()
+    expect(page.get_by_role("menuitem", name="Extract this column")).to_have_count(0)

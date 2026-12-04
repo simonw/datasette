@@ -56,6 +56,14 @@
       },
     },
     {
+      selector: 'button[data-table-action="extract-columns"]',
+      open: "openExtractColumnsDialog",
+      files: ["extract"],
+      enabled: function () {
+        return !!tablePageData().extractColumns;
+      },
+    },
+    {
       selector: 'button[data-table-action="insert-row"]',
       open: "openRowInsertDialog",
       files: ["rows", "links"],
@@ -255,20 +263,17 @@
     document.addEventListener("pointerover", preload);
     document.addEventListener("focusin", preload);
 
-    document.addEventListener("click", function (ev) {
-      var match = matchAction(ev.target, actions);
-      if (!match) {
-        return;
-      }
-      ev.preventDefault();
+    // Loads the files an action needs, then opens its dialog. button is
+    // the element that opened it, which gets focus back afterwards
+    function openAction(action, button, options) {
       if (pendingOpen) {
         return;
       }
       pendingOpen = true;
-      match.button.setAttribute("aria-busy", "true");
-      loadEditTools(match.action)
+      button.setAttribute("aria-busy", "true");
+      loadEditTools(action)
         .then(function (editTools) {
-          editTools[match.action.open](match.button, manager);
+          editTools[action.open](button, manager, options);
         })
         .catch(function (error) {
           console.error(error);
@@ -278,8 +283,34 @@
         })
         .finally(function () {
           pendingOpen = false;
-          match.button.removeAttribute("aria-busy");
+          button.removeAttribute("aria-busy");
         });
+    }
+
+    // For code that opens a dialog from something other than one of the
+    // buttons in ACTIONS, such as an item in a column's menu. name is the
+    // action's open function, which is passed options as its third
+    // argument. Returns false if the action is not available
+    window.datasetteEditToolsLoader = {
+      open: function (name, button, options) {
+        var action = actions.find(function (candidate) {
+          return candidate.open === name;
+        });
+        if (!action) {
+          return false;
+        }
+        openAction(action, button, options);
+        return true;
+      },
+    };
+
+    document.addEventListener("click", function (ev) {
+      var match = matchAction(ev.target, actions);
+      if (!match) {
+        return;
+      }
+      ev.preventDefault();
+      openAction(match.action, match.button);
     });
   });
 })();

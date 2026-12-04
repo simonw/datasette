@@ -20,6 +20,11 @@ Table filter form
 - The ``date`` operator takes a ``yyyy-mm-dd`` date with a button that opens the browser's date picker. Operators that take no value, such as ``is null``, have no value box, and "has any" and "has none" say what they mean in its place, such as "neighborhoods with at least one row in requests".
 - The "Apply filters" button is now pale until the form differs from the filters and sort order on the page, when it fades to its usual blue. A new filter counts once it has a value. The button then says how many rows the form would return, such as "Apply filters · 78 rows", using the :ref:`count endpoint <TableCountView>`.
 
+Extracting columns into another table
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- New "Extract columns" table action, and an "Extract this column" item in each column's menu, for moving one or more columns into another table and leaving a foreign key column in their place. The dialog previews the change before it is made, and the columns can go into a new table or an existing one, with suitable existing tables suggested for the selected columns - extracting two columns into the same table turns both into foreign keys to a shared lookup table. Uses the new ``/<database>/<table>/-/extract`` :ref:`JSON API <TableExtractView>`, built on the sqlite-utils `extract mechanism <https://sqlite-utils.datasette.io/en/stable/python-api.html#extracting-columns-into-a-separate-table>`__.
+
 .. _v1_0_a47:
 
 1.0a47 (2026-12-02)

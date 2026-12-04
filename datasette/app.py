@@ -178,6 +178,7 @@ from .views.table_create_alter import (
     TableCreateView,
     TableForeignKeySuggestionsView,
 )
+from .views.table_extract import TableExtractView
 
 app_root = Path(__file__).parent.parent
 
@@ -3285,6 +3286,10 @@ ORDER BY allowed.parent, allowed.child
         add_route(
             TableAlterView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/alter$",
+        )
+        add_route(
+            TableExtractView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/extract$",
         )
         add_route(
             TableForeignKeySuggestionsView.as_view(self),

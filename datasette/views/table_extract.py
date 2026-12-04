@@ -1,0 +1,736 @@
+"""
+Extract columns into a separate table: /<database>/<table>/-/extract
+
+POST with "confirm": true moves one or more columns of a table into a lookup
+table, one row for each distinct combination of their values, and replaces
+them with a foreign key column pointing at it. Without "confirm" it changes
+nothing and describes what would happen, like the drop table API. The lookup table is created, or can be a table
+that already exists: values it already has are matched to its rows and the
+rest are added to it. Built on sqlite-utils table.extract().
+
+GET lists the existing tables that columns could be extracted into.
+"""
+
+import json
+
+import sqlite_utils
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from datasette.database import QueryInterrupted
+from datasette.events import AlterTableEvent, CreateTableEvent, InsertRowsEvent
+from datasette.resources import DatabaseResource, TableResource
+from datasette.utils import confirm_from_json, table_column_details
+from datasette.utils.asgi import NotFound, PayloadTooLarge, Response
+from datasette.utils.sqlite import check_structured_write_table
+
+from .base import BaseView
+from .table_create_alter import (
+    TABLE_NAME_RE,
+    _pydantic_errors,
+    _table_schema_from_conn,
+)
+
+# Each of the preview's queries gets at most this long
+PREVIEW_TIME_LIMIT_MS = 1000
+PREVIEW_SAMPLE_ROWS = 6
+PREVIEW_VALUE_LENGTH = 80
+
+CONFIRM_MESSAGE = 'Pass "confirm": true to confirm'
+
+# The primary key sqlite-utils gives the table it creates, and expects of
+# an existing table it extracts into
+LOOKUP_PK = "id"
+
+
+class ExtractRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    columns: list[str] = Field(min_length=1)
+    table: str | None = None
+    fk_column: str | None = None
+    rename: dict[str, str] = Field(default_factory=dict)
+    confirm: bool = False
+
+
+class ExtractProblems(Exception):
+    def __init__(self, problems):
+        self.problems = problems
+        super().__init__(" ".join(problem["message"] for problem in problems))
+
+
+def _q(identifier):
+    return '"{}"'.format(identifier.replace('"', '""'))
+
+
+def _requested_table(extract_request):
+    "The name the request gives the lookup table, defaulting as sqlite-utils does"
+    table = extract_request.table
+    if table is None:
+        table = "_".join(extract_request.columns)
+    return table.strip()
+
+
+def existing_table_name(conn, name):
+    """
+    The name of the existing table that name refers to, or None.
+
+    SQLite matches table names without regard to case, so this may be
+    spelled differently to name.
+    """
+    row = conn.execute(
+        "select name from sqlite_master where type = 'table' "
+        "and name = ? collate nocase",
+        [name],
+    ).fetchone()
+    return row[0] if row else None
+
+
+def _visible_columns(conn, table_name):
+    return [
+        column
+        for column in table_column_details(conn, table_name)
+        if not column.hidden and not column.generated
+    ]
+
+
+def _is_lookup_table(conn, table_name):
+    "Can columns be extracted into this existing table?"
+    try:
+        check_structured_write_table(conn, table_name)
+    except ValueError:
+        return False
+    pks = [
+        column.name
+        for column in table_column_details(conn, table_name)
+        if column.pk_position
+    ]
+    return pks == [LOOKUP_PK]
+
+
+def unique_keys(conn, table_name):
+    """
+    The sets of columns that identify one row of a table, other than its
+    primary key: a list of lists of column names, one for each unique index
+    or UNIQUE constraint.
+
+    Values are matched to rows using SQLite's default comparison, so an
+    index only counts if it is on plain columns with the default collation,
+    and covers every row.
+    """
+    keys = []
+    for row in conn.execute(f"PRAGMA index_list({_q(table_name)})").fetchall():
+        name, unique, origin, partial = row[1], row[2], row[3], row[4]
+        if not unique or partial or origin == "pk":
+            continue
+        columns = []
+        for info in conn.execute(f"PRAGMA index_xinfo({_q(name)})").fetchall():
+            column_name, collation, is_key = info[2], info[4], info[5]
+            if not is_key:
+                continue
+            if column_name is None or (collation or "BINARY").upper() != "BINARY":
+                columns = None
+                break
+            columns.append(column_name)
+        if columns and columns not in keys:
+            keys.append(columns)
+    return keys
+
+
+def _column_kinds(conn, table_name):
+    "Column name -> the kind of value it holds: str, int, float or bytes"
+    return {
+        name: getattr(type_, "__name__", str(type_))
+        for name, type_ in sqlite_utils.Database(conn)[table_name].columns_dict.items()
+    }
+
+
+def extract_targets(conn, source_table):
+    """
+    The existing tables that columns of source_table could be extracted
+    into, each with its columns and the unique_keys that values can be
+    matched against. A table without a unique key is left out: extracting
+    never adds an index to a table that exists already.
+    """
+    targets = []
+    for (name,) in conn.execute(
+        "select name from sqlite_master where type = 'table' "
+        "and name not like 'sqlite_%' order by name"
+    ).fetchall():
+        if name == source_table or not _is_lookup_table(conn, name):
+            continue
+        keys = [key for key in unique_keys(conn, name) if LOOKUP_PK not in key]
+        if not keys:
+            continue
+        kinds = _column_kinds(conn, name)
+        targets.append(
+            {
+                "name": name,
+                "columns": [
+                    {
+                        "name": column.name,
+                        "type": column.type or "",
+                        "kind": kinds.get(column.name),
+                    }
+                    for column in _visible_columns(conn, name)
+                    if column.name != LOOKUP_PK
+                ],
+                "unique_keys": keys,
+            }
+        )
+    return targets
+
+
+def extract_plan(conn, table_name, extract_request):
+    """
+    Works out what extracting the requested columns would do, without doing it.
+
+    Returns a dictionary with the name of the lookup table and whether it
+    exists already, the name of the foreign key column, the columns of both
+    tables as they would end up and a list of problems, each a
+    {"field", "message"} dictionary. The extract can only go ahead if that
+    list is empty.
+    """
+    problems = []
+
+    def problem(field, message):
+        problems.append({"field": field, "message": message})
+
+    try:
+        check_structured_write_table(conn, table_name)
+    except ValueError:
+        problem("columns", "Columns can only be extracted from an ordinary table")
+
+    details = _visible_columns(conn, table_name)
+    by_name = {column.name: column for column in details}
+
+    columns = []
+    for name in extract_request.columns:
+        if name not in by_name:
+            problem("columns", f"Column {name} does not exist")
+        elif name in columns:
+            problem("columns", f"Column {name} is listed more than once")
+        elif by_name[name].pk_position:
+            problem("columns", f"{name} is a primary key and cannot be extracted")
+        else:
+            columns.append(name)
+
+    for name in extract_request.rename:
+        if name not in extract_request.columns:
+            problem("rename", f"{name} is renamed but is not being extracted")
+
+    table = extract_request.table
+    if table is None:
+        table = "_".join(columns)
+    table = table.strip()
+    existing = existing_table_name(conn, table) if table else None
+    if existing:
+        table = existing
+
+    new_names = {}
+    seen = {LOOKUP_PK: None}
+    for name in columns:
+        new_name = extract_request.rename.get(name, name).strip()
+        new_names[name] = new_name
+        if not new_name:
+            problem("rename", f"The new name for {name} cannot be blank")
+        elif new_name.lower() == LOOKUP_PK:
+            problem(
+                "rename",
+                (
+                    f"{name} cannot go in the {LOOKUP_PK} column of {table}"
+                    if existing
+                    else f"The new table has its own {LOOKUP_PK} column: "
+                    f"pick a different name for {name}"
+                ),
+            )
+        elif new_name.lower() in seen:
+            problem("rename", f"Two columns would both be called {new_name}")
+        seen[new_name.lower()] = name
+
+    if existing:
+        target_columns = _existing_target_columns(
+            conn, table_name, existing, columns, new_names, problem
+        )
+    else:
+        if not table:
+            problem("table", "The new table needs a name")
+        elif not TABLE_NAME_RE.match(table):
+            problem("table", "Invalid table name")
+        elif (
+            conn.execute(
+                "select 1 from sqlite_master where name = ? collate nocase", [table]
+            ).fetchone()
+            is not None
+        ):
+            problem("table", f"{table} already exists and is not a table")
+        target_columns = [{"name": LOOKUP_PK, "is_pk": True, "source": None}] + [
+            {"name": new_names[name], "is_pk": False, "source": name}
+            for name in columns
+        ]
+
+    fk_column = extract_request.fk_column
+    if fk_column is None:
+        fk_column = f"{table}_id" if table else ""
+    fk_column = fk_column.strip()
+    remaining = {name.lower() for name in by_name if name not in columns}
+    if not fk_column:
+        problem("fk_column", "The foreign key column needs a name")
+    elif fk_column.lower() in remaining:
+        problem(
+            "fk_column",
+            f"This table already has a column called {fk_column}",
+        )
+
+    # sqlite-utils puts the foreign key where the first extracted column was
+    source_columns = []
+    placed = False
+    for column in details:
+        if column.name in columns:
+            if not placed:
+                placed = True
+                source_columns.append(
+                    {
+                        "name": fk_column,
+                        "type": "INTEGER",
+                        "is_pk": False,
+                        "is_fk": True,
+                    }
+                )
+            continue
+        source_columns.append(
+            {
+                "name": column.name,
+                "type": column.type or "",
+                "is_pk": bool(column.pk_position),
+                "is_fk": False,
+            }
+        )
+
+    return {
+        "table": table,
+        "table_exists": bool(existing),
+        "fk_column": fk_column,
+        "columns": [
+            {
+                "name": name,
+                "new_name": new_names[name],
+                "type": by_name[name].type or "",
+            }
+            for name in columns
+        ],
+        "source_columns": source_columns,
+        "target_columns": target_columns,
+        "problems": problems,
+    }
+
+
+def _existing_target_columns(conn, table_name, target, columns, new_names, problem):
+    """
+    Checks that columns can be extracted into the existing table target,
+    reporting anything in the way to problem(field, message).
+
+    Returns the columns of target, each with the "source" column whose
+    values it would take.
+    """
+    sources = {new_names[name]: name for name in columns}
+    target_details = _visible_columns(conn, target)
+    target_columns = [
+        {
+            "name": column.name,
+            "is_pk": bool(column.pk_position),
+            "source": (None if column.name == LOOKUP_PK else sources.get(column.name)),
+        }
+        for column in target_details
+    ]
+    if target == table_name:
+        problem("table", "Columns cannot be extracted into their own table")
+        return target_columns
+    if not _is_lookup_table(conn, target):
+        problem(
+            "table",
+            f"{target} cannot be used: it needs to be an ordinary table "
+            f"with a single primary key called {LOOKUP_PK}",
+        )
+        return target_columns
+
+    db = sqlite_utils.Database(conn)
+    source_types = db[table_name].columns_dict
+    target_types = db[target].columns_dict
+    matched = []
+    for name in columns:
+        new_name = new_names[name]
+        if not new_name or new_name.lower() == LOOKUP_PK:
+            continue
+        if new_name not in target_types:
+            problem("rename", f"{target} has no column called {new_name}")
+        elif target_types[new_name] != source_types.get(name):
+            problem(
+                "rename",
+                f"{name} and {target}.{new_name} are different types of column",
+            )
+        else:
+            matched.append(new_name)
+
+    # Each value has to match at most one row. A unique index on exactly
+    # these columns guarantees that, and extracting never adds an index to
+    # a table that exists already
+    if (
+        matched
+        and len(matched) == len(columns)
+        and not any(sorted(key) == sorted(matched) for key in unique_keys(conn, target))
+    ):
+        problem(
+            "table",
+            f"{target} needs a unique index on {' and '.join(matched)} "
+            "before values can be extracted into it",
+        )
+    return target_columns
+
+
+def _preview_value(value):
+    if isinstance(value, bytes):
+        return {"blob": True, "length": len(value)}
+    if isinstance(value, str) and len(value) > PREVIEW_VALUE_LENGTH:
+        return value[:PREVIEW_VALUE_LENGTH] + "…"
+    return value
+
+
+class TableExtractView(BaseView):
+    name = "table-extract"
+
+    def __init__(self, datasette):
+        self.ds = datasette
+
+    async def _check_source(self, request):
+        """
+        Resolves the table and checks that the actor can view and alter it:
+        every response describes the values in the extracted columns.
+
+        Returns (resolved, None) or (None, an error response).
+        """
+        try:
+            resolved = await self.ds.resolve_table(request)
+        except NotFound as e:
+            return None, Response.error([e.args[0]], 404)
+        for action in ("view-table", "alter-table"):
+            if not await self.ds.allowed(
+                action=action,
+                resource=TableResource(database=resolved.db.name, table=resolved.table),
+                actor=request.actor,
+            ):
+                return None, Response.error([f"Permission denied: need {action}"], 403)
+        if not resolved.db.is_mutable:
+            return None, Response.error(["Database is immutable"], 403)
+        return resolved, None
+
+    async def _can_extract_into(self, request, database_name, table_name):
+        """
+        Extracting into an existing table adds rows to it, and shows which
+        values it already has. Returns the action the actor is missing, or
+        None if they have both.
+        """
+        allowed = await self.ds.allowed_many(
+            actions=["view-table", "insert-row"],
+            resource=TableResource(database=database_name, table=table_name),
+            actor=request.actor,
+        )
+        for action in ("view-table", "insert-row"):
+            if not allowed.get(action):
+                return action
+        return None
+
+    async def get(self, request):
+        resolved, error = await self._check_source(request)
+        if error:
+            return error
+        db = resolved.db
+        hidden = set(await db.hidden_table_names())
+        tables = []
+        for target in await db.execute_fn(
+            lambda conn: extract_targets(conn, resolved.table)
+        ):
+            if target["name"] in hidden:
+                continue
+            if await self._can_extract_into(request, db.name, target["name"]) is None:
+                tables.append(target)
+        source_kinds = await db.execute_fn(
+            lambda conn: _column_kinds(conn, resolved.table)
+        )
+        return Response.json(
+            {
+                "ok": True,
+                "column_kinds": source_kinds,
+                "can_create_table": await self.ds.allowed(
+                    action="create-table",
+                    resource=DatabaseResource(database=db.name),
+                    actor=request.actor,
+                ),
+                "tables": tables,
+            }
+        )
+
+    async def post(self, request):
+        # The body is read first so that an oversized one is reported as such
+        try:
+            data = await request.json()
+        except json.JSONDecodeError as e:
+            data = e
+        except PayloadTooLarge as e:
+            return Response.error([str(e)], 413)
+
+        resolved, error = await self._check_source(request)
+        if error:
+            return error
+        db = resolved.db
+        database_name = db.name
+        table_name = resolved.table
+
+        if isinstance(data, json.JSONDecodeError):
+            return Response.error([f"Invalid JSON: {data}"], 400)
+        if not isinstance(data, dict):
+            return Response.error(["JSON must be a dictionary"], 400)
+
+        try:
+            # Only the JSON booleans, so that "false" cannot confirm
+            confirm_from_json(data)
+        except ValueError as e:
+            return Response.error([str(e)], 400)
+
+        try:
+            extract_request = ExtractRequest.model_validate(data)
+        except ValidationError as e:
+            return Response.error(_pydantic_errors(e), 400)
+
+        # Creating the lookup table needs create-table. Extracting into one
+        # that exists needs view-table and insert-row for it instead
+        requested_table = _requested_table(extract_request)
+        existing = await db.execute_fn(
+            lambda conn: existing_table_name(conn, requested_table)
+        )
+        if existing:
+            missing = await self._can_extract_into(request, database_name, existing)
+            if missing:
+                return Response.error(
+                    [f"Permission denied: need {missing} for {existing}"], 403
+                )
+        elif not await self.ds.allowed(
+            action="create-table",
+            resource=DatabaseResource(database=database_name),
+            actor=request.actor,
+        ):
+            return Response.error(["Permission denied: need create-table"], 403)
+
+        if not extract_request.confirm:
+            return await self._preview(db, table_name, extract_request)
+
+        def extract(conn):
+            plan = extract_plan(conn, table_name, extract_request)
+            if plan["table_exists"] != bool(existing):
+                # The table was created or dropped since the permission check
+                raise ExtractProblems(
+                    [{"field": "table", "message": "The database changed: try again"}]
+                )
+            if plan["problems"]:
+                raise ExtractProblems(plan["problems"])
+            before_schema = _table_schema_from_conn(conn, table_name)
+            count_sql = f"select count(*) from {_q(plan['table'])}"
+            rows_before = (
+                conn.execute(count_sql).fetchone()[0] if plan["table_exists"] else 0
+            )
+            lookup = sqlite_utils.Database(conn)[plan["table"]]
+            indexes_before = (
+                {index.name for index in lookup.indexes}
+                if plan["table_exists"]
+                else None
+            )
+            sqlite_utils.Database(conn)[table_name].extract(
+                [column["name"] for column in plan["columns"]],
+                table=plan["table"],
+                fk_column=plan["fk_column"],
+                rename={
+                    column["name"]: column["new_name"]
+                    for column in plan["columns"]
+                    if column["new_name"] != column["name"]
+                },
+            )
+            if indexes_before is not None:
+                # sqlite-utils adds a unique index named for the columns,
+                # unless one of that name is there. The table already has
+                # an index that does the job, so take any new one away
+                for index in lookup.indexes:
+                    if index.name not in indexes_before:
+                        conn.execute(f"drop index {_q(index.name)}")
+            row_count = conn.execute(count_sql).fetchone()[0]
+            return (
+                plan,
+                before_schema,
+                _table_schema_from_conn(conn, table_name),
+                _table_schema_from_conn(conn, plan["table"]),
+                row_count,
+                row_count - rows_before,
+            )
+
+        try:
+            (
+                plan,
+                before_schema,
+                after_schema,
+                extracted_schema,
+                row_count,
+                rows_added,
+            ) = await db.execute_write_fn(extract, request=request)
+        except ExtractProblems as e:
+            return Response.error([problem["message"] for problem in e.problems], 400)
+        except Exception as e:  # noqa: BLE001
+            # TODO: narrow to expected write errors so Datasette bugs surface as 500s
+            return Response.error([str(e)], 400)
+
+        lookup_table = plan["table"]
+        if not plan["table_exists"]:
+            await self.ds.track_event(
+                CreateTableEvent(
+                    request.actor,
+                    database=database_name,
+                    table=lookup_table,
+                    schema=extracted_schema,
+                )
+            )
+        elif rows_added:
+            await self.ds.track_event(
+                InsertRowsEvent(
+                    request.actor,
+                    database=database_name,
+                    table=lookup_table,
+                    num_rows=rows_added,
+                    ignore=False,
+                    replace=False,
+                )
+            )
+        await self.ds.track_event(
+            AlterTableEvent(
+                request.actor,
+                database=database_name,
+                table=table_name,
+                before_schema=before_schema,
+                after_schema=after_schema,
+            )
+        )
+
+        def absolute(path):
+            return self.ds.absolute_url(request, path)
+
+        return Response.json(
+            {
+                "ok": True,
+                "database": database_name,
+                "table": table_name,
+                "table_url": absolute(self.ds.urls.table(database_name, table_name)),
+                "table_api_url": absolute(
+                    self.ds.urls.table(database_name, table_name, format="json")
+                ),
+                "schema": after_schema,
+                "before_schema": before_schema,
+                "fk_column": plan["fk_column"],
+                "extracted_table": lookup_table,
+                "extracted_table_created": not plan["table_exists"],
+                "extracted_table_url": absolute(
+                    self.ds.urls.table(database_name, lookup_table)
+                ),
+                "extracted_table_api_url": absolute(
+                    self.ds.urls.table(database_name, lookup_table, format="json")
+                ),
+                "extracted_schema": extracted_schema,
+                "extracted_rows": row_count,
+                "extracted_rows_added": rows_added,
+            },
+            status=200,
+        )
+
+    async def _preview(self, db, table_name, extract_request):
+        plan = await db.execute_fn(
+            lambda conn: extract_plan(conn, table_name, extract_request)
+        )
+        preview = {
+            "ok": True,
+            "message": CONFIRM_MESSAGE,
+            "can_extract": not plan["problems"],
+            "row_count": None,
+            "distinct_count": None,
+            "new_row_count": None,
+            "null_row_count": None,
+            "sample_rows": None,
+            **plan,
+        }
+        columns = [column["name"] for column in plan["columns"]]
+        if not columns:
+            return Response.json(preview)
+
+        time_limit = min(PREVIEW_TIME_LIMIT_MS, self.ds.sql_time_limit_ms)
+
+        async def query(sql):
+            try:
+                return (await db.execute(sql, custom_time_limit=time_limit)).rows
+            except QueryInterrupted:
+                return None
+
+        table = _q(table_name)
+        column_list = ", ".join(_q(column) for column in columns)
+        # sqlite-utils leaves rows where every extracted column is null
+        # alone: they get a null foreign key and no row in the lookup table
+        all_null = " and ".join(f"{_q(column)} is null" for column in columns)
+
+        # For an existing lookup table, is this combination of values in it
+        # already? Only asked once the columns are known to line up
+        in_lookup = None
+        if plan["table_exists"] and not plan["problems"]:
+            in_lookup = "exists (select 1 from {lookup} where {matches})".format(
+                lookup=_q(plan["table"]),
+                matches=" and ".join(
+                    "{}.{} is {}.{}".format(
+                        _q(plan["table"]),
+                        _q(column["new_name"]),
+                        table,
+                        _q(column["name"]),
+                    )
+                    for column in plan["columns"]
+                ),
+            )
+
+        rows = await query(f"select count(*) from {table}")
+        if rows is not None:
+            preview["row_count"] = rows[0][0]
+        rows = await query(
+            f"select count(*) from (select distinct {column_list} from {table} "
+            f"where not ({all_null}))"
+        )
+        if rows is not None:
+            preview["distinct_count"] = rows[0][0]
+            if not plan["table_exists"]:
+                preview["new_row_count"] = rows[0][0]
+        if in_lookup:
+            rows = await query(
+                f"select count(*) from (select distinct {column_list} from {table} "
+                f"where not ({all_null}) and not {in_lookup})"
+            )
+            if rows is not None:
+                preview["new_row_count"] = rows[0][0]
+        rows = await query(f"select count(*) from {table} where {all_null}")
+        if rows is not None:
+            preview["null_row_count"] = rows[0][0]
+        # The most widely used combinations, with how many rows use each
+        rows = await query(
+            f"select {column_list}, count(*), {in_lookup or 0} from {table} "
+            f"where not ({all_null}) "
+            f"group by {column_list} order by count(*) desc, {column_list} "
+            f"limit {PREVIEW_SAMPLE_ROWS}"
+        )
+        if rows is not None:
+            preview["sample_rows"] = [
+                {
+                    "values": [_preview_value(value) for value in row[:-2]],
+                    "row_count": row[-2],
+                    "exists": bool(row[-1]),
+                }
+                for row in rows
+            ]
+        return Response.json(preview)

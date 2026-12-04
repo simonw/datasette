@@ -374,6 +374,29 @@ function openColumnStatistics(th, returnFocusTo) {
   });
 }
 
+// Extracting a column moves it into a new table, leaving a foreign key
+// behind: see edit-tools-extract.js
+function canExtractColumn(column) {
+  var data = (window._datasetteTableData || {}).extractColumns;
+  return !!(
+    data &&
+    window.datasetteEditToolsLoader &&
+    data.columns.some(function (candidate) {
+      return candidate.name === column && !candidate.is_pk;
+    })
+  );
+}
+
+function openExtractColumn(th, returnFocusTo) {
+  window.datasetteEditToolsLoader.open(
+    "openExtractColumnsDialog",
+    returnFocusTo ||
+      document.querySelector(".column-actions-mobile") ||
+      th.querySelector(".column-menu-trigger"),
+    { column: th.dataset.column },
+  );
+}
+
 function canChooseColumns() {
   return !!(
     document.querySelector("column-chooser") && window._columnChooserData
@@ -459,6 +482,21 @@ function buildColumnActionItems(manager, th, options) {
           ev.preventDefault();
           window.setTimeout(function () {
             openSetColumnTypeDialog(th);
+          }, 0);
+        },
+    });
+  }
+
+  if (canExtractColumn(column)) {
+    columnActions.push({
+      label: "Extract this column",
+      href: "#",
+      onClick:
+        options.onExtractColumn ||
+        function (ev) {
+          ev.preventDefault();
+          window.setTimeout(function () {
+            openExtractColumn(th);
           }, 0);
         },
     });
@@ -604,6 +642,13 @@ const initDatasetteTable = function (manager) {
         closeMenu();
         window.setTimeout(function () {
           openColumnStatistics(th, trigger);
+        }, 0);
+      },
+      onExtractColumn: function (ev) {
+        ev.preventDefault();
+        closeMenu();
+        window.setTimeout(function () {
+          openExtractColumn(th, trigger);
         }, 0);
       },
     });

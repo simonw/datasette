@@ -3868,6 +3868,138 @@ Errors for relationship operations use the :ref:`standard error format <json_api
 
 The request records a ``create-table`` :ref:`event <events>` for each table created and a ``drop-table`` event for each junction table dropped, as well as an ``alter-table`` event if the table's own schema changed.
 
+.. _TableExtractView:
+
+Extracting columns into another table
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+To move one or more columns of a table into another table, make a ``POST`` to ``/<database>/<table>/-/extract``. This requires the :ref:`actions_view_table` and :ref:`actions_alter_table` permissions for the table. It also requires the :ref:`actions_create_table` permission for the database, or if the other table already exists the :ref:`actions_view_table` and :ref:`actions_insert_row` permissions for that table.
+
+Each distinct combination of values in those columns becomes one row of the other table. The columns are then removed from the original table and replaced by a single foreign key column which references the other table. Rows where every extracted column is ``null`` get a ``null`` foreign key.
+
+::
+
+    POST /<database>/<table>/-/extract
+    Content-Type: application/json
+    Authorization: Bearer dstok_<rest-of-token>
+
+.. code-block:: json
+
+    {
+        "columns": ["common_name", "latin_name"],
+        "table": "species",
+        "fk_column": "species_id",
+        "rename": {
+            "common_name": "name"
+        },
+        "confirm": true
+    }
+
+``columns`` is required. The other keys are optional:
+
+- ``table`` is the name of the table to extract the columns into. It defaults to the names of the columns joined by underscores. The table is created if it does not exist.
+- ``fk_column`` is the name of the foreign key column that replaces the extracted columns. It defaults to the name of the other table followed by ``_id``.
+- ``rename`` maps the names of extracted columns to the names they should have in the other table.
+
+A new table has an integer primary key called ``id``. Primary key columns cannot be extracted.
+
+If ``table`` already exists the values are matched against its rows, and a row is added for each combination of values it does not have yet. That table must have a single primary key called ``id``, and columns with the same names and types as the extracted columns - use ``rename`` if they are called something different.
+
+Those columns of the existing table must have a unique index or ``UNIQUE`` constraint covering exactly them, so that each value can only match one row. Extracting never adds an index to a table that exists already: a table without one is refused, with an error saying which columns need it. A table created by an earlier extract has that index.
+
+Extracting several columns into the same table, one request at a time, turns each of them into a foreign key to one shared table. This extracts both ``caretaker`` and ``planted_by`` into a ``people`` table with a ``name`` column:
+
+.. code-block:: json
+
+    {
+        "columns": ["caretaker"],
+        "table": "people",
+        "fk_column": "caretaker_id",
+        "rename": {"caretaker": "name"},
+        "confirm": true
+    }
+
+.. code-block:: json
+
+    {
+        "columns": ["planted_by"],
+        "table": "people",
+        "fk_column": "planted_by_id",
+        "rename": {"planted_by": "name"},
+        "confirm": true
+    }
+
+A confirmed request that succeeds returns this:
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "database": "data",
+        "table": "trees",
+        "table_url": "http://localhost/data/trees",
+        "table_api_url": "http://localhost/data/trees.json",
+        "schema": "CREATE TABLE ...",
+        "before_schema": "CREATE TABLE ...",
+        "fk_column": "species_id",
+        "extracted_table": "species",
+        "extracted_table_created": true,
+        "extracted_table_url": "http://localhost/data/species",
+        "extracted_table_api_url": "http://localhost/data/species.json",
+        "extracted_schema": "CREATE TABLE ...",
+        "extracted_rows": 12,
+        "extracted_rows_added": 12
+    }
+
+``extracted_rows`` is the number of rows in the other table, and ``extracted_rows_added`` is how many of those this request added.
+
+Nothing is changed unless the request includes ``"confirm": true``. Without it the response describes what the request would do, with a status of ``200``:
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "message": "Pass \"confirm\": true to confirm",
+        "can_extract": true,
+        "problems": [],
+        "table": "species",
+        "table_exists": false,
+        "fk_column": "species_id",
+        "row_count": 1204,
+        "distinct_count": 12,
+        "new_row_count": 12,
+        "null_row_count": 38
+    }
+
+That response includes the ``table`` and ``fk_column`` names that would be used, whether that table exists already as ``table_exists``, the ``columns`` being extracted, the ``target_columns`` of the other table and ``source_columns`` of the original table as they would end up, a ``row_count`` for the original table, the ``distinct_count`` of different values, the ``new_row_count`` of rows that would be added to the other table, the ``null_row_count`` of rows that would get a ``null`` foreign key and ``sample_rows`` showing the most common values and whether each one ``exists`` in the other table already. Any of those counts can be ``null`` if the table is too large to count quickly.
+
+It also has a ``can_extract`` boolean and a list of ``problems`` that would stop the extract from working, each with a ``field`` (``columns``, ``table``, ``fk_column`` or ``rename``) and a ``message``. The same problems are returned as a ``400`` error if the request is confirmed.
+
+``confirm`` must be the JSON boolean ``true``. ``"confirm": false`` is the same as leaving it out. Any other value, such as ``"true"`` or ``1``, is a ``400`` error, ``confirm must be true or false``, and nothing is changed.
+
+A ``GET`` to the same URL lists the existing tables that the actor could extract columns into. Each has its ``columns`` and the ``unique_keys`` that values could be matched against, as lists of column names. ``column_kinds`` gives the kind of value each column of this table holds, for comparing with the ``kind`` of those columns, and ``can_create_table`` shows if the actor could extract into a new table:
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "can_create_table": true,
+        "column_kinds": {
+            "id": "int",
+            "address": "str",
+            "caretaker": "str"
+        },
+        "tables": [
+            {
+                "name": "people",
+                "columns": [
+                    {"name": "name", "type": "TEXT", "kind": "str"}
+                ],
+                "unique_keys": [["name"]]
+            }
+        ]
+    }
+
 .. _TableSetColumnTypeView:
 
 Setting a column type

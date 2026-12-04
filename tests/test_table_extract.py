@@ -1,0 +1,625 @@
+"""
+Tests for POST /<database>/<table>/-/extract
+"""
+
+import sqlite3
+import time
+
+import pytest
+import sqlite_utils
+
+from datasette.app import Datasette
+from datasette.utils import error_body
+
+from .test_api_write import _headers, write_token
+from .utils import last_event
+
+TREES = [
+    (1, "1 Oak St", "Coast Live Oak", "Quercus agrifolia", "DPW"),
+    (2, "2 Oak St", "Coast Live Oak", "Quercus agrifolia", "Private"),
+    (3, "3 Oak St", "Ginkgo", "Ginkgo biloba", "DPW"),
+    (4, "4 Oak St", None, None, "DPW"),
+    (5, "5 Oak St", "Ginkgo", "Ginkgo biloba", None),
+]
+
+
+@pytest.fixture
+def ds_extract(tmp_path):
+    db_path = str(tmp_path / "data.db")
+    immutable_path = str(tmp_path / "immutable.db")
+    for path in (db_path, immutable_path):
+        conn = sqlite3.connect(path)
+        conn.execute("vacuum")
+        conn.execute(
+            "create table trees (id integer primary key, address text, "
+            "common_name text, latin_name text, caretaker text)"
+        )
+        conn.executemany("insert into trees values (?, ?, ?, ?, ?)", TREES)
+        conn.execute("create table other (id integer primary key, name text)")
+        # Columns can be extracted into a table with a unique key, like
+        # these two. Extracting never adds an index to an existing table
+        conn.execute("create table keepers (id integer primary key, name text unique)")
+        conn.execute("create table owners (id integer primary key, name text)")
+        conn.execute("create unique index owners_name on owners (name)")
+        conn.execute("insert into keepers (name) values ('Port'), ('DPW')")
+        conn.execute("create table no_id (pk integer primary key, name text)")
+        conn.execute("create view a_view as select * from trees")
+        conn.commit()
+        conn.close()
+    ds = Datasette([db_path], immutables=[immutable_path])
+    ds.root_enabled = True
+    yield ds
+    ds.close()
+
+
+def _db(ds):
+    return sqlite_utils.Database(ds.get_database("data").path)
+
+
+async def _extract(
+    ds, body, permissions=("vt", "at", "ct", "ir"), database="data", confirm=True
+):
+    "confirm=False asks what the extract would do, without doing it"
+    if confirm:
+        body = dict(body, confirm=True)
+    return await ds.client.post(
+        f"/{database}/trees/-/extract",
+        json=body,
+        headers=_headers(write_token(ds, permissions=list(permissions))),
+    )
+
+
+async def test_extract_single_column_uses_sqlite_utils_defaults(ds_extract):
+    response = await _extract(ds_extract, {"columns": ["caretaker"]})
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["ok"] is True
+    assert data["table"] == "trees"
+    assert data["extracted_table"] == "caretaker"
+    assert data["fk_column"] == "caretaker_id"
+    assert data["extracted_rows"] == 2
+    assert data["table_url"] == "http://localhost/data/trees"
+    assert data["extracted_table_url"] == "http://localhost/data/caretaker"
+    assert "caretaker_id" in data["schema"]
+    assert "caretaker_id" not in data["before_schema"]
+
+    db = _db(ds_extract)
+    assert [column.name for column in db["trees"].columns] == [
+        "id",
+        "address",
+        "common_name",
+        "latin_name",
+        "caretaker_id",
+    ]
+    assert db["caretaker"].columns_dict == {"id": int, "caretaker": str}
+    foreign_key = db["trees"].foreign_keys[0]
+    assert (foreign_key.column, foreign_key.other_table, foreign_key.other_column) == (
+        "caretaker_id",
+        "caretaker",
+        "id",
+    )
+    names = {row["id"]: row["caretaker"] for row in db["caretaker"].rows}
+    assert [
+        names.get(row["caretaker_id"]) for row in db["trees"].rows_where(order_by="id")
+    ] == ["DPW", "Private", "DPW", "DPW", None]
+
+
+async def test_extract_several_columns_with_names_and_rename(ds_extract):
+    response = await _extract(
+        ds_extract,
+        {
+            "columns": ["common_name", "latin_name"],
+            "table": "species",
+            "fk_column": "species",
+            "rename": {"common_name": "name"},
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["extracted_rows"] == 2
+
+    db = _db(ds_extract)
+    assert list(db["species"].rows) == [
+        {"id": 1, "name": "Coast Live Oak", "latin_name": "Quercus agrifolia"},
+        {"id": 2, "name": "Ginkgo", "latin_name": "Ginkgo biloba"},
+    ]
+    # The foreign key takes the place of the first extracted column, and a
+    # row that was null in every extracted column gets a null foreign key
+    assert list(db["trees"].rows_where(order_by="id")) == [
+        {"id": 1, "address": "1 Oak St", "species": 1, "caretaker": "DPW"},
+        {"id": 2, "address": "2 Oak St", "species": 1, "caretaker": "Private"},
+        {"id": 3, "address": "3 Oak St", "species": 2, "caretaker": "DPW"},
+        {"id": 4, "address": "4 Oak St", "species": None, "caretaker": "DPW"},
+        {"id": 5, "address": "5 Oak St", "species": 2, "caretaker": None},
+    ]
+
+
+async def test_extract_tracks_events(ds_extract):
+    response = await _extract(ds_extract, {"columns": ["caretaker"]})
+    assert response.status_code == 200
+    events = {event.name: event for event in ds_extract._tracked_events}
+    assert events["create-table"].table == "caretaker"
+    assert events["create-table"].schema == response.json()["extracted_schema"]
+    assert events["alter-table"].table == "trees"
+    assert events["alter-table"].after_schema == response.json()["schema"]
+    assert last_event(ds_extract).name == "alter-table"
+
+
+async def test_extract_without_confirm_changes_nothing(ds_extract):
+    before = _db(ds_extract).schema
+    response = await _extract(
+        ds_extract,
+        {
+            "columns": ["common_name", "latin_name"],
+            "table": "species",
+            "rename": {"common_name": "name"},
+        },
+        confirm=False,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "ok": True,
+        "message": 'Pass "confirm": true to confirm',
+        "can_extract": True,
+        "problems": [],
+        "table": "species",
+        "table_exists": False,
+        "fk_column": "species_id",
+        "target_columns": [
+            {"name": "id", "is_pk": True, "source": None},
+            {"name": "name", "is_pk": False, "source": "common_name"},
+            {"name": "latin_name", "is_pk": False, "source": "latin_name"},
+        ],
+        "columns": [
+            {"name": "common_name", "new_name": "name", "type": "TEXT"},
+            {"name": "latin_name", "new_name": "latin_name", "type": "TEXT"},
+        ],
+        "source_columns": [
+            {"name": "id", "type": "INTEGER", "is_pk": True, "is_fk": False},
+            {"name": "address", "type": "TEXT", "is_pk": False, "is_fk": False},
+            {"name": "species_id", "type": "INTEGER", "is_pk": False, "is_fk": True},
+            {"name": "caretaker", "type": "TEXT", "is_pk": False, "is_fk": False},
+        ],
+        "row_count": 5,
+        "distinct_count": 2,
+        "new_row_count": 2,
+        "null_row_count": 1,
+        "sample_rows": [
+            {
+                "values": ["Coast Live Oak", "Quercus agrifolia"],
+                "row_count": 2,
+                "exists": False,
+            },
+            {"values": ["Ginkgo", "Ginkgo biloba"], "row_count": 2, "exists": False},
+        ],
+    }
+    assert _db(ds_extract).schema == before
+    assert not getattr(ds_extract, "_tracked_events", [])
+
+
+@pytest.mark.parametrize(
+    "body,field,message",
+    (
+        (
+            {"columns": ["id"]},
+            "columns",
+            "id is a primary key and cannot be extracted",
+        ),
+        ({"columns": ["nope"]}, "columns", "Column nope does not exist"),
+        (
+            {"columns": ["caretaker", "caretaker"]},
+            "columns",
+            "Column caretaker is listed more than once",
+        ),
+        # A table that exists is extracted into, so its columns have to match
+        (
+            {"columns": ["caretaker"], "table": "other"},
+            "rename",
+            "other has no column called caretaker",
+        ),
+        (
+            {"columns": ["caretaker"], "table": "OTHER"},
+            "rename",
+            "other has no column called caretaker",
+        ),
+        (
+            {"columns": ["id"], "table": "other"},
+            "columns",
+            "id is a primary key and cannot be extracted",
+        ),
+        (
+            {
+                "columns": ["caretaker"],
+                "table": "other",
+                "rename": {"caretaker": "id"},
+            },
+            "rename",
+            "caretaker cannot go in the id column of other",
+        ),
+        (
+            {
+                "columns": ["caretaker"],
+                "table": "no_id",
+                "rename": {"caretaker": "name"},
+            },
+            "table",
+            (
+                "no_id cannot be used: it needs to be an ordinary table with a "
+                "single primary key called id"
+            ),
+        ),
+        (
+            {"columns": ["caretaker"], "table": "trees"},
+            "table",
+            "Columns cannot be extracted into their own table",
+        ),
+        (
+            {"columns": ["caretaker"], "table": "a_view"},
+            "table",
+            "a_view already exists and is not a table",
+        ),
+        (
+            {"columns": ["caretaker"], "table": "sqlite_things"},
+            "table",
+            "Invalid table name",
+        ),
+        (
+            {"columns": ["caretaker"], "table": " "},
+            "table",
+            "The new table needs a name",
+        ),
+        (
+            {"columns": ["caretaker"], "fk_column": "address"},
+            "fk_column",
+            "This table already has a column called address",
+        ),
+        (
+            {"columns": ["caretaker"], "rename": {"address": "x"}},
+            "rename",
+            "address is renamed but is not being extracted",
+        ),
+        (
+            {"columns": ["caretaker"], "rename": {"caretaker": "id"}},
+            "rename",
+            "The new table has its own id column: pick a different name for caretaker",
+        ),
+        (
+            {
+                "columns": ["common_name", "latin_name"],
+                "rename": {"common_name": "latin_name"},
+            },
+            "rename",
+            "Two columns would both be called latin_name",
+        ),
+    ),
+)
+async def test_extract_problems(ds_extract, body, field, message):
+    before = _db(ds_extract).schema
+    preview = await _extract(ds_extract, body, confirm=False)
+    assert preview.status_code == 200
+    assert preview.json()["can_extract"] is False
+    assert {"field": field, "message": message} in preview.json()["problems"]
+
+    response = await _extract(ds_extract, body)
+    assert response.status_code == 400
+    assert message in response.json()["errors"]
+    assert _db(ds_extract).schema == before
+
+
+@pytest.mark.parametrize("confirm", ("true", "false", 1, 0, None, "yes"))
+async def test_extract_confirm_must_be_a_boolean(ds_extract, confirm):
+    before = _db(ds_extract).schema
+    response = await _extract(
+        ds_extract, {"columns": ["caretaker"], "confirm": confirm}, confirm=False
+    )
+    assert response.status_code == 400
+    assert response.json() == error_body(["confirm must be true or false"], 400)
+    assert _db(ds_extract).schema == before
+
+
+async def test_extract_confirm_false_is_the_same_as_leaving_it_out(ds_extract):
+    before = _db(ds_extract).schema
+    body = {"columns": ["caretaker"]}
+    without = await _extract(ds_extract, body, confirm=False)
+    with_false = await _extract(ds_extract, dict(body, confirm=False), confirm=False)
+    assert without.status_code == with_false.status_code == 200
+    assert without.json() == with_false.json()
+    assert without.json()["message"] == 'Pass "confirm": true to confirm'
+    assert _db(ds_extract).schema == before
+
+
+@pytest.mark.parametrize(
+    "body,expected_error",
+    (
+        ({}, "columns: Field required"),
+        ({"columns": []}, "columns: List should have at least 1 item"),
+        (
+            {"columns": ["caretaker"], "nope": 1},
+            "nope: Extra inputs are not permitted",
+        ),
+    ),
+)
+async def test_extract_validation_errors(ds_extract, body, expected_error):
+    response = await _extract(ds_extract, body)
+    assert response.status_code == 400
+    assert any(error.startswith(expected_error) for error in response.json()["errors"])
+
+
+@pytest.mark.parametrize("confirm", (True, False))
+@pytest.mark.parametrize(
+    "permissions,expected_error",
+    (
+        (["at", "ct"], "Permission denied: need view-table"),
+        (["vt", "ct"], "Permission denied: need alter-table"),
+        (["vt", "at"], "Permission denied: need create-table"),
+    ),
+)
+async def test_extract_permission_denied(
+    ds_extract, permissions, expected_error, confirm
+):
+    response = await _extract(
+        ds_extract, {"columns": ["caretaker"]}, permissions, confirm=confirm
+    )
+    assert response.status_code == 403
+    assert response.json() == error_body([expected_error], 403)
+
+
+async def test_extract_immutable_database(ds_extract):
+    response = await _extract(
+        ds_extract, {"columns": ["caretaker"]}, database="immutable"
+    )
+    assert response.status_code == 403
+    assert response.json() == error_body(["Database is immutable"], 403)
+
+
+async def test_extract_into_existing_table(ds_extract):
+    body = {
+        "columns": ["caretaker"],
+        "table": "keepers",
+        "rename": {"caretaker": "name"},
+    }
+    preview = await _extract(
+        ds_extract, body, permissions=("vt", "at", "ir"), confirm=False
+    )
+    assert preview.status_code == 200, preview.text
+    data = preview.json()
+    assert data["can_extract"] is True
+    assert data["table_exists"] is True
+    assert data["fk_column"] == "keepers_id"
+    assert data["target_columns"] == [
+        {"name": "id", "is_pk": True, "source": None},
+        {"name": "name", "is_pk": False, "source": "caretaker"},
+    ]
+    assert (data["distinct_count"], data["new_row_count"]) == (2, 1)
+    assert data["sample_rows"] == [
+        {"values": ["DPW"], "row_count": 3, "exists": True},
+        {"values": ["Private"], "row_count": 1, "exists": False},
+    ]
+
+    # Extracting into a table that exists needs insert-row, not create-table
+    indexes = [index.name for index in _db(ds_extract)["keepers"].indexes]
+    response = await _extract(ds_extract, body, permissions=("vt", "at", "ir"))
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["extracted_table"] == "keepers"
+    assert data["extracted_table_created"] is False
+    assert data["extracted_rows"] == 3
+    assert data["extracted_rows_added"] == 1
+
+    db = _db(ds_extract)
+    # It already had a unique key for the values, and gets no index of its own
+    assert [index.name for index in db["keepers"].indexes] == indexes
+    # Values that were there already keep their rows, and the rest are added
+    assert list(db["keepers"].rows) == [
+        {"id": 1, "name": "Port"},
+        {"id": 2, "name": "DPW"},
+        {"id": 3, "name": "Private"},
+    ]
+    assert [row["keepers_id"] for row in db["trees"].rows_where(order_by="id")] == [
+        2,
+        3,
+        2,
+        2,
+        None,
+    ]
+    events = [event.name for event in ds_extract._tracked_events]
+    assert events == ["insert-rows", "alter-table"]
+
+
+async def test_extract_two_columns_into_one_shared_table(ds_extract):
+    db = _db(ds_extract)
+    db["trees"].add_column("planted_by", str)
+    db.execute("update trees set planted_by = 'Port' where id in (1, 2)")
+    db.execute("update trees set planted_by = 'Friends' where id = 3")
+    db.conn.commit()
+
+    first = await _extract(
+        ds_extract,
+        {
+            "columns": ["caretaker"],
+            "table": "keepers",
+            "fk_column": "caretaker_id",
+            "rename": {"caretaker": "name"},
+        },
+    )
+    assert first.status_code == 200, first.text
+    second = await _extract(
+        ds_extract,
+        {
+            "columns": ["planted_by"],
+            "table": "keepers",
+            "fk_column": "planted_by_id",
+            "rename": {"planted_by": "name"},
+        },
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["extracted_rows_added"] == 1
+
+    db = _db(ds_extract)
+    assert [row["name"] for row in db["keepers"].rows] == [
+        "Port",
+        "DPW",
+        "Private",
+        "Friends",
+    ]
+    assert {
+        (key.column, key.other_table, key.other_column)
+        for key in db["trees"].foreign_keys
+    } == {("caretaker_id", "keepers", "id"), ("planted_by_id", "keepers", "id")}
+    assert list(db["trees"].rows_where("id = 3")) == [
+        {
+            "id": 3,
+            "address": "3 Oak St",
+            "common_name": "Ginkgo",
+            "latin_name": "Ginkgo biloba",
+            "caretaker_id": 2,
+            "planted_by_id": 4,
+        }
+    ]
+
+
+async def test_extract_into_existing_table_problems(ds_extract):
+    db = _db(ds_extract)
+    db["sizes"].insert_all([{"id": 1, "name": 1}], pk="id")
+    db["sizes"].create_index(["name"], unique=True)
+    body = {"columns": ["caretaker"], "rename": {"caretaker": "name"}}
+
+    different_type = await _extract(
+        ds_extract, dict(body, table="sizes"), confirm=False
+    )
+    assert different_type.json()["problems"] == [
+        {
+            "field": "rename",
+            "message": "caretaker and sizes.name are different types of column",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "index_sql",
+    (
+        None,
+        "create index other_name on other (name)",
+        "create unique index other_name on other (name) where name is not null",
+        "create unique index other_name on other (name collate nocase)",
+        "create unique index other_name on other (name, id)",
+        "create unique index other_name on other (lower(name))",
+    ),
+)
+async def test_extract_into_existing_table_needs_a_unique_index(ds_extract, index_sql):
+    db = _db(ds_extract)
+    if index_sql:
+        db.execute(index_sql)
+        db.conn.commit()
+    before = db.schema
+    body = {"columns": ["caretaker"], "table": "other", "rename": {"caretaker": "name"}}
+    message = (
+        "other needs a unique index on name before values can be extracted into it"
+    )
+
+    preview = await _extract(ds_extract, body, confirm=False)
+    assert preview.json()["can_extract"] is False
+    assert preview.json()["problems"] == [{"field": "table", "message": message}]
+    assert preview.json()["new_row_count"] is None
+
+    response = await _extract(ds_extract, body)
+    assert response.status_code == 400
+    assert response.json()["errors"] == [message]
+    assert _db(ds_extract).schema == before
+
+
+async def test_extract_into_existing_table_with_a_unique_index(ds_extract):
+    # A unique index under any name will do, and no second one is added
+    body = {
+        "columns": ["caretaker"],
+        "table": "owners",
+        "rename": {"caretaker": "name"},
+    }
+    response = await _extract(ds_extract, body)
+    assert response.status_code == 200, response.text
+    db = _db(ds_extract)
+    assert [index.name for index in db["owners"].indexes] == ["owners_name"]
+    assert [row["name"] for row in db["owners"].rows] == ["DPW", "Private"]
+
+
+async def test_extract_into_existing_table_needs_insert_row(ds_extract):
+    response = await _extract(
+        ds_extract,
+        {"columns": ["caretaker"], "table": "keepers", "rename": {"caretaker": "name"}},
+        permissions=("vt", "at", "ct"),
+    )
+    assert response.status_code == 403
+    assert response.json() == error_body(
+        ["Permission denied: need insert-row for keepers"], 403
+    )
+
+
+async def test_extract_lists_tables_to_extract_into(ds_extract):
+    path = "/data/trees/-/extract"
+    response = await ds_extract.client.get(
+        path, headers=_headers(write_token(ds_extract))
+    )
+    assert response.status_code == 200, response.text
+    # Only tables with a primary key called id and a unique key to match
+    # values against, and not the table itself
+    name_column = [{"name": "name", "type": "TEXT", "kind": "str"}]
+    assert response.json() == {
+        "ok": True,
+        "can_create_table": True,
+        "column_kinds": {
+            "id": "int",
+            "address": "str",
+            "common_name": "str",
+            "latin_name": "str",
+            "caretaker": "str",
+        },
+        "tables": [
+            {"name": "keepers", "columns": name_column, "unique_keys": [["name"]]},
+            {"name": "owners", "columns": name_column, "unique_keys": [["name"]]},
+        ],
+    }
+    # Only tables the actor can view and insert into
+    token = "dstok_{}".format(
+        ds_extract.sign(
+            {
+                "a": "root",
+                "token": "dstok",
+                "t": int(time.time()),
+                "_r": {
+                    "a": ["at"],
+                    "r": {
+                        "data": {
+                            "trees": ["vt"],
+                            "keepers": ["vt", "ir"],
+                            "owners": ["ir"],
+                        }
+                    },
+                },
+            },
+            namespace="token",
+        )
+    )
+    limited = await ds_extract.client.get(path, headers=_headers(token))
+    assert limited.status_code == 200, limited.text
+    assert limited.json()["can_create_table"] is False
+    assert [table["name"] for table in limited.json()["tables"]] == ["keepers"]
+
+    denied = await ds_extract.client.get(
+        path, headers=_headers(write_token(ds_extract, permissions=["ir"]))
+    )
+    assert denied.status_code == 403
+
+
+async def test_extract_table_action_and_page_data(ds_extract):
+    cookies = {"ds_actor": ds_extract.client.actor_cookie({"id": "root"})}
+    response = await ds_extract.client.get("/data/trees", cookies=cookies)
+    assert response.status_code == 200
+    assert 'data-table-action="extract-columns"' in response.text
+    assert '"extractColumns"' in response.text
+    assert "edit-tools-extract.js" in response.text
+
+    anonymous = await ds_extract.client.get("/data/trees")
+    assert 'data-table-action="extract-columns"' not in anonymous.text
+    assert '"extractColumns"' not in anonymous.text
+
+    immutable = await ds_extract.client.get("/immutable/trees", cookies=cookies)
+    assert 'data-table-action="extract-columns"' not in immutable.text

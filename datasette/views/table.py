@@ -247,7 +247,7 @@ class TableContext(Context):
     )
     table_page_data: dict = field(
         metadata={
-            "help": "JSON data used by JavaScript on the table page. Includes ``database``, ``table`` and ``tableUrl``, plus optional ``foreignKeys`` mapping column names to autocomplete URLs, optional ``insertRow`` data, optional ``alterTable`` data and optional ``executeSql`` data with ``queryUrl`` and ``editorUrl`` keys, present if the current actor can execute custom SQL against this database. ``executeSql`` also has a ``columns`` list of every column in the table with its ``name`` and declared ``type``, and an optional ``filter`` key with the ``where`` clause, ``params`` and human readable ``description`` of the filters currently applied to the table."
+            "help": "JSON data used by JavaScript on the table page. Includes ``database``, ``table`` and ``tableUrl``, plus optional ``foreignKeys`` mapping column names to autocomplete URLs, optional ``insertRow`` data, optional ``alterTable`` data, optional ``extractColumns`` data and optional ``executeSql`` data with ``queryUrl`` and ``editorUrl`` keys, present if the current actor can execute custom SQL against this database. ``executeSql`` also has a ``columns`` list of every column in the table with its ``name`` and declared ``type``, and an optional ``filter`` key with the ``where`` clause, ``params`` and human readable ``description`` of the filters currently applied to the table."
         }
     )
     table_insert_ui: dict = field(
@@ -516,6 +516,27 @@ async def _table_page_data(
         data["insertRow"] = table_insert_ui
     if table_alter_ui:
         data["alterTable"] = table_alter_ui
+        # Extracting columns alters this table, and creates another table or
+        # adds rows to one: the dialog asks which tables it can add to
+        extract_path = f"{datasette.urls.table(database_name, table_name)}/-/extract"
+        data["extractColumns"] = {
+            "path": extract_path,
+            "tableName": table_name,
+            "canCreateTable": await datasette.allowed(
+                action="create-table",
+                resource=DatabaseResource(database=database_name),
+                actor=request.actor,
+            ),
+            "columns": [
+                {
+                    "name": column["name"],
+                    "type": column["sqlite_type"],
+                    "is_pk": column["is_pk"],
+                    "is_fk": bool(column["foreign_key"]),
+                }
+                for column in table_alter_ui["columns"]
+            ],
+        }
     if execute_sql_ui:
         data["executeSql"] = execute_sql_ui
     if not is_view:

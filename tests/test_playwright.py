@@ -2233,7 +2233,6 @@ TABLE_PAGE_SCRIPTS = [
     "datasette-manager.js",
     "ds-module.js",
     "json-column-field.js",
-    "menus.js",
     "recent.js",
     "table-layout.js",
     "table.js",

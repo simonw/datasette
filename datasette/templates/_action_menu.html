@@ -2,7 +2,7 @@
 {% set menu_id = action_menu_id|default("actions-menu-panel") %}
 <div class="page-action-menu">
 <details class="actions-menu-links" data-datasette-menu>
-    <summary class="datasette-menu-trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="{{ menu_id }}">
+    <summary class="datasette-menu-trigger" data-ds-module="datasette/menus.js" aria-haspopup="menu" aria-expanded="false" aria-controls="{{ menu_id }}">
         <div class="icon-text">
             <svg class="icon" aria-labelledby="{{ menu_id }}-title" role="img" style="color: #fff" xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <title id="{{ menu_id }}-title">{{ action_title }}</title>

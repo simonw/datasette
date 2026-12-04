@@ -12,9 +12,13 @@
 // usually arrived by the time it is clicked. Modules loaded this way should
 // do nothing when imported apart from defining things.
 //
-// If the module cannot be loaded, a link is followed and a button with a
-// commandfor attribute runs its command, as they would without JavaScript.
-// Otherwise the error is shown in a dialog.
+// An element that opens a menu, with aria-haspopup="menu", is used with the
+// down and up arrow keys as well: those do the same as a click, and the
+// function is called with that keydown event.
+//
+// If the module cannot be loaded, a link is followed, a button with a
+// commandfor attribute runs its command and a <summary> opens its <details>,
+// as they would without JavaScript. Otherwise the error is shown in a dialog.
 
 const SELECTOR = "[data-ds-module]";
 const failed = new WeakSet();
@@ -35,7 +39,7 @@ function preload(event) {
 }
 
 function hasFallback(element) {
-  return element.matches("a[href], [commandfor]");
+  return element.matches("a[href], [commandfor], summary");
 }
 
 async function showError(element, error) {
@@ -58,10 +62,20 @@ async function showError(element, error) {
   }
 }
 
+function isMenuKey(event, element) {
+  return (
+    ["ArrowDown", "ArrowUp"].includes(event.key) &&
+    element.getAttribute("aria-haspopup") === "menu"
+  );
+}
+
 async function run(event) {
   const element = moduleElement(event);
-  if (!element || event.defaultPrevented || event.button !== 0) return;
+  if (!element || event.defaultPrevented) return;
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  if (event.type === "keydown" ? !isMenuKey(event, element) : event.button) {
+    return;
+  }
   event.preventDefault();
   if (element.getAttribute("aria-busy") === "true") return;
   element.setAttribute("aria-busy", "true");
@@ -80,3 +94,4 @@ async function run(event) {
 document.addEventListener("pointerover", preload);
 document.addEventListener("focusin", preload);
 document.addEventListener("click", run);
+document.addEventListener("keydown", run);

@@ -55,9 +55,9 @@ The first time that element is clicked, Datasette imports the module and calls i
         // Show the dialog
     }
 
-Later clicks call the same function again, without importing the module a second time. Datasette starts importing the module as soon as the pointer moves over the element or it gets the keyboard focus, so it has usually loaded by the time the click happens. Modules loaded this way should not do anything when they are imported apart from defining things, since they can be imported without being used.
+Later clicks call the same function again, without importing the module a second time. If the element opens a menu and says so with ``aria-haspopup="menu"``, the down and up arrow keys do the same as a click, and the function is passed that ``keydown`` event. Datasette starts importing the module as soon as the pointer moves over the element or it gets the keyboard focus, so it has usually loaded by the time the click happens. Modules loaded this way should not do anything when they are imported apart from defining things, since they can be imported without being used.
 
-If the module cannot be loaded, a link with a ``data-ds-module`` attribute is followed and a button with a ``commandfor`` attribute runs its command, as they would if JavaScript was not available. Otherwise Datasette shows an error message. The next click tries again, but Safari remembers a module that failed to load, or one that imports a module that failed to load, until the page is reloaded.
+If the module cannot be loaded, a link with a ``data-ds-module`` attribute is followed, a button with a ``commandfor`` attribute runs its command and a ``<summary>`` opens its ``<details>`` element, as they would if JavaScript was not available. Otherwise Datasette shows an error message. The next click tries again, but Safari remembers a module that failed to load, or one that imports a module that failed to load, until the page is reloaded.
 
 .. _javascript_load_stylesheet:
 

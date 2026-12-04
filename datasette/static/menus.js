@@ -1,4 +1,10 @@
 // Shared positioning, dismissal and keyboard controls for Datasette menus.
+//
+// The page's own menus are <details data-datasette-menu> elements, which
+// open without JavaScript. Their <summary> loads this module with
+// data-ds-module the first time one is used, and this module then runs
+// every menu on the page. Other modules import it to open menus of their
+// own, with open() and close().
 let active = null;
 let positionFrame = null;
 const gutter = 12;
@@ -214,30 +220,35 @@ window.addEventListener("scroll", schedulePosition, true);
 window.visualViewport?.addEventListener("resize", schedulePosition);
 window.visualViewport?.addEventListener("scroll", schedulePosition);
 
+const attached = new WeakMap();
+
 function attachDetails() {
   document
     .querySelectorAll("details[data-datasette-menu]")
     .forEach((details) => {
       const trigger = details.querySelector("summary");
       const panel = details.querySelector(".datasette-menu");
-      if (!trigger || !panel) return;
+      if (!trigger || !panel || attached.has(trigger)) return;
       const options = {
         trigger,
         panel,
         details,
         align: details.classList.contains("nav-menu") ? "end" : "start",
       };
-      trigger.addEventListener("click", (event) => {
+      function onClick(event) {
         event.preventDefault();
         if (active?.trigger === trigger) close({ restoreFocus: true });
         else open({ ...options, focusMenu: event.detail === 0 });
-      });
-      trigger.addEventListener("keydown", (event) => {
+      }
+      function onKeyDown(event) {
         if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
         event.preventDefault();
         event.stopPropagation();
         open({ ...options, focusLast: event.key === "ArrowUp" });
-      });
+      }
+      attached.set(trigger, { click: onClick, keydown: onKeyDown });
+      trigger.addEventListener("click", onClick);
+      trigger.addEventListener("keydown", onKeyDown);
       details.addEventListener("toggle", () => {
         if (details.open && active?.details !== details) open(options);
         else if (!details.open && active?.details === details) close();
@@ -245,7 +256,15 @@ function attachDetails() {
       });
     });
 }
-document.addEventListener("DOMContentLoaded", attachDetails);
+attachDetails();
+
+// Called by ds-module.js with the click or arrow key on a menu's <summary>
+// that loaded this module. Later ones go to the listeners attachDetails()
+// added.
+export default function (summary, event) {
+  attachDetails();
+  attached.get(summary)?.[event.type]?.(event);
+}
 
 export { open, close };
 

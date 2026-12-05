@@ -6279,6 +6279,31 @@ dialog.table-alter-dialog {
     .row-edit-dialog .modal-footer {
         padding-left: 18px;
         padding-right: 18px;
+        flex-wrap: wrap;
+        row-gap: 14px;
+    }
+
+    /* Two rows: the insert buttons, then the mode link and Cancel */
+    .row-edit-dialog .modal-footer .modal-btn {
+        white-space: nowrap;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-save-add-another {
+        order: 1;
+        flex: 1 1 0;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-save {
+        order: 2;
+        flex: 1 1 0;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-mode-link {
+        order: 3;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-cancel {
+        order: 4;
     }
 
     dialog.table-create-dialog {

@@ -126,11 +126,10 @@ def test_create_table_from_data_flow(page, datasette_server):
     assert dialog.locator(".table-create-columns").is_hidden()
     assert dialog.locator(".table-create-data").is_visible()
     assert dialog.locator(".table-create-save").inner_text() == "Preview rows"
-    assert (
-        dialog.locator(".table-create-data-note").inner_text()
-        == "Paste TSV, CSV, or JSON. You can also open a file or drop it onto this textarea"
+    assert dialog.locator(".table-create-data-note").inner_text() == (
+        "Paste TSV, CSV, or JSON"
     )
-    assert dialog.locator(".table-create-data-open-file").inner_text() == "open a file"
+    assert dialog.locator(".table-create-data-open-file").inner_text() == "Open a file"
     assert (
         dialog.locator(".table-create-data-editor").evaluate(
             """node => Array.from(node.children)
@@ -138,7 +137,16 @@ def test_create_table_from_data_flow(page, datasette_server):
             .map((child) => child.className)
             .join(" ")"""
         )
-        == ("table-create-data-note table-create-input table-create-data-textarea")
+        == (
+            "table-create-data-note table-create-input table-create-data-textarea "
+            "data-drop-zone table-create-data-drop-zone"
+        )
+    )
+    drop_zone = dialog.locator(".table-create-data-drop-zone")
+    assert drop_zone.inner_text() == (
+        "Drop a CSV, TSV or JSON file here\nOpen a file\n\n"
+        "Tip: you can also drop a file anywhere on the database page to open "
+        "this dialog with it already loaded."
     )
     assert dialog.locator(".table-create-manual").inner_text() == (
         "Create table manually"

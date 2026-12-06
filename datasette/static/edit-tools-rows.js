@@ -712,22 +712,6 @@ function rowEditBinaryValueFromText(text) {
   };
 }
 
-function rowEditBinaryFirstClipboardFile(clipboardData) {
-  if (!clipboardData) {
-    return null;
-  }
-  if (clipboardData.files && clipboardData.files.length) {
-    return clipboardData.files[0];
-  }
-  var items = clipboardData.items || [];
-  for (var i = 0; i < items.length; i += 1) {
-    if (items[i].kind === "file") {
-      return items[i].getAsFile();
-    }
-  }
-  return null;
-}
-
 function handleRowEditBinaryFile(control, file) {
   if (!file) {
     return;
@@ -831,7 +815,7 @@ function bindRowEditBinaryDropAndPaste(control, wrapper) {
     handleRowEditBinaryFile(control, file);
   });
   wrapper.addEventListener("paste", function (ev) {
-    var file = rowEditBinaryFirstClipboardFile(ev.clipboardData);
+    var file = firstClipboardFile(ev.clipboardData);
     if (file) {
       ev.preventDefault();
       handleRowEditBinaryFile(control, file);
@@ -3106,10 +3090,11 @@ function rowEditDialogHtml() {
       <div class="modal-body row-edit-fields"></div>
       <div class="modal-body row-edit-bulk" hidden>
         <div class="row-edit-bulk-editor">
-          <p class="row-edit-bulk-note"><label for="row-edit-bulk-textarea">Paste TSV, CSV, or JSON</label>. You can also <button type="button" class="button-as-link row-edit-bulk-open-file">open a file</button> or drop it onto this textarea</p>
+          <p class="row-edit-bulk-note"><label for="row-edit-bulk-textarea">Paste TSV, CSV, or JSON</label></p>
           <input class="row-edit-bulk-file-input" type="file" accept=".csv,.tsv,.json,.txt,text/csv,text/tab-separated-values,application/json,text/plain" hidden>
-          <textarea class="row-edit-input row-edit-bulk-textarea" id="row-edit-bulk-textarea" name="_bulk_rows" rows="12" spellcheck="false"></textarea>
+          <textarea class="row-edit-input row-edit-bulk-textarea" id="row-edit-bulk-textarea" name="_bulk_rows" rows="7" spellcheck="false"></textarea>
           <p class="row-edit-bulk-file" hidden><span class="row-edit-bulk-file-name"></span> <button type="button" class="button-as-link row-edit-bulk-file-remove">Remove</button></p>
+          ${dataDropZoneHtml("row-edit-bulk", "table")}
           <div class="row-edit-bulk-conflict" hidden>
             <label class="row-edit-bulk-conflict-label" for="row-edit-bulk-conflict-mode">If the row exists already</label>
             <div class="row-edit-bulk-conflict-control">
@@ -3153,6 +3138,7 @@ function createRowEditDialogState(modal, dialog, manager) {
     fields: dialog.querySelector(".row-edit-fields"),
     bulkInsertPanel: dialog.querySelector(".row-edit-bulk"),
     bulkInsertEditor: dialog.querySelector(".row-edit-bulk-editor"),
+    bulkInsertDropZone: dialog.querySelector(".row-edit-bulk-drop-zone"),
     bulkInsertTextarea: dialog.querySelector(".row-edit-bulk-textarea"),
     bulkInsertPreview: dialog.querySelector(".row-edit-bulk-preview"),
     bulkInsertProgress: dialog.querySelector(".row-edit-bulk-progress"),
@@ -3321,7 +3307,7 @@ function bindRowEditBulkInsertFileEvents() {
   );
 }
 
-// Bulk insert: dropping a file onto the textarea, editing it, and the
+// Bulk insert: dropping or pasting a file, editing the textarea, and the
 // conflict mode select
 function bindRowEditBulkInsertInputEvents() {
   // On the editor, so that a file can also be dropped onto the file that
@@ -3330,9 +3316,7 @@ function bindRowEditBulkInsertInputEvents() {
     "dragenter",
     function (ev) {
       ev.preventDefault();
-      rowEditDialogState.bulkInsertTextarea.classList.add(
-        "row-edit-bulk-drop-target",
-      );
+      rowEditDialogState.bulkInsertDropZone.classList.add("is-drop-target");
     },
   );
 
@@ -3340,18 +3324,14 @@ function bindRowEditBulkInsertInputEvents() {
     "dragover",
     function (ev) {
       ev.preventDefault();
-      rowEditDialogState.bulkInsertTextarea.classList.add(
-        "row-edit-bulk-drop-target",
-      );
+      rowEditDialogState.bulkInsertDropZone.classList.add("is-drop-target");
     },
   );
 
   rowEditDialogState.bulkInsertEditor.addEventListener(
     "dragleave",
     function () {
-      rowEditDialogState.bulkInsertTextarea.classList.remove(
-        "row-edit-bulk-drop-target",
-      );
+      rowEditDialogState.bulkInsertDropZone.classList.remove("is-drop-target");
     },
   );
 
@@ -3359,9 +3339,7 @@ function bindRowEditBulkInsertInputEvents() {
     "drop",
     async function (ev) {
       ev.preventDefault();
-      rowEditDialogState.bulkInsertTextarea.classList.remove(
-        "row-edit-bulk-drop-target",
-      );
+      rowEditDialogState.bulkInsertDropZone.classList.remove("is-drop-target");
       var files = ev.dataTransfer && ev.dataTransfer.files;
       if (!files || !files.length) {
         return;
@@ -3370,10 +3348,21 @@ function bindRowEditBulkInsertInputEvents() {
     },
   );
 
+  // Pasting a CSV, TSV or JSON file, rather than its text
+  rowEditDialogState.bulkInsertEditor.addEventListener(
+    "paste",
+    async function (ev) {
+      var file = importableClipboardFile(ev.clipboardData);
+      if (!file) {
+        return;
+      }
+      ev.preventDefault();
+      await loadBulkInsertTextFile(rowEditDialogState, file);
+    },
+  );
+
   rowEditDialogState.bulkInsertEditor.addEventListener("dragend", function () {
-    rowEditDialogState.bulkInsertTextarea.classList.remove(
-      "row-edit-bulk-drop-target",
-    );
+    rowEditDialogState.bulkInsertDropZone.classList.remove("is-drop-target");
   });
 
   rowEditDialogState.bulkInsertTextarea.addEventListener("input", function () {
@@ -3551,6 +3540,28 @@ function openRowInsertDialog(button, manager) {
 
   state.modal.show({ returnFocusTo: context.returnFocusTo });
   renderRowInsertFields(state, insertData);
+  return state;
+}
+
+// Opens the dialog in "Insert multiple rows" mode with file in it, and
+// previews its rows. Used when a file is dropped or pasted onto the table
+// page, see edit-tools-loader.js. button is the "Insert row" button,
+// which focus returns to.
+async function openRowInsertDialogWithFile(button, manager, file) {
+  var state = openRowInsertDialog(button, manager);
+  if (!state) {
+    return;
+  }
+  showMultipleRowInsert(state);
+  await loadBulkInsertTextFile(state, file);
+  // A file that could not be read has left nothing to preview
+  if (!state.bulkInsertFile && !state.bulkInsertTextarea.value) {
+    return;
+  }
+  await previewBulkInsertRows(state);
+  if (state.bulkInsertPreviewReady) {
+    state.saveButton.focus();
+  }
 }
 
 // After the row itself has been saved, treat its current values as the
@@ -3569,5 +3580,6 @@ function markRowEditFieldsSaved(state) {
 // Called by edit-tools-loader.js when the corresponding buttons are clicked
 window.datasetteEditTools = Object.assign(window.datasetteEditTools || {}, {
   openRowInsertDialog: openRowInsertDialog,
+  openRowInsertDialogWithFile: openRowInsertDialogWithFile,
   openRowEditDialog: openRowEditDialog,
 });

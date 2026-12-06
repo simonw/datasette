@@ -4897,17 +4897,73 @@ textarea.row-edit-input {
 }
 
 .row-edit-bulk-textarea {
-    min-height: 16rem;
+    /* About two thirds of the editor, the drop zone below has the rest */
+    min-height: 10.5rem;
     resize: vertical;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.82rem;
     line-height: 1.45;
 }
 
-.row-edit-bulk-textarea.row-edit-bulk-drop-target {
+/* Under the textarea of the create table from data and insert multiple
+   rows dialogs, see dataDropZoneHtml() in edit-tools.js */
+.data-drop-zone {
+    box-sizing: border-box;
+    min-height: 5.5rem;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 8px;
+    padding: 14px 16px;
+    border: 2px dashed #a9c3ea;
+    border-radius: 8px;
+    background: var(--paper);
+    text-align: center;
+    transition: border-color 0.12s, background-color 0.12s;
+}
+.data-drop-zone.is-drop-target {
     border-color: var(--accent);
-    background: #f8fbff;
+    background: #dcebff;
     outline: 3px solid rgba(26, 86, 219, 0.12);
+}
+.data-drop-zone-main {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    margin: 0;
+    color: var(--ink);
+    font-size: 0.95rem;
+}
+.data-drop-zone-icon {
+    flex: none;
+    color: var(--accent);
+}
+.data-drop-zone .data-drop-zone-open {
+    padding: 6px 12px;
+    background: var(--card);
+}
+/* Only where a file can be dropped onto the page, see bindPageFileDrop()
+   in edit-tools-loader.js */
+.data-drop-zone-tip {
+    display: none;
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.78rem;
+}
+.datasette-page-file-drop .data-drop-zone-tip {
+    display: block;
+}
+.data-drop-zone-tip svg {
+    vertical-align: -2px;
+    margin-right: 4px;
+}
+/* Too narrow to drag a file onto the page */
+@media (max-width: 576px) {
+    .datasette-page-file-drop .data-drop-zone-tip {
+        display: none;
+    }
 }
 
 .row-edit-bulk-note {
@@ -5268,17 +5324,12 @@ dialog.table-create-dialog {
 }
 
 :where(dialog.table-create-dialog) .table-create-data-textarea {
-    min-height: 16rem;
+    /* About two thirds of the editor, the drop zone below has the rest */
+    min-height: 10.5rem;
     resize: vertical;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.82rem;
     line-height: 1.45;
-}
-
-:where(dialog.table-create-dialog) .table-create-data-textarea.table-create-data-drop-target {
-    border-color: var(--accent);
-    background: #f8fbff;
-    outline: 3px solid rgba(26, 86, 219, 0.12);
 }
 
 :where(dialog.table-create-dialog) .table-create-data-note {
@@ -9223,5 +9274,64 @@ table.rows-and-columns.is-column-removing > thead > tr > th.column-drag-cell {
         animation: none;
         outline: 2px solid #1a56db;
         outline-offset: 2px;
+    }
+}
+/* Shown while a file is dragged over a database page where tables can
+   be created, or a table page where rows can be inserted. Dropping the
+   file opens that dialog with it, see edit-tools-loader.js */
+.page-file-drop {
+    position: fixed;
+    inset: 0;
+    z-index: 20001;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    background: rgba(238, 246, 255, 0.92);
+    animation: page-file-drop-fade-in 0.12s ease-out;
+}
+.page-file-drop[hidden] {
+    display: none;
+}
+/* The overlay is the only drop target, so moving over its contents
+   does not count as leaving it */
+.page-file-drop * {
+    pointer-events: none;
+}
+.page-file-drop-panel {
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 2rem;
+    border: 3px dashed #1a56db;
+    border-radius: 1rem;
+    text-align: center;
+    color: #0f0f0f;
+}
+.page-file-drop-title {
+    margin: 0;
+    font-size: 1.6rem;
+    font-weight: 700;
+    color: #1a56db;
+}
+.page-file-drop-text {
+    margin: 0;
+    max-width: 32rem;
+    font-size: 1.05rem;
+    line-height: 1.5;
+}
+@keyframes page-file-drop-fade-in {
+    from {
+        opacity: 0;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .page-file-drop {
+        animation: none;
     }
 }

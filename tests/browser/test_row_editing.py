@@ -76,11 +76,10 @@ def test_insert_row_flow_uses_custom_column_field(page, datasette_server):
     assert dialog.locator(".row-edit-fields").is_hidden()
     assert dialog.locator(".row-edit-bulk").is_visible()
     assert dialog.locator(".row-edit-save").inner_text() == "Preview rows"
-    assert (
-        dialog.locator(".row-edit-bulk-note").inner_text()
-        == "Paste TSV, CSV, or JSON. You can also open a file or drop it onto this textarea"
+    assert dialog.locator(".row-edit-bulk-note").inner_text() == (
+        "Paste TSV, CSV, or JSON"
     )
-    assert dialog.locator(".row-edit-bulk-open-file").inner_text() == "open a file"
+    assert dialog.locator(".row-edit-bulk-open-file").inner_text() == "Open a file"
     assert (
         dialog.locator(".row-edit-bulk-editor").evaluate(
             """node => Array.from(node.children)
@@ -90,8 +89,13 @@ def test_insert_row_flow_uses_custom_column_field(page, datasette_server):
         )
         == (
             "row-edit-bulk-note row-edit-input row-edit-bulk-textarea "
-            "row-edit-bulk-actions"
+            "data-drop-zone row-edit-bulk-drop-zone row-edit-bulk-actions"
         )
+    )
+    assert dialog.locator(".row-edit-bulk-drop-zone").inner_text() == (
+        "Drop a CSV, TSV or JSON file here\nOpen a file\n\n"
+        "Tip: you can also drop a file anywhere on the table page to open "
+        "this dialog with it already loaded."
     )
     copy_template = dialog.locator(".row-edit-copy-template")
     assert copy_template.inner_text() == "Copy spreadsheet template"

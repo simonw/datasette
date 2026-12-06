@@ -259,6 +259,10 @@ def test_insert_and_add_another_mobile_footer(page, datasette_server):
     page.locator('button[data-table-action="insert-row"]').click()
     dialog = page.locator("#row-edit-dialog")
     dialog.locator('input[name="title"]').wait_for()
+    # The dialog scales up as it opens, which moves its buttons
+    dialog.evaluate("""node => Promise.all(
+            node.getAnimations({ subtree: true }).map(animation => animation.finished)
+        )""")
 
     def box(selector):
         return dialog.locator(selector).bounding_box()

@@ -1498,7 +1498,7 @@ function showTableCreateDataMode(state) {
   clearSchemaDialogError(state);
   updateTableCreateDialogButtons(state);
   if (state.dataPreviewReady && state.dataPkSelect) {
-    state.dataPkSelect.focus();
+    focusTableCreateDataPreview(state);
   } else if (state.dataFile) {
     state.dataFileRemoveButton.focus();
   } else {
@@ -2388,6 +2388,18 @@ async function loadTableCreateDataTextFile(state, file) {
   }
 }
 
+// Focuses the preview's first control, the primary key select. Not on a
+// touch screen, where a select that takes focus by itself looks as if it
+// had been tapped: the button that moves on is focused there instead.
+function focusTableCreateDataPreview(state) {
+  var touch =
+    window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+  (touch || !state.dataPkSelect
+    ? state.saveButton
+    : state.dataPkSelect
+  ).focus();
+}
+
 function showTableCreateDataPreview(state, preview) {
   state.dataPreviewData = preview;
   state.dataPreviewReady = true;
@@ -3059,7 +3071,7 @@ function showTableCreateBatchStep(state, index) {
     state.dataPkSelect.value = chosen;
   }
   state.fields.scrollTop = 0;
-  state.dataPkSelect.focus();
+  focusTableCreateDataPreview(state);
 }
 
 // Which file of the batch this is, and the files that were left out
@@ -3845,7 +3857,7 @@ async function openTableCreateDialogWithFile(button, manager, file) {
     await previewTableCreateDataRows(state);
   }
   if (tableCreateDataPhase(state) === "preview") {
-    (state.dataPkSelect || state.saveButton).focus();
+    focusTableCreateDataPreview(state);
   }
 }
 

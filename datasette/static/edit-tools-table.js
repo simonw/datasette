@@ -3041,10 +3041,11 @@ function buildTableCreateDialog(modal) {
         </div>
         <div class="table-create-data" hidden>
           <div class="table-create-data-editor">
-            <p class="table-create-data-note"><label for="table-create-data-textarea">Paste TSV, CSV, or JSON</label>. You can also <button type="button" class="button-as-link table-create-data-open-file">open a file</button> or drop it onto this textarea</p>
+            <p class="table-create-data-note"><label for="table-create-data-textarea">Paste TSV, CSV, or JSON</label></p>
             <input class="table-create-data-file-input" type="file" accept=".csv,.tsv,.json,.txt,text/csv,text/tab-separated-values,application/json,text/plain" hidden>
-            <textarea class="table-create-input table-create-data-textarea" id="table-create-data-textarea" name="_create_rows" rows="12" spellcheck="false"></textarea>
+            <textarea class="table-create-input table-create-data-textarea" id="table-create-data-textarea" name="_create_rows" rows="7" spellcheck="false"></textarea>
             <p class="table-create-data-file" hidden><span class="table-create-data-file-name"></span> <button type="button" class="button-as-link table-create-data-file-remove">Remove</button></p>
+            ${dataDropZoneHtml("table-create-data", "database")}
           </div>
           <div class="table-create-data-preview" hidden></div>
           <div class="table-create-data-import" hidden></div>
@@ -3089,6 +3090,7 @@ function tableCreateDialogInitialState(modal, manager, createM2MSection) {
     addColumnButton: dialog.querySelector(".table-create-add-column"),
     dataPanel: dialog.querySelector(".table-create-data"),
     dataEditor: dialog.querySelector(".table-create-data-editor"),
+    dataDropZone: dialog.querySelector(".table-create-data-drop-zone"),
     dataTextarea: dialog.querySelector(".table-create-data-textarea"),
     dataOpenFileButton: dialog.querySelector(".table-create-data-open-file"),
     dataFileInput: dialog.querySelector(".table-create-data-file-input"),
@@ -3222,28 +3224,28 @@ function bindTableCreateDataFile(state) {
   });
 }
 
-// Dropping a file onto the data textarea, or onto the file that has
-// taken its place
+// Dropping a file anywhere in the data editor: onto the drop zone, the
+// textarea or the file that has taken its place. Or pasting one.
 function bindTableCreateDataDrop(state) {
   var target = state.dataEditor;
-  var textarea = state.dataTextarea;
+  var dropZone = state.dataDropZone;
   target.addEventListener("dragenter", function (ev) {
     ev.preventDefault();
-    textarea.classList.add("table-create-data-drop-target");
+    dropZone.classList.add("is-drop-target");
   });
 
   target.addEventListener("dragover", function (ev) {
     ev.preventDefault();
-    textarea.classList.add("table-create-data-drop-target");
+    dropZone.classList.add("is-drop-target");
   });
 
   target.addEventListener("dragleave", function () {
-    textarea.classList.remove("table-create-data-drop-target");
+    dropZone.classList.remove("is-drop-target");
   });
 
   target.addEventListener("drop", async function (ev) {
     ev.preventDefault();
-    textarea.classList.remove("table-create-data-drop-target");
+    dropZone.classList.remove("is-drop-target");
     var files = ev.dataTransfer && ev.dataTransfer.files;
     if (!files || !files.length) {
       return;
@@ -3252,7 +3254,17 @@ function bindTableCreateDataDrop(state) {
   });
 
   target.addEventListener("dragend", function () {
-    textarea.classList.remove("table-create-data-drop-target");
+    dropZone.classList.remove("is-drop-target");
+  });
+
+  // Pasting a CSV, TSV or JSON file, rather than its text
+  target.addEventListener("paste", async function (ev) {
+    var file = importableClipboardFile(ev.clipboardData);
+    if (!file) {
+      return;
+    }
+    ev.preventDefault();
+    await loadTableCreateDataTextFile(state, file);
   });
 }
 
@@ -3266,7 +3278,7 @@ function openTableCreateDialog(button, manager) {
     return;
   }
 
-  var menu = button.closest("details");
+  var menu = button && button.closest("details");
   if (menu) {
     menu.open = false;
   }
@@ -3278,6 +3290,34 @@ function openTableCreateDialog(button, manager) {
   loadTableCreateForeignKeyTargets(state);
   state.modal.show({ returnFocusTo: button });
   state.tableName.focus();
+  return state;
+}
+
+// Opens the dialog in "Create table from data" mode with file in it, and
+// previews its rows. Used when a file is dropped or pasted onto the
+// database page, see edit-tools-loader.js. button is the "Create table"
+// button, which focus returns to.
+async function openTableCreateDialogWithFile(button, manager, file) {
+  if (!tableCreateCanInsertRows()) {
+    return;
+  }
+  var state = openTableCreateDialog(button, manager);
+  if (!state) {
+    return;
+  }
+  showTableCreateDataMode(state);
+  await loadTableCreateDataTextFile(state, file);
+  // A large file has been previewed already, and one that could not be
+  // read has left nothing to preview
+  if (
+    tableCreateDataPhase(state) === "edit" &&
+    (state.dataFile || state.dataTextarea.value)
+  ) {
+    await previewTableCreateDataRows(state);
+  }
+  if (tableCreateDataPhase(state) === "preview") {
+    (state.dataPkSelect || state.saveButton).focus();
+  }
 }
 
 function tableAlterData() {
@@ -6295,5 +6335,6 @@ function validateTableCreateM2M(state, payload) {
 // Called by edit-tools-loader.js when the corresponding buttons are clicked
 window.datasetteEditTools = Object.assign(window.datasetteEditTools || {}, {
   openTableCreateDialog: openTableCreateDialog,
+  openTableCreateDialogWithFile: openTableCreateDialogWithFile,
   openTableAlterDialog: openTableAlterDialog,
 });

@@ -1,5 +1,7 @@
+import asyncio
 import sqlite3
 
+from datasette.app import Datasette
 from datasette.utils import escape_sqlite
 from datasette.utils.internal_db import INTERNAL_DB_SCHEMA_SQL
 
@@ -404,3 +406,33 @@ async def test_orphan_stale_catalog_child_entries_removed(tmp_path):
     assert response.status_code == 200
 
     ds2.close()
+
+
+async def test_forced_refresh_waits_for_refresh_in_progress():
+    # A refresh that is running may have read the schema before a table was
+    # created, so the forced refresh that follows a create must not be
+    # skipped: two tables created at once would leave one out of the catalog
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("forced_refresh")
+    await ds.invoke_startup()
+    await ds.refresh_schemas(force=True)
+    internal_db = ds.get_internal_database()
+
+    async def catalog_tables():
+        return [
+            row["table_name"]
+            for row in await internal_db.execute(
+                "select table_name from catalog_tables "
+                "where database_name = 'forced_refresh'"
+            )
+        ]
+
+    assert await catalog_tables() == []
+    async with ds._refresh_schemas_lock:
+        # As if another refresh were part of the way through
+        await db.execute_write("create table created_meanwhile (id integer)")
+        refresh = asyncio.ensure_future(ds.refresh_schemas(force=True))
+        await asyncio.sleep(0.01)
+        assert not refresh.done()
+    await refresh
+    assert await catalog_tables() == ["created_meanwhile"]

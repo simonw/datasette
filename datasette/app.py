@@ -804,7 +804,10 @@ class Datasette:
         ):
             return
         self._last_schema_refresh = time.monotonic()
-        if self._refresh_schemas_lock.locked():
+        # A refresh that is already running may have read the schema before
+        # the change that a forced refresh is for, so that one waits its
+        # turn instead of leaving it to the refresh in progress
+        if self._refresh_schemas_lock.locked() and not force:
             return
         async with self._refresh_schemas_lock:
             await self._refresh_schemas()

@@ -129,7 +129,7 @@ def test_create_table_from_data_flow(page, datasette_server):
     assert dialog.locator(".table-create-data-note").inner_text() == (
         "Paste TSV, CSV, or JSON"
     )
-    assert dialog.locator(".table-create-data-open-file").inner_text() == "Open a file"
+    assert dialog.locator(".table-create-data-open-file").inner_text() == "Open files"
     assert (
         dialog.locator(".table-create-data-editor").evaluate(
             """node => Array.from(node.children)
@@ -144,9 +144,9 @@ def test_create_table_from_data_flow(page, datasette_server):
     )
     drop_zone = dialog.locator(".table-create-data-drop-zone")
     assert drop_zone.inner_text() == (
-        "Drop a CSV, TSV or JSON file here\nOpen a file\n\n"
-        "Tip: you can also drop a file anywhere on the database page to open "
-        "this dialog with it already loaded."
+        "Drop one or more CSV, TSV or JSON files here\nOpen files\n\n"
+        "Tip: you can also drop files anywhere on the database page to open "
+        "this dialog with them already loaded."
     )
     assert dialog.locator(".table-create-manual").inner_text() == (
         "Create table manually"

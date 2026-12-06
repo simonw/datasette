@@ -9002,6 +9002,102 @@ select.m2m-schema-input {
     padding-left: 1.2em;
 }
 
+/* Several files at once: which file the preview is of, see
+   loadTableCreateDataFiles() in edit-tools-table.js */
+:where(dialog.table-create-dialog) .table-create-batch-step {
+    display: grid;
+    gap: 6px;
+    font-size: 0.9rem;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-step[hidden],
+:where(dialog.table-create-dialog) .table-create-batch-left-out[hidden],
+:where(dialog.table-create-dialog) .table-create-table-name-field[hidden],
+:where(dialog.table-create-dialog) .table-create-cancel[hidden] {
+    display: none;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-file {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    margin: 0;
+    color: var(--ink);
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-count {
+    flex: none;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: #dcebff;
+    color: var(--accent);
+    font-size: 0.8rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-file-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-skip {
+    margin-left: auto;
+    font-size: inherit;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-left-out {
+    padding: 8px 12px;
+    border: 1px solid var(--rule);
+    border-left: 4px solid #b45309;
+    border-radius: 5px;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-left-out p {
+    margin: 0 0 4px;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-left-out ul {
+    margin: 0;
+    padding-left: 1.2em;
+}
+
+/* And then the progress of every import */
+:where(dialog.table-create-dialog) .table-create-batch-imports {
+    display: grid;
+    gap: 10px;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import {
+    display: grid;
+    gap: 6px;
+    padding: 10px 12px;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import-title {
+    margin: 0;
+    font-size: 0.95rem;
+    overflow-wrap: anywhere;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import-file {
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import .table-create-data-import-summary:empty {
+    display: none;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import-error {
+    color: #b91c1c;
+}
+
 /* The progress of an import of CSV or TSV, see edit-tools-import.js */
 .import-progress {
     display: grid;

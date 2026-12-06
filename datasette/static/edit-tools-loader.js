@@ -49,13 +49,15 @@
       // bindPageFileDrop()
       dropFile: {
         open: "openTableCreateDialogWithFile",
+        // Several files at once are each made into a table
+        openMany: "openTableCreateDialogWithFiles",
         enabled: function () {
           return !!databasePageData().createTable.canInsertRows;
         },
         title: "Create a new table",
         text: function () {
           return [
-            "Drop a CSV, TSV or JSON file to create a table from it in ",
+            "Drop one or more CSV, TSV or JSON files to create a table from each in ",
             databasePageData().createTable.databaseName,
           ];
         },
@@ -312,6 +314,22 @@
       );
     }
 
+    // Opens the dialog with several files, which says which of them it
+    // cannot use. False if none of them can be, and nothing was opened.
+    function openWithFiles(files) {
+      if (!files.some(isImportableFile)) {
+        return false;
+      }
+      openDialog(
+        action,
+        document.querySelector(action.selector),
+        function (tools, button) {
+          return tools[dropFile.openMany](button, manager, files);
+        },
+      );
+      return true;
+    }
+
     // The dialogs tell people about this, see dataDropZoneHtml() in
     // edit-tools.js
     document.body.classList.add("datasette-page-file-drop");
@@ -380,9 +398,15 @@
         return;
       }
       if (files.length > 1) {
-        window.DatasetteModal.alert({
-          message: "Drop one file at a time.",
-        });
+        var message = "Drop one file at a time.";
+        if (dropFile.openMany) {
+          // Copied now: the list is emptied once the event is over
+          if (openWithFiles(Array.prototype.slice.call(files))) {
+            return;
+          }
+          message = "None of those look like CSV, TSV or JSON files.";
+        }
+        window.DatasetteModal.alert({ message: message });
         return;
       }
       var file = files[0];
@@ -403,6 +427,15 @@
         isEditable(ev.target) ||
         document.querySelector("dialog[open]")
       ) {
+        return;
+      }
+      var pasted = Array.prototype.slice.call(
+        (ev.clipboardData && ev.clipboardData.files) || [],
+      );
+      if (pasted.length > 1 && dropFile.openMany) {
+        if (openWithFiles(pasted)) {
+          ev.preventDefault();
+        }
         return;
       }
       var file = clipboardFile(ev.clipboardData);

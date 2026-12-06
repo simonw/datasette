@@ -45,7 +45,7 @@ def test_drop_file_on_database_page_opens_create_table_dialog(page, datasette_se
     text = drag_and_drop(page, [[CSV, "Dropped Projects.csv", "text/csv"]])
     assert text == (
         "Create a new table\n\n"
-        "Drop a CSV, TSV or JSON file to create a table from it in data"
+        "Drop one or more CSV, TSV or JSON files to create a table from each in data"
     )
     assert page.locator(".page-file-drop").is_hidden()
 
@@ -115,24 +115,36 @@ def test_drop_zone_hides_when_drag_leaves_page(page, datasette_server):
 
 @pytest.mark.playwright
 @pytest.mark.parametrize(
-    "files,message",
+    "path,files,message",
     (
         (
+            # Several files only make sense where each becomes a table
+            "data/projects",
             [["a", "a.csv", "text/csv"], ["b", "b.csv", "text/csv"]],
             "Drop one file at a time.",
         ),
         (
+            "data",
             [["PK", "sheet.xlsx", "application/vnd.ms-excel"]],
             "sheet.xlsx does not look like a CSV, TSV or JSON file.",
         ),
+        (
+            "data",
+            [
+                ["PK", "sheet.xlsx", "application/vnd.ms-excel"],
+                ["PNG", "photo.png", "image/png"],
+            ],
+            "None of those look like CSV, TSV or JSON files.",
+        ),
     ),
 )
-def test_drop_rejected_files(page, datasette_server, files, message):
-    page.goto(f"{datasette_server}data")
+def test_drop_rejected_files(page, datasette_server, path, files, message):
+    page.goto(f"{datasette_server}{path}")
     drag_and_drop(page, files)
     alert = page.locator(".modal-alert-dialog")
     expect(alert).to_contain_text(message)
     expect(page.locator("#table-create-dialog")).to_have_count(0)
+    expect(page.locator("#row-edit-dialog")).to_have_count(0)
 
 
 @pytest.mark.playwright

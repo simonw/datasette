@@ -350,3 +350,30 @@ def test_imports_that_did_not_go_cleanly(page, datasette_server):
         datasette_server,
         "select name from sqlite_master where name in ('trees', 'birds') order by 1",
     ) == [["trees"]]
+
+
+@pytest.mark.playwright
+def test_primary_key_not_focused_on_touch_screen(browser, datasette_server):
+    # A select that takes focus by itself looks as if it had been tapped
+    context = browser.new_context(
+        viewport={"width": 390, "height": 760}, has_touch=True, is_mobile=True
+    )
+    page = context.new_page()
+    try:
+        page.goto(f"{datasette_server}data")
+        assert page.evaluate("matchMedia('(pointer: coarse)').matches")
+        for files in ([TREES], [TREES, BIRDS]):
+            drag_and_drop(page, files)
+            dialog = page.locator("#table-create-dialog")
+            save = dialog.locator(".table-create-save")
+            expect(dialog.locator(".table-create-data-primary-key")).to_be_visible()
+            expect(save).to_be_focused()
+            if len(files) > 1:
+                save.click()
+                expect(dialog.locator(".table-create-batch-count")).to_have_text(
+                    "2/2 files"
+                )
+                expect(save).to_be_focused()
+            page.reload()
+    finally:
+        context.close()

@@ -1367,7 +1367,7 @@ table.rows-and-columns .long-value-toggle:focus-visible {
         pointer-events: none;
     }
 
-    :where(div).table-wrapper.is-scrolled-y > table.rows-and-columns[data-freeze] thead th::after {
+    :where(div).table-wrapper.is-scrolled-y > table.rows-and-columns[data-freeze] thead th:not(.column-drag-cell)::after {
         content: "";
         position: absolute;
         top: 100%;
@@ -9123,8 +9123,25 @@ table.rows-and-columns.is-column-dragging > * > tr > .column-drag-cell {
     transition: opacity 0.12s;
     box-shadow:
         -1px 0 0 #7fa8dc,
-        1px 0 0 #7fa8dc,
-        0 0 18px rgba(20, 40, 80, 0.22);
+        1px 0 0 #7fa8dc;
+}
+/* Soft shadows down both sides. They are gradients on a pseudo-element,
+   not a blurred box-shadow, so they run unbroken across cell boundaries
+   instead of fading at every row. */
+table.rows-and-columns.is-column-dragging > * > tr > .column-drag-cell::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -14px;
+    right: -14px;
+    background:
+        linear-gradient(to left, rgba(20, 40, 80, 0.16), rgba(20, 40, 80, 0)) left / 14px 100% no-repeat,
+        linear-gradient(to right, rgba(20, 40, 80, 0.16), rgba(20, 40, 80, 0)) right / 14px 100% no-repeat;
+    pointer-events: none;
+}
+table.rows-and-columns.is-column-removing > * > tr > .column-drag-cell::after {
+    display: none;
 }
 table.rows-and-columns.is-column-dragging > tbody > tr > td.column-drag-cell {
     background: #fff;

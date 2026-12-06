@@ -302,6 +302,8 @@ If it cannot find the requested configuration at the table layer, it will fall b
 
 In this case, the above code would return that configuration for ANY table within the ``sf-trees`` database.
 
+An explicitly configured value at the database or table layer takes precedence and prevents fallback to the next layer, even if it is empty, such as ``{}`` or ``[]``.
+
 The plugin configuration could also be set at the top level of ``datasette.yaml``:
 
 .. [[[cog

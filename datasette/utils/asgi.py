@@ -9,7 +9,12 @@ from urllib.parse import parse_qs, parse_qsl, urlunparse
 import aiofiles
 import aiofiles.os
 
-from datasette.utils import MultiParams, calculate_etag, error_body, sha256_file
+from datasette.utils import (
+    MultiParams,
+    calculate_etag,
+    error_body,
+    sha256_file_cached,
+)
 from datasette.utils.multipart import (
     DEFAULT_MAX_FIELD_SIZE,
     DEFAULT_MAX_FIELDS,
@@ -519,11 +524,11 @@ def asgi_static(root_path, *, chunk_size=4096, headers=None, content_type=None):
             await asgi_send_html(send, "404: Path not inside root path", 404)
             return
         try:
-            # Calculate ETag for filepath
             hash_value = request.args.get("_hash")
             if (
                 hash_value
-                and hash_value == sha256_file(full_path, chunk_size=chunk_size)[:12]
+                and hash_value
+                == sha256_file_cached(full_path, chunk_size=chunk_size)[:12]
             ):
                 headers["Cache-Control"] = HASHED_STATIC_CACHE_CONTROL
             etag = await calculate_etag(full_path, chunk_size=chunk_size)

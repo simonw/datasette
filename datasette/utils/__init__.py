@@ -24,7 +24,6 @@ from collections.abc import Iterable
 from contextlib import contextmanager
 from shutil import copytree
 
-import aiofiles
 import click
 import markupsafe
 import mergedeep
@@ -2073,7 +2072,8 @@ def redact_keys(original: dict, key_patterns: Iterable) -> dict:
     return redact(original)
 
 
-_etag_cache = {}
+# Maps a file path to ((mtime_ns, size, inode, device), sha256 hexdigest)
+_file_hash_cache = {}
 
 
 def sha256_file(filepath, chunk_size=4096):
@@ -2087,22 +2087,33 @@ def sha256_file(filepath, chunk_size=4096):
     return hasher.hexdigest()
 
 
+def _file_stat_key(path):
+    st = os.stat(path)
+    return (st.st_mtime_ns, st.st_size, st.st_ino, st.st_dev)
+
+
+def sha256_file_cached(filepath, chunk_size=4096):
+    """
+    SHA-256 hex digest of a file, cached until the file changes.
+
+    Each call stats the file and only reads it again if its modification
+    time, size or inode differ from when the cached hash was calculated.
+    Raises FileNotFoundError if the file does not exist.
+    """
+    path = os.fspath(filepath)
+    key = _file_stat_key(path)
+    cached = _file_hash_cache.get(path)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    digest = sha256_file(path, chunk_size=chunk_size)
+    # Don't cache a hash of a file that changed while it was being read
+    if _file_stat_key(path) == key:
+        _file_hash_cache[path] = (key, digest)
+    return digest
+
+
 async def calculate_etag(filepath, chunk_size=4096):
-    if filepath in _etag_cache:
-        return _etag_cache[filepath]
-
-    hasher = hashlib.md5()
-    async with aiofiles.open(filepath, "rb") as f:
-        while True:
-            chunk = await f.read(chunk_size)
-            if not chunk:
-                break
-            hasher.update(chunk)
-
-    etag = f'"{hasher.hexdigest()}"'
-    _etag_cache[filepath] = etag
-
-    return etag
+    return f'"{sha256_file_cached(filepath, chunk_size=chunk_size)}"'
 
 
 def deep_dict_update(dict1, dict2):

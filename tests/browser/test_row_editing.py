@@ -255,6 +255,9 @@ def test_insert_and_add_another(page, datasette_server):
 @pytest.mark.playwright
 def test_insert_and_add_another_mobile_footer(page, datasette_server):
     page.set_viewport_size({"width": 390, "height": 844})
+    # Measure the buttons after the dialog stops moving, not during its
+    # slide-in animation, where each measurement catches a different frame
+    page.emulate_media(reduced_motion="reduce")
     page.goto(f"{datasette_server}data/projects")
     page.locator('button[data-table-action="insert-row"]').click()
     dialog = page.locator("#row-edit-dialog")

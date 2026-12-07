@@ -1,5 +1,7 @@
 import json
 import pathlib
+import subprocess
+import sys
 
 import pytest
 
@@ -7,6 +9,29 @@ from datasette.app import Datasette
 from datasette.plugins import pm
 from datasette.utils import StartupError
 from datasette.utils.sqlite import sqlite3
+
+def test_config_dir_type_error_under_optimized_python():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-O",
+            "-c",
+            (
+                "from datasette.app import Datasette\n"
+                "try:\n"
+                "    Datasette(config_dir='not-a-path')\n"
+                "except TypeError as exc:\n"
+                "    print(exc)\n"
+                "else:\n"
+                "    raise RuntimeError('invalid config_dir was accepted')\n"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "config_dir= should be a pathlib.Path"
+
 
 PLUGIN = """
 from datasette import hookimpl

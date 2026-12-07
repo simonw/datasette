@@ -504,9 +504,8 @@ class Datasette:
         self._startup_invoked = False
         self._shutdown_invoked = False
         self._closed = False
-        assert config_dir is None or isinstance(
-            config_dir, Path
-        ), "config_dir= should be a pathlib.Path"
+        if config_dir is not None and not isinstance(config_dir, Path):
+            raise TypeError("config_dir= should be a pathlib.Path")
         self.config_dir = config_dir
         self.pdb = pdb
         self._secret = secret or secrets.token_hex(32)

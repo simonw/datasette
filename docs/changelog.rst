@@ -38,6 +38,7 @@ Other changes
 - The toggle beside each parameter on the "Write SQL" page is now labelled "Multi-line" and "Single line" instead of "Expand" and "Collapse", and sits beside its input on narrow screens. The "Database" column has been removed from the table of query operations.
 - "count all" in the heading of the table page is now a button.
 - The Playwright browser tests have moved from ``tests/test_playwright.py`` to a ``tests/browser/`` package with one module per feature, run with ``pytest tests/browser --playwright``. See :ref:`contributing_running_tests`. (:issue:`3175`, :pr:`3177`)
+- Each database in the ``databases`` list on the homepage now includes ``title``, ``description`` and a ``metadata`` dictionary of its database-level :ref:`metadata <metadata>`, so custom ``index.html`` templates can show things like the ``source`` and ``license`` of each database. The same keys are returned by ``/.json``. The default homepage uses a database's title in place of its name, and shows the description, license and source of the selected database - or of the only database, if there is just one. (:issue:`646`)
 
 Bug fixes
 ~~~~~~~~~

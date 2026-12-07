@@ -27,7 +27,7 @@ class IndexContext(Context):
 
     databases: list[dict] = field(
         metadata={
-            "help": "One dictionary per database the actor can see, in the order they were attached, with keys ``name``, ``color``, ``private``, ``tables`` and ``views`` (counts matching the current search), ``url`` and ``size`` (bytes, or None for in-memory databases)"
+            "help": "One dictionary per database the actor can see, in the order they were attached, with keys ``name``, ``color``, ``private``, ``tables`` and ``views`` (counts matching the current search), ``url``, ``size`` (bytes, or None for in-memory databases), ``title`` and ``description`` (from the database's metadata, or None) and ``metadata`` (a dictionary of all of that database's metadata, such as ``source`` and ``license_url``)"
         }
     )
     catalog: Catalog = field(

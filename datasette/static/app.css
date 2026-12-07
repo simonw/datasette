@@ -7378,6 +7378,30 @@ button.column-menu-trigger[aria-expanded="true"] {
     margin-left: 0.25rem;
     font-weight: 600;
 }
+.homepage-database-about {
+    margin: 0 0 1.5rem;
+    padding: 0.1rem 0 0.1rem 0.9rem;
+    border-left: 3px solid var(--db-color, var(--rule));
+    max-width: 44rem;
+}
+.homepage-database-about h2 {
+    margin: 0 0 0.25rem;
+    font-size: 1.125rem;
+}
+.homepage-database-about-name {
+    margin-left: 0.35rem;
+    color: var(--muted);
+    font-size: 0.875rem;
+    font-weight: 400;
+}
+.homepage-database-about .metadata-description {
+    margin: 0 0 0.35rem;
+}
+.homepage-database-about p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.875rem;
+}
 
 /* Section headings */
 .homepage-queries h2,

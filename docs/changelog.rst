@@ -20,6 +20,31 @@ Table filter form
 - The ``date`` operator takes a ``yyyy-mm-dd`` date with a button that opens the browser's date picker. Operators that take no value, such as ``is null``, have no value box, and "has any" and "has none" say what they mean in its place, such as "neighborhoods with at least one row in requests".
 - The "Apply filters" button is now pale until the form differs from the filters and sort order on the page, when it fades to its usual blue. A new filter counts once it has a value. The button then says how many rows the form would return, such as "Apply filters · 78 rows", using the :ref:`count endpoint <TableCountView>`.
 
+Dropping and pasting files
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- A CSV, TSV or JSON file can now be dropped or pasted onto a database page to create a table from it, or onto a table page to insert its rows. Dragging a file over the page shows a drop zone covering it, and dropping the file opens the "Create table from data" or "Insert multiple rows" dialog at the preview of its rows. This is available to actors with the :ref:`create-table <actions_create_table>` or :ref:`insert-row <actions_insert_row>` permission. (:pr:`3184`)
+- The data step of both dialogs now has a visible drop zone below a smaller textarea, with an "Open a file" button. A file can also be pasted into the textarea. (:pr:`3184`)
+- Dropping, pasting or opening several files at once on a database page creates a table from each. The dialog shows the preview of each file in turn, with a note such as "1/3 files", "Back" and "Next file" buttons and a link to skip the file. Nothing is created until the last file has been confirmed. The tables are then created at the same time, with a progress bar for each, and the dialog stays open with a link to each new table.
+- Files that cannot be used are left out and listed above the preview. Two files of the same name start with different table names, and two files cannot be given the same table name. The table page still takes one file at a time.
+
+Other changes
+~~~~~~~~~~~~~
+
+- New ``?_pretty=1`` argument for JSON responses, which indents the JSON with two spaces. This works for tables, rows and SQL queries. The "View JSON" link in the export dialog now uses it. See :ref:`json_api_special`.
+- The insert row dialog has a new "Insert and add another" button. It inserts the row, shows it in the table behind the dialog and keeps the dialog open with blank fields and a note of what was inserted. Pressing ``Enter`` in a field still inserts the row and closes the dialog.
+- Link hover and focus colours have changed from light green, which had a contrast of about 1.9:1 against white, to near-black. Visited links are now deep purple instead of green, including the ``--link-visited`` CSS variable. (:issue:`3145`, :pr:`3176`)
+- The toggle beside each parameter on the "Write SQL" page is now labelled "Multi-line" and "Single line" instead of "Expand" and "Collapse", and sits beside its input on narrow screens. The "Database" column has been removed from the table of query operations.
+- "count all" in the heading of the table page is now a button.
+- The Playwright browser tests have moved from ``tests/test_playwright.py`` to a ``tests/browser/`` package with one module per feature, run with ``pytest tests/browser --playwright``. See :ref:`contributing_running_tests`. (:issue:`3175`, :pr:`3177`)
+
+Bug fixes
+~~~~~~~~~
+
+- Editing a static file no longer needs a restart for its ``?_hash=`` URL and ``ETag`` to change. Both were cached for the life of the process, so an edited file could be answered with a ``304`` against its old ``ETag``. They are now calculated again when the file's modification time, size or inode changes. ``ETag`` values are now the file's SHA-256 instead of its MD5. See :ref:`customization_static_files`.
+- Fixed a bug where ``datasette.refresh_schemas(force=True)`` returned without doing anything if another refresh was already running. Two tables created at the same time could leave one of them missing from the database page until the next refresh.
+- Link-styled buttons, such as "Open a file" in the create table and insert rows dialogs, no longer turn white on a white background when hovered. (:pr:`3176`)
+
 .. _v1_0_a47:
 
 1.0a47 (2026-12-02)

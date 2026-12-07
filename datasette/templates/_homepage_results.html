@@ -5,13 +5,26 @@
     <span class="homepage-databases-label" id="homepage-databases-label">Databases</span>
     <a href="{{ database_url(None) }}" class="homepage-database{% if not database_filter %} selected{% endif %}"{% if not database_filter %} aria-current="true"{% endif %}>All <span class="homepage-database-count">{{ "{:,}".format(catalog.totals.tables + catalog.totals.views) }}</span></a>
     {% for database in databases %}
-    <a href="{{ database_url(database.name) }}" class="homepage-database{% if database_filter == database.name %} selected{% endif %}{% if q and not (database.tables + database.views) %} empty{% endif %}" style="--db-color: #{{ database.color }}"{% if database_filter == database.name %} aria-current="true"{% endif %}{% if database.size %} title="{{ database.size|filesizeformat }}"{% endif %}>
-        <span class="db-swatch" aria-hidden="true"></span>{{ database.name }}{% if database.private %} 🔒{% endif %}
+    <a href="{{ database_url(database.name) }}" class="homepage-database{% if database_filter == database.name %} selected{% endif %}{% if q and not (database.tables + database.views) %} empty{% endif %}" style="--db-color: #{{ database.color }}"{% if database_filter == database.name %} aria-current="true"{% endif %}{% if database.title or database.size %} title="{% if database.title %}{{ database.name }}{% if database.size %} · {% endif %}{% endif %}{% if database.size %}{{ database.size|filesizeformat }}{% endif %}"{% endif %}>
+        <span class="db-swatch" aria-hidden="true"></span>{{ database.title or database.name }}{% if database.private %} 🔒{% endif %}
         <span class="homepage-database-count">{{ "{:,}".format(database.tables + database.views) }}</span>
     </a>
     {% endfor %}
     {% if database_filter %}<a class="homepage-database-open" href="{{ urls.database(database_filter) }}">Open {{ database_filter }} →</a>{% endif %}
 </nav>
+{% endif %}
+
+{# The database being browsed: the selected one, or the only one #}
+{% set about_database = namespace(value=None) %}
+{% if not multiple_databases and databases %}{% set about_database.value = databases[0] %}{% endif %}
+{% for database in databases %}{% if database_filter == database.name %}{% set about_database.value = database %}{% endif %}{% endfor %}
+{% if about_database.value and about_database.value.metadata %}
+{% with database = about_database.value, metadata = about_database.value.metadata %}
+<section class="homepage-database-about" style="--db-color: #{{ database.color }}" aria-label="About {{ database.title or database.name }}">
+    <h2><a href="{{ database.url }}">{{ database.title or database.name }}</a>{% if database.title %} <span class="homepage-database-about-name">{{ database.name }}</span>{% endif %}</h2>
+    {% include "_description_source_license.html" %}
+</section>
+{% endwith %}
 {% endif %}
 
 {% set queries_section %}

@@ -141,7 +141,18 @@
 
 <form class="core filters" action="{{ urls.table(database, table) }}" method="get">
     {% if supports_search %}
-        <div class="search-row"><label for="_search">Search:</label><input id="_search" type="search" name="_search" value="{{ search }}"></div>
+        <div class="search-row">
+            <label for="_search">Search:</label><input id="_search" type="search" name="_search" value="{{ search }}">
+        </div>
+        {% if search_sort_url %}
+            <div class="search-sort">
+                {% if search_sorted_by_relevance %}
+                    Sorted by relevance. <a href="{{ search_sort_url }}">Use default sort</a>
+                {% else %}
+                    <a href="{{ search_sort_url }}">Sort by relevance</a>
+                {% endif %}
+            </div>
+        {% endif %}
     {% endif %}
     {% set m2m_filter_data = m2m_filters or {"relations": [], "rows": [], "lookups": []} %}
     {% set column_selections = filters.selections()|list %}

@@ -37,7 +37,11 @@ async def ds():
         metadata={
             "databases": {
                 "books": {
-                    "tables": {"books": {"description": "Every book in the library"}}
+                    "title": "The library",
+                    "description": "Books and their authors",
+                    "source": "Library catalog",
+                    "source_url": "https://example.com/catalog",
+                    "tables": {"books": {"description": "Every book in the library"}},
                 }
             }
         },
@@ -330,6 +334,37 @@ async def test_homepage_single_database_links_to_it():
     assert soup.select_one("li.catalog-item .db-tag") is None
 
 
+async def test_homepage_database_metadata_in_custom_template(tmp_path):
+    # Custom index.html templates can use database level metadata
+    (tmp_path / "index.html").write_text(
+        "{% for database in databases %}"
+        "<p>{{ database.name }}: {{ database.title }} / "
+        "{{ database.metadata.source }} / {{ database.metadata.source_url }}</p>"
+        "{% endfor %}"
+    )
+    ds = Datasette(
+        template_dir=str(tmp_path),
+        metadata={
+            "databases": {
+                "books": {
+                    "title": "The library",
+                    "source": "Library catalog",
+                    "source_url": "https://example.com/catalog",
+                }
+            }
+        },
+    )
+    await ds.invoke_startup()
+    ds.add_memory_database("books")
+    ds.add_memory_database("music")
+    response = await ds.client.get("/")
+    assert (
+        "<p>books: The library / Library catalog / https://example.com/catalog</p>"
+        in response.text
+    )
+    assert "<p>music: None /  / </p>" in response.text
+
+
 async def test_homepage_results_fragment(ds):
     response = await ds.client.get("/", params={"q": "auth", "_fragment": "results"})
     assert response.status_code == 200
@@ -369,7 +404,19 @@ async def test_homepage_json(ds):
         "views": 1,
         "url": "/books",
         "size": None,
+        "title": "The library",
+        "description": "Books and their authors",
+        "metadata": {
+            "title": "The library",
+            "description": "Books and their authors",
+            "source": "Library catalog",
+            "source_url": "https://example.com/catalog",
+        },
     }
+    # Databases with no metadata get the same keys
+    assert data["databases"][2]["title"] is None
+    assert data["databases"][2]["description"] is None
+    assert data["databases"][2]["metadata"] == {}
     # The same tables and views as the HTML version, in the same order
     html = await ds.client.get("/")
     assert [item["url"] for item in data["items"]] == item_links(html.text)

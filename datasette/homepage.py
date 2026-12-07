@@ -373,9 +373,20 @@ async def build_catalog(
             }
         )
 
+    # Database level metadata, for the databases this actor can see
+    database_metadata = {name: {} for name in database_names}
+    for row in (
+        await internal.execute(
+            "select database_name, key, value from metadata_databases"
+        )
+    ).rows:
+        if row["database_name"] in database_metadata:
+            database_metadata[row["database_name"]][row["key"]] = row["value"]
+
     databases = []
     for name in database_names:
         db = datasette.databases[name]
+        metadata = database_metadata[name]
         databases.append(
             {
                 "name": name,
@@ -385,6 +396,9 @@ async def build_catalog(
                 "views": per_db[name]["view"],
                 "url": datasette.urls.database(name),
                 "size": None if db.is_memory else db.size,
+                "title": metadata.get("title"),
+                "description": metadata.get("description"),
+                "metadata": metadata,
             }
         )
 

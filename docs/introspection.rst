@@ -324,6 +324,8 @@ Shows the state of every supervised background task registered with :ref:`datase
         "launched": true
     }
 
+Tasks that have not finished are listed in the order they were registered, after the 100 most recently finished tasks, oldest first. Finished tasks older than that are not listed.
+
 Each entry's ``function`` identifies the callable by its dotted module and qualified name.
 
 Each entry's ``state`` is one of ``registered`` (added but not yet launched), ``running``, ``completed``, ``crashed`` or ``cancelled``. ``exception`` is a one-line ``repr()`` of the exception for a ``crashed`` task, or ``null`` otherwise - the full traceback is written to the ``datasette.background_tasks`` logger instead, to keep this payload skimmable.

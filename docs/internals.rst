@@ -2014,6 +2014,8 @@ Datasette supervises each registered task:
 - Logs exceptions other than ``asyncio.CancelledError``, with their tracebacks, to the ``datasette.background_tasks`` logger. The exception is recorded on the handle's ``.exception``, and its ``.state`` becomes ``crashed``.
 - Cancels running tasks during shutdown and gives them five seconds to stop. See :ref:`datasette_lifecycle`.
 
+Datasette remembers the 100 most recently finished tasks - those that completed, crashed or were cancelled - so they can be listed by ``/-/tasks``. Older finished tasks are forgotten, so it is safe to register a task for each job in a long-running process. A ``BackgroundTask`` handle that your plugin has kept continues to work after Datasette has forgotten the task, and the name of a forgotten task can be used again.
+
 .. _internals_background_tasks_launch:
 
 Launch matrix

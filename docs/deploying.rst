@@ -10,13 +10,6 @@ You can deploy Datasette to other hosting providers using the instructions on th
 
 .. _deploying_fundamentals:
 
-Deploying to Weeny Cloud
-------------------------
-
-`Deploy Datasette on Weeny Cloud <https://weeny.cloud/deploy/datasette>`__ to browse SQLite databases over private HTTPS. The container reads databases from a persistent directory on your server. Copy a database into the directory over SSH, then restart Datasette to load it.
-
-The `Weeny Cloud Datasette guide <https://weeny.cloud/recipes/datasette>`__ covers adding a database and backing up the directory.
-
 Deployment fundamentals
 =======================
 
@@ -214,3 +207,10 @@ Using ``--uds`` you can use Unix domain sockets similar to the nginx example::
     ProxyPass /my-datasette/ unix:/tmp/datasette.sock|http://localhost/my-datasette/
 
 The `ProxyPreserveHost On <https://httpd.apache.org/docs/2.4/mod/mod_proxy.html#proxypreservehost>`__ directive ensures that the original ``Host:`` header from the incoming request is passed through to Datasette. Datasette needs this to correctly assemble links to other pages using the :ref:`datasette_absolute_url` method.
+
+Deploying to Weeny Cloud
+========================
+
+`Deploy Datasette on Weeny Cloud <https://weeny.cloud/deploy/datasette>`__ to browse SQLite databases over private HTTPS. The container reads databases from a persistent directory on your server. Copy a database into the directory over SSH, then restart Datasette to load it.
+
+The `Weeny Cloud Datasette guide <https://weeny.cloud/recipes/datasette>`__ covers adding a database and backing up the directory.

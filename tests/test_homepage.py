@@ -116,7 +116,7 @@ async def test_homepage_lists_tables_and_views_from_all_databases(ds):
     ).find_parent("li")
     assert "Every book in the library" in books_item.text
     assert "3 rows" in books_item.text
-    assert books_item.select_one(".db-tag").text == "books"
+    assert books_item.select_one(".db-tag").text == "The library"
     assert "full-text search" in books_item.text
     view_item = soup.select_one(
         'a.catalog-item-name[href="/books/expensive_books"]'
@@ -447,6 +447,7 @@ async def test_homepage_json(ds):
         "count": 3,
         "count_truncated": False,
         "url": "/books/books",
+        "database_title": "The library",
     }
     # Presentation details of the HTML page are left out
     for collection in ("databases", "items", "queries"):

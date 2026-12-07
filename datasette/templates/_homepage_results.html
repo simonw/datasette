@@ -10,7 +10,7 @@
         <span class="homepage-database-count">{{ "{:,}".format(database.tables + database.views) }}</span>
     </a>
     {% endfor %}
-    {% if database_filter %}<a class="homepage-database-open" href="{{ urls.database(database_filter) }}">Open {{ database_filter }} →</a>{% endif %}
+    {% if database_filter %}<a class="homepage-database-open" href="{{ urls.database(database_filter) }}">Open {% for database in databases if database.name == database_filter %}{{ database.title or database.name }}{% endfor %} →</a>{% endif %}
 </nav>
 {% endif %}
 
@@ -42,7 +42,7 @@
             {%- if query.private %} 🔒{% endif %}
             {% if query.mine %}<span class="type-tag type-tag-mine">yours</span>{% endif %}
             {% if query.is_write %}<span class="type-tag type-tag-write">writes</span>{% endif %}
-            {% if multiple_databases and not database_filter %}<span class="db-tag" style="--db-color: #{{ query.color }}">{{ query.database }}</span>{% endif %}
+            {% if multiple_databases and not database_filter %}<span class="db-tag" style="--db-color: #{{ query.color }}">{{ query.database_title or query.database }}</span>{% endif %}
             <span class="query-row-detail">
                 {%- if query.description %}{{ query.description }}{% else %}<code>{{ query.sql|truncate(120) }}</code>{% endif -%}
                 {%- if query.parameters %} · inputs: {% for p in query.parameters %}<code>{{ p.name if p is mapping else p }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% endif -%}

@@ -41,7 +41,7 @@
         {% endif %}
         {% if show_database or item.has_fts or item.linked_tables or (item.title and item.title != item.name) %}
         <p class="catalog-item-meta">
-            {%- if show_database %}<span class="db-tag" style="--db-color: #{{ item.color }}">{{ item.database }}</span>{% endif -%}
+            {%- if show_database %}<span class="db-tag" style="--db-color: #{{ item.color }}">{{ item.database_title or item.database }}</span>{% endif -%}
             {%- if item.title and item.title != item.name %}<span><code>{{ item.name }}</code></span>{% endif -%}
             {%- if item.has_fts %}<span>full-text search</span>{% endif -%}
             {%- if item.linked_tables %}<span class="catalog-item-links"{% if item.linked_tables|length > 3 %} title="Linked by foreign keys to: {{ item.linked_tables|join(', ') }}"{% endif %}>links to {% for other in item.linked_tables[:3] %}<a href="{{ urls.table(item.database, other) }}">{{ other }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% if item.linked_tables|length > 3 %} and {{ item.linked_tables|length - 3 }} more{% endif %}</span>{% endif -%}

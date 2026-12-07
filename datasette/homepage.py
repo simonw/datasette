@@ -383,6 +383,12 @@ async def build_catalog(
         if row["database_name"] in database_metadata:
             database_metadata[row["database_name"]][row["key"]] = row["value"]
 
+    # Tables, views and queries are tagged with their database's title
+    for item in items + queries:
+        item["database_title"] = database_metadata.get(item["database"], {}).get(
+            "title"
+        )
+
     databases = []
     for name in database_names:
         db = datasette.databases[name]

@@ -16,7 +16,6 @@ from datasette.resources import DatabaseResource, QueryResource
 from datasette.stored_queries import StoredQuery, stored_query_to_dict
 from datasette.utils import (
     InvalidSql,
-    add_cors_headers,
     await_me_maybe,
     call_with_supported_arguments,
     error_body,
@@ -107,8 +106,7 @@ class DatabaseView(View):
                 redirect_url += "." + request.url_vars["format"]
             redirect_url += "?" + request.query_string
             response = Response.redirect(redirect_url)
-            if datasette.cors:
-                add_cors_headers(response.headers)
+            datasette.add_cors_headers(request, response.headers)
             return response
 
         if format_ not in ("html", "json"):
@@ -220,8 +218,7 @@ class DatabaseView(View):
 
         if format_ == "json":
             response = Response.json(json_data)
-            if datasette.cors:
-                add_cors_headers(response.headers)
+            datasette.add_cors_headers(request, response.headers)
             return response
 
         assert format_ == "html"
@@ -581,8 +578,7 @@ async def database_download(request, datasette):
         raise DatasetteError("Cannot download database", status=404)
     filepath = db.path
     headers = {}
-    if datasette.cors:
-        add_cors_headers(headers)
+    datasette.add_cors_headers(request, headers)
     if db.hash:
         etag = f'"{db.hash}"'
         headers["Etag"] = etag
@@ -1158,8 +1154,7 @@ class QueryView(View):
             )
         else:
             raise NotFound(f"Invalid format: {format_}")
-        if datasette.cors:
-            add_cors_headers(r.headers)
+        datasette.add_cors_headers(request, r.headers)
         if stored_query_write and format_ == "html":
             _block_framing(r)
         return r

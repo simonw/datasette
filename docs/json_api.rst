@@ -2544,6 +2544,11 @@ Here's how to serve ``data.db`` with CORS enabled::
 
     datasette data.db --cors
 
+To allow only specific sites, list their origins in the ``cors`` block of
+``datasette.yaml`` instead. Datasette then sends these headers only to requests
+from those origins, with ``Access-Control-Allow-Origin`` set to the origin of
+the request. See :ref:`configuration_reference_cors`.
+
 .. _json_api_write:
 
 The JSON write API

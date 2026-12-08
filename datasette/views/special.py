@@ -12,7 +12,6 @@ from datasette.resources import DatabaseResource, TableResource
 from datasette.utils import (
     UNSTABLE_API_MESSAGE,
     actor_matches_allow,
-    add_cors_headers,
     await_me_maybe,
     error_body,
     parse_size_limit,
@@ -93,8 +92,7 @@ class JsonDataView(BaseView):
         as_format = request.url_vars.get("format")
         if as_format:
             headers = {}
-            if self.ds.cors:
-                add_cors_headers(headers)
+            self.ds.add_cors_headers(request, headers)
             if isinstance(data, dict):
                 data = {"ok": True, **data}
             return Response.json(data, headers=headers)
@@ -492,8 +490,7 @@ class AllowedResourcesView(BaseView):
 
         payload, status = await self._allowed_payload(request, has_debug_permission)
         headers = {}
-        if self.ds.cors:
-            add_cors_headers(headers)
+        self.ds.add_cors_headers(request, headers)
         return Response.json(payload, status=status, headers=headers)
 
     async def _allowed_payload(self, request, has_debug_permission):
@@ -755,8 +752,7 @@ class PermissionRulesView(BaseView):
             response["previous_url"] = build_page_url(page - 1)
 
         headers = {}
-        if self.ds.cors:
-            add_cors_headers(headers)
+        self.ds.add_cors_headers(request, headers)
         return Response.json(response, headers=headers)
 
 
@@ -1711,19 +1707,17 @@ class SchemaBaseView(BaseView):
             row["sql"] for row in result.rows if row["tbl_name"] in allowed_table_names
         )
 
-    def format_json_response(self, data):
+    def format_json_response(self, request, data):
         """Format data as JSON response with CORS headers if needed."""
         headers = {}
-        if self.ds.cors:
-            add_cors_headers(headers)
+        self.ds.add_cors_headers(request, headers)
         return Response.json({"ok": True, **data}, headers=headers)
 
-    def format_error_response(self, error_message, format_, status=404):
+    def format_error_response(self, request, error_message, format_, status=404):
         """Format error response based on requested format."""
         if format_ == "json":
             headers = {}
-            if self.ds.cors:
-                add_cors_headers(headers)
+            self.ds.add_cors_headers(request, headers)
             return Response.json(
                 error_body(error_message, status), status=status, headers=headers
             )
@@ -1777,7 +1771,7 @@ class InstanceSchemaView(SchemaBaseView):
             schemas.append({"database": database_name, "schema": schema})
 
         if format_ == "json":
-            return self.format_json_response({"schemas": schemas})
+            return self.format_json_response(request, {"schemas": schemas})
         elif format_ == "md":
             md_parts = [
                 f"# Schema for {item['database']}\n\n```sql\n{item['schema']}\n```"
@@ -1813,13 +1807,13 @@ class DatabaseSchemaView(SchemaBaseView):
         )
 
         if database_name not in self.ds.databases:
-            return self.format_error_response("Database not found", format_)
+            return self.format_error_response(request, "Database not found", format_)
 
         schema = await self.get_database_schema(database_name, request.actor)
 
         if format_ == "json":
             return self.format_json_response(
-                {"database": database_name, "schema": schema}
+                request, {"database": database_name, "schema": schema}
             )
         elif format_ == "md":
             return self.format_markdown_response(f"Schema for {database_name}", schema)
@@ -1850,7 +1844,7 @@ class TableSchemaView(SchemaBaseView):
         )
 
         if database_name not in self.ds.databases:
-            return self.format_error_response("Database not found", format_)
+            return self.format_error_response(request, "Database not found", format_)
 
         # Get schema for the table
         db = self.ds.databases[database_name]
@@ -1863,13 +1857,14 @@ class TableSchemaView(SchemaBaseView):
 
         # Return 404 if table doesn't exist
         if not row or not row["sql"]:
-            return self.format_error_response("Table not found", format_)
+            return self.format_error_response(request, "Table not found", format_)
 
         schema = row["sql"]
 
         if format_ == "json":
             return self.format_json_response(
-                {"database": database_name, "table": table_name, "schema": schema}
+                request,
+                {"database": database_name, "table": table_name, "schema": schema},
             )
         elif format_ == "md":
             return self.format_markdown_response(

@@ -45,6 +45,7 @@ from . import stored_queries, write_sql
 from .background_tasks import BackgroundTask, BackgroundTaskSupervisor
 from .column_types import SQLiteType
 from .context_debug import build_context_debug, context_as_json
+from .cors import parse_cors_config
 from .csrf import CrossOriginProtectionMiddleware
 from .database import Database, QueryInterrupted, _schema_checks
 from .events import Event
@@ -660,6 +661,13 @@ class Datasette:
                         )
 
         self.config = config
+        # A list of origins in the config file takes precedence over cors=True,
+        # so that a deployment that always passes --cors cannot widen it
+        self._cors_config = parse_cors_config(config.get("cors"))
+        if self._cors_config is not None:
+            self.cors = self._cors_config.allow_all
+            if self._cors_config.allow_all:
+                self._cors_config = None
         # CLI settings should overwrite datasette.json settings
         self._settings = {
             **DEFAULT_SETTINGS,
@@ -1094,6 +1102,26 @@ class Datasette:
 
     def setting(self, key):
         return self._settings.get(SETTING_ALIASES.get(key, key), None)
+
+    def add_cors_headers(self, request, headers):
+        """
+        Add CORS headers to the ``headers`` dictionary, modifying it in place,
+        if Datasette is configured to send them in response to ``request``.
+
+        With ``--cors`` these are the headers that ``add_cors_headers()`` adds.
+        With a list of origins in the ``cors:`` block of the configuration,
+        they are only added if the request's ``Origin`` header matches one of
+        them, and ``Access-Control-Allow-Origin`` is set to that origin.
+        """
+        if self.cors:
+            add_cors_headers(headers)
+            return
+        if self._cors_config is None:
+            return
+        origin = request.headers.get("origin")
+        if self._cors_config.origin_allowed(origin):
+            add_cors_headers(headers)
+            headers["Access-Control-Allow-Origin"] = origin
 
     def settings_dict(self):
         # Returns a fully resolved settings dictionary, useful for templates
@@ -3575,7 +3603,11 @@ class DatasetteRouter:
                     if part.strip()
                 ]
                 if b"*" not in vary:
-                    for name in (b"Cookie", b"Authorization"):
+                    vary_names = [b"Cookie", b"Authorization"]
+                    if self.ds._cors_config is not None:
+                        # Access-Control-Allow-Origin depends on the Origin
+                        vary_names.append(b"Origin")
+                    for name in vary_names:
                         if name.lower() not in {part.lower() for part in vary}:
                             vary.append(name)
                 headers = [(k, v) for k, v in headers if k.lower() != b"vary"]
@@ -3676,8 +3708,7 @@ class DatasetteRouter:
         # A presented bearer token was recognized by a handler but rejected.
         # Bearer tokens are API credentials, so this is always JSON.
         headers = {"www-authenticate": 'Bearer error="invalid_token"'}
-        if self.ds.cors:
-            add_cors_headers(headers)
+        self.ds.add_cors_headers(request, headers)
         response = Response.error([str(exception)], 401, headers=headers)
         await response.asgi_send(send)
 

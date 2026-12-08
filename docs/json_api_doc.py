@@ -68,7 +68,7 @@ def table_extras(cog):
             if notes:
                 description = "{} ({})".format(description, " ".join(notes)).strip()
 
-            cog.out(f"``{cls.key()}``\n")
+            cog.out(f".. json-extra:: {scope.value}.{cls.key()}\n\n")
             cog.out(f"    {description}\n\n")
             for example in examples:
                 if example.path:

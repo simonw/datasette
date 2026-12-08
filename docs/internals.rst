@@ -312,6 +312,24 @@ await .render_template(template, context=None, request=None)
 
 Renders a `Jinja template <https://jinja.palletsprojects.com/en/2.11.x/>`__ using Datasette's preconfigured instance of Jinja and returns the resulting string. The template will have access to Datasette's default template functions and any functions that have been made available by other plugins.
 
+.. _datasette_get_canned_queries:
+
+await .get_canned_queries(database_name, actor)
+------------------------------------------------
+
+``database_name`` - string
+    The name of the database.
+
+``actor`` - dictionary or None
+    The actor making the request, passed to the :ref:`plugin_hook_canned_queries` hook.
+
+Returns a dictionary of canned queries for that database. Metadata queries and queries returned by plugins are combined, and each query is normalized to a dictionary containing its ``name`` and SQL configuration.
+
+await .get_canned_query(database_name, query_name, actor)
+---------------------------------------------------------
+
+Returns the configuration dictionary for a single canned query, or ``None`` if no query with that name exists. This calls ``get_canned_queries()`` internally.
+
 .. _datasette_permission_allowed:
 
 await .permission_allowed(actor, action, resource=None, default=False)
@@ -334,6 +352,8 @@ Check if the given actor has :ref:`permission <authentication_permissions>` to p
 Some permission checks are carried out against :ref:`rules defined in metadata.json <authentication_permissions_metadata>`, while other custom permissions may be decided by plugins that implement the :ref:`plugin_hook_permission_allowed` plugin hook.
 
 If neither ``metadata.json`` nor any of the plugins provide an answer to the permission query the ``default`` argument will be returned.
+
+With the default ``default=False`` and plugin results that are booleans or ``None``, the return value is either ``True`` or ``False``. The result is not coerced to a boolean: passing ``default=None`` allows ``None`` to be returned when no permission check answers, and a non-``None`` plugin result is passed through as-is.
 
 See :ref:`permissions` for a full list of permission actions included in Datasette core.
 

@@ -1118,7 +1118,7 @@ The form for creating an API token, at ``/-/create-token``. Rendered using the `
 
 .. template-var:: create_token.actions list[dict]
 
-    Every action, as dictionaries with ``name``, ``description``, ``scope`` (``instance``, ``database``, ``table`` or ``query``: the most specific thing the action can be restricted to) and ``also_requires`` (the name of another action this one needs, or None) keys
+    Every action, as dictionaries with ``name``, ``description``, ``scope`` (the most specific thing the action can be restricted to: ``instance``, ``database``, ``table``, ``query``, or ``child`` for some other kind of resource inside a database) and ``also_requires`` (the name of another action this one needs, or None) keys
 
 .. template-var:: create_token.all_actions list[str]
 

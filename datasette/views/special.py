@@ -1036,7 +1036,7 @@ class CreateTokenContext(Context):
     actions: list[dict] = field(
         default_factory=list,
         metadata={
-            "help": "Every action, as dictionaries with ``name``, ``description``, ``scope`` (``instance``, ``database``, ``table`` or ``query``: the most specific thing the action can be restricted to) and ``also_requires`` (the name of another action this one needs, or None) keys"
+            "help": "Every action, as dictionaries with ``name``, ``description``, ``scope`` (the most specific thing the action can be restricted to: ``instance``, ``database``, ``table``, ``query``, or ``child`` for some other kind of resource inside a database) and ``also_requires`` (the name of another action this one needs, or None) keys"
         },
     )
     form: dict = field(

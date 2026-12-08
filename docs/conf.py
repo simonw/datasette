@@ -128,7 +128,6 @@ html_favicon = "_static/datasette-favicon.png"
 html_css_files = [
     "css/custom.css",
 ]
-html_js_files = ["js/custom.js"]
 
 # -- Options for HTMLHelp output ------------------------------------------
 

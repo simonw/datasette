@@ -2399,7 +2399,7 @@ async def table_view(datasette, request):
             response.headers["Cache-Control"] = ttl_header
 
     # Referrer policy
-    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Referrer-Policy"] = "same-origin"
 
     return response
 

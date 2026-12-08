@@ -13,6 +13,12 @@ Create token page
 - The :ref:`/-/create-token <CreateTokenView>` page has been redesigned. Expiry is a choice between "Never" and a number of minutes, hours or days. Restricting a token starts from "Only what I choose": search for databases, tables, views or stored queries to add, using the same search as the jump menu, then choose actions for each from a dialog that describes them, and a sentence below the form says what the token will be able to do. Actions that need another action, such as ``execute-sql`` needing ``view-database``, add it automatically. Stored queries can now be chosen as well as tables, and choosing "Only what I choose" without picking anything is an error instead of creating an unrestricted token.
 - The new token is shown with a copy button, its expiry date, a summary of what it can do and an example ``curl`` command.
 
+Trusted stored queries created by users
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- New :ref:`trust-query <actions_trust_query>` permission. Actors who have it can save a stored query as trusted using a new "Trusted" checkbox on the create and edit query forms, or ``"is_trusted": true`` in the JSON API. Anyone who can view a trusted query can run it without ``execute-sql`` or the write permissions its SQL needs. Previously :ref:`trusted stored queries <trusted_stored_queries>` could only be defined in configuration. No actor has this permission by default. See :ref:`trusted_stored_queries_permission`.
+- Trusted queries that were created by users can be edited by actors with both ``update-query`` and ``trust-query``, and deleted by actors with ``delete-query``. Trusted queries from configuration still cannot be edited or deleted.
+
 Table filter form
 ~~~~~~~~~~~~~~~~~
 

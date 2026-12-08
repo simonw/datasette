@@ -1,5 +1,5 @@
 from datasette import hookimpl
-from datasette.resources import QueryResource
+from datasette.resources import DatabaseResource, QueryResource
 
 
 @hookimpl
@@ -12,12 +12,20 @@ def query_actions(datasette, actor, database, query_name, request):
         query = await datasette.get_query(database, query_name)
         if query is None:
             return []
-        # Config-defined and trusted queries are managed outside the UI
-        if query.source == "config" or query.is_trusted:
+        # Config-defined queries are managed outside the UI, as are trusted
+        # queries that were not created by a user
+        if query.source == "config" or (query.is_trusted and query.source != "user"):
             return []
 
+        # Editing a trusted query also needs trust-query
+        can_edit = not query.is_trusted or await datasette.allowed(
+            action="trust-query",
+            resource=DatabaseResource(database),
+            actor=actor,
+        )
+
         links = []
-        if await datasette.allowed(
+        if can_edit and await datasette.allowed(
             action="update-query",
             resource=QueryResource(database, query_name),
             actor=actor,

@@ -863,6 +863,10 @@ The form for saving a new stored query, at ``/<database>/-/queries/store``. Rend
 
     The operations the SQL would perform, one per table it reads or writes. Each has ``operation``, ``database``, ``table``, ``required_permission``, ``message``, ``source`` and ``allowed`` keys. ``allowed`` is False if the actor may not perform that operation, and None for operations that need no permission check
 
+.. template-var:: query_create.can_trust bool
+
+    True if the actor has the ``trust-query`` permission, so the trusted checkbox should be shown
+
 .. template-var:: query_create.database str
 
     Database name
@@ -882,6 +886,10 @@ The form for saving a new stored query, at ``/<database>/-/queries/store``. Rend
 .. template-var:: query_create.is_private bool
 
     True if the private checkbox should be checked
+
+.. template-var:: query_create.is_trusted bool
+
+    True if the trusted checkbox should be checked
 
 .. template-var:: query_create.name str
 
@@ -920,6 +928,10 @@ The form for editing a stored query, at ``/<database>/<query>/-/edit``. Rendered
 
     The operations the SQL would perform, one per table it reads or writes. Each has ``operation``, ``database``, ``table``, ``required_permission``, ``message``, ``source`` and ``allowed`` keys. ``allowed`` is False if the actor may not perform that operation, and None for operations that need no permission check
 
+.. template-var:: query_edit.can_trust bool
+
+    True if the actor has the ``trust-query`` permission, so the trusted checkbox should be shown
+
 .. template-var:: query_edit.database str
 
     Database name
@@ -939,6 +951,10 @@ The form for editing a stored query, at ``/<database>/<query>/-/edit``. Rendered
 .. template-var:: query_edit.is_private bool
 
     True if the private checkbox should be checked
+
+.. template-var:: query_edit.is_trusted bool
+
+    True if the trusted checkbox should be checked
 
 .. template-var:: query_edit.name str
 

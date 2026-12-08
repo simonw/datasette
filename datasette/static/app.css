@@ -431,13 +431,13 @@ a:link {
 	text-decoration: underline;
 }
 a:visited {
-	color: #54AC8E;
+	color: #4B2F78;
 	text-decoration: underline;
 }
 a:hover,
 a:focus,
 a:active  {
-	color: #67C98D;
+	color: #1F2328;
 	text-decoration: underline;
 }
 
@@ -521,34 +521,50 @@ a:active  {
     line-height: 1.5;
 }
 
+/* A small chip beside the capped count in the table heading */
 button.count-all {
-    background: none;
-    border: none;
-    padding: 3px 0;
-    margin-left: 0.25rem;
-    color: #276890;
+    position: relative;
+    appearance: none;
+    border: 1px solid #c5d9f2;
+    border-radius: 999px;
+    background: #fff;
+    padding: 0.12em 0.7em 0.16em;
+    margin-left: 0.35rem;
+    color: #1e4f8f;
     font-family: inherit;
-    font-size: 0.8125rem;
-    font-weight: 400;
-    line-height: 1.5;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.4;
+    vertical-align: 0.18em;
+    white-space: nowrap;
     cursor: pointer;
+    transition: background-color 0.15s, border-color 0.15s;
 }
 
 button.count-all:hover,
 button.count-all:focus-visible {
-    text-decoration: underline;
+    border-color: #7fa8dc;
+    background: #eef4fd;
+}
+
+button.count-all:focus-visible {
+    outline: 2px solid #1a56db;
+    outline-offset: 2px;
 }
 
 button.count-all:disabled {
+    border-color: #d8dee9;
+    background: #f5f7fa;
     color: #596478;
     cursor: wait;
 }
 
+/* The chip stays small on touch screens; its tap target does not */
 @media (pointer: coarse) {
-    button.count-all {
-        min-height: 44px;
-        padding-left: 7px;
-        padding-right: 7px;
+    button.count-all::after {
+        content: "";
+        position: absolute;
+        inset: -12px -6px;
     }
 }
 
@@ -563,7 +579,7 @@ button.button-as-link {
 }
 button.button-as-link:hover,
 button.button-as-link:focus {
-	color: #67C98D;
+	color: #1F2328;
 }
 
 code,
@@ -647,8 +663,8 @@ footer.ft .button-as-link:focus,
 header.hd a:hover,
 header.hd a:focus,
 header.hd a:active,
-button.button-as-link:hover,
-button.button-as-link:focus {
+header.hd .button-as-link:hover,
+header.hd .button-as-link:focus {
 	color: rgba(255,255,244,1);
 }
 
@@ -838,7 +854,7 @@ table.rows-and-columns {
     --card: #ffffff;
     --slate: #536978;
     --link: #276890;
-    --link-visited: #2d7a62;
+    --link-visited: #4B2F78;
     /* #f3f8ff over white, but translucent so the scroll-edge shadows
        still show through on the hovered row. */
     --row-hover: rgba(0, 110, 255, 0.047);
@@ -873,7 +889,7 @@ table.rows-and-columns td em.row-link-empty {
     font-style: italic;
 }
 /* Links keep Datasette's colour and its no-underline table style, with an
-   underline on hover. Visited is darkened from #54AC8E to pass AA. */
+   underline on hover. */
 table.rows-and-columns td a:link {
     color: var(--link);
     text-decoration: none;
@@ -1351,7 +1367,7 @@ table.rows-and-columns .long-value-toggle:focus-visible {
         pointer-events: none;
     }
 
-    :where(div).table-wrapper.is-scrolled-y > table.rows-and-columns[data-freeze] thead th::after {
+    :where(div).table-wrapper.is-scrolled-y > table.rows-and-columns[data-freeze] thead th:not(.column-drag-cell)::after {
         content: "";
         position: absolute;
         top: 100%;
@@ -1614,6 +1630,183 @@ button.core[type=button] {
     padding: 7px 9px;
 }
 
+/* "has any", "has none", "is null" and the like say it all: there is no
+   value to type. table.js puts a note in the input's place, which keeps
+   the row's buttons in line with those of the other rows; until it has,
+   the input of a row the server rendered keeps its space. */
+.filters .filter-row-ref input.filter-value {
+    visibility: hidden;
+}
+.filters .filter-row-no-value input.filter-value {
+    display: none;
+}
+.filters .filter-value-note {
+    display: flex;
+    align-items: center;
+    min-height: var(--filter-control-height);
+    padding: 0 2px;
+    color: var(--filter-muted);
+    font-size: 0.875rem;
+    line-height: 1.25;
+}
+
+/* A value that is a row of another table, or several: pills and an input
+   to search for more, inside one box that looks like the other inputs */
+.filters datasette-autocomplete.filter-value-relation {
+    box-sizing: border-box;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    min-height: var(--filter-control-height);
+    border: 1px solid var(--filter-control-border);
+    border-radius: 5px;
+    background: #fff;
+    padding: 3px 6px;
+    cursor: text;
+}
+.filters datasette-autocomplete.filter-value-relation:focus-within {
+    border-color: var(--filter-accent);
+    box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14);
+}
+.filters datasette-autocomplete.filter-value-relation:has(input[aria-invalid="true"]) {
+    border-color: #a3262a;
+}
+.filters datasette-autocomplete.filter-value-relation input.filter-value,
+.filters datasette-autocomplete.filter-value-relation input.filter-value:focus {
+    flex: 1 1 2rem;
+    width: auto;
+    min-width: 2rem;
+    height: auto;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+    padding: 2px 3px;
+}
+.filter-value-pill {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+    /* Clips the halves of a split pill to the rounded outline */
+    overflow: hidden;
+    border: 1px solid var(--m2m-rule);
+    border-radius: 999px;
+    background: var(--m2m-paper);
+    color: var(--m2m-ink);
+    font-size: 0.85rem;
+    line-height: 1.4;
+    cursor: default;
+}
+/* The key of a split pill, "25 | West Portal", as in the split pills of
+   relationship columns */
+.filter-value-pill-key {
+    flex: none;
+    padding: 1px 0.4rem 1px 0.55rem;
+    border-right: 1px solid var(--m2m-rule);
+    background: #f8fbff;
+    color: #5b7fb0;
+    font-variant-numeric: tabular-nums;
+}
+.filter-value-pill-label {
+    min-width: 0;
+    padding: 1px 0 1px 0.45rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.filters button.filter-value-pill-remove[type=button] {
+    appearance: none;
+    flex: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0 999px 999px 0;
+    background: transparent;
+    color: #5b7fb0;
+    cursor: pointer;
+    font: inherit;
+    font-size: 1rem;
+    line-height: 1;
+    padding: 1px 0.45rem 2px 0.3rem;
+}
+.filters button.filter-value-pill-remove[type=button]:hover,
+.filters button.filter-value-pill-remove[type=button]:focus-visible {
+    color: var(--m2m-ink);
+    background: var(--m2m-rule);
+    outline: none;
+}
+
+/* The date operator: yyyy-mm-dd text with a button for the browser's date
+   picker, which is anchored to an invisible date input under the button */
+.filters .filter-value-date {
+    position: relative;
+    display: block;
+}
+.filters .filter-value-date input.filter-value {
+    width: 100%;
+    padding-right: 2.4rem;
+}
+.filters button.filter-date-button[type=button] {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    bottom: 1px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.1rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-left: 1px solid var(--filter-rule);
+    border-radius: 0 4px 4px 0;
+    background: transparent;
+    color: var(--filter-muted);
+    cursor: pointer;
+}
+.filters button.filter-date-button[type=button]:hover,
+.filters button.filter-date-button[type=button]:focus-visible {
+    background: #f8fbff;
+    color: var(--filter-ink);
+}
+input.filter-date-picker {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* A row of another table in the sentence that describes the filters. It
+   keeps the heading's own ink and weight, so it reads as part of it. */
+.table-summary .filter-pill {
+    border: 1px solid var(--m2m-rule);
+    border-radius: 999px;
+    background: var(--m2m-paper);
+    padding: 0.02em 0.5em 0.06em;
+    font-size: 0.92em;
+    white-space: nowrap;
+}
+/* Split into its key and its label: "25 | West Portal" */
+.table-summary .filter-pill-split {
+    padding-left: 0;
+}
+.table-summary .filter-pill-key {
+    margin-right: 0.35em;
+    padding: 0.02em 0.1em 0.06em 0.5em;
+    border-right: 1px solid var(--m2m-rule);
+    border-radius: 999px 0 0 999px;
+    background: #fff;
+    color: color-mix(in srgb, currentColor 62%, transparent);
+    font-variant-numeric: tabular-nums;
+}
 .filters input.filter-value:focus {
     border-color: var(--filter-accent);
     box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14);
@@ -1622,12 +1815,12 @@ button.core[type=button] {
 
 /* Many-to-many filter rows: the value searches the related table, see
    initM2MFilterRows() in table.js. Otherwise they look like other rows. */
-.filters datasette-autocomplete.filter-value-autocomplete {
+.filters :is(datasette-autocomplete.filter-value-relation, datasette-autocomplete.filter-value-column-values, .filter-value-date, .filter-value-note) {
     min-width: 0;
     max-width: none;
 }
 
-.filters datasette-autocomplete.filter-value-autocomplete input.filter-value {
+.filters :is(datasette-autocomplete.filter-value-relation, datasette-autocomplete.filter-value-column-values, .filter-value-date, .filter-value-note) input.filter-value {
     max-width: none;
 }
 
@@ -1654,6 +1847,28 @@ button.core[type=button] {
 .filters input[type=submit]:focus {
     background: #1949b8;
     border-color: #1949b8;
+}
+
+.filters input[type=submit] {
+    transition: background-color 0.2s ease, border-color 0.2s ease,
+        color 0.2s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+    .filters input[type=submit] {
+        transition: none;
+    }
+}
+/* Quieter while the form matches the filters on the page: table.js sets
+   this class, and takes it away once there is something to apply */
+.filters.filters-unchanged input[type=submit] {
+    background: #e8effc;
+    border-color: #c3d3f5;
+    color: var(--filter-accent);
+}
+.filters.filters-unchanged input[type=submit]:hover,
+.filters.filters-unchanged input[type=submit]:focus {
+    background: #d9e5fb;
+    border-color: #a9c0f0;
 }
 
 /* Secondary action: same treatment as the filter row remove buttons */
@@ -4682,17 +4897,73 @@ textarea.row-edit-input {
 }
 
 .row-edit-bulk-textarea {
-    min-height: 16rem;
+    /* About two thirds of the editor, the drop zone below has the rest */
+    min-height: 10.5rem;
     resize: vertical;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.82rem;
     line-height: 1.45;
 }
 
-.row-edit-bulk-textarea.row-edit-bulk-drop-target {
+/* Under the textarea of the create table from data and insert multiple
+   rows dialogs, see dataDropZoneHtml() in edit-tools.js */
+.data-drop-zone {
+    box-sizing: border-box;
+    min-height: 5.5rem;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 8px;
+    padding: 14px 16px;
+    border: 2px dashed #a9c3ea;
+    border-radius: 8px;
+    background: var(--paper);
+    text-align: center;
+    transition: border-color 0.12s, background-color 0.12s;
+}
+.data-drop-zone.is-drop-target {
     border-color: var(--accent);
-    background: #f8fbff;
+    background: #dcebff;
     outline: 3px solid rgba(26, 86, 219, 0.12);
+}
+.data-drop-zone-main {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    margin: 0;
+    color: var(--ink);
+    font-size: 0.95rem;
+}
+.data-drop-zone-icon {
+    flex: none;
+    color: var(--accent);
+}
+.data-drop-zone .data-drop-zone-open {
+    padding: 6px 12px;
+    background: var(--card);
+}
+/* Only where a file can be dropped onto the page, see bindPageFileDrop()
+   in edit-tools-loader.js */
+.data-drop-zone-tip {
+    display: none;
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.78rem;
+}
+.datasette-page-file-drop .data-drop-zone-tip {
+    display: block;
+}
+.data-drop-zone-tip svg {
+    vertical-align: -2px;
+    margin-right: 4px;
+}
+/* Too narrow to drag a file onto the page */
+@media (max-width: 576px) {
+    .datasette-page-file-drop .data-drop-zone-tip {
+        display: none;
+    }
 }
 
 .row-edit-bulk-note {
@@ -5053,17 +5324,12 @@ dialog.table-create-dialog {
 }
 
 :where(dialog.table-create-dialog) .table-create-data-textarea {
-    min-height: 16rem;
+    /* About two thirds of the editor, the drop zone below has the rest */
+    min-height: 10.5rem;
     resize: vertical;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.82rem;
     line-height: 1.45;
-}
-
-:where(dialog.table-create-dialog) .table-create-data-textarea.table-create-data-drop-target {
-    border-color: var(--accent);
-    background: #f8fbff;
-    outline: 3px solid rgba(26, 86, 219, 0.12);
 }
 
 :where(dialog.table-create-dialog) .table-create-data-note {
@@ -6013,6 +6279,31 @@ dialog.table-alter-dialog {
     .row-edit-dialog .modal-footer {
         padding-left: 18px;
         padding-right: 18px;
+        flex-wrap: wrap;
+        row-gap: 14px;
+    }
+
+    /* Two rows: the insert buttons, then the mode link and Cancel */
+    .row-edit-dialog .modal-footer .modal-btn {
+        white-space: nowrap;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-save-add-another {
+        order: 1;
+        flex: 1 1 0;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-save {
+        order: 2;
+        flex: 1 1 0;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-mode-link {
+        order: 3;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-cancel {
+        order: 4;
     }
 
     dialog.table-create-dialog {
@@ -6198,13 +6489,13 @@ dialog.table-alter-dialog {
         justify-self: start;
         width: calc(100% - var(--filter-value-button-space));
     }
-    .filters datasette-autocomplete.filter-value-autocomplete {
+    .filters :is(datasette-autocomplete.filter-value-relation, datasette-autocomplete.filter-value-column-values, .filter-value-date, .filter-value-note) {
         grid-row: 2;
         grid-column: 1 / 3;
         justify-self: start;
         width: calc(100% - var(--filter-value-button-space));
     }
-    .filters datasette-autocomplete.filter-value-autocomplete input.filter-value {
+    .filters :is(datasette-autocomplete.filter-value-relation, datasette-autocomplete.filter-value-column-values, .filter-value-date, .filter-value-note) input.filter-value {
         width: 100%;
     }
     .filters .filter-value-error {
@@ -6217,6 +6508,18 @@ dialog.table-alter-dialog {
     }
     .filters .filter-controls-row-two-buttons button.filter-row-remove:not([hidden]) {
         margin-right: var(--filter-remove-button-offset);
+    }
+    /* A row with nothing in the place of its value, such as "is null":
+       its buttons go beside the selects, not on a line of their own */
+    .filters .filter-controls-row:has(.filter-value-note:empty) {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) max-content;
+    }
+    .filters .filter-controls-row .filter-value-note:empty {
+        display: none;
+    }
+    .filters .filter-controls-row:has(.filter-value-note:empty) button.filter-row-icon {
+        grid-row: 1;
+        grid-column: 3;
     }
     .filters .filter-actions-row {
         justify-content: flex-start;
@@ -6675,7 +6978,7 @@ button.column-menu-trigger[aria-expanded="true"] {
     --rule: #d8e6f5;
     --muted: #6b6b6b;
     --link: #276890;
-    --link-visited: #2d7a62;
+    --link-visited: #4B2F78;
     --accent: #1a56db;
     box-sizing: border-box;
     max-width: 60rem;
@@ -7074,6 +7377,30 @@ button.column-menu-trigger[aria-expanded="true"] {
 .homepage-database-open {
     margin-left: 0.25rem;
     font-weight: 600;
+}
+.homepage-database-about {
+    margin: 0 0 1.5rem;
+    padding: 0.1rem 0 0.1rem 0.9rem;
+    border-left: 3px solid var(--db-color, var(--rule));
+    max-width: 44rem;
+}
+.homepage-database-about h2 {
+    margin: 0 0 0.25rem;
+    font-size: 1.125rem;
+}
+.homepage-database-about-name {
+    margin-left: 0.35rem;
+    color: var(--muted);
+    font-size: 0.875rem;
+    font-weight: 400;
+}
+.homepage-database-about .metadata-description {
+    margin: 0 0 0.35rem;
+}
+.homepage-database-about p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.875rem;
 }
 
 /* Section headings */
@@ -8699,6 +9026,102 @@ select.m2m-schema-input {
     padding-left: 1.2em;
 }
 
+/* Several files at once: which file the preview is of, see
+   loadTableCreateDataFiles() in edit-tools-table.js */
+:where(dialog.table-create-dialog) .table-create-batch-step {
+    display: grid;
+    gap: 6px;
+    font-size: 0.9rem;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-step[hidden],
+:where(dialog.table-create-dialog) .table-create-batch-left-out[hidden],
+:where(dialog.table-create-dialog) .table-create-table-name-field[hidden],
+:where(dialog.table-create-dialog) .table-create-cancel[hidden] {
+    display: none;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-file {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    margin: 0;
+    color: var(--ink);
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-count {
+    flex: none;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: #dcebff;
+    color: var(--accent);
+    font-size: 0.8rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-file-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-skip {
+    margin-left: auto;
+    font-size: inherit;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-left-out {
+    padding: 8px 12px;
+    border: 1px solid var(--rule);
+    border-left: 4px solid #b45309;
+    border-radius: 5px;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-left-out p {
+    margin: 0 0 4px;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-left-out ul {
+    margin: 0;
+    padding-left: 1.2em;
+}
+
+/* And then the progress of every import */
+:where(dialog.table-create-dialog) .table-create-batch-imports {
+    display: grid;
+    gap: 10px;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import {
+    display: grid;
+    gap: 6px;
+    padding: 10px 12px;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import-title {
+    margin: 0;
+    font-size: 0.95rem;
+    overflow-wrap: anywhere;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import-file {
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import .table-create-data-import-summary:empty {
+    display: none;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import-error {
+    color: #b91c1c;
+}
+
 /* The progress of an import of CSV or TSV, see edit-tools-import.js */
 .import-progress {
     display: grid;
@@ -8820,8 +9243,25 @@ table.rows-and-columns.is-column-dragging > * > tr > .column-drag-cell {
     transition: opacity 0.12s;
     box-shadow:
         -1px 0 0 #7fa8dc,
-        1px 0 0 #7fa8dc,
-        0 0 18px rgba(20, 40, 80, 0.22);
+        1px 0 0 #7fa8dc;
+}
+/* Soft shadows down both sides. They are gradients on a pseudo-element,
+   not a blurred box-shadow, so they run unbroken across cell boundaries
+   instead of fading at every row. */
+table.rows-and-columns.is-column-dragging > * > tr > .column-drag-cell::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -14px;
+    right: -14px;
+    background:
+        linear-gradient(to left, rgba(20, 40, 80, 0.16), rgba(20, 40, 80, 0)) left / 14px 100% no-repeat,
+        linear-gradient(to right, rgba(20, 40, 80, 0.16), rgba(20, 40, 80, 0)) right / 14px 100% no-repeat;
+    pointer-events: none;
+}
+table.rows-and-columns.is-column-removing > * > tr > .column-drag-cell::after {
+    display: none;
 }
 table.rows-and-columns.is-column-dragging > tbody > tr > td.column-drag-cell {
     background: #fff;
@@ -8996,5 +9436,64 @@ table.rows-and-columns.is-column-removing > thead > tr > th.column-drag-cell {
         animation: none;
         outline: 2px solid #1a56db;
         outline-offset: 2px;
+    }
+}
+/* Shown while a file is dragged over a database page where tables can
+   be created, or a table page where rows can be inserted. Dropping the
+   file opens that dialog with it, see edit-tools-loader.js */
+.page-file-drop {
+    position: fixed;
+    inset: 0;
+    z-index: 20001;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    background: rgba(238, 246, 255, 0.92);
+    animation: page-file-drop-fade-in 0.12s ease-out;
+}
+.page-file-drop[hidden] {
+    display: none;
+}
+/* The overlay is the only drop target, so moving over its contents
+   does not count as leaving it */
+.page-file-drop * {
+    pointer-events: none;
+}
+.page-file-drop-panel {
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 2rem;
+    border: 3px dashed #1a56db;
+    border-radius: 1rem;
+    text-align: center;
+    color: #0f0f0f;
+}
+.page-file-drop-title {
+    margin: 0;
+    font-size: 1.6rem;
+    font-weight: 700;
+    color: #1a56db;
+}
+.page-file-drop-text {
+    margin: 0;
+    max-width: 32rem;
+    font-size: 1.05rem;
+    line-height: 1.5;
+}
+@keyframes page-file-drop-fade-in {
+    from {
+        opacity: 0;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .page-file-drop {
+        animation: none;
     }
 }

@@ -91,7 +91,7 @@ from .utils import (
     resolve_env_secrets,
     resolve_routes,
     row_sql_params_pks,
-    sha256_file,
+    sha256_file_cached,
     tilde_decode,
     tilde_encode,
     to_css_class,
@@ -162,6 +162,7 @@ from .views.stored_queries import (
 )
 from .views.table import (
     TableAutocompleteView,
+    TableColumnValuesView,
     TableCountView,
     TableDropView,
     TableFragmentView,
@@ -571,7 +572,6 @@ class Datasette:
         self._internal_database.name = INTERNAL_DB_NAME
 
         self.cache_headers = cache_headers
-        self._static_asset_hashes = {}
         self.cors = cors
         config_files = []
         metadata_files = []
@@ -804,7 +804,10 @@ class Datasette:
         ):
             return
         self._last_schema_refresh = time.monotonic()
-        if self._refresh_schemas_lock.locked():
+        # A refresh that is already running may have read the schema before
+        # the change that a forced refresh is for, so that one waits its
+        # turn instead of leaving it to the refresh in progress
+        if self._refresh_schemas_lock.locked() and not force:
             return
         async with self._refresh_schemas_lock:
             await self._refresh_schemas()
@@ -1680,15 +1683,7 @@ class Datasette:
         raise FileNotFoundError(f"No static mount found for {mount_name}")
 
     def _static_asset_hash(self, filepath):
-        filepath = Path(filepath)
-        if self.cache_headers:
-            cached = self._static_asset_hashes.get(filepath)
-            if cached:
-                return cached
-        digest = sha256_file(filepath)[:12]
-        if self.cache_headers:
-            self._static_asset_hashes[filepath] = digest
-        return digest
+        return sha256_file_cached(filepath)[:12]
 
     def static(self, path, plugin=None, mount=None):
         if plugin and mount:
@@ -3308,6 +3303,10 @@ ORDER BY allowed.parent, allowed.child
         add_route(
             TableAutocompleteView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/autocomplete$",
+        )
+        add_route(
+            TableColumnValuesView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/column-values$",
         )
         add_route(
             TableDropView.as_view(self),

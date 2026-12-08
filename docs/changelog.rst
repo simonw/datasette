@@ -4,6 +4,56 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+Create token page
+~~~~~~~~~~~~~~~~~
+
+- The :ref:`/-/create-token <CreateTokenView>` page has been redesigned. Expiry is a choice between "Never" and a number of minutes, hours or days. Restricting a token starts from "Only what I choose": search for databases, tables, views or stored queries to add, using the same search as the jump menu, then choose actions for each from a dialog that describes them, and a sentence below the form says what the token will be able to do. Actions that need another action, such as ``execute-sql`` needing ``view-database``, add it automatically. Stored queries can now be chosen as well as tables, and choosing "Only what I choose" without picking anything is an error instead of creating an unrestricted token.
+- The new token is shown with a copy button, its expiry date, a summary of what it can do and an example ``curl`` command.
+
+Table filter form
+~~~~~~~~~~~~~~~~~
+
+- The value box of a filter on the table page now suggests the column's values, for the ``=``, ``!=``, ``in`` and ``not in`` operators. Focusing the empty box lists every value with its row count, most common first, if the column has no more values than :ref:`setting_default_facet_size`. Typing searches the values of any column.
+- A filter on a foreign key column searches the rows of the table it points at instead. The row that is chosen is shown as a pill split into its key and its label, such as "25 | West Portal", and the filter uses its key. Each suggestion says how many rows of the table being filtered point at it.
+- For ``in`` and ``not in`` the suggestions complete the last item of the comma-separated list, and leave out values that are already in it. On a foreign key column they take any number of pills instead, as do "has any of" and "has none of" for a :ref:`related table <many_to_many_filter_form>`, which previously took a list of keys.
+- The sentence that describes the filters on a table page, such as "773 rows where neighborhood_id = West Portal", now shows the rows that foreign key and related table filters refer to as the same split pills, in ``<span class="filter-pill">`` elements. The values of other ``in`` and ``not in`` lists are plain pills, in place of ``["Closed", "Open"]``. ``human_description_en`` is unchanged, and the HTML is the new ``human_description_html`` :ref:`template variable <template_context>`.
+- The counts beside suggestions are of the rows that the form's other filters leave, including filters that have not been applied yet.
+- New ``/<database>/<table>/-/column-values?column=`` JSON endpoint, which the suggestions use. See :ref:`TableColumnValuesView`.
+- Tables can be filtered by whether other tables have rows that point at them. ``?_ref.TABLE.COLUMN=1`` returns the rows that have at least one, and ``?_ref.TABLE.COLUMN=0`` the rows that have none, such as ``/db/agencies?_ref.requests.agency_id=0`` for the agencies with no requests. These are in the filter form under "Tables that link here", with "has any" and "has none". See :ref:`json_api_table_ref`.
+- The ``date`` operator takes a ``yyyy-mm-dd`` date with a button that opens the browser's date picker. Operators that take no value, such as ``is null``, have no value box, and "has any" and "has none" say what they mean in its place, such as "neighborhoods with at least one row in requests".
+- The "Apply filters" button is now pale until the form differs from the filters and sort order on the page, when it fades to its usual blue. A new filter counts once it has a value. The button then says how many rows the form would return, such as "Apply filters · 78 rows", using the :ref:`count endpoint <TableCountView>`.
+
+Dropping and pasting files
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- A CSV, TSV or JSON file can now be dropped or pasted onto a database page to create a table from it, or onto a table page to insert its rows. Dragging a file over the page shows a drop zone covering it, and dropping the file opens the "Create table from data" or "Insert multiple rows" dialog at the preview of its rows. This is available to actors with the :ref:`create-table <actions_create_table>` or :ref:`insert-row <actions_insert_row>` permission. (:pr:`3184`)
+- The data step of both dialogs now has a visible drop zone below a smaller textarea, with an "Open a file" button. A file can also be pasted into the textarea. (:pr:`3184`)
+- Dropping, pasting or opening several files at once on a database page creates a table from each. The dialog shows the preview of each file in turn, with a note such as "1/3 files", "Back" and "Next file" buttons and a link to skip the file. Nothing is created until the last file has been confirmed. The tables are then created at the same time, with a progress bar for each, and the dialog stays open with a link to each new table.
+- Files that cannot be used are left out and listed above the preview. Two files of the same name start with different table names, and two files cannot be given the same table name. The table page still takes one file at a time.
+
+Other changes
+~~~~~~~~~~~~~
+
+- The application menu now has a "Create API token" link to the :ref:`/-/create-token <CreateTokenView>` page, for signed-in users who can use that page. Previously nothing linked to it.
+- Datasette now remembers only the 100 most recently finished :ref:`background tasks <internals_background_tasks>`. Previously every task registered with :ref:`datasette_add_background_task` was kept for the life of the process, so a plugin that registered a task for each job used more and more memory. ``/-/tasks`` lists those finished tasks followed by the tasks that have not finished.
+- New ``?_pretty=1`` argument for JSON responses, which indents the JSON with two spaces. This works for tables, rows and SQL queries. The "View JSON" link in the export dialog now uses it. See :ref:`json_api_special`.
+- The insert row dialog has a new "Insert and add another" button. It inserts the row, shows it in the table behind the dialog and keeps the dialog open with blank fields and a note of what was inserted. Pressing ``Enter`` in a field still inserts the row and closes the dialog.
+- Link hover and focus colours have changed from light green, which had a contrast of about 1.9:1 against white, to near-black. Visited links are now deep purple instead of green, including the ``--link-visited`` CSS variable. (:issue:`3145`, :pr:`3176`)
+- The toggle beside each parameter on the "Write SQL" page is now labelled "Multi-line" and "Single line" instead of "Expand" and "Collapse", and sits beside its input on narrow screens. The "Database" column has been removed from the table of query operations.
+- "count all" in the heading of the table page is now a button.
+- The Playwright browser tests have moved from ``tests/test_playwright.py`` to a ``tests/browser/`` package with one module per feature, run with ``pytest tests/browser --playwright``. See :ref:`contributing_running_tests`. (:issue:`3175`, :pr:`3177`)
+- Each database in the ``databases`` list on the homepage now includes ``title``, ``description`` and a ``metadata`` dictionary of its database-level :ref:`metadata <metadata>`, so custom ``index.html`` templates can show things like the ``source`` and ``license`` of each database. The same keys are returned by ``/.json``. The default homepage uses a database's title in place of its name, and shows the description, license and source of the selected database - or of the only database, if there is just one. (:issue:`646`)
+
+Bug fixes
+~~~~~~~~~
+
+- Editing a static file no longer needs a restart for its ``?_hash=`` URL and ``ETag`` to change. Both were cached for the life of the process, so an edited file could be answered with a ``304`` against its old ``ETag``. They are now calculated again when the file's modification time, size or inode changes. ``ETag`` values are now the file's SHA-256 instead of its MD5. See :ref:`customization_static_files`.
+- Fixed a bug where ``datasette.refresh_schemas(force=True)`` returned without doing anything if another refresh was already running. Two tables created at the same time could leave one of them missing from the database page until the next refresh.
+- Link-styled buttons, such as "Open a file" in the create table and insert rows dialogs, no longer turn white on a white background when hovered. (:pr:`3176`)
+
 .. _v1_0_a47:
 
 1.0a47 (2026-12-02)

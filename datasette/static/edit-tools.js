@@ -75,6 +75,81 @@ function loadImportTools() {
 var IMPORT_TOOLS_LOAD_ERROR =
   "Could not load the import tools. Check your connection and try again.";
 
+// The drop zone under the "Paste TSV, CSV, or JSON" textarea of the
+// create table from data and insert multiple rows dialogs. prefix is the
+// dialog's class prefix: the button is PREFIX-open-file. page is "database"
+// or "table", the page that a file can also be dropped onto to open the
+// dialog with it. The tip saying so is only shown on a page where that
+// works, see bindPageFileDrop() in edit-tools-loader.js. multiple is true
+// if several files can be dropped or opened at once.
+function dataDropZoneHtml(prefix, page, multiple) {
+  var drop = multiple
+    ? "Drop one or more CSV, TSV or JSON files here"
+    : "Drop a CSV, TSV or JSON file here";
+  var open = multiple ? "Open files" : "Open a file";
+  var tip = multiple
+    ? "drop files anywhere on the " +
+      page +
+      " page to open this dialog with them already loaded."
+    : "drop a file anywhere on the " +
+      page +
+      " page to open this dialog with it already loaded.";
+  return `<div class="data-drop-zone ${prefix}-drop-zone">
+    <p class="data-drop-zone-main"><svg class="data-drop-zone-icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path><path d="M12 12v6"></path><path d="m15 15-3-3-3 3"></path></svg><span class="data-drop-zone-text">${drop}</span><button type="button" class="modal-btn modal-btn-ghost data-drop-zone-open ${prefix}-open-file">${open}</button></p>
+    <p class="data-drop-zone-tip"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"></path><path d="M9 18h6"></path><path d="M10 22h4"></path></svg><span>Tip: you can also ${tip}</span></p>
+  </div>`;
+}
+
+// The first file on the clipboard, or null
+function firstClipboardFile(clipboardData) {
+  if (!clipboardData) {
+    return null;
+  }
+  if (clipboardData.files && clipboardData.files.length) {
+    return clipboardData.files[0];
+  }
+  var items = clipboardData.items || [];
+  for (var i = 0; i < items.length; i += 1) {
+    if (items[i].kind === "file") {
+      return items[i].getAsFile();
+    }
+  }
+  return null;
+}
+
+// Whether a file's name or type says it holds text that the import
+// dialogs can read. The same test as isImportableFile() in
+// edit-tools-loader.js.
+function isImportableFile(file) {
+  if (/\.(csv|tsv|tab|txt|json)$/i.test(file.name || "")) {
+    return true;
+  }
+  return /^text\//.test(file.type) || file.type === "application/json";
+}
+
+// A pasted file that the import dialogs can read, or null. Copying cells
+// in a spreadsheet also puts a picture of them on the clipboard, which is
+// left alone so that their text is pasted as usual.
+function importableClipboardFile(clipboardData) {
+  var file = firstClipboardFile(clipboardData);
+  return file && isImportableFile(file) ? file : null;
+}
+
+// Pasted files for a dialog that takes several at once: every file on
+// the clipboard if any of them can be read, so that the dialog can say
+// which were left out. Otherwise an empty list, and the paste is left
+// alone.
+function importableClipboardFiles(clipboardData) {
+  var files = Array.prototype.slice.call(
+    (clipboardData && clipboardData.files) || [],
+  );
+  if (files.length > 1) {
+    return files.some(isImportableFile) ? files : [];
+  }
+  var file = importableClipboardFile(clipboardData);
+  return file ? [file] : [];
+}
+
 function ensureRowMutationStatus(manager) {
   var status = document.querySelector(".row-mutation-status");
   if (status) {

@@ -995,15 +995,36 @@ def test_sha256_file(tmp_path):
     assert utils.sha256_file(path, chunk_size=2) == hashlib.sha256(b"hello").hexdigest()
 
 
+def test_sha256_file_cached(tmp_path):
+    path = tmp_path / "test.txt"
+    path.write_text("hello")
+    assert utils.sha256_file_cached(path) == hashlib.sha256(b"hello").hexdigest()
+    key, _ = utils._file_hash_cache[str(path)]
+    # A stale cache entry is reused while the file's stat matches
+    utils._file_hash_cache[str(path)] = (key, "cached")
+    assert utils.sha256_file_cached(path) == "cached"
+    # Changing the modification time invalidates it
+    st = path.stat()
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+    assert utils.sha256_file_cached(path) == hashlib.sha256(b"hello").hexdigest()
+    # So does changing the size
+    path.write_text("hello!")
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+    assert utils.sha256_file_cached(path) == hashlib.sha256(b"hello!").hexdigest()
+    with pytest.raises(FileNotFoundError):
+        utils.sha256_file_cached(tmp_path / "missing.txt")
+
+
 async def test_calculate_etag(tmp_path):
     path = tmp_path / "test.txt"
     path.write_text("hello")
-    etag = '"5d41402abc4b2a76b9719d911017c592"'
+    etag = '"{}"'.format(hashlib.sha256(b"hello").hexdigest())
     assert etag == await utils.calculate_etag(path)
-    assert utils._etag_cache[path] == etag
-    utils._etag_cache[path] = "hash"
-    assert await utils.calculate_etag(path) == "hash"
-    utils._etag_cache.clear()
+    path.write_text("world")
+    os.utime(path, ns=(0, 1_000_000_000))
+    assert await utils.calculate_etag(path) == '"{}"'.format(
+        hashlib.sha256(b"world").hexdigest()
+    )
 
 
 @pytest.mark.parametrize(

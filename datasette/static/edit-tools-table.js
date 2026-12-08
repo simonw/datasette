@@ -694,6 +694,7 @@ function tableCreateDataPhase(state) {
 
 function tableCreateSaveButtonText(state) {
   var phase = tableCreateDataPhase(state);
+  var batch = state.batch;
   if (phase === "edit") {
     return "Preview rows";
   }
@@ -701,20 +702,31 @@ function tableCreateSaveButtonText(state) {
     return "Importing...";
   }
   if (phase === "done") {
-    return "View table";
+    return batch ? "Done" : "View table";
+  }
+  if (batch && phase === "preview") {
+    if (batch.index < batch.items.length - 1) {
+      return "Next file";
+    }
+    if (batch.items.length > 1) {
+      return "Create " + batch.items.length + " tables";
+    }
   }
   return "Create table";
 }
 
 function tableCreateCancelButtonText(state) {
   var phase = tableCreateDataPhase(state);
+  var batch = state.batch;
   if (phase === "preview") {
-    return "Back";
+    // The first of several files has nothing to go back to
+    return batch && batch.index === 0 ? "Cancel" : "Back";
   }
   if (phase === "import") {
-    return state.dataImport && state.dataImport.stopping
-      ? "Stopping..."
-      : "Stop import";
+    if (state.dataImport && state.dataImport.stopping) {
+      return "Stopping...";
+    }
+    return batch && batch.items.length > 1 ? "Stop imports" : "Stop import";
   }
   if (phase === "done") {
     return "Close";
@@ -740,7 +752,13 @@ function syncTableCreateModeUi(state) {
   state.dataPreview.hidden = phase !== "preview";
   state.dataImportElement.hidden = !importing;
   state.createFromDataLink.hidden = isDataMode || !tableCreateCanInsertRows();
-  state.manualCreateLink.hidden = !isDataMode || importing;
+  var batch = isDataMode ? state.batch : null;
+  state.manualCreateLink.hidden = !isDataMode || importing || !!batch;
+  // Several files: which one this is, and then a table name for each
+  state.batchStep.hidden = !(batch && phase === "preview");
+  state.tableNameField.hidden = !!batch && importing;
+  // Every table of a finished batch has its own link, so only Done is left
+  state.cancelButton.hidden = !!batch && phase === "done";
   if (state.m2mSection) {
     // Relationships can only be added to a table created manually
     state.m2mSection.element.hidden = isDataMode;
@@ -819,9 +837,11 @@ function tableCreateDialogSignature(state) {
 }
 
 function tableCreateDialogHasChanges(state) {
+  if (!state || state.isSaving) {
+    return false;
+  }
   return (
-    !!state &&
-    !state.isSaving &&
+    !!state.batch ||
     tableCreateDialogSignature(state) !== state.initialSignature
   );
 }
@@ -1478,7 +1498,7 @@ function showTableCreateDataMode(state) {
   clearSchemaDialogError(state);
   updateTableCreateDialogButtons(state);
   if (state.dataPreviewReady && state.dataPkSelect) {
-    state.dataPkSelect.focus();
+    focusTableCreateDataPreview(state);
   } else if (state.dataFile) {
     state.dataFileRemoveButton.focus();
   } else {
@@ -2281,6 +2301,15 @@ function resetTableCreateDataPreview(state) {
   state.dataPkSelect = null;
   state.dataPreview.hidden = true;
   state.dataPreview.textContent = "";
+  if (state.batch) {
+    // The file of the step that was showing
+    state.dataFile = null;
+    state.batch = null;
+  }
+  if (state.batchImports) {
+    state.batchImports.remove();
+    state.batchImports = null;
+  }
   if (state.dataImportPanel) {
     state.dataImportPanel.reset();
     state.dataImportSummary.textContent = "";
@@ -2357,6 +2386,18 @@ async function loadTableCreateDataTextFile(state, file) {
   } catch (_error) {
     showSchemaDialogError(state, "Could not read that text file.");
   }
+}
+
+// Focuses the preview's first control, the primary key select. Not on a
+// touch screen, where a select that takes focus by itself looks as if it
+// had been tapped: the button that moves on is focused there instead.
+function focusTableCreateDataPreview(state) {
+  var touch =
+    window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+  (touch || !state.dataPkSelect
+    ? state.saveButton
+    : state.dataPkSelect
+  ).focus();
 }
 
 function showTableCreateDataPreview(state, preview) {
@@ -2556,11 +2597,18 @@ function tableCreateDataRowMapper(preview, automaticId, mismatches) {
   };
 }
 
-// What happened to an import, for the end of the create table dialog
-function renderTableCreateDataImportSummary(state, stats, mismatches) {
-  var dataImport = state.dataImport;
-  var summary = state.dataImportSummary;
-  var preview = state.dataPreviewData;
+// What happened to an import, for the end of the create table dialog.
+// summary is the element to fill in, dataImport the table that was
+// imported into and preview the data it came from. onDrop is called by
+// the button that drops the table of an import that did not finish.
+function renderTableCreateDataImportSummary(
+  summary,
+  dataImport,
+  preview,
+  stats,
+  mismatches,
+  onDrop,
+) {
   summary.textContent = "";
   var ignored = stats.rowsIgnored || 0;
   var rows = importRowsText(stats.rowsSent - ignored);
@@ -2638,13 +2686,30 @@ function renderTableCreateDataImportSummary(state, stats, mismatches) {
         type: "button",
         class: "modal-btn modal-btn-ghost table-create-data-drop-table",
         text: "Drop table " + dataImport.table,
-        on: {
-          click: function () {
-            dropTableCreateDataTable(state);
-          },
-        },
+        on: { click: onDrop },
       }),
     );
+  }
+}
+
+// Drops a table that an import created. Throws an Error if it could not.
+async function requestTableCreateDataDrop(dropUrl) {
+  var response = await fetch(dropUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({ confirm: true }),
+  });
+  var responseData = null;
+  try {
+    responseData = await response.json();
+  } catch (_error) {
+    responseData = null;
+  }
+  if (!response.ok || (responseData && responseData.ok === false)) {
+    throw rowMutationRequestError(response, responseData);
   }
 }
 
@@ -2658,23 +2723,7 @@ async function dropTableCreateDataTable(state) {
   clearSchemaDialogError(state);
   setTableCreateDialogSaving(state, true);
   try {
-    var response = await fetch(dataImport.dropUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify({ confirm: true }),
-    });
-    var responseData = null;
-    try {
-      responseData = await response.json();
-    } catch (_error) {
-      responseData = null;
-    }
-    if (!response.ok || (responseData && responseData.ok === false)) {
-      throw rowMutationRequestError(response, responseData);
-    }
+    await requestTableCreateDataDrop(dataImport.dropUrl);
     state.dataImport = null;
     state.dataPhase = "preview";
     state.dataImportPanel.reset();
@@ -2698,6 +2747,129 @@ function viewTableCreateDataTable(state) {
   }
 }
 
+// Makes a create table request, resolving to the API's response. Throws
+// an Error if the table could not be created.
+async function requestTableCreateDataTable(data, payload) {
+  var response = await fetch(data.path, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify(payload),
+  });
+  var responseData = null;
+  try {
+    responseData = await response.json();
+  } catch (_error) {
+    responseData = null;
+  }
+  if (!response.ok || !responseData || responseData.ok === false) {
+    throw rowMutationRequestError(response, responseData);
+  }
+  return responseData;
+}
+
+// The table that a create table request made, which rows are about to be
+// imported into
+function tableCreateDataImportState(data, responseData, payload) {
+  return {
+    table: responseData.table || payload.table,
+    tableUrl:
+      responseData.table_url ||
+      fallbackTableUrl(responseData.table || payload.table),
+    dropUrl: data.canDropTable
+      ? tableCreateTableApiUrl(responseData, payload, "/-/drop")
+      : null,
+    running: true,
+    stopping: false,
+    asking: false,
+  };
+}
+
+// Inserts the rows of previewed data into the table that was created for
+// it, resolving to {stats, mismatches}: see runRowImport() and
+// tableCreateDataRowMapper().
+//
+// options:
+//   data         - databaseCreateTableData()
+//   preview      - the preview of the data
+//   blob         - the CSV or TSV itself, which is not read for JSON
+//   payload      - the create table request that was made
+//   responseData - and the response to it
+//   automaticId  - true if the table has an automatic ID column
+//   panel        - the createImportProgressPanel() to show progress in
+//   isCancelled  - function returning true once the import should stop
+//   onAsking     - function (asking), called with true when the import
+//                  asks a question and false once it has been answered
+async function importTableCreateDataRows(options) {
+  var data = options.data;
+  var preview = options.preview;
+  var payload = options.payload;
+  var panel = options.panel;
+  var mismatches = preview.columns.map(function () {
+    return 0;
+  });
+  var stats;
+  try {
+    stats = await runRowImport({
+      source:
+        preview.kind === "json"
+          ? arrayImportSource(preview.rows)
+          : delimitedImportSource(options.blob, preview.delimiter, {
+              maxRowChars: importMaxRowChars(data.maxPostBodyBytes),
+              skipRows: 1,
+            }),
+      mapRow: tableCreateDataRowMapper(
+        preview,
+        options.automaticId,
+        mismatches,
+      ),
+      columns: payload.columns.map(function (column) {
+        return column.name;
+      }),
+      url: tableCreateTableApiUrl(options.responseData, payload, "/-/insert"),
+      // Rows with an automatic ID cannot be duplicates of each other
+      body: options.automaticId ? { ignore: true } : {},
+      ignoreWhenResending: true,
+      canIgnore: true,
+      maxPostBodyBytes: data.maxPostBodyBytes,
+      isCancelled: options.isCancelled,
+      onProgress: function (progress) {
+        panel.update(progress);
+      },
+      ask: async function (question) {
+        options.onAsking(true);
+        var answer = await panel.ask(question);
+        options.onAsking(false);
+        return answer;
+      },
+    });
+  } catch (error) {
+    stats = {
+      status: "failed",
+      error: error.message || "The import failed.",
+      rowsSent: 0,
+      rowsSkipped: 0,
+      bytesRead: 0,
+      totalBytes: 1,
+    };
+  }
+  return { stats: stats, mismatches: mismatches };
+}
+
+// Whether an import finished with nothing to say about it
+function tableCreateDataImportIsClean(stats, mismatches) {
+  return (
+    stats.status === "complete" &&
+    !stats.rowsSkipped &&
+    !stats.rowsIgnored &&
+    !mismatches.some(function (count) {
+      return count > 0;
+    })
+  );
+}
+
 // Creates the table for the previewed data, then imports its rows
 async function createTableFromDataPreview(state) {
   var data = databaseCreateTableData();
@@ -2717,44 +2889,66 @@ async function createTableFromDataPreview(state) {
   setTableCreateDialogSaving(state, true);
   var responseData = null;
   try {
-    var response = await fetch(data.path, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      },
-      body: JSON.stringify(payload),
-    });
-    try {
-      responseData = await response.json();
-    } catch (_error) {
-      responseData = null;
-    }
-    if (!response.ok || !responseData || responseData.ok === false) {
-      throw rowMutationRequestError(response, responseData);
-    }
+    responseData = await requestTableCreateDataTable(data, payload);
   } catch (error) {
     setTableCreateDialogSaving(state, false);
     showSchemaDialogError(state, error.message || "Could not create table");
     return;
   }
 
-  var dataImport = {
-    table: responseData.table || payload.table,
-    tableUrl:
-      responseData.table_url ||
-      fallbackTableUrl(responseData.table || payload.table),
-    dropUrl: data.canDropTable
-      ? tableCreateTableApiUrl(responseData, payload, "/-/drop")
-      : null,
-    running: true,
-    stopping: false,
-    asking: false,
-  };
+  var dataImport = tableCreateDataImportState(data, responseData, payload);
   state.dataImport = dataImport;
   state.dataPhase = "import";
+  var panel = ensureTableCreateDataImportPanel(state);
+  panel.reset();
+  state.dataImportSummary.textContent = "";
+  updateTableCreateDialogButtons(state);
+
+  var stopWarning = warnBeforeLeavingDuringImport();
+  var result = await importTableCreateDataRows({
+    data: data,
+    preview: preview,
+    blob: tableCreateDataBlob(state),
+    payload: payload,
+    responseData: responseData,
+    automaticId: automaticId,
+    panel: panel,
+    isCancelled: function () {
+      return dataImport.stopping;
+    },
+    onAsking: function (asking) {
+      dataImport.asking = asking;
+      updateTableCreateDialogButtons(state);
+    },
+  });
+  var stats = result.stats;
+  var mismatches = result.mismatches;
+  stopWarning();
+  dataImport.running = false;
+  dataImport.stats = stats;
+  if (tableCreateDataImportIsClean(stats, mismatches)) {
+    viewTableCreateDataTable(state);
+    return;
+  }
+  state.dataPhase = "done";
+  panel.update(stats);
+  renderTableCreateDataImportSummary(
+    state.dataImportSummary,
+    dataImport,
+    preview,
+    stats,
+    mismatches,
+    function () {
+      dropTableCreateDataTable(state);
+    },
+  );
+  setTableCreateDialogSaving(state, false);
+  state.saveButton.focus();
+}
+
+// The progress of the import of one table, then what happened to it
+function ensureTableCreateDataImportPanel(state) {
   if (!state.dataImportPanel) {
-    // The progress of an import, then what happened to it
     state.dataImportPanel = createImportProgressPanel("imported");
     state.dataImportSummary = _E("div", {
       class: "table-create-data-import-summary",
@@ -2763,85 +2957,396 @@ async function createTableFromDataPreview(state) {
     state.dataImportElement.appendChild(state.dataImportPanel.element);
     state.dataImportElement.appendChild(state.dataImportSummary);
   }
-  var panel = state.dataImportPanel;
-  panel.reset();
-  state.dataImportSummary.textContent = "";
-  updateTableCreateDialogButtons(state);
+  return state.dataImportPanel;
+}
 
-  var mismatches = preview.columns.map(function () {
-    return 0;
-  });
-  var columns = payload.columns.map(function (column) {
-    return column.name;
-  });
-  var stopWarning = warnBeforeLeavingDuringImport();
-  var stats;
-  try {
-    stats = await runRowImport({
-      source:
-        preview.kind === "json"
-          ? arrayImportSource(preview.rows)
-          : delimitedImportSource(
-              tableCreateDataBlob(state),
-              preview.delimiter,
-              {
-                maxRowChars: importMaxRowChars(data.maxPostBodyBytes),
-                skipRows: 1,
-              },
-            ),
-      mapRow: tableCreateDataRowMapper(preview, automaticId, mismatches),
-      columns: columns,
-      url: tableCreateTableApiUrl(responseData, payload, "/-/insert"),
-      // Rows with an automatic ID cannot be duplicates of each other
-      body: automaticId ? { ignore: true } : {},
-      ignoreWhenResending: true,
-      canIgnore: true,
-      maxPostBodyBytes: data.maxPostBodyBytes,
-      isCancelled: function () {
-        return dataImport.stopping;
-      },
-      onProgress: function (progress) {
-        panel.update(progress);
-      },
-      ask: async function (question) {
-        dataImport.asking = true;
-        updateTableCreateDialogButtons(state);
-        var answer = await panel.ask(question);
-        dataImport.asking = false;
-        updateTableCreateDialogButtons(state);
-        return answer;
-      },
-    });
-  } catch (error) {
-    stats = {
-      status: "failed",
-      error: error.message || "The import failed.",
-      rowsSent: 0,
-      rowsSkipped: 0,
-      bytesRead: 0,
-      totalBytes: 1,
-    };
-  }
-  stopWarning();
-  dataImport.running = false;
-  dataImport.stats = stats;
-  var hasMismatches = mismatches.some(function (count) {
-    return count > 0;
-  });
-  if (
-    stats.status === "complete" &&
-    !stats.rowsSkipped &&
-    !stats.rowsIgnored &&
-    !hasMismatches
-  ) {
-    viewTableCreateDataTable(state);
+// Several files that were dropped, pasted or opened together make a
+// batch: state.batch is {items, index, leftOut}. Each item is a file and
+// the table to create from it: {file, preview, tableName, pkColumnIndex},
+// then {payload, automaticId} once its step has been confirmed. The
+// preview phase shows one item at a time, item number index, and nothing
+// is created until the last has been confirmed. Then every table is
+// created and imported into at once. leftOut lists the files that could
+// not be used, as {name, reason}.
+
+// Starts a batch from files, or shows why none of them can be used
+async function loadTableCreateDataFiles(state, files) {
+  files = Array.prototype.slice.call(files || []);
+  if (files.length < 2) {
+    await loadTableCreateDataTextFile(state, files[0]);
     return;
   }
+  try {
+    await loadImportTools();
+  } catch (_error) {
+    showSchemaDialogError(state, IMPORT_TOOLS_LOAD_ERROR);
+    return;
+  }
+  var results = await Promise.all(
+    files.map(function (file) {
+      if (!isImportableFile(file)) {
+        return { file: file, reason: "not a CSV, TSV or JSON file" };
+      }
+      return tableCreateFilePreview(file).then(
+        function (preview) {
+          return { file: file, preview: preview };
+        },
+        function (error) {
+          return {
+            file: file,
+            reason: error.message || "Could not preview rows.",
+          };
+        },
+      );
+    }),
+  );
+  if (!state.dialog.open || !tableCreateIsDataMode(state) || state.isSaving) {
+    return;
+  }
+  var items = [];
+  var leftOut = [];
+  var usedNames = {};
+  results.forEach(function (result) {
+    if (!result.preview) {
+      leftOut.push({
+        name: result.file.name || "A file",
+        reason: result.reason,
+      });
+      return;
+    }
+    // Two files of the same name get different table names
+    var base = tableCreateTableNameFromFileName(result.file.name);
+    var tableName = base;
+    for (var n = 2; tableName && usedNames[tableName]; n += 1) {
+      tableName = base + "_" + n;
+    }
+    usedNames[tableName] = true;
+    items.push({
+      file: result.file,
+      preview: result.preview,
+      tableName: tableName,
+    });
+  });
+  if (!items.length) {
+    showSchemaDialogError(
+      state,
+      "None of those files can be used. " +
+        leftOut
+          .map(function (file) {
+            return file.name + ": " + file.reason.replace(/\.$/, "") + ".";
+          })
+          .join(" "),
+    );
+    return;
+  }
+  resetTableCreateDataPreview(state);
+  state.dataTextarea.value = "";
+  state.dataFile = null;
+  syncTableCreateDataFileUi(state);
+  state.batch = { items: items, index: 0, leftOut: leftOut };
+  showTableCreateBatchStep(state, 0);
+}
+
+// Shows the preview of one file of the batch, as it was left
+function showTableCreateBatchStep(state, index) {
+  var batch = state.batch;
+  var item = batch.items[index];
+  batch.index = index;
+  clearSchemaDialogError(state);
+  state.dataFile = item.file;
+  state.tableName.value = item.tableName;
+  renderTableCreateBatchStep(state);
+  showTableCreateDataPreview(state, item.preview);
+  // The primary key that was chosen, unless its column is now skipped
+  if (typeof item.pkColumnIndex !== "undefined") {
+    var chosen = TABLE_CREATE_AUTOMATIC_PK;
+    Array.prototype.forEach.call(state.dataPkSelect.options, function (option) {
+      if (
+        item.pkColumnIndex !== null &&
+        option.dataset.columnIndex === String(item.pkColumnIndex)
+      ) {
+        chosen = option.value;
+      }
+    });
+    state.dataPkSelect.value = chosen;
+  }
+  state.fields.scrollTop = 0;
+  focusTableCreateDataPreview(state);
+}
+
+// Which file of the batch this is, and the files that were left out
+function renderTableCreateBatchStep(state) {
+  var batch = state.batch;
+  var file = batch.items[batch.index].file;
+  state.batchCount.textContent =
+    batch.index +
+    1 +
+    "/" +
+    batch.items.length +
+    (batch.items.length === 1 ? " file" : " files");
+  state.batchFileName.textContent =
+    (file.name || "Unnamed file") + " (" + importBytesText(file.size) + ")";
+  state.batchLeftOut.textContent = "";
+  state.batchLeftOut.hidden = !batch.leftOut.length;
+  if (batch.leftOut.length) {
+    state.batchLeftOut.appendChild(
+      _E("p", {
+        text:
+          batch.leftOut.length === 1
+            ? "1 file was left out:"
+            : batch.leftOut.length + " files were left out:",
+      }),
+    );
+    var list = _E("ul");
+    batch.leftOut.forEach(function (leftOut) {
+      list.appendChild(
+        _E("li", { text: leftOut.name + ": " + leftOut.reason }),
+      );
+    });
+    state.batchLeftOut.appendChild(list);
+  }
+}
+
+// Keeps what the step that is showing has been set to
+function storeTableCreateBatchStep(state) {
+  var item = state.batch.items[state.batch.index];
+  item.tableName = state.tableName.value;
+  var selected = state.dataPkSelect && state.dataPkSelect.selectedOptions[0];
+  item.pkColumnIndex =
+    selected && selected.dataset.columnIndex
+      ? Number(selected.dataset.columnIndex)
+      : null;
+}
+
+function tableCreateBatchTableNameError(batch, item, tableName) {
+  var key = tableName.toLowerCase();
+  for (var i = 0; i < batch.items.length; i += 1) {
+    var other = batch.items[i];
+    if (other !== item && other.tableName.trim().toLowerCase() === key) {
+      return (
+        (other.file.name || "Another file") +
+        " is also set to create a table called " +
+        tableName +
+        ". Give one of them a different name."
+      );
+    }
+  }
+  return null;
+}
+
+// Confirms the step that is showing and moves on to the next file, or
+// creates the tables if that was the last one
+async function advanceTableCreateBatch(state) {
+  var batch = state.batch;
+  var item = batch.items[batch.index];
+  storeTableCreateBatchStep(state);
+  var payload = collectTableCreateDataPayload(state);
+  var validationError =
+    validateTableCreateDataPayload(payload, state) ||
+    tableCreateBatchTableNameError(batch, item, payload.table);
+  if (validationError) {
+    showSchemaDialogError(state, validationError);
+    return;
+  }
+  item.payload = payload;
+  item.automaticId = tableCreateDataUsesAutomaticId(state);
+  if (batch.index < batch.items.length - 1) {
+    showTableCreateBatchStep(state, batch.index + 1);
+    return;
+  }
+  await createTablesFromBatch(state);
+}
+
+function backTableCreateBatch(state) {
+  storeTableCreateBatchStep(state);
+  showTableCreateBatchStep(state, state.batch.index - 1);
+}
+
+// Leaves the file that is showing out of the batch
+function skipTableCreateBatchFile(state) {
+  var batch = state.batch;
+  if (!batch || state.isSaving || tableCreateDataPhase(state) !== "preview") {
+    return;
+  }
+  batch.items.splice(batch.index, 1);
+  if (!batch.items.length) {
+    // Nothing left: back to choosing data
+    resetTableCreateDataPreview(state);
+    syncTableCreateDataFileUi(state);
+    state.tableName.value = "";
+    clearSchemaDialogError(state);
+    updateTableCreateDialogButtons(state);
+    state.dataTextarea.focus();
+    return;
+  }
+  showTableCreateBatchStep(
+    state,
+    Math.min(batch.index, batch.items.length - 1),
+  );
+}
+
+// Creates every table of the batch and imports their rows, all at once,
+// showing the progress of each. Stays open afterwards to show what
+// happened, with a link to each table.
+async function createTablesFromBatch(state) {
+  var data = databaseCreateTableData();
+  var batch = state.batch;
+  clearSchemaDialogError(state);
+  // Stands for all of the imports: Stop imports sets its stopping
+  var all = { running: true, stopping: false, asking: false };
+  state.dataImport = all;
+  state.dataPhase = "import";
+  ensureTableCreateDataImportPanel(state).reset();
+  state.dataImportSummary.textContent = "";
+  var list = _E("div", { class: "table-create-batch-imports" });
+  batch.items.forEach(function (item) {
+    item.panel = createImportProgressPanel("imported");
+    item.title = _E("strong", {
+      class: "table-create-batch-import-table",
+      text: item.payload.table,
+    });
+    item.summary = _E("div", {
+      class: "table-create-data-import-summary",
+      attrs: { role: "status" },
+    });
+    item.element = _E(
+      "section",
+      { class: "table-create-batch-import", dataset: { status: "running" } },
+      _E(
+        "p",
+        { class: "table-create-batch-import-title" },
+        item.title,
+        _E("span", {
+          class: "table-create-batch-import-file",
+          text: " from " + (item.file.name || "unnamed file"),
+        }),
+      ),
+      item.panel.element,
+      item.summary,
+    );
+    list.appendChild(item.element);
+  });
+  state.batchImports = list;
+  state.dataImportElement.appendChild(list);
+  setTableCreateDialogSaving(state, true);
+  state.fields.scrollTop = 0;
+
+  var stopWarning = warnBeforeLeavingDuringImport();
+  await Promise.all(
+    batch.items.map(function (item) {
+      return runTableCreateBatchItem(data, item, all);
+    }),
+  );
+  stopWarning();
+  all.running = false;
   state.dataPhase = "done";
-  panel.update(stats);
-  renderTableCreateDataImportSummary(state, stats, mismatches);
   setTableCreateDialogSaving(state, false);
   state.saveButton.focus();
+}
+
+// Creates the table of one item of the batch and imports its rows
+async function runTableCreateBatchItem(data, item, all) {
+  var payload = item.payload;
+  var panel = item.panel;
+  panel.update({
+    status: "running",
+    rowsSent: 0,
+    rowsSkipped: 0,
+    bytesRead: 0,
+    totalBytes: 0,
+  });
+  var responseData;
+  try {
+    responseData = await requestTableCreateDataTable(data, payload);
+  } catch (error) {
+    panel.reset();
+    item.element.dataset.status = "failed";
+    item.summary.appendChild(
+      _E("p", {
+        class: "table-create-data-import-result",
+        text:
+          "Could not create this table: " +
+          (error.message || "the request failed") +
+          (/[.!?]$/.test(error.message || "") ? "" : "."),
+      }),
+    );
+    return;
+  }
+  var dataImport = tableCreateDataImportState(data, responseData, payload);
+  item.dataImport = dataImport;
+  var result = await importTableCreateDataRows({
+    data: data,
+    preview: item.preview,
+    blob: item.file,
+    payload: payload,
+    responseData: responseData,
+    automaticId: item.automaticId,
+    panel: panel,
+    isCancelled: function () {
+      return all.stopping;
+    },
+    onAsking: function (asking) {
+      dataImport.asking = asking;
+    },
+  });
+  dataImport.running = false;
+  dataImport.stats = result.stats;
+  panel.update(result.stats);
+  item.element.dataset.status = result.stats.status;
+  if (dataImport.tableUrl) {
+    item.title.textContent = "";
+    item.title.appendChild(
+      _E("a", { href: dataImport.tableUrl, text: dataImport.table }),
+    );
+  }
+  if (!tableCreateDataImportIsClean(result.stats, result.mismatches)) {
+    renderTableCreateDataImportSummary(
+      item.summary,
+      dataImport,
+      item.preview,
+      result.stats,
+      result.mismatches,
+      function () {
+        dropTableCreateBatchTable(item);
+      },
+    );
+  }
+}
+
+// Drops the table that an import of the batch which did not finish created
+async function dropTableCreateBatchTable(item) {
+  var dataImport = item.dataImport;
+  var button = item.summary.querySelector(".table-create-data-drop-table");
+  var previousError = item.summary.querySelector(
+    ".table-create-batch-import-error",
+  );
+  if (previousError) {
+    previousError.remove();
+  }
+  button.disabled = true;
+  try {
+    await requestTableCreateDataDrop(dataImport.dropUrl);
+  } catch (error) {
+    button.disabled = false;
+    item.summary.appendChild(
+      _E("p", {
+        class: "table-create-batch-import-error",
+        attrs: { role: "alert" },
+        text: error.message || "Could not drop table",
+      }),
+    );
+    return;
+  }
+  item.element.dataset.status = "dropped";
+  item.panel.reset();
+  item.title.textContent = dataImport.table;
+  item.summary.textContent = "";
+  item.summary.appendChild(
+    _E("p", {
+      class: "table-create-data-import-result",
+      text: "Dropped table " + dataImport.table + ".",
+    }),
+  );
 }
 
 async function saveTableCreateDialog(state) {
@@ -2858,9 +3363,19 @@ async function saveTableCreateDialog(state) {
     if (phase === "edit") {
       await previewTableCreateDataRows(state);
     } else if (phase === "preview") {
-      await createTableFromDataPreview(state);
+      if (state.batch) {
+        await advanceTableCreateBatch(state);
+      } else {
+        await createTableFromDataPreview(state);
+      }
     } else if (phase === "done") {
-      viewTableCreateDataTable(state);
+      if (state.batch) {
+        // The tables exist now, so show them in the list of tables
+        state.modal.close({ restoreFocus: false });
+        location.reload();
+      } else {
+        viewTableCreateDataTable(state);
+      }
     }
     return;
   }
@@ -2998,7 +3513,10 @@ function ensureTableCreateDialog(manager) {
     }
     return confirmDiscardSchemaDialogChanges(
       tableCreateDialogHasChanges(tableCreateDialogState),
-      "Discard this new table?",
+      tableCreateDialogState.batch &&
+        tableCreateDialogState.batch.items.length > 1
+        ? "Discard these new tables?"
+        : "Discard this new table?",
     );
   };
 
@@ -3025,7 +3543,11 @@ function buildTableCreateDialog(modal) {
     <form class="table-create-form" method="post" novalidate>
       <p class="table-create-error" id="table-create-error" role="alert" tabindex="-1" hidden></p>
       <div class="modal-body table-create-fields">
-        <div class="table-create-field">
+        <div class="table-create-batch-step" hidden>
+          <p class="table-create-batch-file"><span class="table-create-batch-count"></span> <span class="table-create-batch-file-name"></span> <button type="button" class="button-as-link table-create-batch-skip">Skip this file</button></p>
+          <div class="table-create-batch-left-out" hidden></div>
+        </div>
+        <div class="table-create-field table-create-table-name-field">
           <label class="table-create-label" for="table-create-name">Table name</label>
           <input class="table-create-input table-create-table-name" id="table-create-name" type="text" name="table" required autocomplete="off">
         </div>
@@ -3041,10 +3563,11 @@ function buildTableCreateDialog(modal) {
         </div>
         <div class="table-create-data" hidden>
           <div class="table-create-data-editor">
-            <p class="table-create-data-note"><label for="table-create-data-textarea">Paste TSV, CSV, or JSON</label>. You can also <button type="button" class="button-as-link table-create-data-open-file">open a file</button> or drop it onto this textarea</p>
-            <input class="table-create-data-file-input" type="file" accept=".csv,.tsv,.json,.txt,text/csv,text/tab-separated-values,application/json,text/plain" hidden>
-            <textarea class="table-create-input table-create-data-textarea" id="table-create-data-textarea" name="_create_rows" rows="12" spellcheck="false"></textarea>
+            <p class="table-create-data-note"><label for="table-create-data-textarea">Paste TSV, CSV, or JSON</label></p>
+            <input class="table-create-data-file-input" type="file" multiple accept=".csv,.tsv,.json,.txt,text/csv,text/tab-separated-values,application/json,text/plain" hidden>
+            <textarea class="table-create-input table-create-data-textarea" id="table-create-data-textarea" name="_create_rows" rows="7" spellcheck="false"></textarea>
             <p class="table-create-data-file" hidden><span class="table-create-data-file-name"></span> <button type="button" class="button-as-link table-create-data-file-remove">Remove</button></p>
+            ${dataDropZoneHtml("table-create-data", "database", true)}
           </div>
           <div class="table-create-data-preview" hidden></div>
           <div class="table-create-data-import" hidden></div>
@@ -3084,11 +3607,18 @@ function tableCreateDialogInitialState(modal, manager, createM2MSection) {
     error: dialog.querySelector(".table-create-error"),
     fields: dialog.querySelector(".table-create-fields"),
     tableName: dialog.querySelector(".table-create-table-name"),
+    tableNameField: dialog.querySelector(".table-create-table-name-field"),
+    batchStep: dialog.querySelector(".table-create-batch-step"),
+    batchCount: dialog.querySelector(".table-create-batch-count"),
+    batchFileName: dialog.querySelector(".table-create-batch-file-name"),
+    batchSkipButton: dialog.querySelector(".table-create-batch-skip"),
+    batchLeftOut: dialog.querySelector(".table-create-batch-left-out"),
     columnsPanel: dialog.querySelector(".table-create-columns"),
     columnList: dialog.querySelector(".table-create-column-list"),
     addColumnButton: dialog.querySelector(".table-create-add-column"),
     dataPanel: dialog.querySelector(".table-create-data"),
     dataEditor: dialog.querySelector(".table-create-data-editor"),
+    dataDropZone: dialog.querySelector(".table-create-data-drop-zone"),
     dataTextarea: dialog.querySelector(".table-create-data-textarea"),
     dataOpenFileButton: dialog.querySelector(".table-create-data-open-file"),
     dataFileInput: dialog.querySelector(".table-create-data-file-input"),
@@ -3114,6 +3644,10 @@ function tableCreateDialogInitialState(modal, manager, createM2MSection) {
     dataImport: null,
     dataPreviewReady: false,
     dataPkSelect: null,
+    // Several files to create tables from, see loadTableCreateDataFiles()
+    batch: null,
+    // The progress of each of their imports
+    batchImports: null,
     initialSignature: "",
     nextColumnIndex: 0,
     foreignKeyTargets: [],
@@ -3163,6 +3697,14 @@ function bindTableCreateDialogEditor(state, modal) {
       location.reload();
       return;
     }
+    if (phase === "preview" && !state.isSaving && state.batch) {
+      if (state.batch.index > 0) {
+        backTableCreateBatch(state);
+      } else {
+        modal.requestClose("cancel");
+      }
+      return;
+    }
     if (phase === "preview" && !state.isSaving) {
       resetTableCreateDataPreview(state);
       updateTableCreateDialogButtons(state);
@@ -3174,6 +3716,10 @@ function bindTableCreateDialogEditor(state, modal) {
       return;
     }
     modal.requestClose("cancel");
+  });
+
+  state.batchSkipButton.addEventListener("click", function () {
+    skipTableCreateBatchFile(state);
   });
 
   state.createFromDataLink.addEventListener("click", function (ev) {
@@ -3209,11 +3755,8 @@ function bindTableCreateDataFile(state) {
   });
 
   state.dataFileInput.addEventListener("change", async function (ev) {
-    var files = ev.target.files;
-    await loadTableCreateDataTextFile(
-      state,
-      files && files.length ? files[0] : null,
-    );
+    // Several files are each made into a table
+    await loadTableCreateDataFiles(state, ev.target.files);
     ev.target.value = "";
   });
 
@@ -3222,37 +3765,47 @@ function bindTableCreateDataFile(state) {
   });
 }
 
-// Dropping a file onto the data textarea, or onto the file that has
-// taken its place
+// Dropping a file anywhere in the data editor: onto the drop zone, the
+// textarea or the file that has taken its place. Or pasting one.
 function bindTableCreateDataDrop(state) {
   var target = state.dataEditor;
-  var textarea = state.dataTextarea;
+  var dropZone = state.dataDropZone;
   target.addEventListener("dragenter", function (ev) {
     ev.preventDefault();
-    textarea.classList.add("table-create-data-drop-target");
+    dropZone.classList.add("is-drop-target");
   });
 
   target.addEventListener("dragover", function (ev) {
     ev.preventDefault();
-    textarea.classList.add("table-create-data-drop-target");
+    dropZone.classList.add("is-drop-target");
   });
 
   target.addEventListener("dragleave", function () {
-    textarea.classList.remove("table-create-data-drop-target");
+    dropZone.classList.remove("is-drop-target");
   });
 
   target.addEventListener("drop", async function (ev) {
     ev.preventDefault();
-    textarea.classList.remove("table-create-data-drop-target");
+    dropZone.classList.remove("is-drop-target");
     var files = ev.dataTransfer && ev.dataTransfer.files;
     if (!files || !files.length) {
       return;
     }
-    await loadTableCreateDataTextFile(state, files[0]);
+    await loadTableCreateDataFiles(state, files);
   });
 
   target.addEventListener("dragend", function () {
-    textarea.classList.remove("table-create-data-drop-target");
+    dropZone.classList.remove("is-drop-target");
+  });
+
+  // Pasting a CSV, TSV or JSON file, rather than its text
+  target.addEventListener("paste", async function (ev) {
+    var files = importableClipboardFiles(ev.clipboardData);
+    if (!files.length) {
+      return;
+    }
+    ev.preventDefault();
+    await loadTableCreateDataFiles(state, files);
   });
 }
 
@@ -3266,7 +3819,7 @@ function openTableCreateDialog(button, manager) {
     return;
   }
 
-  var menu = button.closest("details");
+  var menu = button && button.closest("details");
   if (menu) {
     menu.open = false;
   }
@@ -3278,6 +3831,52 @@ function openTableCreateDialog(button, manager) {
   loadTableCreateForeignKeyTargets(state);
   state.modal.show({ returnFocusTo: button });
   state.tableName.focus();
+  return state;
+}
+
+// Opens the dialog in "Create table from data" mode with file in it, and
+// previews its rows. Used when a file is dropped or pasted onto the
+// database page, see edit-tools-loader.js. button is the "Create table"
+// button, which focus returns to.
+async function openTableCreateDialogWithFile(button, manager, file) {
+  if (!tableCreateCanInsertRows()) {
+    return;
+  }
+  var state = openTableCreateDialog(button, manager);
+  if (!state) {
+    return;
+  }
+  showTableCreateDataMode(state);
+  await loadTableCreateDataTextFile(state, file);
+  // A large file has been previewed already, and one that could not be
+  // read has left nothing to preview
+  if (
+    tableCreateDataPhase(state) === "edit" &&
+    (state.dataFile || state.dataTextarea.value)
+  ) {
+    await previewTableCreateDataRows(state);
+  }
+  if (tableCreateDataPhase(state) === "preview") {
+    focusTableCreateDataPreview(state);
+  }
+}
+
+// Opens the dialog with several files in it, to create a table from each:
+// see loadTableCreateDataFiles()
+async function openTableCreateDialogWithFiles(button, manager, files) {
+  if (files.length === 1) {
+    await openTableCreateDialogWithFile(button, manager, files[0]);
+    return;
+  }
+  if (!tableCreateCanInsertRows()) {
+    return;
+  }
+  var state = openTableCreateDialog(button, manager);
+  if (!state) {
+    return;
+  }
+  showTableCreateDataMode(state);
+  await loadTableCreateDataFiles(state, files);
 }
 
 function tableAlterData() {
@@ -6295,5 +6894,7 @@ function validateTableCreateM2M(state, payload) {
 // Called by edit-tools-loader.js when the corresponding buttons are clicked
 window.datasetteEditTools = Object.assign(window.datasetteEditTools || {}, {
   openTableCreateDialog: openTableCreateDialog,
+  openTableCreateDialogWithFile: openTableCreateDialogWithFile,
+  openTableCreateDialogWithFiles: openTableCreateDialogWithFiles,
   openTableAlterDialog: openTableAlterDialog,
 });

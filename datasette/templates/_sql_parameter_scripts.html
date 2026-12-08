@@ -67,7 +67,7 @@ window.datasetteSqlParameters = (() => {
       },
       manager.namePrefix
     );
-    button.textContent = expand ? "Collapse" : "Expand";
+    button.textContent = expand ? "Single line" : "Multi-line";
     button.setAttribute("aria-expanded", expand ? "true" : "false");
     control.replaceWith(replacement);
     replacement.focus();
@@ -119,7 +119,7 @@ window.datasetteSqlParameters = (() => {
         button.setAttribute("data-parameter-toggle", "");
         button.setAttribute("aria-controls", id);
         button.setAttribute("aria-expanded", state.expanded ? "true" : "false");
-        button.textContent = state.expanded ? "Collapse" : "Expand";
+        button.textContent = state.expanded ? "Single line" : "Multi-line";
         row.append(" ", button);
       }
       manager.section.appendChild(row);

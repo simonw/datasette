@@ -86,26 +86,73 @@ async def test_static_template_function_hashes_core_asset(tmp_path, monkeypatch)
     assert isinstance(ds.static("demo.js"), PrefixedUrlString)
 
 
-def test_static_hash_cached_when_cache_headers_enabled(tmp_path, monkeypatch):
+def _bump_mtime(path):
+    st = path.stat()
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+
+
+@pytest.mark.parametrize("cache_headers", (True, False))
+def test_static_hash_recalculated_when_file_changes(
+    tmp_path, monkeypatch, cache_headers
+):
     asset_path = _setup_static_app_root(tmp_path, monkeypatch, "demo.js", b"let a = 1;")
-    ds = Datasette(cache_headers=True)
+    ds = Datasette(cache_headers=cache_headers)
     first_url = ds.static("demo.js")
 
+    # Same size, so only the modification time shows the change
     asset_path.write_bytes(b"let a = 2;")
-
-    assert ds.static("demo.js") == first_url
-
-
-def test_static_hash_recalculated_when_cache_headers_disabled(tmp_path, monkeypatch):
-    asset_path = _setup_static_app_root(tmp_path, monkeypatch, "demo.js", b"let a = 1;")
-    ds = Datasette(cache_headers=False)
-    first_url = ds.static("demo.js")
-
-    asset_path.write_bytes(b"let a = 2;")
+    _bump_mtime(asset_path)
 
     expected_hash = hashlib.sha256(b"let a = 2;").hexdigest()[:12]
     assert ds.static("demo.js") == f"/-/static/demo.js?_hash={expected_hash}"
     assert ds.static("demo.js") != first_url
+
+
+def test_static_hash_cached_while_file_unchanged(tmp_path, monkeypatch):
+    asset_path = _setup_static_app_root(tmp_path, monkeypatch, "demo.js", b"let a = 1;")
+    ds = Datasette()
+    first_url = ds.static("demo.js")
+    st = asset_path.stat()
+
+    # Rewrite with the same size and modification time: cached hash is reused
+    asset_path.write_bytes(b"let a = 2;")
+    os.utime(asset_path, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+    assert ds.static("demo.js") == first_url
+
+
+async def test_static_etag_changes_when_file_changes(tmp_path):
+    static_path = tmp_path / "static-files"
+    static_path.mkdir()
+    asset_path = static_path / "styles.css"
+    asset_path.write_bytes(b"body { color: black; }")
+    ds = Datasette(static_mounts=[("assets", str(static_path))])
+
+    first = await ds.client.get(ds.static("styles.css", mount="assets"))
+    assert first.status_code == 200
+    assert first.headers["cache-control"] == "max-age=31536000, immutable, public"
+    first_etag = first.headers["etag"]
+    revalidated = await ds.client.get(
+        "/assets/styles.css", headers={"if-none-match": first_etag}
+    )
+    assert revalidated.status_code == 304
+
+    asset_path.write_bytes(b"body { color: white; }")
+    _bump_mtime(asset_path)
+
+    # The old ETag no longer matches, so the browser gets the new content
+    response = await ds.client.get(
+        "/assets/styles.css", headers={"if-none-match": first_etag}
+    )
+    assert response.status_code == 200
+    assert response.text == "body { color: white; }"
+    assert response.headers["etag"] != first_etag
+    # The old ?_hash= URL is no longer served as immutable
+    stale = await ds.client.get(first.url.path + "?" + first.url.query.decode())
+    assert "immutable" not in stale.headers.get("cache-control", "")
+    # The new URL is
+    fresh = await ds.client.get(ds.static("styles.css", mount="assets"))
+    assert fresh.headers["cache-control"] == "max-age=31536000, immutable, public"
 
 
 def test_static_hashes_mounted_static_file(tmp_path):

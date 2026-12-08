@@ -45,6 +45,23 @@
       enabled: function () {
         return !!databasePageData().createTable;
       },
+      // Dropping a file onto the page opens this dialog with it, see
+      // bindPageFileDrop()
+      dropFile: {
+        open: "openTableCreateDialogWithFile",
+        // Several files at once are each made into a table
+        openMany: "openTableCreateDialogWithFiles",
+        enabled: function () {
+          return !!databasePageData().createTable.canInsertRows;
+        },
+        title: "Create a new table",
+        text: function () {
+          return [
+            "Drop one or more CSV, TSV or JSON files to create a table from each in ",
+            databasePageData().createTable.databaseName,
+          ];
+        },
+      },
     },
     {
       selector: 'button[data-table-action="alter-table"]',
@@ -61,6 +78,17 @@
       files: ["rows", "links"],
       enabled: function () {
         return !!tablePageData().insertRow;
+      },
+      dropFile: {
+        open: "openRowInsertDialogWithFile",
+        title: "Insert rows",
+        text: function () {
+          var data = tablePageData();
+          return [
+            "Drop a CSV, TSV or JSON file to insert its rows into ",
+            data.table || data.insertRow.tableName,
+          ];
+        },
       },
     },
     {
@@ -181,6 +209,245 @@
     return null;
   }
 
+  // Opens action's dialog, loading it first if need be. how(tools, button)
+  // does the opening.
+  function openDialog(action, button, how) {
+    if (pendingOpen) {
+      return;
+    }
+    pendingOpen = true;
+    if (button) {
+      button.setAttribute("aria-busy", "true");
+    }
+    loadEditTools(action)
+      .then(function (editTools) {
+        return how(editTools, button);
+      })
+      .catch(function (error) {
+        console.error(error);
+        window.DatasetteModal.alert({
+          message: "Could not load the editing tools. Please try again.",
+        });
+      })
+      .finally(function () {
+        pendingOpen = false;
+        if (button) {
+          button.removeAttribute("aria-busy");
+        }
+      });
+  }
+
+  // Files whose name or type says they hold text that the import dialogs
+  // can read. Others, such as spreadsheets and images, are turned away
+  // before a dialog opens. The same test as isImportableFile() in
+  // edit-tools.js.
+  function isImportableFile(file) {
+    if (/\.(csv|tsv|tab|txt|json)$/i.test(file.name || "")) {
+      return true;
+    }
+    return /^text\//.test(file.type) || file.type === "application/json";
+  }
+
+  // The first file on the clipboard, or null
+  function clipboardFile(clipboardData) {
+    var files = clipboardData && clipboardData.files;
+    return files && files.length ? files[0] : null;
+  }
+
+  // Whether a paste would go into a form field or other editable element,
+  // such as the SQL editor
+  function isEditable(target) {
+    return !!(
+      target &&
+      target.closest &&
+      (target.isContentEditable ||
+        target.closest("input, textarea, select, [contenteditable]"))
+    );
+  }
+
+  function isFileDrag(ev) {
+    var types = ev.dataTransfer && ev.dataTransfer.types;
+    return !!types && Array.prototype.indexOf.call(types, "Files") !== -1;
+  }
+
+  function buildDropOverlay(dropFile) {
+    var overlay = document.createElement("div");
+    overlay.className = "page-file-drop";
+    overlay.hidden = true;
+    // Only a pointer can drag a file here; the same dialog is in the
+    // page's menus for everyone else
+    overlay.setAttribute("aria-hidden", "true");
+    var panel = document.createElement("div");
+    panel.className = "page-file-drop-panel";
+    var title = document.createElement("p");
+    title.className = "page-file-drop-title";
+    title.textContent = dropFile.title;
+    var text = document.createElement("p");
+    text.className = "page-file-drop-text";
+    var parts = dropFile.text();
+    text.appendChild(document.createTextNode(parts[0]));
+    var name = document.createElement("strong");
+    name.textContent = parts[1];
+    text.appendChild(name);
+    panel.appendChild(title);
+    panel.appendChild(text);
+    overlay.appendChild(panel);
+    document.body.appendChild(overlay);
+    return overlay;
+  }
+
+  // Dragging a file over the page shows a drop zone covering it. Dropping
+  // the file there opens action's dialog with the file in it, as if it
+  // had been dropped onto the dialog's own textarea. So does pasting a
+  // file, when nothing that can be typed in has focus.
+  function bindPageFileDrop(action, manager) {
+    var dropFile = action.dropFile;
+    var overlay = null;
+
+    function openWithFile(file) {
+      openDialog(
+        action,
+        document.querySelector(action.selector),
+        function (tools, button) {
+          return tools[dropFile.open](button, manager, file);
+        },
+      );
+    }
+
+    // Opens the dialog with several files, which says which of them it
+    // cannot use. False if none of them can be, and nothing was opened.
+    function openWithFiles(files) {
+      if (!files.some(isImportableFile)) {
+        return false;
+      }
+      openDialog(
+        action,
+        document.querySelector(action.selector),
+        function (tools, button) {
+          return tools[dropFile.openMany](button, manager, files);
+        },
+      );
+      return true;
+    }
+
+    // The dialogs tell people about this, see dataDropZoneHtml() in
+    // edit-tools.js
+    document.body.classList.add("datasette-page-file-drop");
+    // dragenter and dragleave fire for each element the drag passes over,
+    // so the drag has left the page once every enter has had its leave
+    var depth = 0;
+
+    function isShown() {
+      return !!overlay && !overlay.hidden;
+    }
+
+    function hide() {
+      depth = 0;
+      if (overlay) {
+        overlay.hidden = true;
+      }
+    }
+
+    document.addEventListener("dragenter", function (ev) {
+      if (!isFileDrag(ev)) {
+        return;
+      }
+      if (!isShown()) {
+        // A dialog that is open has drop targets of its own
+        if (pendingOpen || document.querySelector("dialog[open]")) {
+          return;
+        }
+        overlay = overlay || buildDropOverlay(dropFile);
+        overlay.hidden = false;
+        // Fetched now, to be ready by the time the file is dropped
+        loadEditTools(action).catch(function () {});
+      }
+      ev.preventDefault();
+      depth += 1;
+    });
+
+    document.addEventListener("dragover", function (ev) {
+      if (!isShown()) {
+        return;
+      }
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = "copy";
+    });
+
+    document.addEventListener("dragleave", function () {
+      if (!isShown()) {
+        return;
+      }
+      depth -= 1;
+      if (depth <= 0) {
+        hide();
+      }
+    });
+
+    document.addEventListener("dragend", hide);
+
+    document.addEventListener("drop", function (ev) {
+      if (!isShown()) {
+        return;
+      }
+      // Without this the browser would leave the page to show the file
+      ev.preventDefault();
+      hide();
+      var files = ev.dataTransfer && ev.dataTransfer.files;
+      if (!files || !files.length) {
+        return;
+      }
+      if (files.length > 1) {
+        var message = "Drop one file at a time.";
+        if (dropFile.openMany) {
+          // Copied now: the list is emptied once the event is over
+          if (openWithFiles(Array.prototype.slice.call(files))) {
+            return;
+          }
+          message = "None of those look like CSV, TSV or JSON files.";
+        }
+        window.DatasetteModal.alert({ message: message });
+        return;
+      }
+      var file = files[0];
+      if (!isImportableFile(file)) {
+        window.DatasetteModal.alert({
+          message:
+            (file.name || "That file") +
+            " does not look like a CSV, TSV or JSON file.",
+        });
+        return;
+      }
+      openWithFile(file);
+    });
+
+    document.addEventListener("paste", function (ev) {
+      if (
+        pendingOpen ||
+        isEditable(ev.target) ||
+        document.querySelector("dialog[open]")
+      ) {
+        return;
+      }
+      var pasted = Array.prototype.slice.call(
+        (ev.clipboardData && ev.clipboardData.files) || [],
+      );
+      if (pasted.length > 1 && dropFile.openMany) {
+        if (openWithFiles(pasted)) {
+          ev.preventDefault();
+        }
+        return;
+      }
+      var file = clipboardFile(ev.clipboardData);
+      // Anything else, such as a picture, is left alone
+      if (!file || !isImportableFile(file)) {
+        return;
+      }
+      ev.preventDefault();
+      openWithFile(file);
+    });
+  }
+
   function validateJsonColumnField(field) {
     var value = field.input.value;
     if (value.trim() === "") {
@@ -261,25 +528,20 @@
         return;
       }
       ev.preventDefault();
-      if (pendingOpen) {
-        return;
-      }
-      pendingOpen = true;
-      match.button.setAttribute("aria-busy", "true");
-      loadEditTools(match.action)
-        .then(function (editTools) {
-          editTools[match.action.open](match.button, manager);
-        })
-        .catch(function (error) {
-          console.error(error);
-          window.DatasetteModal.alert({
-            message: "Could not load the editing tools. Please try again.",
-          });
-        })
-        .finally(function () {
-          pendingOpen = false;
-          match.button.removeAttribute("aria-busy");
-        });
+      openDialog(match.action, match.button, function (tools, button) {
+        return tools[match.action.open](button, manager);
+      });
     });
+
+    // A page has at most one dialog that a file can be dropped onto
+    var dropAction = actions.filter(function (action) {
+      return (
+        action.dropFile &&
+        (!action.dropFile.enabled || action.dropFile.enabled())
+      );
+    })[0];
+    if (dropAction && window.DataTransfer) {
+      bindPageFileDrop(dropAction, manager);
+    }
   });
 })();

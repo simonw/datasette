@@ -66,7 +66,6 @@ window.datasetteSqlAnalysis = (() => {
     const headerRow = document.createElement("tr");
     [
       "Operation",
-      "Database",
       "Table",
       "Required permission",
       "Allowed",
@@ -83,7 +82,6 @@ window.datasetteSqlAnalysis = (() => {
     rows.forEach((analysisRow) => {
       const row = document.createElement("tr");
       appendCodeCell(row, analysisRow.operation);
-      appendCodeCell(row, analysisRow.database);
       appendCodeCell(row, analysisRow.table);
       if (analysisRow.source) {
         const tableCell = row.lastElementChild;

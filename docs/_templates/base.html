@@ -25,9 +25,10 @@ document.addEventListener("DOMContentLoaded", function() {
           This documentation covers the <strong>development version</strong> of Datasette.
         </p>
         <p>
-          See <a href="${stableUrl}">this page</a> for the current stable release.
+          See <a>this page</a> for the current stable release.
         </p>
       `;
+      warning.querySelector("a").href = stableUrl + location.hash;
       var mainArticle = document.querySelector("article[role=main]");
       mainArticle.insertBefore(warning, mainArticle.firstChild);
     }

@@ -24,7 +24,7 @@ from datasette.filters import Filters, column_type_has_no_affinity
 from datasette.labels import LabelTemplateError, label_info
 from datasette.m2m import M2M_PREFIX, through_redirect_query_string
 from datasette.plugins import pm
-from datasette.relationship_columns import is_relationship_value
+from datasette.relationship_columns import REF_FILTER_PREFIX, is_relationship_value
 from datasette.renderer import apply_column_type_transforms, row_as_dict
 from datasette.resources import DatabaseResource, TableResource
 from datasette.rows import label_rows
@@ -120,6 +120,7 @@ class TableContext(Context):
     filters: Filters = from_extra()
     form_hidden_args: list = from_extra()
     human_description_en: str = from_extra()
+    human_description_html: str = from_extra()
     is_view: bool = from_extra()
     table_columns: list = from_extra()
     relationship_column_choices: dict | None = from_extra()
@@ -2114,6 +2115,177 @@ class TableAutocompleteView(BaseView):
         )
 
 
+COLUMN_VALUES_TIME_LIMIT_MS = 500
+COLUMN_VALUES_SEARCH_LIMIT = 10
+COLUMN_VALUES_COUNT_LIMIT = 100
+# Its own arguments: the rest of the query string filters the table
+COLUMN_VALUES_ARGUMENTS = ("column", "q", "value", "_initial")
+
+
+class TableColumnValuesView(BaseView):
+    """
+    Distinct values of a column, to suggest as filter values.
+
+    ``?column=name`` returns every value if the column has no more than
+    ``default_facet_size`` distinct values, otherwise none and
+    ``"truncated": true``. ``?column=name&q=text`` returns up to 10 values
+    containing that text, values starting with it first.
+    ``?column=name&value=a&value=b`` returns the number of rows that have
+    each of those values.
+
+    Any other query string arguments filter the rows that are considered,
+    as they would filter the table page.
+    """
+
+    name = "table-column-values"
+
+    async def get(self, request):
+        resolved = await self.ds.resolve_table(request)
+        db = resolved.db
+        database_name = db.name
+        table_name = resolved.table
+        visible, _ = await self.ds.check_visibility(
+            request.actor,
+            action="view-table",
+            resource=TableResource(database=database_name, table=table_name),
+        )
+        if not visible:
+            raise Forbidden("You do not have permission to view this table")
+
+        column = request.args.get("column") or ""
+        if column not in await db.table_columns(table_name):
+            raise BadRequest("column= must be a column of this table")
+
+        col = escape_sqlite(column)
+        table = escape_sqlite(table_name)
+        where = f"{col} is not null and typeof({col}) != 'blob' and {col} != ''"
+
+        # The rest of the query string filters the rows, as on the table page
+        filter_args = [
+            (key, value)
+            for key in request.args
+            if key not in COLUMN_VALUES_ARGUMENTS
+            for value in request.args.getlist(key)
+        ]
+        filter_where = ""
+        filter_params = {}
+        if filter_args:
+            filter_request = Request(
+                {
+                    **request.scope,
+                    "query_string": urllib.parse.urlencode(filter_args).encode(
+                        "latin-1"
+                    ),
+                },
+                request.receive,
+            )
+            _, where_clauses, filter_params, _, _ = await _table_filters(
+                self.ds, filter_request, database_name, table_name
+            )
+            if where_clauses:
+                filter_where = " and " + " and ".join(
+                    f"({clause})" for clause in where_clauses
+                )
+                where += filter_where
+        time_limit_ms = db.ds.capped_time_limit_ms(COLUMN_VALUES_TIME_LIMIT_MS)
+        q = request.args.get("q") or ""
+
+        def respond(values, truncated=False, timed_out=False):
+            return Response.json(
+                {
+                    "ok": True,
+                    "column": column,
+                    "values": values,
+                    "truncated": truncated,
+                    "timed_out": timed_out,
+                }
+            )
+
+        async def execute(sql, params=None):
+            return await db.execute(
+                sql,
+                {**filter_params, **(params or {})},
+                custom_time_limit=time_limit_ms,
+            )
+
+        def with_counts(rows):
+            return [{"value": row[0], "count": row[1]} for row in rows]
+
+        def without_counts(rows):
+            return [{"value": row[0], "count": None} for row in rows]
+
+        wanted = request.args.getlist("value")[:COLUMN_VALUES_COUNT_LIMIT]
+        if wanted:
+            # In the order they were asked for, 0 for a value with no rows
+            wanted = list(dict.fromkeys(wanted))
+            params = {f"v{i}": value for i, value in enumerate(wanted)}
+            placeholders = ", ".join(f":{key}" for key in params)
+            try:
+                results = await execute(
+                    f"select cast({col} as text), count(*) from {table} "
+                    f"where {col} in ({placeholders}){filter_where} group by {col}",
+                    params,
+                )
+            except QueryInterrupted:
+                return respond(
+                    [{"value": value, "count": None} for value in wanted],
+                    timed_out=True,
+                )
+            counts = {}
+            for value, count in results.rows:
+                counts[value] = counts.get(value, 0) + count
+            return respond(
+                [{"value": value, "count": counts.get(value, 0)} for value in wanted]
+            )
+
+        if not q:
+            limit = self.ds.setting("default_facet_size")
+            # Cheap check first: this stops as soon as it has seen too many
+            # distinct values, so a high cardinality column answers quickly
+            try:
+                distinct = await execute(
+                    f"select distinct {col} from {table} where {where} limit {limit + 1}"
+                )
+            except QueryInterrupted:
+                return respond([], timed_out=True)
+            if len(distinct.rows) > limit:
+                return respond([], truncated=True)
+            try:
+                counted = await execute(
+                    f"select {col}, count(*) as n from {table} where {where} group by {col} order by n desc, {col} limit {limit}"
+                )
+            except QueryInterrupted:
+                return respond(without_counts(sorted(distinct.rows, key=str)))
+            return respond(with_counts(counted.rows))
+
+        limit = COLUMN_VALUES_SEARCH_LIMIT
+        params = {
+            "like": f"%{_escape_like(q)}%",
+            "prefix": f"{_escape_like(q)}%",
+        }
+        try:
+            results = await execute(
+                f"select {col}, count(*) as n from {table} "
+                f"where {where} and {_autocomplete_like(col)} "
+                f"group by {col} "
+                f"order by case when {_autocomplete_prefix_like(column)} "
+                f"then 0 else 1 end, n desc, {col} limit {limit + 1}",
+                params,
+            )
+            values = with_counts(results.rows)
+        except QueryInterrupted:
+            # Without counts, and only values that start with the text
+            try:
+                results = await execute(
+                    f"select distinct {col} from {table} where {where} and {_autocomplete_prefix_like(column)} limit {limit + 1}",
+                    params,
+                )
+            except QueryInterrupted:
+                return respond([], timed_out=True)
+            values = without_counts(results.rows)
+        return respond(values[:limit], truncated=len(values) > limit)
+
+
 async def _columns_to_select(table_columns, pks, request):
     columns = list(table_columns)
     if "_col" in request.args:
@@ -2227,7 +2399,7 @@ async def table_view(datasette, request):
             response.headers["Cache-Control"] = ttl_header
 
     # Referrer policy
-    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Referrer-Policy"] = "same-origin"
 
     return response
 
@@ -2384,6 +2556,7 @@ async def table_view_traced(datasette, request):
             filters=data["filters"],
             form_hidden_args=data["form_hidden_args"],
             human_description_en=data["human_description_en"],
+            human_description_html=data["human_description_html"],
             filter_description_en=data["filter_description_en"],
             sort_description_en=data["sort_description_en"],
             is_view=data["is_view"],
@@ -2712,11 +2885,11 @@ def _page_position(datasette, request, is_view, sort, sort_desc, pks, use_rowid)
 async def _table_filters(datasette, request, database_name, table_name):
     # Arguments that start with _ and don't contain a __ are
     # special - things like ?_search= - and should not be
-    # treated as filters. ?_m2m. filters are handled by the
+    # treated as filters. ?_m2m. and ?_ref. filters are handled by the
     # filters_from_request hook, even when they have a __lookup.
     filter_args = []
     for key in request.args:
-        if key.startswith(M2M_PREFIX):
+        if key.startswith((M2M_PREFIX, REF_FILTER_PREFIX)):
             continue
         if not (key.startswith("_") and "__" not in key):
             for v in request.args.getlist(key):

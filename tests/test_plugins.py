@@ -1353,6 +1353,8 @@ async def test_hook_menu_links(ds_client):
     response_2 = await ds_client.get("/?_bot=1&_hello=BOB")
     assert get_menu_links(response_2.text) == [
         {"label": "Hello, BOB", "href": "/"},
+        # Datasette's own link, shown to signed-in actors
+        {"label": "Create API token", "href": "/-/create-token"},
         {"label": "Hello 2", "href": "/"},
     ]
 

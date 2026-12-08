@@ -717,13 +717,16 @@ function setFilterRowNumber(row, number) {
 }
 
 function resetFilterRow(row) {
-  downgradeM2MFilterValue(row, "");
+  tearDownFilterValue(row);
   setFilterRowOperators(row, "column");
   row.dataset.m2mRelation = "";
   clearFilterRowError(row);
   row.querySelector("select").value = "";
   row.querySelector(".filter-op select").value = "exact";
-  row.querySelector("input.filter-value").value = "";
+  var input = row.querySelector("input.filter-value");
+  input.value = "";
+  delete input.dataset.wasList;
+  setUpFilterValue(row);
 }
 
 function updateFilterRowButtons(manager) {
@@ -878,21 +881,8 @@ function initAutocompleteForFilterValues(manager) {
       facetResult.appendChild(datalist);
     });
   }
+  // setUpFilterValue() points a plain value input at its column's datalist
   createDataLists();
-  // When any filter column select changes, update the datalist
-  document.body.addEventListener("change", function (event) {
-    if (event.target.name && event.target.name.startsWith("_filter_column")) {
-      var valueInput = event.target
-        .closest(filterRowSelector(manager))
-        .querySelector(".filter-value");
-      if (event.target.value.startsWith(M2M_FILTER_PREFIX)) {
-        // Related tables search the other table instead, see below
-        valueInput.removeAttribute("list");
-      } else {
-        valueInput.setAttribute("list", "datalist-" + event.target.value);
-      }
-    }
-  });
 }
 
 /* Many-to-many filter rows.
@@ -901,16 +891,13 @@ function initAutocompleteForFilterValues(manager) {
    redirect in filters_should_redirect() turns it into ?_m2m.NAME=value.
    Choosing one switches the operator select to the many-to-many operators
    (from the <template class="filter-op-options"> elements in the form).
-   For "has" and "does not have" the value becomes a search of the other
-   table: the visible input inside <datasette-autocomplete> shows the label
-   of the chosen row and has no name, and a hidden input.filter-value-key
-   submits its key. Without JavaScript the visible input holds the key.
-
-   Text typed without choosing a suggestion is looked up when the form is
-   submitted: an exact match for a label (ignoring case) or a key is used,
-   otherwise the form is not submitted and the row says nothing matched. */
+   The value is a search of the other table, see setUpFilterValue().
+   Without JavaScript the input holds the key. */
 var M2M_FILTER_PREFIX = "_m2m.";
-var M2M_AUTOCOMPLETE_LOOKUPS = ["exact", "not"];
+// A column select value of "_ref.TABLE.COLUMN" filters by whether TABLE has
+// rows that point at each row: the operators are "has any" and "has none"
+// and there is no value, as the operator says it all
+var REF_FILTER_PREFIX = "_ref.";
 
 function filterOpTemplate(kind) {
   return document.querySelector(
@@ -925,6 +912,10 @@ function filterRowColumnOption(row) {
 
 function isM2MFilterOption(option) {
   return !!option && option.value.indexOf(M2M_FILTER_PREFIX) === 0;
+}
+
+function isRefFilterOption(option) {
+  return !!option && option.value.indexOf(REF_FILTER_PREFIX) === 0;
 }
 
 // Switch the operator select between column and many-to-many operators,
@@ -944,10 +935,13 @@ function setFilterRowOperators(row, kind) {
   opSelect.appendChild(template.content.cloneNode(true));
   opSelect.value = previous;
   if (opSelect.selectedIndex < 0 || opSelect.value !== previous) {
-    opSelect.value = "exact";
+    // = for a column, has for a related table, has any for a table that
+    // links here
+    opSelect.selectedIndex = 0;
   }
   row.dataset.filterKind = kind;
   row.classList.toggle("filter-row-m2m", kind === "m2m");
+  row.classList.toggle("filter-row-ref", kind === "ref");
 }
 
 function clearFilterRowError(row) {
@@ -973,48 +967,8 @@ function showFilterRowError(row, message) {
   input.setAttribute("aria-invalid", "true");
 }
 
-// Wrap the row's value input in <datasette-autocomplete>, moving its name
-// to a hidden input that holds the key
-function upgradeM2MFilterValue(row, option, keyValue, label) {
-  var input = row.querySelector("input.filter-value");
-  var key = document.createElement("input");
-  key.type = "hidden";
-  key.className = "filter-value-key";
-  key.name = input.name;
-  key.value = keyValue;
-  input.removeAttribute("name");
-  input.removeAttribute("title");
-  input.removeAttribute("list");
-  input.value = label || keyValue;
-  input.setAttribute(
-    "aria-label",
-    "Filter value: search " + option.dataset.m2mTable,
-  );
-  // The text that stands for the current key, see the submit handler
-  key.dataset.text = input.value;
-
-  var wrapper = document.createElement("datasette-autocomplete");
-  wrapper.className = "filter-value-autocomplete";
-  wrapper.setAttribute("src", option.dataset.m2mAutocomplete);
-  var parent = input.parentNode;
-  var next = input.nextSibling;
-  // Put the input inside before the element is connected, so its
-  // connectedCallback finds it
-  wrapper.appendChild(input);
-  parent.insertBefore(wrapper, next);
-  parent.insertBefore(key, wrapper.nextSibling);
-}
-
-// Back to a plain named input holding value
-function downgradeM2MFilterValue(row, value) {
-  var wrapper = row.querySelector(
-    "datasette-autocomplete.filter-value-autocomplete",
-  );
-  var key = row.querySelector("input.filter-value-key");
-  if (!wrapper || !key) {
-    return;
-  }
-  var input = wrapper.querySelector("input.filter-value");
+// Undo what <datasette-autocomplete> did to the input it wrapped
+function stripAutocompleteAttributes(input) {
   [
     "role",
     "aria-autocomplete",
@@ -1027,79 +981,19 @@ function downgradeM2MFilterValue(row, value) {
   if (input.id && input.id.indexOf("datasette-autocomplete-") === 0) {
     input.removeAttribute("id");
   }
-  input.name = key.name;
-  input.value = value;
-  input.setAttribute("aria-label", "Filter value");
-  wrapper.parentNode.insertBefore(input, wrapper);
-  wrapper.remove();
-  key.remove();
 }
 
-// The label to show for key, remembered on the input. It is only used for
-// the key it was recorded for, so a row can never show one row's label
-// while submitting another row's key.
-function m2mFilterLabel(input, key) {
-  if (input.dataset.m2mLabelFor !== String(key)) {
-    return "";
-  }
-  return input.dataset.m2mLabel || "";
-}
-
-function setM2MFilterLabel(input, key, label) {
-  if (label && label !== String(key)) {
-    input.dataset.m2mLabel = label;
-    input.dataset.m2mLabelFor = String(key);
-  } else {
-    delete input.dataset.m2mLabel;
-    delete input.dataset.m2mLabelFor;
-  }
-}
-
-// Bring the operator and value controls in line with the column select.
-// columnChanged is true when the user picked a different column or
-// relationship, which clears the value if it moved to, from or between
-// related tables: a key from one table means nothing in another.
+// Bring the operator select in line with the column select
 function updateFilterRowForColumn(row, columnChanged) {
   var option = filterRowColumnOption(row);
   var isM2M = isM2MFilterOption(option);
-  var relation = isM2M ? option.value : "";
-  var previousRelation = row.dataset.m2mRelation || "";
-  var valueInput = row.querySelector("input.filter-value");
-  setFilterRowOperators(row, isM2M ? "m2m" : "column");
-  var keyValue = filterValueInput(row).value;
-  var label = m2mFilterLabel(valueInput, keyValue);
-  if (columnChanged && relation !== previousRelation) {
+  var isRef = isRefFilterOption(option);
+  var relation = isM2M || isRef ? option.value : "";
+  setFilterRowOperators(row, isM2M ? "m2m" : isRef ? "ref" : "column");
+  if (columnChanged && relation !== (row.dataset.m2mRelation || "")) {
     clearFilterRowError(row);
-    if (relation || previousRelation) {
-      keyValue = "";
-      label = "";
-      setM2MFilterLabel(valueInput, "", "");
-    }
   }
   row.dataset.m2mRelation = relation;
-
-  var op = row.querySelector(".filter-op select").value;
-  var useAutocomplete =
-    isM2M &&
-    !!option.dataset.m2mAutocomplete &&
-    !!window.customElements &&
-    M2M_AUTOCOMPLETE_LOOKUPS.indexOf(op) !== -1;
-  var wrapper = row.querySelector(
-    "datasette-autocomplete.filter-value-autocomplete",
-  );
-  if (useAutocomplete && wrapper && relation === previousRelation) {
-    return;
-  }
-  if (wrapper) {
-    // The key, which is also what the in/not in operators expect
-    downgradeM2MFilterValue(row, keyValue);
-    label = "";
-  } else {
-    filterValueInput(row).value = keyValue;
-  }
-  if (useAutocomplete) {
-    upgradeM2MFilterValue(row, option, keyValue, label);
-  }
 }
 
 function m2mAutocompleteKey(result) {
@@ -1149,9 +1043,14 @@ function initM2MFilterRows(manager) {
   filterRowsWithControls(manager).forEach((row) => {
     row.dataset.filterKind = row.classList.contains("filter-row-m2m")
       ? "m2m"
-      : "column";
+      : row.classList.contains("filter-row-ref")
+        ? "ref"
+        : "column";
     var option = filterRowColumnOption(row);
-    row.dataset.m2mRelation = isM2MFilterOption(option) ? option.value : "";
+    row.dataset.m2mRelation =
+      isM2MFilterOption(option) || isRefFilterOption(option)
+        ? option.value
+        : "";
     updateFilterRowForColumn(row, false);
   });
 
@@ -1165,91 +1064,6 @@ function initM2MFilterRows(manager) {
       updateFilterRowForColumn(row, true);
     } else if (name.indexOf("_filter_op") === 0) {
       updateFilterRowForColumn(row, false);
-    }
-  });
-
-  form.addEventListener("datasette-autocomplete-select", (ev) => {
-    var wrapper = ev.target.closest(
-      "datasette-autocomplete.filter-value-autocomplete",
-    );
-    if (!wrapper) {
-      return;
-    }
-    var row = wrapper.closest(filterRowSelector(manager));
-    var key = row.querySelector("input.filter-value-key");
-    var input = wrapper.querySelector("input.filter-value");
-    var result = ev.detail.row || {};
-    key.value = ev.detail.value;
-    input.value =
-      result.label !== null && result.label !== undefined && result.label !== ""
-        ? String(result.label)
-        : ev.detail.value;
-    key.dataset.text = input.value;
-    setM2MFilterLabel(input, key.value, input.value);
-    clearFilterRowError(row);
-  });
-
-  form.addEventListener("input", (ev) => {
-    if (ev.target.closest("datasette-autocomplete.filter-value-autocomplete")) {
-      clearFilterRowError(ev.target.closest(filterRowSelector(manager)));
-    }
-  });
-
-  form.addEventListener("submit", async (ev) => {
-    var pending = Array.from(
-      form.querySelectorAll("input.filter-value-key"),
-    ).filter((key) => {
-      var row = key.closest(filterRowSelector(manager));
-      var input = row && row.querySelector("input.filter-value");
-      return input && input.value.trim() !== (key.dataset.text || "").trim();
-    });
-    if (!pending.length) {
-      return;
-    }
-    ev.preventDefault();
-    var firstProblem = null;
-    for (var key of pending) {
-      var row = key.closest(filterRowSelector(manager));
-      var input = row.querySelector("input.filter-value");
-      var wrapper = input.closest("datasette-autocomplete");
-      var option = filterRowColumnOption(row);
-      var table = (option && option.dataset.m2mTable) || "row";
-      var text = input.value.trim();
-      if (!text) {
-        key.value = "";
-        key.dataset.text = "";
-        continue;
-      }
-      var match = null;
-      var message = null;
-      try {
-        match = await findM2MFilterMatch(wrapper.getAttribute("src"), text);
-      } catch (_error) {
-        message = "Could not search " + table + ", try again.";
-      }
-      if (match) {
-        key.value = match.value;
-        input.value = match.label;
-        key.dataset.text = match.label;
-        setM2MFilterLabel(input, key.value, match.label);
-        clearFilterRowError(row);
-      } else {
-        showFilterRowError(
-          row,
-          message ||
-            "No " +
-              table +
-              " matches “" +
-              text +
-              "”. Choose one of the suggestions.",
-        );
-        firstProblem = firstProblem || input;
-      }
-    }
-    if (firstProblem) {
-      firstProblem.focus();
-    } else {
-      form.submit();
     }
   });
 }
@@ -1883,6 +1697,880 @@ async function initPagePosition() {
   }
 }
 
+/* The value of a filter row.
+
+   setUpFilterValue() gives a row the control that suits its column and
+   operator, and tearDownFilterValue() takes it back to the plain, named
+   input.filter-value that the server rendered:
+
+   - "relation": a foreign key column or a related table, with =, !=, in or
+     not in (has, does not have, has any of, has none of). Its values are
+     rows of another table, shown as pills inside
+     <datasette-autocomplete class="filter-value-relation">, which searches
+     that table as the row edit dialog does. The visible input is only for
+     typing and has no name: a hidden input.filter-value-key submits the
+     key, or the list of keys. Text typed without choosing a suggestion is
+     looked up when the form is submitted: an exact match for a label
+     (ignoring case) or a key becomes a pill, otherwise the form is not
+     submitted and the row says that nothing matched.
+   - "values": any other column with =, !=, in or not in. The input is
+     wrapped in <datasette-autocomplete class="filter-value-column-values">
+     which asks /-/column-values for the column's values. Focusing the
+     empty input lists every value if the column only has a few; typing
+     searches the values of any column. in and not in complete the last
+     item of the comma-separated list, and a value that cannot be written
+     in that list, as it has a comma in it, is not suggested.
+   - "date": the date operator. A yyyy-mm-dd text input with a button that
+     opens the browser's date picker.
+   - "note": an operator that takes no value, such as "is null" or "has
+     any" - those have the value they submit in their option, "isnull__1".
+     The input is hidden and a note takes its place.
+   - "plain": everything else, with the values of the column's facet as a
+     datalist if that facet is on the page. */
+var RELATION_LOOKUPS = ["exact", "not", "in", "notin"];
+var COLUMN_VALUES_LIST_LOOKUPS = ["in", "notin"];
+var RELATION_SELECTOR = "datasette-autocomplete.filter-value-relation";
+var COLUMN_VALUES_SELECTOR =
+  "datasette-autocomplete.filter-value-column-values";
+
+var FILTER_DATE_ICON_SVG = `<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="3" y="4" width="18" height="18" rx="2"></rect>
+  <path d="M16 2v4"></path>
+  <path d="M8 2v4"></path>
+  <path d="M3 10h18"></path>
+</svg>`;
+
+function isRelationalFilterColumn(column) {
+  var data = window._datasetteTableData || {};
+  return (
+    column.indexOf(M2M_FILTER_PREFIX) === 0 ||
+    column.indexOf(REF_FILTER_PREFIX) === 0 ||
+    !!(data.foreignKeys || {})[column]
+  );
+}
+
+function filterValueKind(row) {
+  var data = window._datasetteTableData || {};
+  var option = filterRowColumnOption(row);
+  var column = option ? option.value : "";
+  var op = row.querySelector(".filter-op select").value;
+  if (!column) {
+    return { kind: "plain", column: "" };
+  }
+  if (op.indexOf("__") !== -1) {
+    return { kind: "note", op: op };
+  }
+  var canComplete =
+    !!window.customElements && !!customElements.get("datasette-autocomplete");
+  var isLookup = RELATION_LOOKUPS.indexOf(op) !== -1;
+  var multiple = COLUMN_VALUES_LIST_LOOKUPS.indexOf(op) !== -1;
+  if (isM2MFilterOption(option)) {
+    return canComplete && isLookup && option.dataset.m2mAutocomplete
+      ? {
+          kind: "relation",
+          src: option.dataset.m2mAutocomplete,
+          multiple: multiple,
+          table: option.dataset.m2mTable || "row",
+          countColumn: null,
+        }
+      : { kind: "plain", column: "" };
+  }
+  var foreignKeySrc = (data.foreignKeys || {})[column];
+  if (canComplete && isLookup && foreignKeySrc) {
+    return {
+      kind: "relation",
+      src: foreignKeySrc,
+      multiple: multiple,
+      table: "row",
+      countColumn: data.tableUrl ? column : null,
+    };
+  }
+  if (op === "date") {
+    return { kind: "date" };
+  }
+  if (canComplete && isLookup && data.tableUrl) {
+    return {
+      kind: "values",
+      src:
+        data.tableUrl + "/-/column-values?column=" + encodeURIComponent(column),
+      multiple: multiple,
+    };
+  }
+  return { kind: "plain", column: column };
+}
+
+// "a, b, " is submitted as "a,b": an empty item would match empty strings
+function tidyFilterValueList(value) {
+  if (value.trim().charAt(0) === "[") {
+    return value;
+  }
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .join(",");
+}
+
+function columnValuesListRowsFromResponse(data) {
+  return columnValuesRowsFromResponse(data).filter((row) => {
+    var value = String(row.pks.value);
+    return (
+      value.indexOf(",") === -1 &&
+      value.charAt(0) !== "[" &&
+      value === value.trim()
+    );
+  });
+}
+
+function columnValuesRowsFromResponse(data) {
+  return ((data && data.values) || []).map((item) => {
+    var row = { pks: { value: item.value } };
+    if (item.count !== null && item.count !== undefined) {
+      row._note = Number(item.count).toLocaleString();
+    }
+    return row;
+  });
+}
+
+// The form's other filters as a query string, so that the counts beside a
+// row's suggestions are of the rows those filters leave
+var filterFormManager = null;
+
+function otherFiltersQuery(row) {
+  var form = row.closest("form.filters");
+  if (!form || !filterFormManager) {
+    return "";
+  }
+  return (
+    filterFormCountQuery(
+      form,
+      filterFormState(filterFormManager, form, null, row),
+      true,
+    ) || ""
+  );
+}
+
+// How many rows of this table point at each suggested row of the table a
+// foreign key column references, shown after its label
+function foreignKeyRowCounter(column, row) {
+  var data = window._datasetteTableData || {};
+  return async function (rows) {
+    var keys = rows
+      .filter((row) => !row._action)
+      .map(m2mAutocompleteKey)
+      .filter((key) => key !== null);
+    if (!keys.length) {
+      return rows;
+    }
+    var params = new URLSearchParams({ column: column });
+    keys.forEach((key) => params.append("value", key));
+    var others = otherFiltersQuery(row);
+    var response = await fetch(
+      data.tableUrl +
+        "/-/column-values?" +
+        params.toString() +
+        (others ? "&" + others : ""),
+      { headers: { Accept: "application/json" } },
+    );
+    var result = await response.json();
+    var counts = {};
+    ((result && result.values) || []).forEach((item) => {
+      if (item.count !== null && item.count !== undefined) {
+        counts[item.value] = item.count;
+      }
+    });
+    rows.forEach((row) => {
+      var key = m2mAutocompleteKey(row);
+      if (!row._action && key !== null && key in counts) {
+        row._note = Number(counts[key]).toLocaleString();
+      }
+    });
+    return rows;
+  };
+}
+
+/* Pills. The labels of the rows that keys stand for are remembered for
+   each table that is searched, so that a pill can be drawn again when its
+   row's operator changes. */
+var filterPillLabels = {};
+
+function rememberFilterPillLabel(src, key, label) {
+  if (label !== null && label !== undefined && String(label) !== "") {
+    filterPillLabels[src + "\n" + key] = String(label);
+  }
+}
+
+// The keys in a value: "1,2" or a JSON array, as in and not in accept
+function filterValueKeys(value) {
+  value = value.trim();
+  if (value.charAt(0) === "[") {
+    try {
+      var parsed = JSON.parse(value);
+      if (Array.isArray(parsed)) {
+        return parsed.map(String);
+      }
+    } catch (_error) {
+      // Not JSON after all
+    }
+  }
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function filterKeysValue(keys) {
+  var needsJson =
+    keys.some((key) => key.indexOf(",") !== -1 || key !== key.trim()) ||
+    (keys.length && keys[0].charAt(0) === "[");
+  return needsJson ? JSON.stringify(keys) : keys.join(",");
+}
+
+function filterPillKeys(wrapper) {
+  return Array.from(wrapper.querySelectorAll(".filter-value-pill")).map(
+    (pill) => pill.dataset.key,
+  );
+}
+
+// A pill is split into its key and its label, "25 | West Portal", or is
+// the key alone while the label is not known
+function setFilterPillLabel(pill, label) {
+  var key = pill.dataset.key;
+  var split = !!label && label !== key;
+  var keyText = pill.querySelector(".filter-value-pill-key");
+  if (split && !keyText) {
+    keyText = document.createElement("span");
+    keyText.className = "filter-value-pill-key";
+    pill.insertBefore(keyText, pill.firstChild);
+  } else if (!split && keyText) {
+    keyText.remove();
+  }
+  if (split) {
+    keyText.textContent = key;
+  }
+  pill.querySelector(".filter-value-pill-label").textContent = label || key;
+  pill
+    .querySelector(".filter-value-pill-remove")
+    .setAttribute("aria-label", "Remove " + (label || key));
+}
+
+// The label of a key that was typed, or came from a link
+async function resolveFilterPillLabel(src, key, pill) {
+  try {
+    var url = new URL(src, location.href);
+    url.searchParams.set("q", key);
+    var response = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+    });
+    var data = await response.json();
+    var match = ((data && data.rows) || []).find(
+      (result) => m2mAutocompleteKey(result) === key,
+    );
+    if (match) {
+      rememberFilterPillLabel(src, key, match.label);
+      var label = filterPillLabels[src + "\n" + key];
+      if (label && pill.isConnected) {
+        setFilterPillLabel(pill, label);
+      }
+    }
+  } catch (_error) {
+    // The pill shows the key
+  }
+}
+
+// Draw a pill for each key and put the keys in the hidden input
+function setFilterPills(row, keys) {
+  var wrapper = row.querySelector(RELATION_SELECTOR);
+  var input = wrapper.querySelector("input.filter-value");
+  var src = wrapper.getAttribute("src");
+  var multiple = wrapper.classList.contains("filter-value-relation-multiple");
+  if (!multiple) {
+    keys = keys.slice(0, 1);
+  }
+  wrapper
+    .querySelectorAll(".filter-value-pill")
+    .forEach((pill) => pill.remove());
+  keys.forEach((key) => {
+    var label = filterPillLabels[src + "\n" + key];
+    var pill = document.createElement("span");
+    pill.className = "filter-value-pill";
+    pill.dataset.key = key;
+    var text = document.createElement("span");
+    text.className = "filter-value-pill-label";
+    var remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "filter-value-pill-remove";
+    remove.textContent = "×";
+    pill.appendChild(text);
+    pill.appendChild(remove);
+    setFilterPillLabel(pill, label);
+    wrapper.insertBefore(pill, input);
+    if (!label) {
+      resolveFilterPillLabel(src, key, pill);
+    }
+  });
+  row.querySelector("input.filter-value-key").value = multiple
+    ? filterKeysValue(keys)
+    : keys[0] || "";
+}
+
+function addFilterPill(row, key, label) {
+  var wrapper = row.querySelector(RELATION_SELECTOR);
+  rememberFilterPillLabel(wrapper.getAttribute("src"), key, label);
+  var keys = filterPillKeys(wrapper);
+  if (!wrapper.classList.contains("filter-value-relation-multiple")) {
+    keys = [key];
+  } else if (keys.indexOf(key) === -1) {
+    keys.push(key);
+  }
+  setFilterPills(row, keys);
+  clearFilterRowError(row);
+}
+
+function setUpRelationValue(row, input, kind) {
+  var raw = input.value;
+  try {
+    // The labels the server found for the keys in the page's filters
+    var labels = JSON.parse(input.dataset.labels || "{}");
+    Object.keys(labels).forEach((key) => {
+      rememberFilterPillLabel(kind.src, key, labels[key]);
+    });
+  } catch (_error) {
+    // The pills look their labels up
+  }
+  var key = document.createElement("input");
+  key.type = "hidden";
+  key.className = "filter-value-key";
+  key.name = input.name;
+  input.removeAttribute("name");
+  input.removeAttribute("title");
+  input.value = "";
+  input.setAttribute("aria-label", "Filter value: search " + kind.table);
+
+  var wrapper = document.createElement("datasette-autocomplete");
+  wrapper.className =
+    "filter-value-relation" +
+    (kind.multiple ? " filter-value-relation-multiple" : "");
+  wrapper.setAttribute("src", kind.src);
+  if (kind.countColumn) {
+    // A foreign key column lists the rows it can point at when focused
+    wrapper.setAttribute("suggest-on-focus", "");
+  }
+  var counter = kind.countColumn
+    ? foreignKeyRowCounter(kind.countColumn, row)
+    : null;
+  wrapper.prepareResults = async function (rows) {
+    if (kind.multiple) {
+      // Not the rows that already have a pill
+      var chosen = filterPillKeys(wrapper);
+      rows = rows.filter(
+        (result) =>
+          result._action || chosen.indexOf(m2mAutocompleteKey(result)) === -1,
+      );
+    }
+    if (counter) {
+      try {
+        rows = await counter(rows);
+      } catch (_error) {
+        // Suggestions without counts
+      }
+    }
+    return rows;
+  };
+  var parent = input.parentNode;
+  var next = input.nextSibling;
+  // Inside before the element is connected, so connectedCallback finds it
+  wrapper.appendChild(input);
+  parent.insertBefore(wrapper, next);
+  parent.insertBefore(key, wrapper.nextSibling);
+  var keys =
+    kind.multiple || input.dataset.wasList
+      ? filterValueKeys(raw)
+      : raw.trim()
+        ? [raw.trim()]
+        : [];
+  setFilterPills(row, keys);
+}
+
+function setUpColumnValues(row, input, kind) {
+  var wrapper = document.createElement("datasette-autocomplete");
+  wrapper.className = "filter-value-column-values";
+  wrapper.setAttribute("src", kind.src);
+  // The form's other filters are added to this when it is focused
+  wrapper.dataset.src = kind.src;
+  wrapper.setAttribute("suggest-on-focus", "");
+  if (kind.multiple) {
+    wrapper.setAttribute("multiple", "");
+  }
+  wrapper.rowsFromResponse = kind.multiple
+    ? columnValuesListRowsFromResponse
+    : columnValuesRowsFromResponse;
+  var parent = input.parentNode;
+  var next = input.nextSibling;
+  wrapper.appendChild(input);
+  parent.insertBefore(wrapper, next);
+}
+
+// Dates are shown as they are stored and sent, yyyy-mm-dd, which
+// <input type="date"> would show in the browser's own format
+function setUpDateValue(row, input) {
+  var wrapper = document.createElement("span");
+  wrapper.className = "filter-value-date";
+  input.placeholder = "yyyy-mm-dd";
+  var button = document.createElement("button");
+  button.type = "button";
+  button.className = "filter-date-button";
+  button.title = "Choose a date";
+  button.setAttribute("aria-label", "Choose a date");
+  button.innerHTML = FILTER_DATE_ICON_SVG;
+  var picker = document.createElement("input");
+  picker.type = "date";
+  picker.className = "filter-date-picker";
+  picker.tabIndex = -1;
+  picker.setAttribute("aria-hidden", "true");
+  button.addEventListener("click", () => {
+    var value = input.value.trim();
+    picker.value = /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : "";
+    try {
+      picker.showPicker();
+    } catch (_error) {
+      picker.focus();
+    }
+  });
+  picker.addEventListener("change", () => {
+    if (picker.value) {
+      input.value = picker.value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+  var parent = input.parentNode;
+  var next = input.nextSibling;
+  wrapper.appendChild(input);
+  wrapper.appendChild(button);
+  wrapper.appendChild(picker);
+  parent.insertBefore(wrapper, next);
+}
+
+// In the place of the value: what "has any" and "has none" mean for a
+// table that links here, nothing for "is null" and the like
+function setUpValueNote(row, input, kind) {
+  row.classList.add("filter-row-no-value");
+  var note = document.createElement("span");
+  note.className = "filter-value-note";
+  var option = filterRowColumnOption(row);
+  var table = (window._datasetteTableData || {}).table;
+  if (isRefFilterOption(option) && option.dataset.refTable && table) {
+    note.textContent =
+      table +
+      (kind.op.slice(-1) === "0"
+        ? " with no rows in "
+        : " with at least one row in ") +
+      option.dataset.refTable;
+  }
+  input.parentNode.insertBefore(note, input.nextSibling);
+}
+
+function tearDownFilterValue(row) {
+  var input = row.querySelector("input.filter-value");
+  if (!input) {
+    return;
+  }
+  var wrapper = input.closest("datasette-autocomplete, .filter-value-date");
+  var key = row.querySelector("input.filter-value-key");
+  if (wrapper) {
+    if (
+      wrapper.hasAttribute("multiple") ||
+      wrapper.classList.contains("filter-value-relation-multiple")
+    ) {
+      // If the next operator takes one value it is the first of these
+      input.dataset.wasList = "1";
+    }
+    wrapper.parentNode.insertBefore(input, wrapper);
+    wrapper.remove();
+    stripAutocompleteAttributes(input);
+  }
+  if (key) {
+    input.name = key.name;
+    input.value = key.value;
+    key.remove();
+  }
+  row.querySelectorAll(".filter-value-note").forEach((note) => note.remove());
+  row.classList.remove("filter-row-no-value");
+  input.setAttribute("aria-label", "Filter value");
+  input.removeAttribute("placeholder");
+  input.removeAttribute("list");
+}
+
+function setUpFilterValue(row) {
+  tearDownFilterValue(row);
+  var input = row.querySelector("input.filter-value");
+  if (!input) {
+    return;
+  }
+  var kind = filterValueKind(row);
+  row.dataset.filterColumn = row.querySelector("select").value;
+  if (kind.kind === "relation") {
+    setUpRelationValue(row, input, kind);
+  } else if (kind.kind === "values") {
+    setUpColumnValues(row, input, kind);
+  } else if (kind.kind === "date") {
+    setUpDateValue(row, input);
+  } else if (kind.kind === "note") {
+    setUpValueNote(row, input, kind);
+  } else if (
+    kind.column &&
+    document.getElementById("datalist-" + kind.column)
+  ) {
+    input.setAttribute("list", "datalist-" + kind.column);
+  }
+  // Only ever describe the filters the page was loaded with
+  input.removeAttribute("data-labels");
+  delete input.dataset.wasList;
+}
+
+function initFilterValues(manager) {
+  var form = document.querySelector("form.filters");
+  if (!form) {
+    return;
+  }
+  function rowOf(element) {
+    return element.closest(filterRowSelector(manager));
+  }
+  filterFormManager = manager;
+  filterRowsWithControls(manager).forEach(setUpFilterValue);
+
+  // Suggested values are counted among the rows the other filters leave.
+  // This runs before the search that focusing or typing starts.
+  function countWithOtherFilters(ev) {
+    var wrapper =
+      ev.target.closest && ev.target.closest(COLUMN_VALUES_SELECTOR);
+    if (wrapper && wrapper.dataset.src) {
+      var others = otherFiltersQuery(rowOf(wrapper));
+      wrapper.setAttribute(
+        "src",
+        wrapper.dataset.src + (others ? "&" + others : ""),
+      );
+    }
+  }
+  form.addEventListener("focusin", countWithOtherFilters);
+  form.addEventListener("input", countWithOtherFilters, true);
+
+  // After initM2MFilterRows() has switched the row's operators
+  form.addEventListener("change", (ev) => {
+    var name = ev.target.name || "";
+    var isColumn = name.indexOf("_filter_column") === 0;
+    if (!isColumn && name.indexOf("_filter_op") !== 0) {
+      return;
+    }
+    var row = rowOf(ev.target);
+    if (!row) {
+      return;
+    }
+    var previous = row.dataset.filterColumn || "";
+    // Text typed for a pill stays when only the operator changes
+    var typing = row.querySelector(RELATION_SELECTOR + " input.filter-value");
+    var typed = !isColumn && typing ? typing.value : "";
+    if (
+      isColumn &&
+      previous !== ev.target.value &&
+      (isRelationalFilterColumn(previous) ||
+        isRelationalFilterColumn(ev.target.value))
+    ) {
+      // A key from one table means nothing in another column
+      tearDownFilterValue(row);
+      var input = row.querySelector("input.filter-value");
+      input.value = "";
+      delete input.dataset.wasList;
+      clearFilterRowError(row);
+    }
+    setUpFilterValue(row);
+    typing = row.querySelector(RELATION_SELECTOR + " input.filter-value");
+    if (typed && typing) {
+      typing.value = typed;
+    }
+  });
+
+  form.addEventListener("datasette-autocomplete-select", (ev) => {
+    var wrapper = ev.target.closest(RELATION_SELECTOR);
+    if (!wrapper) {
+      return;
+    }
+    var result = ev.detail.row || {};
+    addFilterPill(rowOf(wrapper), ev.detail.value, result.label);
+    wrapper.querySelector("input.filter-value").value = "";
+  });
+
+  // Backspace in the empty input removes the last pill
+  form.addEventListener("keydown", (ev) => {
+    var wrapper = ev.target.closest && ev.target.closest(RELATION_SELECTOR);
+    if (!wrapper || ev.key !== "Backspace" || ev.target.value !== "") {
+      return;
+    }
+    var keys = filterPillKeys(wrapper);
+    if (keys.length) {
+      keys.pop();
+      setFilterPills(rowOf(wrapper), keys);
+    }
+  });
+
+  form.addEventListener("click", (ev) => {
+    var wrapper = ev.target.closest(RELATION_SELECTOR);
+    if (!wrapper) {
+      return;
+    }
+    var remove = ev.target.closest(".filter-value-pill-remove");
+    if (remove) {
+      var gone = remove.closest(".filter-value-pill").dataset.key;
+      setFilterPills(
+        rowOf(wrapper),
+        filterPillKeys(wrapper).filter((key) => key !== gone),
+      );
+    }
+    if (remove || ev.target === wrapper) {
+      wrapper.querySelector("input.filter-value").focus();
+    }
+  });
+
+  form.addEventListener("input", (ev) => {
+    if (ev.target.closest(RELATION_SELECTOR)) {
+      clearFilterRowError(rowOf(ev.target));
+    }
+  });
+
+  form.addEventListener("submit", async (ev) => {
+    form
+      .querySelectorAll(
+        COLUMN_VALUES_SELECTOR + "[multiple] input.filter-value",
+      )
+      .forEach((input) => {
+        input.value = tidyFilterValueList(input.value);
+      });
+    // Text typed without choosing a suggestion is looked up first
+    var pending = Array.from(form.querySelectorAll(RELATION_SELECTOR)).filter(
+      (wrapper) => wrapper.querySelector("input.filter-value").value.trim(),
+    );
+    if (!pending.length) {
+      return;
+    }
+    ev.preventDefault();
+    var firstProblem = null;
+    for (var wrapper of pending) {
+      var row = rowOf(wrapper);
+      var input = wrapper.querySelector("input.filter-value");
+      var option = filterRowColumnOption(row);
+      var table = (option && option.dataset.m2mTable) || "row";
+      var text = input.value.trim();
+      var match = null;
+      var message = null;
+      try {
+        match = await findM2MFilterMatch(wrapper.getAttribute("src"), text);
+      } catch (_error) {
+        message = "Could not search " + table + ", try again.";
+      }
+      if (match) {
+        addFilterPill(row, match.value, match.label);
+        input.value = "";
+      } else {
+        showFilterRowError(
+          row,
+          message ||
+            "No " +
+              table +
+              " matches “" +
+              text +
+              "”. Choose one of the suggestions.",
+        );
+        firstProblem = firstProblem || input;
+      }
+    }
+    if (firstProblem) {
+      firstProblem.focus();
+    } else {
+      form.submit();
+    }
+  });
+}
+
+/* The "Apply filters" button is quiet until the form differs from the
+   filters and sort order the page was loaded with. A row with no value
+   yet does not count, unless its operator takes none or the page was
+   loaded with it.
+
+   Once it differs the button also says how many rows the form would
+   return, "Apply filters · 78 rows", using /-/count. A count that fails or
+   times out leaves the button without one. */
+function filterFormState(manager, form, applied, withoutRow) {
+  var appliedRows = applied ? JSON.parse(applied)[0] : null;
+  var rows = filterRowsWithControls(manager)
+    .map((row) => {
+      var column = row.querySelector("select").value;
+      if (!column || row === withoutRow) {
+        return null;
+      }
+      var op = row.querySelector(".filter-op select").value;
+      var input = row.querySelector("input.filter-value");
+      var key = row.querySelector("input.filter-value-key");
+      var value = input ? input.value : "";
+      var pending = false;
+      if (op.indexOf("__") !== -1) {
+        // The operator has its value in it
+        value = "";
+      } else if (key) {
+        // Pills, and any text still to be looked up for its key when the
+        // form is submitted
+        pending = value.trim() !== "";
+        value = pending ? key.value + "\n" + value.trim() : key.value;
+      } else if (input && input.closest("datasette-autocomplete[multiple]")) {
+        value = tidyFilterValueList(value);
+      }
+      var state = JSON.stringify(
+        pending ? [column, op, value, true] : [column, op, value],
+      );
+      if (
+        value === "" &&
+        op.indexOf("__") === -1 &&
+        appliedRows &&
+        appliedRows.indexOf(state) === -1
+      ) {
+        return null;
+      }
+      return state;
+    })
+    .filter(Boolean)
+    .sort();
+  var sort = form.querySelector("select[name=_sort]");
+  var desc = form.querySelector("input[name=_sort_by_desc]");
+  var search = form.querySelector("input[name=_search]");
+  return JSON.stringify([
+    rows,
+    sort ? sort.value : "",
+    !!(desc && desc.checked),
+    search ? search.value.trim() : "",
+  ]);
+}
+
+// The query string the table page would have for this state of the form,
+// without its sort order, or null if that cannot be known yet. If lenient,
+// rows that are not finished are left out instead.
+function filterFormCountQuery(form, state, lenient) {
+  var params = new URLSearchParams();
+  new FormData(form).forEach((value, name) => {
+    if (
+      typeof value === "string" &&
+      value !== "" &&
+      name.indexOf("_filter_") !== 0 &&
+      name !== "_sort" &&
+      name !== "_sort_by_desc"
+    ) {
+      params.append(name, value);
+    }
+  });
+  var rows = JSON.parse(state)[0].map((row) => JSON.parse(row));
+  for (var row of rows) {
+    var column = row[0];
+    var op = row[1];
+    var value = row[2];
+    if (row[3]) {
+      if (!lenient) {
+        return null;
+      }
+      // The pills, without the text that is still being typed
+      value = value.split("\n")[0];
+    }
+    if (lenient && value === "" && op.indexOf("__") === -1) {
+      continue;
+    }
+    if (op.indexOf("__") !== -1) {
+      // "isnull__1" is the isnull operator and the value 1
+      value = op.slice(op.indexOf("__") + 2);
+      op = op.slice(0, op.indexOf("__"));
+    }
+    var bare =
+      op === "exact" &&
+      (column.indexOf(M2M_FILTER_PREFIX) === 0 ||
+        column.indexOf(REF_FILTER_PREFIX) === 0);
+    params.append(bare ? column : column + "__" + op, value);
+  }
+  return params.toString();
+}
+
+function initApplyFiltersState(manager) {
+  var form = document.querySelector("form.filters");
+  if (!form) {
+    return;
+  }
+  var applied = filterFormState(manager, form);
+  var submit = form.querySelector("input[type=submit]");
+  var label = submit ? submit.value : "";
+  var data = window._datasetteTableData || {};
+  var counted = null;
+  var countTimer = null;
+  var countId = 0;
+
+  function showCount(count) {
+    if (!submit) {
+      return;
+    }
+    submit.value =
+      count === null
+        ? label
+        : label +
+          " · " +
+          count.toLocaleString("en-US") +
+          (count === 1 ? " row" : " rows");
+  }
+
+  async function count(query, id) {
+    try {
+      var response = await fetch(data.tableUrl + "/-/count?" + query, {
+        method: "POST",
+        headers: { Accept: "application/json" },
+      });
+      var result = await response.json();
+      if (id === countId && response.ok && result.ok) {
+        showCount(result.count);
+      }
+    } catch (_error) {
+      // No count on the button
+    }
+  }
+
+  function update() {
+    var state = filterFormState(manager, form, applied);
+    var unchanged = state === applied;
+    form.classList.toggle("filters-unchanged", unchanged);
+    var query =
+      unchanged || !data.tableUrl ? null : filterFormCountQuery(form, state);
+    if (query === counted) {
+      return;
+    }
+    counted = query;
+    countId += 1;
+    window.clearTimeout(countTimer);
+    showCount(null);
+    if (query !== null) {
+      var id = countId;
+      countTimer = window.setTimeout(() => count(query, id), 300);
+    }
+  }
+  update();
+  // After the handlers that add, remove and rewrite rows
+  function later() {
+    window.setTimeout(update, 0);
+  }
+  [
+    "input",
+    "change",
+    "click",
+    "keyup",
+    "datasette-autocomplete-select",
+  ].forEach((type) => {
+    form.addEventListener(type, later);
+  });
+  // A page restored from the back/forward cache keeps what was typed
+  window.addEventListener("pageshow", later);
+}
+
 // Ensures Table UI is initialized only after the Manager is ready.
 document.addEventListener("datasette_init", function (evt) {
   const { detail: manager } = evt;
@@ -1898,6 +2586,8 @@ document.addEventListener("datasette_init", function (evt) {
   initM2MFilterRows(manager);
   addButtonsToFilterRows(manager);
   initAutocompleteForFilterValues(manager);
+  initFilterValues(manager);
+  initApplyFiltersState(manager);
 });
 
 function onTableColumnsReady() {

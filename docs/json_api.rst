@@ -51,8 +51,9 @@ Some JSON endpoints are **exempt** from this promise:
   :ref:`/-/tasks <JsonDataView_tasks>`,
   :ref:`/-/actions <JsonDataView_actions>`,
   the :ref:`permission debug endpoints <PermissionsDebugView>`
-  (``/-/allowed``, ``/-/rules``, ``/-/check``) and the
-  :ref:`table autocomplete endpoint <TableAutocompleteView>`.
+  (``/-/allowed``, ``/-/rules``, ``/-/check``), the
+  :ref:`table autocomplete endpoint <TableAutocompleteView>` and the
+  :ref:`column values endpoint <TableColumnValuesView>`.
 - Response keys explicitly labeled as unstable in this documentation, such
   as the ``"analysis"`` block returned by :ref:`execute-write <ExecuteWriteView>`
   and the ``debug`` and ``request`` extras.
@@ -389,7 +390,8 @@ Table JSON responses
 
 The available table extras are listed below.
 
-``count``
+.. json-extra:: table.count
+
     Total count of rows matching these filters (May execute additional queries.)
 
     ``GET /fixtures/facetable.json?_extra=count``
@@ -398,7 +400,8 @@ The available table extras are listed below.
 
         15
 
-``count_truncated``
+.. json-extra:: table.count_truncated
+
     True if the count hit Datasette's counting limit, meaning the real number of matching rows is at least the reported count. (May execute additional queries.)
 
     ``GET /fixtures/facetable.json?_extra=count,count_truncated``
@@ -407,7 +410,8 @@ The available table extras are listed below.
 
         false
 
-``count_sql``
+.. json-extra:: table.count_sql
+
     SQL query string used to calculate the total count for the current table view, including active filters.
 
     ``GET /fixtures/facetable.json?_size=0&_extra=count_sql``
@@ -416,7 +420,8 @@ The available table extras are listed below.
 
         "select count(*) from facetable "
 
-``facet_results``
+.. json-extra:: table.facet_results
+
     Results of facets calculated against this data. A dictionary with ``results`` and ``timed_out`` keys: ``results`` maps facet names to facet dictionaries with ``name``, ``type``, ``results`` and URL keys, and each facet result item includes ``value``, ``label``, ``count`` and ``toggle_url``. (May execute additional queries. See :ref:`facets` for details of how facets work.)
 
     Shape abbreviated from /fixtures/facetable.json?_facet=state&_extra=facet_results.
@@ -445,7 +450,8 @@ The available table extras are listed below.
           "timed_out": []
         }
 
-``facets_timed_out``
+.. json-extra:: table.facets_timed_out
+
     List of names of facet calculations that exceeded the facet time limit.
 
     ``GET /fixtures/facetable.json?_facet=state&_extra=facets_timed_out``
@@ -456,7 +462,8 @@ The available table extras are listed below.
 
         []
 
-``suggested_facets``
+.. json-extra:: table.suggested_facets
+
     Suggestions for facets that might return interesting results. Each item is a dictionary with ``name`` and ``toggle_url`` keys, and may include extra keys such as ``type`` or ``label`` depending on the facet class. (May execute additional queries. Suggestions are controlled by the :ref:`setting_suggest_facets` setting.)
 
     Shape abbreviated from /fixtures/facetable.json?_extra=suggested_facets.
@@ -470,7 +477,8 @@ The available table extras are listed below.
           }
         ]
 
-``human_description_en``
+.. json-extra:: table.human_description_en
+
     Human-readable description of the filters
 
     ``GET /fixtures/facetable.json?state=CA&_sort=pk&_extra=human_description_en``
@@ -479,7 +487,8 @@ The available table extras are listed below.
 
         "where state = \"CA\" sorted by pk"
 
-``columns``
+.. json-extra:: table.columns
+
     List of column names returned by this table, row or query.
 
     ``GET /fixtures/facetable.json?_extra=columns``
@@ -500,7 +509,8 @@ The available table extras are listed below.
           "n"
         ]
 
-``all_columns``
+.. json-extra:: table.all_columns
+
     List of all column names in the table, regardless of ``_col=`` or ``_nocol=`` filtering.
 
     ``GET /fixtures/facetable.json?_col=pk&_extra=all_columns``
@@ -521,7 +531,8 @@ The available table extras are listed below.
           "n"
         ]
 
-``primary_keys``
+.. json-extra:: table.primary_keys
+
     List of primary key column names for this table, or an empty list if the table has no explicit primary key.
 
     ``GET /fixtures/facetable.json?_extra=primary_keys``
@@ -532,7 +543,8 @@ The available table extras are listed below.
           "pk"
         ]
 
-``row_paths``
+.. json-extra:: table.row_paths
+
     The path of each row in ``rows``, in the same order: the part of its row page URL after the table, such as ``3`` for ``/fixtures/facetable/3``. A path is the row's primary key values, tilde-encoded and joined with commas, or its ``rowid`` for a table with no primary key, and ``null`` for a row with a ``null`` primary key, which has no row page. The whole extra is ``null`` for views.
 
     ``GET /fixtures/compound_primary_key.json?_extra=row_paths``
@@ -545,7 +557,8 @@ The available table extras are listed below.
           "d,e"
         ]
 
-``column_details``
+.. json-extra:: table.column_details
+
     SQLite schema details for columns in this table. The dictionary maps column names to objects describing the schema for each column. (Each object has ``type`` as the declared type string returned by SQLite, or ``""`` if no type was declared; ``sqlite_type`` as the normalized SQLite affinity, one of ``TEXT``, ``INTEGER``, ``REAL``, ``BLOB`` or ``NUMERIC``; ``notnull`` as a boolean; ``default`` as the raw SQL default expression string, such as ``"42"``, ``"'hello'"`` or ``"datetime('now')"``, or ``null`` if there is no default; ``is_pk`` as a boolean; ``pk_position`` as the integer primary key position reported by SQLite, or ``0`` for columns that are not part of the primary key; and ``hidden`` as the integer value reported by SQLite's ``PRAGMA table_xinfo``. ``hidden`` is ``0`` for normal columns, ``1`` for hidden virtual table columns, ``2`` for virtual generated columns and ``3`` for stored generated columns.)
 
     ``GET /fixtures/binary_data.json?_size=0&_extra=column_details``
@@ -564,7 +577,8 @@ The available table extras are listed below.
           }
         }
 
-``display_columns``
+.. json-extra:: table.display_columns
+
     Column metadata used by the HTML table display. Each item includes ``name``, ``sortable``, ``is_pk``, ``type``, ``notnull``, ``description``, ``column_type``, ``column_type_config`` and ``has_fks`` keys. ``has_fks`` is true when at least one cell in the column is displayed as a link to a foreign key row.
 
     Shape abbreviated from /fixtures/facetable.json?_size=1&_extra=display_columns.
@@ -591,7 +605,8 @@ The available table extras are listed below.
           }
         ]
 
-``render_cell``
+.. json-extra:: table.render_cell
+
     Rendered HTML for each cell using the render_cell plugin hook (See the :ref:`render_cell() plugin hook <plugin_hook_render_cell>` documentation.)
 
     The ``render_cell`` array has one item per row, in the same order as the ``rows`` array. Each object is keyed by column name. Only columns whose rendered value differs from the default are included.
@@ -617,7 +632,8 @@ The available table extras are listed below.
           ]
         }
 
-``debug``
+.. json-extra:: table.debug
+
     Extra debug information dictionary. This is intended for development only and its shape is not part of the stable template contract. (The contents of this block are not a stable part of the Datasette API and may change without warning.)
 
     ``GET /fixtures/facetable.json?_extra=debug``
@@ -635,7 +651,8 @@ The available table extras are listed below.
           "nosuggest": null
         }
 
-``request``
+.. json-extra:: table.request
+
     Dictionary with request details: ``url``, ``path``, ``full_path``, ``host`` and ``args`` where ``args`` maps query string parameter names to their values.
 
     ``GET /fixtures/facetable.json?_extra=request``
@@ -654,7 +671,8 @@ The available table extras are listed below.
           }
         }
 
-``query``
+.. json-extra:: table.query
+
     Details of the underlying SQL query as a dictionary with ``sql`` and ``params`` keys.
 
     ``GET /fixtures/facetable.json?_size=1&_extra=query``
@@ -666,7 +684,8 @@ The available table extras are listed below.
           "params": {}
         }
 
-``column_types``
+.. json-extra:: table.column_types
+
     Column type assignments for this table. A dictionary mapping column names to ``{"type": type_name, "config": config}`` dictionaries. (An empty object if no column types have been assigned. Column types can be assigned in :ref:`configuration <table_configuration_column_types>` or using the :ref:`set column type API <TableSetColumnTypeView>`.)
 
     ``GET /fixtures/facetable.json?_size=0&_extra=column_types``
@@ -682,7 +701,8 @@ The available table extras are listed below.
           }
         }
 
-``set_column_type_ui``
+.. json-extra:: table.set_column_type_ui
+
     Information needed to build an interface for assigning column types, or ``None`` if unavailable. When present it has ``path`` and ``columns`` keys; ``columns`` maps column names to ``current`` and ``options`` values. (``null`` unless the current actor is allowed to use the :ref:`set column type API <TableSetColumnTypeView>` for this table.)
 
     Shape abbreviated to two columns, as seen by an actor with ``set-column-type`` permission. ``current`` is the column type currently assigned to each column and ``options`` lists the types that could be assigned to it.
@@ -732,7 +752,8 @@ The available table extras are listed below.
           }
         }
 
-``set_label_column_ui``
+.. json-extra:: table.set_label_column_ui
+
     Information needed to build an interface for setting the table's :ref:`label column <table_configuration_label_column>`, or ``None`` if unavailable. (``null`` unless the current actor is allowed to use the :ref:`set label column API <TableSetLabelColumnView>` for this table.)
 
     Shape abbreviated to five columns, as seen by an actor with ``set-label-column`` permission. ``saved`` is the label column or template saved with the API, ``configured`` is the ``label_column`` table configuration, ``detected`` is the label column Datasette detects. ``default`` is the label the table uses without a saved one, from its configuration if that can be used, otherwise the detected label column. ``current`` is the label in use.
@@ -763,7 +784,8 @@ The available table extras are listed below.
           ]
         }
 
-``metadata``
+.. json-extra:: table.metadata
+
     Metadata dictionary for the table, database or stored query. Table and row metadata include a ``columns`` dictionary mapping column names to descriptions; stored query metadata returns the stored query configuration. (See :ref:`metadata` for how to attach metadata to tables.)
 
     ``GET /fixtures/facetable.json?_extra=metadata``
@@ -779,7 +801,8 @@ The available table extras are listed below.
           }
         }
 
-``extras``
+.. json-extra:: table.extras
+
     List of ``?_extra=`` blocks that can be used on this page. Each item has ``name``, ``description``, ``toggle_url`` and ``selected`` keys.
 
     Shape abbreviated from /fixtures/facetable.json?_extra=extras - the full response lists every extra described on this page. ``toggle_url`` is the current URL with that extra added or removed, and ``selected`` is ``true`` for extras included in the current request.
@@ -801,7 +824,8 @@ The available table extras are listed below.
           }
         ]
 
-``database``
+.. json-extra:: table.database
+
     Database name
 
     ``GET /fixtures/facetable.json?_extra=database``
@@ -810,7 +834,8 @@ The available table extras are listed below.
 
         "fixtures"
 
-``table``
+.. json-extra:: table.table
+
     Table name
 
     ``GET /fixtures/facetable.json?_extra=table``
@@ -819,7 +844,8 @@ The available table extras are listed below.
 
         "facetable"
 
-``database_color``
+.. json-extra:: table.database_color
+
     Color assigned to the database (A six character hex color, without the leading ``#``, derived from a hash of the database name and used in the Datasette interface.)
 
     ``GET /fixtures/facetable.json?_extra=database_color``
@@ -828,7 +854,8 @@ The available table extras are listed below.
 
         "9403e5"
 
-``renderers``
+.. json-extra:: table.renderers
+
     Dictionary mapping output format names such as ``json`` or plugin-provided renderer names to URLs for this data in that format.
 
     ``GET /fixtures/facetable.json?_extra=renderers``
@@ -843,7 +870,8 @@ The available table extras are listed below.
           "csv": "/fixtures/facetable.csv?_extra=renderers&_labels=on"
         }
 
-``custom_table_templates``
+.. json-extra:: table.custom_table_templates
+
     List of custom template names considered for rendering table rows, in lookup order. (The first template in this list that exists will be used to render the table on the HTML version of this page. See :ref:`customization_custom_templates`.)
 
     ``GET /fixtures/facetable.json?_extra=custom_table_templates``
@@ -856,7 +884,8 @@ The available table extras are listed below.
           "_table.html"
         ]
 
-``sorted_facet_results``
+.. json-extra:: table.sorted_facet_results
+
     Facet result dictionaries sorted for display. Each item has the same shape as an entry from ``facet_results['results']``. (The same data as ``facet_results``, as a list in the order used by the HTML interface: facets from :ref:`facet configuration <facets_metadata>` first, then other facets ordered by their number of results.)
 
     ``GET /fixtures/facetable.json?_facet=state&_extra=sorted_facet_results``
@@ -896,7 +925,8 @@ The available table extras are listed below.
           }
         ]
 
-``table_definition``
+.. json-extra:: table.table_definition
+
     SQL definition for this table
 
     ``GET /fixtures/facetable.json?_extra=table_definition``
@@ -905,7 +935,8 @@ The available table extras are listed below.
 
         "CREATE TABLE facetable (\n    pk integer primary key,\n    created text,\n    planet_int integer,\n    on_earth integer,\n    state text,\n    _city_id integer,\n    _neighborhood text,\n    tags text,\n    complex_array text,\n    distinct_some_null,\n    n text,\n    FOREIGN KEY (\"_city_id\") REFERENCES [facet_cities](id)\n);"
 
-``view_definition``
+.. json-extra:: table.view_definition
+
     SQL definition for this view
 
     ``GET /fixtures/simple_view.json?_extra=view_definition``
@@ -914,7 +945,8 @@ The available table extras are listed below.
 
         "CREATE VIEW simple_view AS\n    SELECT content, upper(content) AS upper_content FROM simple_primary_key;"
 
-``is_view``
+.. json-extra:: table.is_view
+
     Whether this resource is a view instead of a table
 
     ``GET /fixtures/simple_view.json?_extra=is_view``
@@ -923,7 +955,8 @@ The available table extras are listed below.
 
         true
 
-``private``
+.. json-extra:: table.private
+
     Whether this resource is private to the current actor (``true`` if the current actor can see this resource but an anonymous user could not. See :ref:`authentication_permissions`.)
 
     ``GET /fixtures/facetable.json?_extra=private``
@@ -932,7 +965,8 @@ The available table extras are listed below.
 
         false
 
-``expandable_columns``
+.. json-extra:: table.expandable_columns
+
     List of foreign key columns that can be expanded with labels. Each item is a ``(foreign_key, label_column)`` pair where ``foreign_key`` is the SQLite foreign key dictionary and ``label_column`` is the label column in the referenced table, its label template if the label combines several columns, or ``None``. (See :ref:`expand_foreign_keys` for how to expand these labels.)
 
     ``GET /fixtures/facetable.json?_extra=expandable_columns``
@@ -952,7 +986,8 @@ The available table extras are listed below.
           ]
         ]
 
-``expanded_columns``
+.. json-extra:: table.expanded_columns
+
     List of foreign key columns that have been expanded with labels on this page, using ``?_labels=on`` or ``?_label=column``. Values in those columns are returned as ``{"value": ..., "label": ...}`` objects. (See :ref:`expand_foreign_keys` for how to expand these labels.)
 
     ``GET /fixtures/facetable.json?_labels=on&_extra=expanded_columns``
@@ -963,7 +998,8 @@ The available table extras are listed below.
           "_city_id"
         ]
 
-``form_hidden_args``
+.. json-extra:: table.form_hidden_args
+
     List of ``(name, value)`` pairs for hidden form fields used by the HTML table interface to preserve current query string options.
 
     ``GET /fixtures/facetable.json?_facet=state&_size=1&_extra=form_hidden_args``
@@ -985,7 +1021,8 @@ The available table extras are listed below.
           ]
         ]
 
-``m2m``
+.. json-extra:: table.m2m
+
     Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to a description of it, such as its ``junction`` table, related ``table``, ``extra_columns`` and the actor's ``can_add`` and ``can_remove`` permissions, plus ``rows`` mapping each row path to its ``total`` and up to ``?_m2m_size=`` related ``items``. Each item has ``links``, one for each junction table row, with its ``path``, ``url`` and the values of its extra columns as ``through``, text cut to 100 characters unless ``?_m2m_truncate=0``. See the many-to-many relationships section below. (May execute additional queries.)
 
     ``GET /fixtures/roadside_attractions.json?_extra=m2m&_size=1``
@@ -1044,7 +1081,8 @@ The available table extras are listed below.
           }
         }
 
-``m2m_through``
+.. json-extra:: table.m2m_through
+
     When the table is filtered by exactly one ``?_m2m.J=value`` filter, the junction table rows that link each row to that value, with the values of the junction table's extra columns, such as a ``role``. ``relationship`` is the name of the relationship, ``J``, and ``rows`` maps the path of each row on the page to its ``links``, using the same row paths as the ``m2m`` extra. ``links`` is a list with one entry for each junction table row, with its ``path``, ``url`` and extra column values as ``through``. A junction table that can link the same pair of rows more than once lists up to 10 of them, with ``links_truncated`` set to ``true`` if there are more. This extra is ``null`` without exactly one ``?_m2m.J=value`` filter, or if the junction table has no extra columns. If reading the links runs out of the ``relationship_time_limit_ms`` that the request's relationships share, or fails, or SQLite lacks its JSON functions, it is ``{}`` and the response has an ``m2m_through_error`` message. (May execute additional queries.)
 
     Shape abbreviated from /m2m/people.json?_m2m.movie_actors=1&_extra=m2m_through.
@@ -1076,7 +1114,8 @@ Row JSON responses
 
 The following extras are available for row JSON responses.
 
-``columns``
+.. json-extra:: row.columns
+
     List of column names returned by this table, row or query.
 
     ``GET /fixtures/simple_primary_key/1.json?_extra=columns``
@@ -1088,7 +1127,8 @@ The following extras are available for row JSON responses.
           "content"
         ]
 
-``primary_keys``
+.. json-extra:: row.primary_keys
+
     List of primary key column names for this table, or an empty list if the table has no explicit primary key.
 
     ``GET /fixtures/simple_primary_key/1.json?_extra=primary_keys``
@@ -1099,7 +1139,8 @@ The following extras are available for row JSON responses.
           "id"
         ]
 
-``column_details``
+.. json-extra:: row.column_details
+
     SQLite schema details for columns in this table. The dictionary maps column names to objects describing the schema for each column. (Each object has ``type`` as the declared type string returned by SQLite, or ``""`` if no type was declared; ``sqlite_type`` as the normalized SQLite affinity, one of ``TEXT``, ``INTEGER``, ``REAL``, ``BLOB`` or ``NUMERIC``; ``notnull`` as a boolean; ``default`` as the raw SQL default expression string, such as ``"42"``, ``"'hello'"`` or ``"datetime('now')"``, or ``null`` if there is no default; ``is_pk`` as a boolean; ``pk_position`` as the integer primary key position reported by SQLite, or ``0`` for columns that are not part of the primary key; and ``hidden`` as the integer value reported by SQLite's ``PRAGMA table_xinfo``. ``hidden`` is ``0`` for normal columns, ``1`` for hidden virtual table columns, ``2`` for virtual generated columns and ``3`` for stored generated columns.)
 
     ``GET /fixtures/binary_data/1.json?_extra=column_details``
@@ -1118,7 +1159,8 @@ The following extras are available for row JSON responses.
           }
         }
 
-``render_cell``
+.. json-extra:: row.render_cell
+
     Rendered HTML for each cell using the render_cell plugin hook (See the :ref:`render_cell() plugin hook <plugin_hook_render_cell>` documentation.)
 
     The ``render_cell`` object is keyed by column name. Only columns whose rendered value differs from the default are included. If a ``?_shape=`` is specified ``render_cell`` is instead a list with one item, matching the ``rows`` list.
@@ -1135,7 +1177,8 @@ The following extras are available for row JSON responses.
           }
         }
 
-``debug``
+.. json-extra:: row.debug
+
     Extra debug information dictionary. This is intended for development only and its shape is not part of the stable template contract. (The contents of this block are not a stable part of the Datasette API and may change without warning.)
 
     ``GET /fixtures/simple_primary_key/1.json?_extra=debug``
@@ -1164,7 +1207,8 @@ The following extras are available for row JSON responses.
           }
         }
 
-``request``
+.. json-extra:: row.request
+
     Dictionary with request details: ``url``, ``path``, ``full_path``, ``host`` and ``args`` where ``args`` maps query string parameter names to their values.
 
     ``GET /fixtures/simple_primary_key/1.json?_extra=request``
@@ -1183,7 +1227,8 @@ The following extras are available for row JSON responses.
           }
         }
 
-``query``
+.. json-extra:: row.query
+
     Details of the underlying SQL query as a dictionary with ``sql`` and ``params`` keys.
 
     ``GET /fixtures/simple_primary_key/1.json?_extra=query``
@@ -1197,7 +1242,8 @@ The following extras are available for row JSON responses.
           }
         }
 
-``column_types``
+.. json-extra:: row.column_types
+
     Column type assignments for this table. A dictionary mapping column names to ``{"type": type_name, "config": config}`` dictionaries. (An empty object if no column types have been assigned. Column types can be assigned in :ref:`configuration <table_configuration_column_types>` or using the :ref:`set column type API <TableSetColumnTypeView>`.)
 
     ``GET /fixtures/facetable/1.json?_extra=column_types``
@@ -1213,7 +1259,8 @@ The following extras are available for row JSON responses.
           }
         }
 
-``metadata``
+.. json-extra:: row.metadata
+
     Metadata dictionary for the table, database or stored query. Table and row metadata include a ``columns`` dictionary mapping column names to descriptions; stored query metadata returns the stored query configuration. (See :ref:`metadata` for how to attach metadata to tables.)
 
     ``GET /fixtures/simple_primary_key/1.json?_extra=metadata``
@@ -1226,7 +1273,8 @@ The following extras are available for row JSON responses.
           "columns": {}
         }
 
-``extras``
+.. json-extra:: row.extras
+
     List of ``?_extra=`` blocks that can be used on this page. Each item has ``name``, ``description``, ``toggle_url`` and ``selected`` keys.
 
     Shape abbreviated from /fixtures/facetable.json?_extra=extras - the full response lists every extra described on this page. ``toggle_url`` is the current URL with that extra added or removed, and ``selected`` is ``true`` for extras included in the current request.
@@ -1248,7 +1296,8 @@ The following extras are available for row JSON responses.
           }
         ]
 
-``database``
+.. json-extra:: row.database
+
     Database name
 
     ``GET /fixtures/simple_primary_key/1.json?_extra=database``
@@ -1257,7 +1306,8 @@ The following extras are available for row JSON responses.
 
         "fixtures"
 
-``table``
+.. json-extra:: row.table
+
     Table name
 
     ``GET /fixtures/simple_primary_key/1.json?_extra=table``
@@ -1266,7 +1316,8 @@ The following extras are available for row JSON responses.
 
         "simple_primary_key"
 
-``database_color``
+.. json-extra:: row.database_color
+
     Color assigned to the database (A six character hex color, without the leading ``#``, derived from a hash of the database name and used in the Datasette interface.)
 
     ``GET /fixtures/simple_primary_key/1.json?_extra=database_color``
@@ -1275,7 +1326,8 @@ The following extras are available for row JSON responses.
 
         "9403e5"
 
-``private``
+.. json-extra:: row.private
+
     Whether this resource is private to the current actor (``true`` if the current actor can see this resource but an anonymous user could not. See :ref:`authentication_permissions`.)
 
     ``GET /fixtures/simple_primary_key/1.json?_extra=private``
@@ -1284,7 +1336,8 @@ The following extras are available for row JSON responses.
 
         false
 
-``foreign_key_tables``
+.. json-extra:: row.foreign_key_tables
+
     List of tables that link to this row using foreign keys. Each item includes the foreign key fields plus ``count`` for matching rows, ``count_capped`` and ``link`` for the filtered table URL. Each ``count`` stops at 10,000, with ``count_capped`` set to ``true`` if there are more. The counts are subject to the :ref:`setting_facet_time_limit_ms` time limit: if that is exceeded every ``count`` is ``null``. (May execute additional queries.)
 
     ``GET /fixtures/simple_primary_key/1.json?_extra=foreign_key_tables``
@@ -1336,7 +1389,8 @@ The following extras are available for row JSON responses.
           }
         ]
 
-``foreign_key_details``
+.. json-extra:: row.foreign_key_details
+
     Details of each foreign key that references this row, one item for each item in ``foreign_key_tables`` and in the same order, without the counts. Each item has the foreign key fields, the ``reference`` name to pass to the row delete API's ``clear_references``, such as ``reviews.user_id``, which is not tilde-encoded and is matched as a whole string, so pass it back exactly as given, the foreign key's ``on_delete`` action from the schema (``NO ACTION`` unless one is declared), ``can_clear`` and ``cannot_clear_reason``: ``not nullable``, ``part of primary key``, ``permission`` (no ``update-row`` on that table) or ``immutable``, or ``null`` if it can be cleared. ``junction`` is ``true`` if the other table is the junction table of a many-to-many relationship of this table, through that foreign key, whose links the row delete API's ``delete_m2m`` can delete: a junction table whose links can be edited, or a relationship listed in the ``m2m`` configuration. This does not depend on whether the ``m2m`` configuration shows the relationship, or on SQLite's JSON functions. Those items also have the relationship name for ``delete_m2m`` as ``m2m``, the related table as ``m2m_table``, the junction table's foreign key to it as ``m2m_column``, ``junction_kind`` and ``can_remove``, whether the actor can delete the junction table's rows. For other items ``junction`` is ``false`` and those keys are ``null``. ``junction_unknown`` is ``true`` for every item if working out which tables are junction tables failed, in which case the error is logged and every ``junction`` is ``false``, even for a junction table, and ``false`` otherwise. Used by the row delete dialog, with ``foreign_key_tables``, to say what refers to the row.
 
     ``GET /fixtures/simple_primary_key/1.json?_extra=foreign_key_details``
@@ -1426,7 +1480,8 @@ The following extras are available for row JSON responses.
           }
         ]
 
-``m2m``
+.. json-extra:: row.m2m
+
     Many-to-many relationships for the rows on this page, through junction tables. Maps each relationship name to a description of it, such as its ``junction`` table, related ``table``, ``extra_columns`` and the actor's ``can_add`` and ``can_remove`` permissions, plus ``rows`` mapping each row path to its ``total`` and up to ``?_m2m_size=`` related ``items``. Each item has ``links``, one for each junction table row, with its ``path``, ``url`` and the values of its extra columns as ``through``, text cut to 100 characters unless ``?_m2m_truncate=0``. See the many-to-many relationships section below. (May execute additional queries.)
 
     ``GET /fixtures/roadside_attractions/4.json?_extra=m2m``
@@ -1503,7 +1558,8 @@ Query JSON responses
 
 The following extras are available for arbitrary SQL query responses and stored, named query responses.
 
-``columns``
+.. json-extra:: query.columns
+
     List of column names returned by this table, row or query.
 
     ``GET /fixtures/-/query.json?sql=select+1+as+one&_extra=columns``
@@ -1514,7 +1570,8 @@ The following extras are available for arbitrary SQL query responses and stored,
           "one"
         ]
 
-``render_cell``
+.. json-extra:: query.render_cell
+
     Rendered HTML for each cell using the render_cell plugin hook (See the :ref:`render_cell() plugin hook <plugin_hook_render_cell>` documentation.)
 
     The ``render_cell`` array has one item per query result row, in the same order as the ``rows`` array. Each object is keyed by column name. Only columns whose rendered value differs from the default are included.
@@ -1534,7 +1591,8 @@ The following extras are available for arbitrary SQL query responses and stored,
           ]
         }
 
-``debug``
+.. json-extra:: query.debug
+
     Extra debug information dictionary. This is intended for development only and its shape is not part of the stable template contract. (The contents of this block are not a stable part of the Datasette API and may change without warning.)
 
     ``GET /fixtures/-/query.json?sql=select+1+as+one&_extra=debug``
@@ -1548,7 +1606,8 @@ The following extras are available for arbitrary SQL query responses and stored,
           }
         }
 
-``request``
+.. json-extra:: query.request
+
     Dictionary with request details: ``url``, ``path``, ``full_path``, ``host`` and ``args`` where ``args`` maps query string parameter names to their values.
 
     ``GET /fixtures/-/query.json?sql=select+1+as+one&_extra=request``
@@ -1570,7 +1629,8 @@ The following extras are available for arbitrary SQL query responses and stored,
           }
         }
 
-``query``
+.. json-extra:: query.query
+
     Details of the underlying SQL query as a dictionary with ``sql`` and ``params`` keys.
 
     ``GET /fixtures/-/query.json?sql=select+1+as+one&_extra=query``
@@ -1593,7 +1653,8 @@ The following extras are available for arbitrary SQL query responses and stored,
           }
         }
 
-``metadata``
+.. json-extra:: query.metadata
+
     Metadata dictionary for the table, database or stored query. Table and row metadata include a ``columns`` dictionary mapping column names to descriptions; stored query metadata returns the stored query configuration. (See :ref:`metadata` for how to attach metadata to tables.)
 
     ``GET /fixtures/neighborhood_search.json?text=town&_extra=metadata``
@@ -1623,7 +1684,8 @@ The following extras are available for arbitrary SQL query responses and stored,
           "on_error_redirect": null
         }
 
-``extras``
+.. json-extra:: query.extras
+
     List of ``?_extra=`` blocks that can be used on this page. Each item has ``name``, ``description``, ``toggle_url`` and ``selected`` keys.
 
     Shape abbreviated from /fixtures/facetable.json?_extra=extras - the full response lists every extra described on this page. ``toggle_url`` is the current URL with that extra added or removed, and ``selected`` is ``true`` for extras included in the current request.
@@ -1645,7 +1707,8 @@ The following extras are available for arbitrary SQL query responses and stored,
           }
         ]
 
-``database``
+.. json-extra:: query.database
+
     Database name
 
     ``GET /fixtures/-/query.json?sql=select+1+as+one&_extra=database``
@@ -1654,7 +1717,8 @@ The following extras are available for arbitrary SQL query responses and stored,
 
         "fixtures"
 
-``database_color``
+.. json-extra:: query.database_color
+
     Color assigned to the database (A six character hex color, without the leading ``#``, derived from a hash of the database name and used in the Datasette interface.)
 
     ``GET /fixtures/-/query.json?sql=select+1+as+one&_extra=database_color``
@@ -1663,7 +1727,8 @@ The following extras are available for arbitrary SQL query responses and stored,
 
         "9403e5"
 
-``private``
+.. json-extra:: query.private
+
     Whether this resource is private to the current actor (``true`` if the current actor can see this resource but an anonymous user could not. See :ref:`authentication_permissions`.)
 
     ``GET /fixtures/-/query.json?sql=select+1+as+one&_extra=private``
@@ -2077,6 +2142,81 @@ The initial search runs with a 500ms time limit. If that query times out,
 Datasette falls back to a prefix match against the first primary key column so
 SQLite can use the primary key index.
 
+.. _TableColumnValuesView:
+
+Column values
+-------------
+
+The ``/<database>/<table>/-/column-values`` endpoint returns the distinct values
+of one column of a table or view, with the number of rows that have each value.
+The filter form on the table page uses it to suggest values for a filter.
+
+::
+
+    GET /<database>/<table>/-/column-values?column=category
+    GET /<database>/<table>/-/column-values?column=category&q=search
+
+The ``column`` parameter is required and must be a column of the table,
+otherwise the endpoint returns a ``400`` error. It needs the same
+:ref:`actions_view_table` permission as the table itself.
+
+Without ``q``, the endpoint returns every value of the column, most common
+first, provided the column has no more than :ref:`setting_default_facet_size`
+distinct values. A column with more values than that returns an empty
+``"values"`` list and ``"truncated": true``.
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "column": "category",
+        "values": [
+            {
+                "value": "Graffiti",
+                "count": 16152
+            },
+            {
+                "value": "Pothole",
+                "count": 13227
+            }
+        ],
+        "truncated": false,
+        "timed_out": false
+    }
+
+With ``q``, the endpoint returns up to 10 values that contain that text,
+whatever the number of distinct values in the column. Values that start with
+the text come first, then the most common. ``"truncated"`` is ``true`` if more
+than 10 values matched.
+
+Null values, empty strings and binary values are never returned.
+
+One or more ``value`` parameters ask for the number of rows that have each of
+those values instead, up to 100 of them. They are returned in the order they
+were asked for, with a ``"count"`` of ``0`` for a value that no row has. The
+filter form uses this to show how many rows point at each row it suggests for a
+foreign key column.
+
+::
+
+    GET /<database>/<table>/-/column-values?column=agency_id&value=1&value=2
+
+If that takes longer than the time limit every ``"count"`` is ``null`` and
+``"timed_out"`` is ``true``.
+
+Any other query string arguments filter the rows that are counted and searched,
+in the same way as they filter :ref:`the table <table_arguments>`:
+``?column=category&agency_id=2`` returns the categories of the rows with that
+``agency_id``. The filter form sends its other filters, so the counts beside
+its suggestions are of the rows those filters leave. To filter by a column
+that is itself called ``column``, ``q`` or ``value``, use the ``__exact`` form,
+such as ``?column=category&value__exact=3``.
+
+Each query runs with a 500ms time limit. If counting the rows for each value
+takes longer than that the values are returned with a ``"count"`` of ``null``,
+and a search then only returns values that start with ``q``. If that takes too
+long as well, ``"values"`` is empty and ``"timed_out"`` is ``true``.
+
 .. _table_arguments:
 
 Table arguments
@@ -2263,6 +2403,24 @@ Special table arguments
     The names used by these filters are the same :ref:`relationship names <many_to_many_names>` that Datasette uses when it shows :ref:`many-to-many relationships <many_to_many>` on table and row pages, and the "N total" links on those pages use these filters.
 
     This replaces the ``?_through={json}`` parameter from earlier releases. For now a table URL with ``?_through={"table": "TABLE", "column": "COLUMN", "value": "value"}`` redirects to the same URL with ``?_m2m.TABLE.COLUMN=value`` in its place, see the :ref:`upgrade guide <upgrade_guide_v1_through>`. This redirect will be removed in a later release.
+
+.. _json_api_table_ref:
+
+``?_ref.TABLE.COLUMN=1``
+    Filter rows by whether another table has rows that point at them. ``TABLE`` is a table with a foreign key column ``COLUMN`` that references the primary key of the current table.
+
+    * ``?_ref.TABLE.COLUMN=1``: rows that at least one row of ``TABLE`` points at.
+    * ``?_ref.TABLE.COLUMN=0``: rows that no row of ``TABLE`` points at.
+
+    For example, if ``requests`` has an ``agency_id`` foreign key to ``agencies``, ``/city/agencies?_ref.requests.agency_id=0`` shows the agencies that have no requests.
+
+    Any other value is a ``400`` error. ``?_ref.TABLE.COLUMN__exact=1`` means the same as ``?_ref.TABLE.COLUMN=1``.
+
+    The filter form on the HTML table page lists these foreign keys in its column menu as "Tables that link here", with the operators "has any" and "has none".
+
+    These are the same foreign keys that the table page can show as a column listing the rows that point at each row. The current table must have a single-column primary key, the foreign key must be a single column that references it, that column must have an index and the actor must have permission to view ``TABLE``. Anything else is a ``400`` error, including a table the actor cannot view. Like those columns, these filters need SQLite's :ref:`JSON functions <many_to_many_json>`.
+
+    Table and column names that contain a full stop must be :ref:`tilde encoded <internals_tilde_encoding>`, so ``.`` is written as ``~2E``.
 
 ``?_next=TOKEN``
     Pagination by continuation token - pass the token that was returned in the

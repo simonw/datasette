@@ -35,6 +35,8 @@ async () => {
     await micropip.install('httpx==0.23')
     # To avoid 'from typing_extensions import deprecated' error:
     await micropip.install('typing-extensions>=4.12.2')
+    # python-multipart 0.0.33+ needs Python 3.11, Pyodide 0.20.0 is Python 3.10:
+    await micropip.install('python-multipart<0.0.33')
     await micropip.install('http://localhost:8529/$wheel')
     import ssl
     import setuptools

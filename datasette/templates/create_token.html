@@ -2,122 +2,697 @@
 
 {% block title %}Create an API token{% endblock %}
 
+{% macro action_checks(prefix, names, scope_names=None, kind="instance", label="All databases and tables", kind_label="", parent="") %}
+  <div class="action-checks" data-scope="{{ prefix[:-1] }}" data-kind="{{ kind }}" data-label="{{ label }}" data-kind-label="{{ kind_label }}" data-parent="{{ parent }}">
+    {% for action in actions if action.name in names and (not scope_names or action.scope in scope_names) %}
+    {% set name = prefix ~ action.name %}
+    <label title="{{ action.name }}"><input type="checkbox" name="{{ name }}"{% if form.get(name) %} checked{% endif %}> {{ action.description or action.name }}</label>
+    {% endfor %}
+  </div>
+{% endmacro %}
+
 {% block extra_head %}
-<style type="text/css">
-#restrict-permissions label {
-  display: inline;
-  width: 90%;
+<script src="{{ static('autocomplete.js') }}" defer></script>
+<style>
+.create-token { max-width: 52rem; }
+.create-token [hidden] { display: none !important; }
+.create-token .page-intro { margin-bottom: 1.5rem; }
+.create-token .hint { font-size: 0.85rem; color: #555; margin: 0.3rem 0 0; }
+.create-token .field { display: grid; grid-template-columns: 8.5rem 1fr; gap: 1.1rem 1rem; align-items: start; margin: 0.9rem 0; }
+.create-token .field > .field-label { padding-top: 0.15rem; font-size: 0.9rem; color: #333; }
+.create-token .choices { display: flex; flex-direction: column; gap: 0.45rem; }
+.create-token .choices label { font-size: 0.95rem; font-weight: normal; }
+.create-token .choice-row { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.create-token input[type=radio], .create-token input[type=checkbox] { accent-color: var(--accent, #1a56db); }
+.create-token input.expire-duration { box-sizing: border-box; width: 4.5rem; height: 2.125rem; border: 1px solid #bfccd9; border-radius: 5px; padding: 0 0.5rem; font-family: inherit; font-size: 0.875rem; }
+.create-token input.expire-duration:focus { border-color: var(--accent, #1a56db); box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14); outline: none; }
+
+/* Selects match Datasette's table filter form (.select-wrapper select) */
+.create-token select {
+    box-sizing: border-box;
+    height: 2.125rem;
+    max-width: 100%;
+    border: 1px solid #bfccd9;
+    border-radius: 5px;
+    appearance: none;
+    -webkit-appearance: none;
+    background: #fff url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%23444' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>") no-repeat right 10px center / 10px 6px;
+    color: inherit;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 0.875rem;
+    line-height: 1.25;
+    padding: 7px 28px 7px 9px;
+}
+.create-token select:focus { border-color: var(--accent, #1a56db); box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14); outline: none; }
+.create-token datasette-autocomplete.scope-search { display: block; position: relative; max-width: 24rem; }
+.create-token .scope-search input { box-sizing: border-box; width: 100%; height: 2.125rem; border: 1px dashed #bfccd9; border-radius: 5px; padding: 0 9px; font-family: inherit; font-size: 0.875rem; background: #fff; }
+.create-token .scope-search input:focus { border-style: solid; border-color: var(--accent, #1a56db); box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14); outline: none; }
+
+/* The restrictions: one row per database, table or query */
+.create-token .restrictions { margin-top: 0.7rem; }
+.create-token ul.scopes { list-style: none; margin: 0 0 0.7rem; padding: 0; border-top: 1px solid #ddd; }
+.create-token li.scope { padding: 0.6rem 0.2rem 0.7rem; border-bottom: 1px solid #ddd; }
+.create-token .scope-head { display: flex; gap: 0.6rem; align-items: baseline; margin-bottom: 0.45rem; }
+.create-token .scope-name { font-weight: bold; font-size: 0.95rem; overflow-wrap: anywhere; }
+.create-token .scope-kind { font-size: 0.8rem; color: #666; }
+.create-token button.scope-remove { margin-left: auto; border: 0; background: none; padding: 0; color: var(--link, #276890); font-family: inherit; font-size: 0.8rem; cursor: pointer; text-decoration: underline; }
+.create-token .chip-field { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.create-token .chips { display: contents; list-style: none; }
+.create-token .chips:empty::before { content: attr(data-empty); font-size: 0.85rem; color: #777; padding: 0.4rem 0.2rem 0.4rem 0; }
+.create-token .chip { display: inline-flex; align-items: center; gap: 0.3rem; height: 2.125rem; box-sizing: border-box; padding: 0 0.25rem 0 0.7rem; border: 1px solid #bfccd9; border-radius: 999px; background: #eef6ff; font-size: 0.875rem; margin: 0; }
+.create-token button.chip-remove { border: 0; background: none; cursor: pointer; font-size: 1.1rem; line-height: 1; width: 1.5rem; height: 1.5rem; border-radius: 50%; color: #456; padding: 0; }
+.create-token button.chip-remove:hover, .create-token button.chip-remove:focus-visible { background: #d8e6f5; outline: none; }
+.create-token button.choose-actions { height: 2.125rem; box-sizing: border-box; border: 1px dashed #bfccd9; border-radius: 5px; background: #fff; color: #456; padding: 0 0.8rem; font-family: inherit; font-size: 0.875rem; cursor: pointer; }
+.create-token button.choose-actions:hover, .create-token button.choose-actions:focus-visible { border-color: var(--accent, #1a56db); color: var(--accent, #1a56db); outline: none; }
+
+/* Without JavaScript: a list of checkboxes for each database and table */
+.create-token .restrictions-fallback details { border-bottom: 1px solid #ddd; padding: 0.5rem 0.2rem; }
+.create-token .restrictions-fallback details details { border: 0; margin-left: 1rem; padding: 0.3rem 0; }
+.create-token .restrictions-fallback summary { cursor: pointer; font-weight: bold; font-size: 0.95rem; }
+.create-token .action-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0.25rem 1rem; margin: 0.5rem 0 0.3rem 1rem; font-size: 0.9rem; }
+
+.create-token .token-summary { margin: 1.4rem 0 0; padding: 0.6rem 0.8rem; background: #f6f9fc; border-radius: 5px; font-size: 0.9rem; color: #333; }
+.create-token .token-summary p { margin: 0; }
+.create-token .token-summary ul { margin: 0.3rem 0 0.3rem; padding-left: 1.2rem; }
+.create-token .problem { color: #a33; }
+.create-token .actions { margin-top: 1.2rem; }
+
+/* The new token */
+.create-token .token-result { margin: 0 0 1.5rem; padding: 1rem 1.2rem 1.1rem; border: 1px solid #bfccd9; border-radius: 8px; background: #f6f9fc; }
+.create-token .token-result h2 { margin: 0 0 0.3rem; font-size: 1.2rem; }
+.create-token .token-result h3 { margin: 1.2rem 0 0.4rem; font-size: 1rem; }
+.create-token .copy-row { display: flex; gap: 0.5rem; align-items: stretch; }
+.create-token input.token-value { flex: 1; min-width: 0; box-sizing: border-box; height: 2.25rem; border: 1px solid #bfccd9; border-radius: 5px; padding: 0 0.6rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85rem; background: #fff; }
+.create-token pre.token-example { flex: 1; min-width: 0; margin: 0; padding: 0.55rem 0.7rem; border: 1px solid #bfccd9; border-radius: 5px; background: #fff; font-size: 0.8rem; white-space: pre-wrap; word-break: break-all; }
+.create-token button.copy-button { flex-shrink: 0; align-self: flex-start; height: 2.25rem; min-width: 5rem; }
+.create-token dl.token-facts { display: grid; grid-template-columns: 6rem 1fr; gap: 0.35rem 1rem; margin: 1rem 0 0; font-size: 0.9rem; }
+.create-token dl.token-facts dt { color: #555; }
+.create-token dl.token-facts dd { margin: 0; }
+.create-token dl.token-facts ul { margin: 0; padding-left: 1.1rem; }
+.create-token dl.token-facts li { margin: 0 0 0.15rem; }
+.create-token .token-result details { margin-top: 1rem; font-size: 0.9rem; }
+.create-token .token-result details summary { cursor: pointer; }
+
+/* The action picker dialog, built on Datasette's modal dialog */
+dialog.action-picker { width: min(540px, calc(100vw - 32px)); max-height: min(640px, calc(100vh - 32px)); padding: 0; }
+dialog.action-picker[open] { display: flex; flex-direction: column; height: min(640px, calc(100vh - 32px)); }
+dialog.action-picker [hidden] { display: none !important; }
+dialog.action-picker .picker-toolbar { display: flex; gap: 8px; align-items: center; padding: 10px 24px; border-bottom: 1px solid var(--rule, #ddd); flex-shrink: 0; }
+dialog.action-picker .picker-filter { flex: 1; min-width: 0; height: 2rem; box-sizing: border-box; border: 1px solid #bfccd9; border-radius: 5px; padding: 0 9px; font-family: inherit; font-size: 0.875rem; }
+dialog.action-picker .picker-filter:focus { border-color: var(--accent, #1a56db); box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14); outline: none; }
+dialog.action-picker .picker-toolbar button { background: var(--accent-light, #e8effd); border: 1px solid var(--rule, #d8e6f5); border-radius: 4px; font-family: inherit; font-size: 0.75rem; color: var(--accent, #1a56db); cursor: pointer; padding: 3px 10px; white-space: nowrap; }
+dialog.action-picker .picker-toolbar button:hover { background: var(--accent, #1a56db); color: #fff; }
+dialog.action-picker .picker-list { flex: 1; min-height: 0; overflow: auto; padding: 0 0 12px; overscroll-behavior: contain; }
+dialog.action-picker .picker-group-label { position: sticky; top: 0; background: #fff; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted, #6b6b6b); padding: 10px 24px 4px; }
+dialog.action-picker .picker-row { display: flex; align-items: baseline; gap: 10px; padding: 5px 24px; cursor: pointer; font-size: 0.9rem; }
+dialog.action-picker .picker-row:hover { background: var(--row-hover, #f3f8ff); }
+dialog.action-picker .picker-row input { accent-color: var(--accent, #1a56db); margin: 0; position: relative; top: 2px; }
+dialog.action-picker .picker-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+dialog.action-picker .picker-requires { font-size: 0.78rem; color: var(--muted, #6b6b6b); }
+dialog.action-picker .picker-note { margin-left: auto; padding-left: 12px; font-size: 0.75rem; color: var(--muted, #6b6b6b); white-space: nowrap; }
+dialog.action-picker .picker-empty { padding: 16px 24px; color: var(--muted, #6b6b6b); font-size: 0.9rem; }
+
+@media (max-width: 600px) {
+  .create-token .field { grid-template-columns: 1fr; gap: 0.4rem; }
+  .create-token .field > .field-label { padding-top: 0.6rem; font-weight: bold; }
+  .create-token .copy-row { flex-direction: column; }
+  .create-token button.copy-button { align-self: flex-start; }
 }
 </style>
 {% endblock %}
 
 {% block content %}
-
+<div class="create-token">
 <h1>Create an API token</h1>
 
-<p>This token will allow API access with the same abilities as your current user, <strong>{{ request.actor.id }}</strong></p>
-
 {% if token %}
-  <div>
-    <h2>Your API token</h2>
-    <form>
-      <input type="text" class="copyable" style="width: 40%" value="{{ token }}">
-      <span class="copy-link-wrapper"></span>
-    </form>
-    <!--- show token in a <details> -->
-    <details style="margin-top: 1em">
-      <summary>Token details</summary>
-      <pre>{{ token_bits|tojson(4) }}</pre>
-    </details>
+<section class="token-result" aria-labelledby="token-result-title">
+  <h2 id="token-result-title">Your new token</h2>
+  <p class="hint">Copy it now. Datasette doesn't store tokens, so it can't show you this one again.</p>
+  <div class="copy-row" style="margin-top: 0.8rem">
+    <input type="text" readonly class="token-value" id="token-value" value="{{ token }}" aria-label="API token" spellcheck="false" autocomplete="off">
+    <button type="button" class="core copy-button" data-copy="token-value">Copy</button>
   </div>
-  <h2>Create another token</h2>
-{% endif %}
 
-{% if errors %}
-  {% for error in errors %}
-    <p class="message-error">{{ error }}</p>
-  {% endfor %}
-{% endif %}
-
-<form class="core" action="{{ urls.path('-/create-token') }}" method="post">
-  <div>
-    <div class="select-wrapper" style="width: unset">
-      <select name="expire_type">
-        <option value="">Token never expires</option>
-        <option value="minutes">Expires after X minutes</option>
-        <option value="hours">Expires after X hours</option>
-        <option value="days">Expires after X days</option>
-      </select>
-    </div>
-    <input type="text" name="expire_duration" style="width: 10%">
-    <input type="submit" value="Create token">
-
-  <details style="margin-top: 1em" id="restrict-permissions">
-    <summary style="cursor: pointer;">Restrict actions that can be performed using this token</summary>
-    <h2>All databases and tables</h2>
-    <ul>
-      {% for permission in all_actions %}
-        <li><label><input type="checkbox" name="all:{{ permission }}"> {{ permission }}</label></li>
-      {% endfor %}
-    </ul>
-
-    {% for database in database_with_tables %}
-      <h2>All tables in "{{ database.name }}"</h2>
+  <dl class="token-facts">
+    <dt>Acts as</dt>
+    <dd><strong>{{ token_bits.a }}</strong></dd>
+    <dt>Expires</dt>
+    <dd>{% if token_expires %}<time datetime="{{ token_expires }}">{{ token_expires|replace("T", " ")|replace("Z", " UTC") }}</time>{% else %}Never{% endif %}</dd>
+    <dt>Can</dt>
+    <dd>
+      {% if token_access %}
       <ul>
-        {% for permission in database_actions %}
-          <li><label><input type="checkbox" name="database:{{ database.encoded }}:{{ permission }}"> {{ permission }}</label></li>
+        {% for item in token_access %}
+        <li>{% for description in item.actions %}{% if loop.first %}{{ description }}{% else %}{{ " and " if loop.last else ", " }}{{ description[:1]|lower }}{{ description[1:] }}{% endif %}{% endfor %}
+          {% if item.label %}in <strong>{{ item.label }}</strong>{% else %}anywhere{% endif %}</li>
         {% endfor %}
       </ul>
-    {% endfor %}
-    <h2>Specific tables</h2>
-    {% for database in database_with_tables %}
-      {% for table in database.tables %}
-        <h3>{{ database.name }}: {{ table.name }}</h3>
-        <ul>
-          {% for permission in child_actions %}
-            <li><label><input type="checkbox" name="resource:{{ database.encoded }}:{{ table.encoded }}:{{ permission }}"> {{ permission }}</label></li>
-          {% endfor %}
-        </ul>
-      {% endfor %}
-    {% endfor %}
-  </details>
+      {% else %}
+      Do everything <strong>{{ token_bits.a }}</strong> can do
+      {% endif %}
+    </dd>
+  </dl>
 
+  <h3>Try it out</h3>
+  <div class="copy-row">
+    <pre class="token-example" id="token-example">curl -H 'Authorization: Bearer {{ token }}' \
+  '{{ example_url }}'</pre>
+    <button type="button" class="core copy-button" data-copy="token-example">Copy</button>
+  </div>
+
+  <details>
+    <summary>What's inside the token</summary>
+    <pre>{{ token_bits|tojson(4) }}</pre>
+  </details>
+</section>
+<p><a href="{{ urls.path('-/create-token') }}">Create another token</a></p>
+
+{% else %}
+
+<p class="page-intro">A token lets a script or another program use Datasette's JSON API as you, <strong>{{ request.actor.id }}</strong>. Send it in an <code>Authorization: Bearer</code> header.</p>
+
+{% for error in errors %}
+<p class="message-error">{{ error }}</p>
+{% endfor %}
+
+<form class="core" action="{{ urls.path('-/create-token') }}" method="post" id="create-token-form">
+<div class="field">
+  <span class="field-label" id="expires-label">Expires</span>
+  <div class="choices" role="radiogroup" aria-labelledby="expires-label">
+    <label><input type="radio" name="expires" value="never"{% if form.get("expires") != "after" %} checked{% endif %}> Never</label>
+    <div class="choice-row">
+      <label><input type="radio" name="expires" value="after" id="expires-after"{% if form.get("expires") == "after" %} checked{% endif %}> After</label>
+      <input type="number" class="expire-duration" name="expire_duration" min="1" step="1" inputmode="numeric" value="{{ form.expire_duration if "expire_duration" in form else "30" }}" aria-label="How many minutes, hours or days">
+      <select name="expire_type" aria-label="Minutes, hours or days">
+        {% for unit in ("minutes", "hours", "days") %}
+        <option value="{{ unit }}"{% if form.get("expire_type", "days") == unit %} selected{% endif %}>{{ unit }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+
+  <span class="field-label" id="access-label">Access</span>
+  <div>
+    <div class="choices" role="radiogroup" aria-labelledby="access-label">
+      <label><input type="radio" name="access" value="all"{% if form.get("access") != "only" %} checked{% endif %}> Everything you can do</label>
+      <label><input type="radio" name="access" value="only"{% if form.get("access") == "only" %} checked{% endif %}> Only what I choose</label>
+    </div>
+    <p class="hint">A token can never do more than you can, even if you choose actions you don't have permission for.</p>
+
+    <div class="restrictions" id="restrictions">
+      <div class="restrictions-fallback">
+        <details open>
+          <summary>All databases and tables</summary>
+          {{ action_checks("all:", all_actions) }}
+        </details>
+        {% for database in database_with_tables %}
+        <details>
+          <summary>{{ database.name }}</summary>
+          <p class="hint">Everything in {{ database.name }}:</p>
+          {{ action_checks("database:" ~ database.encoded ~ ":", database_actions, kind="database", label=database.name, kind_label="database") }}
+          {% for table in database.tables %}
+          <details>
+            <summary>{{ table.name }}</summary>
+            {{ action_checks("resource:" ~ database.encoded ~ ":" ~ table.encoded ~ ":", child_actions, ("table",), kind="table", label=database.name ~ " / " ~ table.name, kind_label="table", parent="database:" ~ database.encoded) }}
+          </details>
+          {% endfor %}
+          {% for query in database.queries %}
+          <details>
+            <summary>{{ query.name }} <span class="scope-kind">query</span></summary>
+            {{ action_checks("resource:" ~ database.encoded ~ ":" ~ query.encoded ~ ":", child_actions, ("query",), kind="query", label=database.name ~ " / " ~ query.name, kind_label="query", parent="database:" ~ database.encoded) }}
+          </details>
+          {% endfor %}
+        </details>
+        {% endfor %}
+      </div>
+      <datasette-autocomplete class="scope-search" id="scope-search" src="{{ urls.path('-/jump.json') }}?type=database&amp;type=table&amp;type=view&amp;type=query" empty-message="No databases, tables or queries match" hidden>
+        <input type="search" placeholder="Add a database, table or query…" aria-label="Add a database, table or query" spellcheck="false">
+      </datasette-autocomplete>
+    </div>
+  </div>
+</div>
+
+<div class="token-summary" id="token-summary" aria-live="polite" hidden></div>
+
+<div class="actions">
+  <input type="submit" value="Create token">
+</div>
 </form>
+
+<script type="application/json" id="token-actions">{{ actions|tojson }}</script>
+{% endif %}
 </div>
 
 <script>
-var expireDuration = document.querySelector('input[name="expire_duration"]');
-expireDuration.style.display = 'none';
-var expireType = document.querySelector('select[name="expire_type"]');
-function showHideExpireDuration() {
-  if (expireType.value) {
-    expireDuration.style.display = 'inline';
-    expireDuration.setAttribute("placeholder", expireType.value.replace("Expires after X ", ""));
-  } else {
-    expireDuration.style.display = 'none';
-  }
-}
-showHideExpireDuration();
-expireType.addEventListener('change', showHideExpireDuration);
-var copyInput = document.querySelector(".copyable");
-if (copyInput) {
-  var wrapper = document.querySelector(".copy-link-wrapper");
-  var button = document.createElement("button");
-  button.className = "copyable-copy-button";
-  button.setAttribute("type", "button");
-  button.innerHTML = "Copy to clipboard";
-  button.onclick = (ev) => {
-    ev.preventDefault();
-    copyInput.select();
-    document.execCommand("copy");
-    button.innerHTML = "Copied!";
-    setTimeout(() => {
-        button.innerHTML = "Copy to clipboard";
-    }, 1500);
-  };
-  wrapper.appendChild(button);
-  wrapper.insertAdjacentElement("afterbegin", button);
-}
-</script>
+(function () {
+  // Copy buttons, for the token and the example
+  document.querySelectorAll("button.copy-button").forEach(function (button) {
+    button.addEventListener("click", function () {
+      var source = document.getElementById(button.dataset.copy);
+      var text = source.value !== undefined ? source.value : source.textContent;
+      function done() {
+        button.textContent = "Copied";
+        setTimeout(function () { button.textContent = "Copy"; }, 1500);
+      }
+      function fallback() {
+        if (source.select) {
+          source.select();
+        } else {
+          var range = document.createRange();
+          range.selectNodeContents(source);
+          var selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+        }
+        if (document.execCommand("copy")) done();
+        else button.textContent = "Press Ctrl+C or ⌘C to copy";
+      }
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(done, fallback);
+      } else {
+        fallback();
+      }
+    });
+  });
 
+  var form = document.getElementById("create-token-form");
+  if (!form) return;
+
+  var actions = JSON.parse(document.getElementById("token-actions").textContent);
+  var actionsByName = {};
+  actions.forEach(function (action) { actionsByName[action.name] = action; });
+  var actor = {{ request.actor.id|tojson }};
+
+  // Which kinds of action can be restricted to each kind of scope
+  var KINDS = {
+    instance: ["instance", "database", "table", "query", "child"],
+    database: ["database", "table", "query", "child"],
+    table: ["table"],
+    query: ["query"],
+  };
+  var GROUPS = [
+    ["instance", "Whole instance"],
+    ["database", "Databases"],
+    ["table", "Tables and views"],
+    ["query", "Stored queries"],
+    ["child", "Other"],
+  ];
+
+  function describe(name) {
+    var action = actionsByName[name];
+    return (action && action.description) || name;
+  }
+  function lowerFirst(text) {
+    return text.charAt(0).toLowerCase() + text.slice(1);
+  }
+  function listText(items) {
+    if (items.length < 2) return items.join("");
+    return items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
+  }
+
+  // What each database, table or query the token is restricted to is
+  // called: {key, kind, label, kindLabel, parent}. Keys are the start of the
+  // form field names, such as "database:fixtures"
+  var scopeInfo = {
+    all: { key: "all", kind: "instance", label: "All databases and tables" },
+  };
+  // The chosen actions for each, in the order they were added
+  var chosen = { all: [] };
+
+  // Start from the checkboxes, which are filled in again after an error
+  form.querySelectorAll(".restrictions-fallback .action-checks").forEach(function (group) {
+    var key = group.dataset.scope;
+    group.querySelectorAll("input[type=checkbox]:checked").forEach(function (box) {
+      if (!scopeInfo[key]) {
+        scopeInfo[key] = {
+          key: key,
+          kind: group.dataset.kind,
+          label: group.dataset.label,
+          kindLabel: group.dataset.kindLabel,
+          parent: group.dataset.parent,
+        };
+      }
+      (chosen[key] = chosen[key] || []).push(box.name.slice(key.length + 1));
+    });
+  });
+
+  var restrictions = document.getElementById("restrictions");
+  restrictions.querySelector(".restrictions-fallback").remove();
+  var scopeList = document.createElement("ul");
+  scopeList.className = "scopes";
+  restrictions.insertBefore(scopeList, restrictions.firstChild);
+
+  // Same as Datasette's tilde_encode()
+  function tildeEncode(value) {
+    var encoded = "";
+    new TextEncoder().encode(String(value)).forEach(function (byte) {
+      var safe = (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) ||
+        (byte >= 48 && byte <= 57) || byte === 95 || byte === 45;
+      if (safe) encoded += String.fromCharCode(byte);
+      else if (byte === 32) encoded += "+";
+      else encoded += "~" + byte.toString(16).toUpperCase().padStart(2, "0");
+    });
+    return encoded;
+  }
+
+  // A /-/jump.json match, as a scope
+  function scopeFromMatch(match) {
+    var database = match.database;
+    if (typeof database !== "string") return null;
+    var databaseKey = "database:" + tildeEncode(database);
+    if (match.type === "database") {
+      return { key: databaseKey, kind: "database", label: database, kindLabel: "database" };
+    }
+    var name = match.type === "query" ? match.query : match.table;
+    if (typeof name !== "string") return null;
+    return {
+      key: "resource:" + tildeEncode(database) + ":" + tildeEncode(name),
+      kind: match.type === "query" ? "query" : "table",
+      label: database + " / " + name,
+      kindLabel: match.type,
+      parent: databaseKey,
+    };
+  }
+
+  // Search for databases, tables and queries with the jump menu's API
+  var search = document.getElementById("scope-search");
+  var searchInput = search.querySelector("input");
+  search.hidden = false;
+  search.rowsFromResponse = function (data) {
+    var rows = [];
+    ((data && data.matches) || []).forEach(function (match) {
+      var info = scopeFromMatch(match);
+      if (!info) return;
+      var row = { pks: { name: info.label }, label: info.label, _note: info.kindLabel, _scope: info };
+      if (chosen[info.key]) {
+        row._disabled = true;
+        row._note += ", already added";
+      }
+      rows.push(row);
+    });
+    return rows;
+  };
+  search.addEventListener("datasette-autocomplete-select", function (event) {
+    var info = event.detail.row._scope;
+    searchInput.value = "";
+    scopeInfo[info.key] = info;
+    chosen[info.key] = chosen[info.key] || [];
+    render(info.key + "|choose");
+    openPicker(info.key);
+  });
+  searchInput.addEventListener("keydown", function (event) {
+    // Enter picks a suggestion, and never submits the form
+    if (event.key === "Enter") event.preventDefault();
+  });
+
+  var summary = document.getElementById("token-summary");
+  summary.hidden = false;
+
+  // Does this scope, or one that contains it, allow the action?
+  function covers(key, name) {
+    var info = scopeInfo[key];
+    return [key, info.parent, "all"].some(function (k) {
+      return k && chosen[k] && chosen[k].indexOf(name) !== -1;
+    });
+  }
+  function missingRequirements(key) {
+    var missing = [];
+    (chosen[key] || []).forEach(function (name) {
+      var action = actionsByName[name];
+      var needs = action && action.also_requires;
+      if (needs && !covers(key, needs)) missing.push([name, needs]);
+    });
+    return missing;
+  }
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function render(focusKey) {
+    scopeList.textContent = "";
+    Object.keys(chosen).forEach(function (key) {
+      var info = scopeInfo[key];
+      var item = el("li", "scope");
+      item.dataset.scope = key;
+      var head = el("div", "scope-head");
+      head.appendChild(el("span", "scope-name", info.label));
+      if (info.kindLabel) head.appendChild(el("span", "scope-kind", info.kindLabel));
+      if (key !== "all") {
+        var remove = el("button", "scope-remove", "Remove");
+        remove.type = "button";
+        remove.setAttribute("aria-label", "Remove " + info.label);
+        remove.addEventListener("click", function () {
+          delete chosen[key];
+          render();
+          searchInput.focus();
+        });
+        head.appendChild(remove);
+      }
+      item.appendChild(head);
+
+      var field = el("div", "chip-field");
+      var chips = el("ul", "chips");
+      chips.dataset.empty = "Nothing chosen";
+      chosen[key].forEach(function (name) {
+        var chip = el("li", "chip");
+        chip.title = name;
+        chip.appendChild(el("span", "chip-label", describe(name)));
+        var x = el("button", "chip-remove", "×");
+        x.type = "button";
+        x.dataset.focus = key + "|" + name;
+        x.setAttribute("aria-label", "Remove " + describe(name) + " from " + info.label);
+        x.addEventListener("click", function () {
+          var index = chosen[key].indexOf(name);
+          chosen[key].splice(index, 1);
+          var next = chosen[key][index] || chosen[key][index - 1];
+          render(next ? key + "|" + next : key + "|choose");
+        });
+        chip.appendChild(x);
+        chips.appendChild(chip);
+
+        var input = document.createElement("input");
+        input.type = "hidden";
+        input.name = key + ":" + name;
+        input.value = "on";
+        item.appendChild(input);
+      });
+      field.appendChild(chips);
+      var choose = el("button", "choose-actions", "Choose actions…");
+      choose.type = "button";
+      choose.dataset.focus = key + "|choose";
+      choose.addEventListener("click", function () { openPicker(key); });
+      field.appendChild(choose);
+      item.appendChild(field);
+      scopeList.appendChild(item);
+    });
+
+    if (focusKey) {
+      var target = scopeList.querySelector('[data-focus="' + CSS.escape(focusKey) + '"]');
+      if (target) target.focus();
+    }
+    updateSummary();
+  }
+
+  var pickerCount = 0;
+  function openPicker(key) {
+    var info = scopeInfo[key];
+    var checked = new Set(chosen[key]);
+    var titleId = "action-picker-title-" + (++pickerCount);
+    var modal = DatasetteModal.create();
+    var dialog = modal.dialog;
+    dialog.classList.add("action-picker");
+    dialog.setAttribute("aria-labelledby", titleId);
+    dialog.innerHTML =
+      '<div class="modal-header"><span class="modal-title"></span><span class="modal-meta"></span></div>' +
+      '<div class="picker-toolbar">' +
+      '<input type="search" class="picker-filter" placeholder="Filter actions" aria-label="Filter actions" autocomplete="off">' +
+      '<button type="button" class="picker-select">Select all</button>' +
+      '<button type="button" class="picker-clear">Clear all</button>' +
+      "</div>" +
+      '<div class="modal-body picker-list"><p class="picker-empty" hidden>No actions match</p></div>' +
+      '<div class="modal-footer"><span class="footer-info"></span>' +
+      '<button type="button" class="modal-btn modal-btn-ghost picker-cancel">Cancel</button>' +
+      '<button type="button" class="modal-btn modal-btn-primary picker-apply">Apply</button></div>';
+    var title = dialog.querySelector(".modal-title");
+    title.id = titleId;
+    title.textContent = info.kind === "instance" ? "Actions everywhere" : "Actions for " + info.label;
+    var meta = dialog.querySelector(".modal-meta");
+    var list = dialog.querySelector(".picker-list");
+    var empty = dialog.querySelector(".picker-empty");
+    var filter = dialog.querySelector(".picker-filter");
+    var rows = [];
+
+    function updateMeta() {
+      meta.textContent = checked.size + " selected";
+    }
+
+    GROUPS.forEach(function (pair) {
+      if (KINDS[info.kind].indexOf(pair[0]) === -1) return;
+      var groupActions = actions.filter(function (a) { return a.scope === pair[0]; });
+      if (!groupActions.length) return;
+      var section = el("div", "picker-group");
+      section.setAttribute("role", "group");
+      section.setAttribute("aria-label", pair[1]);
+      if (KINDS[info.kind].length > 1) section.appendChild(el("div", "picker-group-label", pair[1]));
+      groupActions.forEach(function (action) {
+        var row = el("label", "picker-row");
+        var box = document.createElement("input");
+        box.type = "checkbox";
+        box.value = action.name;
+        box.checked = checked.has(action.name);
+        box.addEventListener("change", function () {
+          if (box.checked) checked.add(action.name);
+          else checked.delete(action.name);
+          updateMeta();
+        });
+        row.appendChild(box);
+        var text = el("span", "picker-text");
+        text.appendChild(el("span", "picker-action", describe(action.name)));
+        var needs = action.also_requires;
+        if (needs) {
+          // Applying adds what an action needs, unless it is already there
+          text.appendChild(el("span", "picker-requires", covers(key, needs)
+            ? "Needs \u201c" + describe(needs) + "\u201d, which is already chosen"
+            : "Needs \u201c" + describe(needs) + "\u201d, which will be added too"));
+        }
+        row.appendChild(text);
+        row.appendChild(el("span", "picker-note", action.name));
+        section.appendChild(row);
+        rows.push({ action: action, row: row, box: box });
+      });
+      list.insertBefore(section, empty);
+    });
+
+    filter.addEventListener("input", function () {
+      var query = filter.value.trim().toLowerCase();
+      var shown = 0;
+      rows.forEach(function (item) {
+        var haystack = (item.action.name + " " + describe(item.action.name)).toLowerCase();
+        item.row.hidden = !!query && haystack.indexOf(query) === -1;
+        if (!item.row.hidden) shown += 1;
+      });
+      list.querySelectorAll(".picker-group").forEach(function (section) {
+        section.hidden = !section.querySelector(".picker-row:not([hidden])");
+      });
+      empty.hidden = shown > 0;
+      dialog.querySelector(".picker-select").textContent = query ? "Select shown" : "Select all";
+      dialog.querySelector(".picker-clear").textContent = query ? "Clear shown" : "Clear all";
+    });
+    filter.addEventListener("keydown", function (event) {
+      if (event.key === "Enter") event.preventDefault();
+    });
+
+    function setShown(value) {
+      rows.forEach(function (item) {
+        if (item.row.hidden) return;
+        item.box.checked = value;
+        if (value) checked.add(item.action.name);
+        else checked.delete(item.action.name);
+      });
+      updateMeta();
+    }
+    dialog.querySelector(".picker-select").addEventListener("click", function () { setShown(true); });
+    dialog.querySelector(".picker-clear").addEventListener("click", function () { setShown(false); });
+    dialog.querySelector(".picker-cancel").addEventListener("click", function () {
+      modal.requestClose("cancel");
+    });
+    dialog.querySelector(".picker-apply").addEventListener("click", function () {
+      // Add anything the chosen actions need, and what that needs in turn,
+      // where it can be granted for this scope
+      chosen[key] = Array.from(checked);
+      for (var i = 0; i < chosen[key].length; i++) {
+        var needs = actionsByName[chosen[key][i]] && actionsByName[chosen[key][i]].also_requires;
+        var needed = needs && actionsByName[needs];
+        if (needed && !covers(key, needs) && KINDS[info.kind].indexOf(needed.scope) !== -1) {
+          chosen[key].push(needs);
+        }
+      }
+      // In the order the actions are listed
+      chosen[key] = actions.map(function (a) { return a.name; }).filter(function (name) {
+        return chosen[key].indexOf(name) !== -1;
+      });
+      modal.close({ restoreFocus: false });
+      render(key + "|choose");
+    });
+    dialog.addEventListener("close", function () {
+      setTimeout(function () { modal.remove(); }, 0);
+    });
+
+    document.body.appendChild(modal);
+    updateMeta();
+    modal.show({ initialFocus: filter });
+  }
+
+  function escapeHtml(text) {
+    var div = document.createElement("div");
+    div.textContent = text;
+    return div.innerHTML;
+  }
+
+  function expirySentence() {
+    if (form.querySelector("input[name=expires]:checked").value !== "after") {
+      return "It never expires.";
+    }
+    var amount = form.querySelector("input[name=expire_duration]").value.trim();
+    var unit = form.querySelector("select[name=expire_type]").value;
+    if (!/^\d+$/.test(amount) || parseInt(amount, 10) < 1) {
+      return '<span class="problem">Enter how many ' + unit + " until it expires.</span>";
+    }
+    var n = parseInt(amount, 10);
+    return "It expires " + n + " " + (n === 1 ? unit.slice(0, -1) : unit) + " after it is created.";
+  }
+
+  function updateSummary() {
+    var only = form.querySelector("input[name=access]:checked").value === "only";
+    restrictions.hidden = !only;
+    var html;
+    if (!only) {
+      html = "<p>This token will be able to do everything <strong>" + escapeHtml(actor) + "</strong> can do. " + expirySentence() + "</p>";
+    } else {
+      var lines = [];
+      var warnings = [];
+      Object.keys(chosen).forEach(function (key) {
+        var names = chosen[key];
+        if (!names.length) return;
+        var info = scopeInfo[key];
+        var text = listText(names.map(function (name, i) {
+          return i ? lowerFirst(describe(name)) : describe(name);
+        }));
+        lines.push(escapeHtml(text) + (key === "all" ? " anywhere" : " in <strong>" + escapeHtml(info.label) + "</strong>"));
+        missingRequirements(key).forEach(function (pair) {
+          warnings.push(escapeHtml(describe(pair[0])) + (key === "all" ? "" : " in " + escapeHtml(info.label)) +
+            " won't work without " + escapeHtml(lowerFirst(describe(pair[1]))) + ".");
+        });
+      });
+      if (!lines.length) {
+        html = '<p class="problem">Choose at least one thing this token can do.</p>';
+      } else {
+        html = "<p>This token will only be able to:</p><ul><li>" + lines.join("</li><li>") + "</li></ul>" +
+          warnings.map(function (w) { return '<p class="problem">' + w + "</p>"; }).join("") +
+          "<p>" + expirySentence() + "</p>";
+      }
+    }
+    summary.innerHTML = html;
+  }
+
+  form.addEventListener("change", updateSummary);
+  form.addEventListener("input", function (event) {
+    if (event.target.name === "expire_duration") {
+      document.getElementById("expires-after").checked = true;
+      updateSummary();
+    }
+  });
+  form.querySelector("select[name=expire_type]").addEventListener("change", function () {
+    document.getElementById("expires-after").checked = true;
+  });
+
+  render();
+})();
+</script>
 {% endblock %}

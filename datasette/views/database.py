@@ -260,7 +260,9 @@ class QueryView(DataView):
 
         # Only canned queries marked as write queries can be executed with POST
         if request.method == "POST" and not write:
-            raise Forbidden("This query is not a write query and cannot be run with POST")
+            raise Forbidden(
+                "This query is not a write query and cannot be run with POST"
+            )
 
         # Extract any :named parameters
         named_parameters = named_parameters or await derive_named_parameters(

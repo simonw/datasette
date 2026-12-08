@@ -416,3 +416,45 @@ def test_canned_write_query_disabled_for_immutable_database(
     )
     assert response.status == 403
     assert "Database is immutable" in response.text
+
+
+@pytest.fixture
+def canned_not_write_client():
+    with make_app_client(
+        extra_databases={"data.db": "create table names (name text)"},
+        metadata={
+            "databases": {
+                "data": {
+                    "queries": {
+                        "insert_not_write": {
+                            "sql": "insert into names (name) values (:name)",
+                            "write": False,
+                        },
+                        "select_default": {"sql": "select * from names"},
+                    }
+                }
+            }
+        },
+    ) as client:
+        yield client
+
+
+@pytest.mark.parametrize("query_name", ("insert_not_write", "select_default"))
+@pytest.mark.parametrize("suffix", ("", ".json"))
+@pytest.mark.parametrize("as_json", (False, True))
+def test_post_to_canned_query_without_write_is_forbidden(
+    canned_not_write_client, query_name, suffix, as_json
+):
+    # https://github.com/simonw/datasette/issues/3172
+    path = "/data/{}{}".format(query_name, suffix)
+    if as_json:
+        response = canned_not_write_client.post(
+            path,
+            body=json.dumps({"name": "Hello"}),
+            headers={"Accept": "application/json"},
+        )
+    else:
+        response = canned_not_write_client.post(path, {"name": "Hello"})
+    assert response.status == 403
+    assert "This query is not a write query" in response.text
+    assert canned_not_write_client.get("/data/names.json?_shape=array").json == []

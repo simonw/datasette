@@ -1116,6 +1116,10 @@ Create token page
 
 The form for creating an API token, at ``/-/create-token``. Rendered using the ``create_token.html`` template.
 
+.. template-var:: create_token.actions list[dict]
+
+    Every action, as dictionaries with ``name``, ``description``, ``scope`` (``instance``, ``database``, ``table`` or ``query``: the most specific thing the action can be restricted to) and ``also_requires`` (the name of another action this one needs, or None) keys
+
 .. template-var:: create_token.all_actions list[str]
 
     Names of every action, which the token can be restricted to across the whole instance
@@ -1130,11 +1134,19 @@ The form for creating an API token, at ``/-/create-token``. Rendered using the `
 
 .. template-var:: create_token.database_with_tables list[dict]
 
-    The databases the actor can see. Each has ``name``, ``encoded`` (the name encoded for use in a form field) and ``tables``, a list of dictionaries with ``name`` and ``encoded`` keys
+    The databases the actor can see. Each has ``name``, ``encoded`` (the name encoded for use in a form field), ``tables`` and ``queries``, lists of dictionaries with ``name`` and ``encoded`` keys for the tables and stored queries the actor can see
 
 .. template-var:: create_token.errors list[str]
 
     Error messages from validating the submitted form
+
+.. template-var:: create_token.example_url str | None
+
+    Absolute URL of the ``/-/actor.json`` page, for an example of using the token
+
+.. template-var:: create_token.form dict
+
+    The submitted form values, used to fill the form in again after an error
 
 .. template-var:: create_token.select_templates list[str]
 
@@ -1144,9 +1156,17 @@ The form for creating an API token, at ``/-/create-token``. Rendered using the `
 
     The token that was created, or None if the form has not been successfully submitted
 
+.. template-var:: create_token.token_access list[dict] | None
+
+    What the token that was created is restricted to, or None if it has every permission of the actor that created it. Each item has ``actions``, a list of action descriptions, and a ``label`` naming the database or ``database / table`` they apply to, or None if they apply everywhere
+
 .. template-var:: create_token.token_bits dict | None
 
     The decoded contents of the token that was created, or None
+
+.. template-var:: create_token.token_expires str | None
+
+    When the token that was created expires, as an ISO 8601 UTC timestamp, or None if it never expires
 
 API explorer page
 -----------------

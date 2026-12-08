@@ -1032,7 +1032,9 @@ Datasette includes a default mechanism for generating API tokens that can be use
 
 Authenticated users can create new API tokens using a form on the ``/-/create-token`` page. Users who can use that page will see a "Create API token" link to it in the application menu.
 
-Tokens created in this way can be further restricted to only allow access to specific actions, or to limit those actions to specific databases, tables or queries.
+The form sets when the token expires, if ever, and what it can do: either everything the user can do, or only the actions they choose. Actions can be granted everywhere, or limited to specific databases, tables or stored queries, found with a search box. Choosing an action that needs another one, such as :ref:`actions_execute_sql`, which also needs :ref:`actions_view_database`, adds that one too. A token can never do more than the user who created it.
+
+Once the token has been created the page shows it with a button to copy it, when it expires, what it can do and an example ``curl`` command that uses it. Datasette does not store tokens, so this is the only time the token is shown.
 
 Created tokens can then be passed in the ``Authorization: Bearer $token`` header of HTTP requests to Datasette.
 

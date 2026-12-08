@@ -7,6 +7,12 @@ Changelog
 Unreleased
 ----------
 
+Create token page
+~~~~~~~~~~~~~~~~~
+
+- The :ref:`/-/create-token <CreateTokenView>` page has been redesigned. Expiry is a choice between "Never" and a number of minutes, hours or days. Restricting a token starts from "Only what I choose": search for databases, tables, views or stored queries to add, using the same search as the jump menu, then choose actions for each from a dialog that describes them, and a sentence below the form says what the token will be able to do. Actions that need another action, such as ``execute-sql`` needing ``view-database``, add it automatically. Stored queries can now be chosen as well as tables, and choosing "Only what I choose" without picking anything is an error instead of creating an unrestricted token.
+- The new token is shown with a copy button, its expiry date, a summary of what it can do and an example ``curl`` command.
+
 Table filter form
 ~~~~~~~~~~~~~~~~~
 

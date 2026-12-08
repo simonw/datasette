@@ -230,6 +230,111 @@ async def test_auth_create_token(
         assert response3.json()["actor"]["id"] == "test"
 
 
+@pytest.mark.parametrize(
+    "post_data,expected_duration,expected_r",
+    (
+        # "Never" wins over a unit left in the form
+        (
+            {"expires": "never", "expire_type": "days", "expire_duration": "3"},
+            None,
+            None,
+        ),
+        (
+            {"expires": "after", "expire_type": "days", "expire_duration": "3"},
+            60 * 60 * 24 * 3,
+            None,
+        ),
+        # "Everything you can do" ignores checked actions
+        ({"access": "all", "all:view-instance": "on"}, None, None),
+        ({"access": "only", "all:view-instance": "on"}, None, {"a": ["vi"]}),
+        (
+            {
+                "access": "only",
+                "resource:fixtures:neighborhood_search:view-query": "on",
+            },
+            None,
+            {"r": {"fixtures": {"neighborhood_search": ["vq"]}}},
+        ),
+    ),
+)
+async def test_auth_create_token_form_choices(
+    ds_client, post_data, expected_duration, expected_r
+):
+    ds_actor = ds_client.actor_cookie({"id": "test"})
+    response = await ds_client.post(
+        "/-/create-token", data=post_data, cookies={"ds_actor": ds_actor}
+    )
+    assert response.status_code == 200
+    token = response.text.split('value="dstok_')[1].split('"')[0]
+    details = ds_client.ds.unsign(token, "token")
+    assert details.get("d") == expected_duration
+    assert details.get("_r") == expected_r
+
+
+async def test_auth_create_token_only_requires_an_action(ds_client):
+    ds_actor = ds_client.actor_cookie({"id": "test"})
+    response = await ds_client.post(
+        "/-/create-token",
+        data={"access": "only", "expires": "after", "expire_duration": "2"},
+        cookies={"ds_actor": ds_actor},
+    )
+    assert response.status_code == 200
+    assert "dstok_" not in response.text
+    assert "Choose at least one thing this token can do" in response.text
+    # The form is filled in again with what was submitted
+    soup = Soup(response.text, "html.parser")
+    assert soup.select_one('input[name="access"][value="only"]').has_attr("checked")
+    assert soup.select_one('input[name="expires"][value="after"]').has_attr("checked")
+    assert soup.select_one('input[name="expire_duration"]')["value"] == "2"
+
+
+async def test_auth_create_token_form_lists_stored_queries(ds_client):
+    ds_actor = ds_client.actor_cookie({"id": "test"})
+    response = await ds_client.get("/-/create-token", cookies={"ds_actor": ds_actor})
+    soup = Soup(response.text, "html.parser")
+    checkbox_names = {el["name"] for el in soup.select('input[type="checkbox"]')}
+    assert "resource:fixtures:neighborhood_search:view-query" in checkbox_names
+    # Query actions are not offered for tables, or table actions for queries
+    assert "resource:fixtures:facetable:view-query" not in checkbox_names
+    assert "resource:fixtures:neighborhood_search:insert-row" not in checkbox_names
+
+
+async def test_auth_create_token_result(ds_client):
+    ds_actor = ds_client.actor_cookie({"id": "test"})
+    response = await ds_client.post(
+        "/-/create-token",
+        data={
+            "expires": "after",
+            "expire_type": "hours",
+            "expire_duration": "1",
+            "access": "only",
+            "all:view-instance": "on",
+            "resource:fixtures:facetable:view-table": "on",
+            "resource:fixtures:facetable:insert-row": "on",
+        },
+        cookies={"ds_actor": ds_actor},
+    )
+    soup = Soup(response.text, "html.parser")
+    result = soup.select_one(".token-result")
+    token = result.select_one("input.token-value")["value"]
+    assert token.startswith("dstok_")
+    details = ds_client.ds.unsign(token[len("dstok_") :], "token")
+    expires = result.select_one("time")["datetime"]
+    assert expires == time.strftime(
+        "%Y-%m-%dT%H:%M:%SZ", time.gmtime(details["t"] + 3600)
+    )
+    access = [" ".join(li.text.split()) for li in result.select("dl li")]
+    assert access == [
+        "View Datasette instance anywhere",
+        "View table and insert rows in fixtures / facetable",
+    ]
+    example = result.select_one("pre.token-example").text
+    assert f"Authorization: Bearer {token}" in example
+    assert "http://localhost/-/actor.json" in example
+    # The form is not shown again
+    assert soup.select_one("#create-token-form") is None
+
+
 @pytest.mark.parametrize("method", ["GET", "POST"])
 @pytest.mark.parametrize(
     "restrictions",

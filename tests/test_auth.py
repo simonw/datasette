@@ -282,6 +282,34 @@ async def test_auth_create_token_not_allowed_if_allow_signed_tokens_off(ds_clien
 
 
 @pytest.mark.parametrize(
+    "actor,allow_signed_tokens,expected",
+    (
+        (None, True, False),
+        ({"id": "test"}, True, True),
+        ({"id": "test"}, False, False),
+        ({"name": "no-id"}, True, False),
+        ({"id": "test", "token": "dstok"}, True, False),
+        ({"id": "test", "_r": {"a": ["vi"]}}, True, False),
+    ),
+)
+async def test_create_token_menu_link(ds_client, actor, allow_signed_tokens, expected):
+    # The app menu links to the page only for actors who can use it
+    ds_client.ds._settings["allow_signed_tokens"] = allow_signed_tokens
+    try:
+        kwargs = {"actor": actor} if actor else {}
+        html = (await ds_client.get("/", **kwargs)).text
+        menu = Soup(html, "html.parser").find("details", {"class": "nav-menu"})
+        link = menu.find("a", {"href": "/-/create-token"})
+        assert (link is not None) == expected
+        if link is not None:
+            assert link.text == "Create API token"
+        page = await ds_client.get("/-/create-token", **kwargs)
+        assert page.status_code == (200 if expected else 403)
+    finally:
+        ds_client.ds._settings["allow_signed_tokens"] = True
+
+
+@pytest.mark.parametrize(
     "scenario,should_work",
     (
         ("allow_signed_tokens_off", False),

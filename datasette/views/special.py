@@ -9,6 +9,7 @@ from datasette.events import CreateTokenEvent, LoginEvent, LogoutEvent
 from datasette.jump import JumpSQL, namespace_sql_params
 from datasette.plugins import pm
 from datasette.resources import DatabaseResource, TableResource
+from datasette.tokens import create_token_forbidden_reason
 from datasette.utils import (
     UNSTABLE_API_MESSAGE,
     actor_matches_allow,
@@ -1055,20 +1056,9 @@ class CreateTokenView(BaseView):
     has_json_alternate = False
 
     def check_permission(self, request):
-        if not self.ds.setting("allow_signed_tokens"):
-            raise Forbidden("Signed tokens are not enabled for this Datasette instance")
-        if not request.actor:
-            raise Forbidden("You must be logged in to create a token")
-        if not request.actor.get("id"):
-            raise Forbidden(
-                "You must be logged in as an actor with an ID to create a token"
-            )
-        if request.actor.get("token"):
-            raise Forbidden(
-                "Token authentication cannot be used to create additional tokens"
-            )
-        if "_r" in request.actor:
-            raise Forbidden("Restricted actors cannot create API tokens")
+        reason = create_token_forbidden_reason(self.ds, request.actor)
+        if reason:
+            raise Forbidden(reason)
 
     async def shared(self, request):
         self.check_permission(request)

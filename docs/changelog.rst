@@ -31,6 +31,7 @@ Dropping and pasting files
 Other changes
 ~~~~~~~~~~~~~
 
+- The application menu now has a "Create API token" link to the :ref:`/-/create-token <CreateTokenView>` page, for signed-in users who can use that page. Previously nothing linked to it.
 - Datasette now remembers only the 100 most recently finished :ref:`background tasks <internals_background_tasks>`. Previously every task registered with :ref:`datasette_add_background_task` was kept for the life of the process, so a plugin that registered a task for each job used more and more memory. ``/-/tasks`` lists those finished tasks followed by the tasks that have not finished.
 - New ``?_pretty=1`` argument for JSON responses, which indents the JSON with two spaces. This works for tables, rows and SQL queries. The "View JSON" link in the export dialog now uses it. See :ref:`json_api_special`.
 - The insert row dialog has a new "Insert and add another" button. It inserts the row, shows it in the table behind the dialog and keeps the dialog open with blank fields and a note of what was inserted. Pressing ``Enter`` in a field still inserts the row and closes the dialog.

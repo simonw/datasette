@@ -1030,7 +1030,7 @@ API Tokens
 
 Datasette includes a default mechanism for generating API tokens that can be used to authenticate requests.
 
-Authenticated users can create new API tokens using a form on the ``/-/create-token`` page.
+Authenticated users can create new API tokens using a form on the ``/-/create-token`` page. Users who can use that page will see a "Create API token" link to it in the application menu.
 
 Tokens created in this way can be further restricted to only allow access to specific actions, or to limit those actions to specific databases, tables or queries.
 

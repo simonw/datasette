@@ -1417,6 +1417,18 @@ Actor is allowed to create stored queries against a database.
 ``resource`` - ``datasette.resources.DatabaseResource(database)``
     ``database`` is the name of the database (string)
 
+.. _actions_trust_query:
+
+trust-query
+-----------
+
+Actor is allowed to create :ref:`trusted stored queries <trusted_stored_queries>` against a database, to mark existing stored queries as trusted and to edit trusted stored queries that were created by users. Also requires ``store-query``.
+
+Anyone who can view a trusted stored query can run it, whatever their other permissions. This permission should only be granted to actors who are trusted to decide what other users of the database can read and write. No actor has it by default, other than the :ref:`root actor <authentication_root>`.
+
+``resource`` - ``datasette.resources.DatabaseResource(database)``
+    ``database`` is the name of the database (string)
+
 .. _actions_update_query:
 
 update-query

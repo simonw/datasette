@@ -36,6 +36,13 @@
         <label><input type="checkbox" name="is_private" value="1"{% if is_private %} checked{% endif %}> Private</label>
         <span class="query-create-option-note">Queries marked private can only be seen by you, their creator.</span>
     </p>
+    {% if can_trust %}
+    <p class="query-create-options query-create-trust">
+        <input type="hidden" name="is_trusted" value="0">
+        <label><input type="checkbox" name="is_trusted" value="1"{% if is_trusted %} checked{% endif %}> Trusted</label>
+        <span class="query-create-option-note">Anyone who can view a trusted query can run it, even without permission to run their own SQL or to change the tables it writes to. A trusted query cannot be private.</span>
+    </p>
+    {% endif %}
     <p class="query-create-submit"><input type="submit" value="Save query" data-query-create-submit{% if save_disabled %} disabled{% endif %}></p>
 
     <div class="query-create-analysis" id="query-create-analysis-section"{% if not has_sql %} hidden{% endif %}>
@@ -98,6 +105,26 @@ window.addEventListener("DOMContentLoaded", () => {
   const analysisNote = form
     ? form.querySelector("[data-query-create-analysis-note]")
     : null;
+
+  // A query cannot be both private and trusted
+  const privateBox = form
+    ? form.querySelector("input[type=checkbox][name=is_private]")
+    : null;
+  const trustedBox = form
+    ? form.querySelector("input[type=checkbox][name=is_trusted]")
+    : null;
+  if (privateBox && trustedBox) {
+    privateBox.addEventListener("change", () => {
+      if (privateBox.checked) {
+        trustedBox.checked = false;
+      }
+    });
+    trustedBox.addEventListener("change", () => {
+      if (trustedBox.checked) {
+        privateBox.checked = false;
+      }
+    });
+  }
 
   function updateAnalysisNote(data) {
     if (!analysisNote) {

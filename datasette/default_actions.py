@@ -74,6 +74,13 @@ def register_actions():
             resource_class=DatabaseResource,
             also_requires="execute-sql",
         ),
+        Action(
+            name="trust-query",
+            abbr="tq",
+            description="Create and edit trusted stored queries",
+            resource_class=DatabaseResource,
+            also_requires="store-query",
+        ),
         # Table-level actions (child-level)
         Action(
             name="view-table",

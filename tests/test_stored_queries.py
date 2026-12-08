@@ -504,6 +504,48 @@ async def test_post_to_read_only_stored_query_is_forbidden(stored_write_client):
     assert (await stored_write_client.get("/data/names.json?_shape=array")).json() == []
 
 
+@pytest.mark.parametrize(
+    "path,kwargs",
+    (
+        ("/data/insert_not_write", {"data": {"name": "Hello"}}),
+        ("/data/insert_not_write", {"json": {"name": "Hello"}}),
+        (
+            "/data/insert_not_write",
+            {
+                "data": {"name": "Hello"},
+                "headers": {"accept": "application/json"},
+            },
+        ),
+        ("/data/insert_not_write.json", {"json": {"name": "Hello"}}),
+    ),
+)
+@pytest.mark.parametrize("actor", (None, {"id": "root"}))
+async def test_post_to_insert_query_marked_not_write_is_forbidden(path, kwargs, actor):
+    # https://github.com/simonw/datasette/issues/3172
+    # A stored query with write SQL but "write": false must not write on POST
+    ds = await make_ds(
+        extra_databases={"data": "create table names (name text)"},
+        config={
+            "databases": {
+                "data": {
+                    "queries": {
+                        "insert_not_write": {
+                            "sql": "insert into names (name) values (:name)",
+                            "write": False,
+                        },
+                    }
+                }
+            }
+        },
+    )
+    cookies = {"ds_actor": ds.client.actor_cookie(actor)} if actor else {}
+    response = await ds.client.post(path, cookies=cookies, **kwargs)
+    assert response.status_code == 403
+    assert "not a write query" in response.text
+    rows = (await ds.get_database("data").execute("select * from names")).rows
+    assert rows == []
+
+
 async def test_stored_write_query_disabled_for_immutable_database(
     stored_write_immutable_client,
 ):

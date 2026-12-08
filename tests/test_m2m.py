@@ -983,6 +983,12 @@ async def test_m2m_facet_suggested(ds_client):
     assert "m2m" not in [f.get("type") for f in response.json()["suggested_facets"]]
 
 
+async def test_m2m_self_referential_facet_suggested(m2m_ds):
+    response = await m2m_ds.client.get("/data/people.json?_extra=suggested_facets")
+    assert response.status_code == 200, response.text
+    assert "follows.followed_id" in _m2m_suggestions(response.json())
+
+
 async def test_m2m_facet_html(ds_client):
     response = await ds_client.get(
         "/fixtures/roadside_attractions?_facet_m2m=roadside_attraction_characteristics"

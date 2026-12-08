@@ -772,7 +772,11 @@ async def _m2m_relations_for_table(datasette, request, database, table):
             fk.column for fk in foreign_keys if not _same_table(fk.other_table, table)
         ]
         if not far:
-            continue
+            if _same_table(junction, table):
+                continue
+            # A self-referential junction table has no foreign keys to other
+            # tables, so offer one relationship for each direction instead
+            far = [fk.column for fk in foreign_keys]
         far_columns = [None] if len(far) == 1 else far
         for far_column in far_columns:
             try:

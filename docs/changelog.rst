@@ -4,6 +4,13 @@
 Changelog
 =========
 
+.. _v0_65_7:
+
+0.65.7 (2026-12-07)
+-------------------
+
+- Fixed an exception caused by a POST to a non-write canned query. (:issue:`3172`)
+
 .. _v0_65_6:
 
 0.65.6 (2026-11-15)

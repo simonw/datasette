@@ -182,7 +182,7 @@ def instance_endpoints(target):
             "GET",
             path("/-/versions.json"),
             "Versions",
-            "The versions of Datasette, Python and SQLite, and the SQLite extensions that are available.",
+            "Versions of Datasette, Python and SQLite.",
             ("view-instance",),
             "introspection.html#jsondataview-versions",
         ),
@@ -227,7 +227,7 @@ def instance_endpoints(target):
             "GET",
             path("/-/jump.json") + "?q=",
             "Search",
-            "Find databases, tables, views and stored queries by name. Add the text to search for after q=.",
+            "Find databases, tables, views and queries by name, with ?q=.",
             ("view-instance",),
             "introspection.html#jumpview",
         ),
@@ -255,7 +255,7 @@ def database_endpoints(target):
                 base, urllib.parse.urlencode({"sql": "select sqlite_version()"})
             ),
             "SQL query",
-            "Run a read-only SQL query. Named parameters such as :name are filled in from the query string.",
+            "Run a read-only SQL query.",
             ("execute-sql",),
             "json_api.html#json-api-custom-sql",
         ),
@@ -296,7 +296,7 @@ def database_endpoints(target):
                 "POST",
                 f"{base}/-/execute-write",
                 "Write SQL",
-                "Run SQL that changes the database. Each table it touches needs its own permission as well.",
+                "Run SQL that changes the database.",
                 ("execute-write-sql",),
                 "json_api.html#executewriteview",
                 {
@@ -336,7 +336,7 @@ def _rows_endpoints(target):
             "GET",
             f"{rows}?_size=5&_shape=array",
             "Rows as an array",
-            "_size sets how many rows come back, and _shape=array returns just the rows.",
+            "Five rows, as a plain array.",
             ("view-table",),
             "json_api.html#json-api-shapes",
         ),
@@ -365,11 +365,9 @@ def table_endpoints(target):
             for column, value in target.row.items()
             if column not in (pks or ["rowid"]) and not isinstance(value, bytes)
         }
-        which_row = "the first row"
     else:
         row_base = f"{base}/{ROW_PLACEHOLDER}"
         row_values = dict.fromkeys(target.value_columns)
-        which_row = "a row"
     # Deleting is never pointed at a real row
     delete_base = f"{base}/{ROW_PLACEHOLDER}"
 
@@ -381,7 +379,7 @@ def table_endpoints(target):
                 "GET",
                 f"{row_base}.json",
                 "One row",
-                f"A single row, here {which_row} of the table. Its primary key is the last part of the path.",
+                "A single row, by primary key.",
                 ("view-table",),
                 "json_api.html#json-api-row",
             ),
@@ -411,7 +409,7 @@ def table_endpoints(target):
                 "GET",
                 f"{base}/-/autocomplete?q=",
                 "Autocomplete",
-                "Up to ten rows whose primary key or label matches. Add the text to search for after q=.",
+                "Rows whose primary key or label matches ?q=.",
                 ("view-table",),
                 "json_api.html#tableautocompleteview",
             ),
@@ -444,7 +442,7 @@ def table_endpoints(target):
                     "POST",
                     f"{base}/-/upsert",
                     "Upsert",
-                    "Insert rows, or update the rows that already have the same primary key.",
+                    "Insert rows, or update those with the same primary key.",
                     ("insert-row", "update-row"),
                     "json_api.html#tableupsertview",
                     {
@@ -470,7 +468,7 @@ def table_endpoints(target):
                     "POST",
                     f"{row_base}/-/update",
                     "Update",
-                    f"Change some of the values of {which_row}. This example sends the values it already has.",
+                    "Update values of a row.",
                     ("update-row",),
                     "json_api.html#rowupdateview",
                     {"update": row_values},
@@ -496,7 +494,7 @@ def table_endpoints(target):
                     "POST",
                     f"{base}/-/alter",
                     "Alter",
-                    "Add, rename, retype and drop columns, and change keys and foreign keys.",
+                    "Add, rename, retype and drop columns.",
                     ("alter-table",),
                     "json_api.html#tablealterview",
                     {
@@ -597,7 +595,7 @@ def query_endpoints(target):
                 "POST",
                 urls.query(target.database, target.name),
                 "Run",
-                "Run this query, which changes the database. Its parameters are sent as JSON.",
+                "Run this query, with its parameters as JSON.",
                 ("view-query",),
                 "sql_queries.html#queries-json-api",
                 {**dict.fromkeys(parameters, ""), "_json": 1},

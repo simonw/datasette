@@ -150,6 +150,8 @@ The HTML interface is worth spending some time exploring. As with other pages, y
 
 The query string arguments are described in more detail here: :ref:`table_arguments`
 
+When a table spans multiple pages, you can increase the page size to :ref:`setting_max_returned_rows` using a link in the pagination bar. It returns to the first page, keeping your filters and sort order. If the total number of matching rows is known to fit on that page, the link says **Show all**.
+
 Related rows from other tables are shown in extra columns: one for each :ref:`many-to-many relationship <many_to_many>`, and one for each table with an indexed foreign key that points at this table. See :ref:`many_to_many_table_page`.
 
 The **Columns** button above the table chooses which columns are shown and in what order. Column headings can also be dragged to move them, or onto the "Hide column" area to hide them. Your choice is remembered for that table in your browser, and used whenever you follow a link to the table that does not list columns of its own. A URL with ``?_col=`` always shows exactly the columns it lists, so it can be shared.

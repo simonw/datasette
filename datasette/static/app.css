@@ -482,6 +482,7 @@ a:active  {
     flex-wrap: wrap;
     gap: 0.5rem;
 }
+.page-position a.page-position-size,
 .page-position a.page-position-first,
 .page-position a.page-position-next {
     display: inline-flex;
@@ -497,6 +498,8 @@ a:active  {
     text-decoration: none;
     white-space: nowrap;
 }
+.page-position a.page-position-size:hover,
+.page-position a.page-position-size:focus,
 .page-position a.page-position-first:hover,
 .page-position a.page-position-first:focus {
     background: #1a56db;

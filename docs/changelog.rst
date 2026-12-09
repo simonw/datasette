@@ -20,6 +20,13 @@ API explorer
 - New ``/-/api.json`` endpoint returning the same endpoints as JSON, with the same query string arguments. Adding one or more ``?action=`` arguments returns whether the actor making the request is allowed each of those actions instead.
 - The ``example_links`` template variable has been replaced by ``target``, ``target_error``, ``groups`` and ``databases``, and there is a new ``actions`` variable.
 
+Range requests
+~~~~~~~~~~~~~~
+
+- Static files now support HTTP ``Range`` requests, so a browser can seek within a video or audio file served from a ``--static`` directory, and Safari and iOS will play MP4 files from one. This applies to Datasette's own static files and those bundled with plugins as well. A request for a single byte range gets a ``206 Partial Content`` response, and a range that starts beyond the end of the file gets a ``416``. Requests for several ranges at once are answered with the whole file. (:pr:`3200`)
+- Database downloads support ``Range`` requests too, so an interrupted download of a large database can be resumed.
+- An ``If-Range`` header is checked against the ``ETag`` of the file or database, and the whole file is returned if it no longer matches.
+
 .. _v1_0_a48:
 
 1.0a48 (2026-12-08)

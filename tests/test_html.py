@@ -243,6 +243,123 @@ async def test_static_mounts_hash_cache_control():
     assert "cache-control" not in response.headers
 
 
+RANGE_CONTENT = b"0123456789"
+
+
+@pytest.mark.parametrize(
+    "range_header,expected_status,expected_body,expected_content_range",
+    (
+        ("bytes=0-3", 206, b"0123", "bytes 0-3/10"),
+        ("bytes=4-", 206, b"456789", "bytes 4-9/10"),
+        ("bytes=-3", 206, b"789", "bytes 7-9/10"),
+        ("bytes=9-9", 206, b"9", "bytes 9-9/10"),
+        # An end beyond the file, or a suffix longer than it, is clamped
+        ("bytes=8-100", 206, b"89", "bytes 8-9/10"),
+        ("bytes=-100", 206, RANGE_CONTENT, "bytes 0-9/10"),
+        ("Bytes = 2 - 3", 206, b"23", "bytes 2-3/10"),
+        ("bytes=10-", 416, None, "bytes */10"),
+        ("bytes=-0", 416, None, "bytes */10"),
+        # Ranges the server ignores, serving the whole file instead
+        ("bytes=5-2", 200, RANGE_CONTENT, None),
+        ("bytes=0-1,4-5", 200, RANGE_CONTENT, None),
+        ("items=0-3", 200, RANGE_CONTENT, None),
+        ("bytes=abc", 200, RANGE_CONTENT, None),
+        ("bytes=-", 200, RANGE_CONTENT, None),
+    ),
+)
+async def test_static_range_requests(
+    tmp_path, range_header, expected_status, expected_body, expected_content_range
+):
+    (tmp_path / "digits.txt").write_bytes(RANGE_CONTENT)
+    ds = await make_ds(static_mounts=[("custom-static", str(tmp_path))])
+    response = await ds.client.get(
+        "/custom-static/digits.txt", headers={"range": range_header}
+    )
+    assert response.status_code == expected_status
+    assert response.headers.get("content-range") == expected_content_range
+    if expected_body is not None:
+        assert response.content == expected_body
+        assert response.headers["content-length"] == str(len(expected_body))
+        assert response.headers["accept-ranges"] == "bytes"
+        assert response.headers["content-type"] == "text/plain"
+
+
+async def test_static_range_spanning_chunks(tmp_path):
+    content = bytes(range(256)) * 40
+    (tmp_path / "data.bin").write_bytes(content)
+    ds = await make_ds(static_mounts=[("custom-static", str(tmp_path))])
+    # Datasette reads static files in 4096 byte chunks
+    response = await ds.client.get(
+        "/custom-static/data.bin", headers={"range": "bytes=4000-8200"}
+    )
+    assert response.status_code == 206
+    assert response.content == content[4000:8201]
+    assert response.headers["content-range"] == f"bytes 4000-8200/{len(content)}"
+
+
+@pytest.mark.parametrize("range_header", ("bytes=0-", "bytes=-5"))
+async def test_static_range_empty_file(tmp_path, range_header):
+    (tmp_path / "empty.txt").write_bytes(b"")
+    ds = await make_ds(static_mounts=[("custom-static", str(tmp_path))])
+    response = await ds.client.get(
+        "/custom-static/empty.txt", headers={"range": range_header}
+    )
+    assert response.status_code == 416
+    assert response.headers["content-range"] == "bytes */0"
+
+
+@pytest.mark.parametrize(
+    "if_range,expected_status",
+    (
+        ("{etag}", 206),
+        ('"something-else"', 200),
+        ("W/{etag}", 200),
+        ("Wed, 21 Oct 2015 07:28:00 GMT", 200),
+    ),
+)
+async def test_static_range_if_range(tmp_path, if_range, expected_status):
+    (tmp_path / "digits.txt").write_bytes(RANGE_CONTENT)
+    ds = await make_ds(static_mounts=[("custom-static", str(tmp_path))])
+    etag = (await ds.client.get("/custom-static/digits.txt")).headers["etag"]
+    response = await ds.client.get(
+        "/custom-static/digits.txt",
+        headers={"range": "bytes=0-3", "if-range": if_range.format(etag=etag)},
+    )
+    assert response.status_code == expected_status
+    expected = b"0123" if expected_status == 206 else RANGE_CONTENT
+    assert response.content == expected
+
+
+async def test_static_if_none_match_wins_over_range(ds_client):
+    etag = (await ds_client.get("/-/static/app.css")).headers["etag"]
+    response = await ds_client.get(
+        "/-/static/app.css", headers={"if-none-match": etag, "range": "bytes=0-9"}
+    )
+    assert response.status_code == 304
+
+
+async def test_database_download_range(tmp_path):
+    path = str(tmp_path / "data.db")
+    conn = sqlite3.connect(path)
+    conn.execute("create table t (id integer primary key)")
+    conn.close()
+    datasette = Datasette([], immutables=[path])
+    full = await datasette.client.get("/data.db")
+    assert full.status_code == 200
+    assert full.headers["accept-ranges"] == "bytes"
+    response = await datasette.client.get("/data.db", headers={"range": "bytes=0-15"})
+    assert response.status_code == 206
+    assert response.content == b"SQLite format 3\x00"
+    assert response.headers["content-range"] == f"bytes 0-15/{len(full.content)}"
+    assert response.headers["content-disposition"] == 'attachment; filename="data.db"'
+    # A resumed download whose ETag no longer matches gets the whole file
+    response = await datasette.client.get(
+        "/data.db", headers={"range": "bytes=16-", "if-range": '"stale"'}
+    )
+    assert response.status_code == 200
+    assert response.content == full.content
+
+
 async def test_memory_database_page():
     ds = await make_ds(memory=True)
     response = await ds.client.get("/_memory")

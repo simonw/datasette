@@ -453,7 +453,7 @@ class RangeNotSatisfiable(Exception):
 _BYTE_RANGE_RE = re.compile(r"\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*", re.IGNORECASE)
 
 
-def parse_byte_range(range_header, size):
+def parse_byte_range(range_header: str | None, size: int) -> tuple[int, int] | None:
     """
     Parse a Range request header for a file that is ``size`` bytes long.
 
@@ -486,7 +486,7 @@ def parse_byte_range(range_header, size):
     return start, end
 
 
-def if_range_matches(if_range, etag):
+def if_range_matches(if_range: str | None, etag: str | None) -> bool:
     """
     Should a Range header be honored, given the request's If-Range header?
 

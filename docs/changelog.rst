@@ -4,80 +4,75 @@
 Changelog
 =========
 
-.. _unreleased:
+.. _v1_0_a48:
 
-Unreleased
-----------
+1.0a48 (2026-12-08)
+-------------------
 
-Big improvements to the table filter form, a new page design for creating API tokens, users with ``trust-query`` can now create trusted SQL queries (which run even if the caller does not have the necessory permissions), and tables can now be created by dragging and dropping CSV, TSV and JSON files directly onto the database page.
+Big improvements to the table filter form, a new page design for creating API tokens, users with ``trust-query`` can now create trusted SQL queries (which run even if the caller does not have the necessary permissions), and tables can now be created by dragging and dropping CSV, TSV and JSON files directly onto the database page.
 
 Table filter form
 ~~~~~~~~~~~~~~~~~
 
-- The value box of a filter on the table page now suggests the column's values, for the ``=``, ``!=``, ``in`` and ``not in`` operators. Focusing the empty box lists every value with its row count, most common first, if the column has no more values than :ref:`setting_default_facet_size`. Typing searches the values of any column.
-- A filter on a foreign key column searches the rows of the table it points at instead. The row that is chosen is shown as a pill split into its key and its label, such as "25 | West Portal", and the filter uses its key. Each suggestion says how many rows of the table being filtered point at it.
-- For ``in`` and ``not in`` the suggestions complete the last item of the comma-separated list, and leave out values that are already in it. On a foreign key column they take any number of pills instead, as do "has any of" and "has none of" for a :ref:`related table <many_to_many_filter_form>`, which previously took a list of keys.
-- The sentence that describes the filters on a table page, such as "773 rows where neighborhood_id = West Portal", now shows the rows that foreign key and related table filters refer to as the same split pills, in ``<span class="filter-pill">`` elements. The values of other ``in`` and ``not in`` lists are plain pills, in place of ``["Closed", "Open"]``. ``human_description_en`` is unchanged, and the HTML is the new ``human_description_html`` :ref:`template variable <template_context>`.
-- The counts beside suggestions are of the rows that the form's other filters leave, including filters that have not been applied yet.
+- Filter value boxes on the table page now suggest the column's values with their row counts, for the ``=``, ``!=``, ``in`` and ``not in`` operators. The counts take the form's other filters into account.
+- Filters on a foreign key column search the rows of the table it points at. The chosen row is shown as a pill with its key and label, such as "25 | West Portal". ``in``, ``not in`` and the "has any of" and "has none of" filters for a :ref:`related table <many_to_many_filter_form>` take any number of pills.
+- Tables can be filtered by whether other tables have rows that point at them, using ``?_ref.TABLE.COLUMN=1`` for rows that have at least one and ``=0`` for rows that have none. The filter form offers these under "Tables that link here". See :ref:`json_api_table_ref`.
+- The sentence that describes the filters on a table page now shows related rows and the values of ``in`` and ``not in`` lists as pills. The HTML is the new ``human_description_html`` :ref:`template variable <template_context>`, and ``human_description_en`` is unchanged.
+- The ``date`` operator has a button that opens the browser's date picker, and operators that take no value, such as ``is null``, no longer show a value box.
+- The "Apply filters" button is pale until the form has changes, then says how many rows it would return, such as "Apply filters · 78 rows".
 - New ``/<database>/<table>/-/column-values?column=`` JSON endpoint, which the suggestions use. See :ref:`TableColumnValuesView`.
-- Tables can be filtered by whether other tables have rows that point at them. ``?_ref.TABLE.COLUMN=1`` returns the rows that have at least one, and ``?_ref.TABLE.COLUMN=0`` the rows that have none, such as ``/db/agencies?_ref.requests.agency_id=0`` for the agencies with no requests. These are in the filter form under "Tables that link here", with "has any" and "has none". See :ref:`json_api_table_ref`.
-- The ``date`` operator takes a ``yyyy-mm-dd`` date with a button that opens the browser's date picker. Operators that take no value, such as ``is null``, have no value box, and "has any" and "has none" say what they mean in its place, such as "neighborhoods with at least one row in requests".
-- The "Apply filters" button is now pale until the form differs from the filters and sort order on the page, when it fades to its usual blue. A new filter counts once it has a value. The button then says how many rows the form would return, such as "Apply filters · 78 rows", using the :ref:`count endpoint <TableCountView>`.
 
 Create token page
 ~~~~~~~~~~~~~~~~~
 
-- The :ref:`/-/create-token <CreateTokenView>` page has been redesigned. Expiry is a choice between "Never" and a number of minutes, hours or days. Restricting a token starts from "Only what I choose": search for databases, tables, views or stored queries to add, using the same search as the jump menu, then choose actions for each from a dialog that describes them, and a sentence below the form says what the token will be able to do. Actions that need another action, such as ``execute-sql`` needing ``view-database``, add it automatically. Stored queries can now be chosen as well as tables, and choosing "Only what I choose" without picking anything is an error instead of creating an unrestricted token.
+- The :ref:`/-/create-token <CreateTokenView>` page has been redesigned. Expiry is a choice between "Never" and a number of minutes, hours or days. To restrict a token, search for databases, tables, views or stored queries, then choose actions for each. A sentence below the form says what the token will be able to do. Actions that need another action, such as ``execute-sql`` needing ``view-database``, add it automatically.
+- Choosing "Only what I choose" without picking anything is now an error instead of creating an unrestricted token.
 - The new token is shown with a copy button, its expiry date, a summary of what it can do and an example ``curl`` command.
 
 Trusted stored queries created by users
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-- New :ref:`trust-query <actions_trust_query>` permission. Actors who have it can save a stored query as trusted using a new "Trusted" checkbox on the create and edit query forms, or ``"is_trusted": true`` in the JSON API. Anyone who can view a trusted query can run it without ``execute-sql`` or the write permissions its SQL needs. Previously :ref:`trusted stored queries <trusted_stored_queries>` could only be defined in configuration. No actor has this permission by default. See :ref:`trusted_stored_queries_permission`.
-- Trusted queries that were created by users can be edited by actors with both ``update-query`` and ``trust-query``, and deleted by actors with ``delete-query``. Trusted queries from configuration still cannot be edited or deleted.
+- New :ref:`trust-query <actions_trust_query>` permission. Actors who have it can save a stored query as trusted, using a "Trusted" checkbox on the create and edit query forms or ``"is_trusted": true`` in the JSON API. Previously :ref:`trusted stored queries <trusted_stored_queries>` could only be defined in configuration. See :ref:`trusted_stored_queries_permission`.
+- Trusted queries created by users can be edited by actors with both ``update-query`` and ``trust-query``, and deleted by actors with ``delete-query``.
 
 Dropping and pasting files
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-- A CSV, TSV or JSON file can now be dropped or pasted onto a database page to create a table from it, or onto a table page to insert its rows. Dragging a file over the page shows a drop zone covering it, and dropping the file opens the "Create table from data" or "Insert multiple rows" dialog at the preview of its rows. This is available to actors with the :ref:`create-table <actions_create_table>` or :ref:`insert-row <actions_insert_row>` permission. (:pr:`3184`)
-- The data step of both dialogs now has a visible drop zone below a smaller textarea, with an "Open a file" button. A file can also be pasted into the textarea. (:pr:`3184`)
-- Dropping, pasting or opening several files at once on a database page creates a table from each. The dialog shows the preview of each file in turn, with a note such as "1/3 files", "Back" and "Next file" buttons and a link to skip the file. Nothing is created until the last file has been confirmed. The tables are then created at the same time, with a progress bar for each, and the dialog stays open with a link to each new table.
-- Files that cannot be used are left out and listed above the preview. Two files of the same name start with different table names, and two files cannot be given the same table name. The table page still takes one file at a time.
+- A CSV, TSV or JSON file can now be dropped or pasted onto a database page to create a table from it, or onto a table page to insert its rows. This opens the "Create table from data" or "Insert multiple rows" dialog at a preview of the rows, for actors with the :ref:`create-table <actions_create_table>` or :ref:`insert-row <actions_insert_row>` permission. (:pr:`3184`)
+- Both dialogs now have a visible drop zone and an "Open a file" button. (:pr:`3184`)
+- Several files dropped, pasted or opened at once on a database page create a table each. The dialog previews each file in turn, and nothing is created until the last one has been confirmed. Files that cannot be used are left out and listed above the preview.
 
 CORS for specific origins
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-- The new ``cors`` block in ``datasette.yaml`` lists the origins that may make cross-origin requests to Datasette, such as ``https://example.com``, ``https://*.example.com`` or ``http://localhost:*``. Requests from those origins get the CORS headers with ``Access-Control-Allow-Origin`` set to their origin, and requests from anywhere else get none. A list of origins takes precedence over ``--cors``. See :ref:`configuration_reference_cors`.
-- New :ref:`datasette.add_cors_headers(request, headers) <datasette_add_cors_headers>` method, for plugins that return their own JSON responses. It sends the headers that ``--cors`` or the ``cors`` block calls for.
+- The new ``cors`` block in ``datasette.yaml`` lists the origins that may make cross-origin requests to Datasette, such as ``https://example.com``, ``https://*.example.com`` or ``http://localhost:*``. Only requests from those origins get the CORS headers. A list of origins takes precedence over ``--cors``. See :ref:`configuration_reference_cors`.
+- New :ref:`datasette.add_cors_headers(request, headers) <datasette_add_cors_headers>` method, for plugins that return their own JSON responses.
 
 Other changes
 ~~~~~~~~~~~~~
 
-- The application menu now has a "Create API token" link to the :ref:`/-/create-token <CreateTokenView>` page, for signed-in users who can use that page. Previously nothing linked to it.
-- Datasette now remembers only the 100 most recently finished :ref:`background tasks <internals_background_tasks>`. Previously every task registered with :ref:`datasette_add_background_task` was kept for the life of the process, so a plugin that registered a task for each job used more and more memory. ``/-/tasks`` lists those finished tasks followed by the tasks that have not finished.
-- New ``?_pretty=1`` argument for JSON responses, which indents the JSON with two spaces. This works for tables, rows and SQL queries. The "View JSON" link in the export dialog now uses it. See :ref:`json_api_special`.
-- The insert row dialog has a new "Insert and add another" button. It inserts the row, shows it in the table behind the dialog and keeps the dialog open with blank fields and a note of what was inserted. Pressing ``Enter`` in a field still inserts the row and closes the dialog.
-- Link hover and focus colours have changed from light green, which had a contrast of about 1.9:1 against white, to near-black. Visited links are now deep purple instead of green, including the ``--link-visited`` CSS variable. (:issue:`3145`, :pr:`3176`)
-- The toggle beside each parameter on the "Write SQL" page is now labelled "Multi-line" and "Single line" instead of "Expand" and "Collapse", and sits beside its input on narrow screens. The "Database" column has been removed from the table of query operations.
-- "count all" in the heading of the table page is now a button.
-- The Playwright browser tests have moved from ``tests/test_playwright.py`` to a ``tests/browser/`` package with one module per feature, run with ``pytest tests/browser --playwright``. See :ref:`contributing_running_tests`. (:issue:`3175`, :pr:`3177`)
-- Each database in the ``databases`` list on the homepage now includes ``title``, ``description`` and a ``metadata`` dictionary of its database-level :ref:`metadata <metadata>`, so custom ``index.html`` templates can show things like the ``source`` and ``license`` of each database. The same keys are returned by ``/.json``. The default homepage uses a database's title in place of its name, and shows the description, license and source of the selected database - or of the only database, if there is just one. (:issue:`646`)
-- Table and row pages now send ``Referrer-Policy: same-origin`` instead of ``no-referrer``. With ``no-referrer`` browsers sent ``Origin: null`` with form submissions, which failed Datasette's CSRF check on ``http://`` addresses other than ``localhost``. (:issue:`3197`)
+- The application menu now has a "Create API token" link to the :ref:`/-/create-token <CreateTokenView>` page, for signed-in users who can use that page.
+- Datasette now remembers only the 100 most recently finished :ref:`background tasks <internals_background_tasks>`. Previously every task was kept for the life of the process, so a plugin that registered a task for each job used more and more memory.
+- New ``?_pretty=1`` argument for JSON responses, which indents the JSON with two spaces. The "View JSON" link in the export dialog now uses it. See :ref:`json_api_special`.
+- The insert row dialog has a new "Insert and add another" button, which inserts the row and keeps the dialog open with blank fields.
+- Link hover and focus colours have changed from low-contrast light green to near-black. Visited links are now deep purple instead of green, including the ``--link-visited`` CSS variable. (:issue:`3145`, :pr:`3176`)
+- The Playwright browser tests have moved from ``tests/test_playwright.py`` to a ``tests/browser/`` package, run with ``pytest tests/browser --playwright``. See :ref:`contributing_running_tests`. (:issue:`3175`, :pr:`3177`)
+- Each database in the ``databases`` list on the homepage and in ``/.json`` now includes ``title``, ``description`` and a ``metadata`` dictionary of its database-level :ref:`metadata <metadata>`, for use in custom ``index.html`` templates. The default homepage shows a database's title in place of its name, and the description, license and source of the selected database. (:issue:`646`)
+- Table and row pages now send ``Referrer-Policy: same-origin`` instead of ``no-referrer``, which caused form submissions to fail Datasette's CSRF check on ``http://`` addresses other than ``localhost``. (:issue:`3197`)
 - :ref:`datasette.track_event() <datasette_track_event>` now raises a ``TypeError`` for an event that is not an instance of a registered event class. This was previously an ``assert``, which ``python -O`` removes. Thanks, `gztong666 <https://github.com/gztong666>`__. (:pr:`3185`)
 
 Security fix
 ~~~~~~~~~~~~
 
-- Fixed a security issue where a POST to a :ref:`stored query <stored_queries>` that is not a :ref:`writable query <queries_writable>` ran its SQL against the database's write connection. A stored query from configuration with ``"write": false``, or no ``write`` key, and SQL such as ``insert`` would write to the database when sent a POST, without the permission checks that apply to writable queries. A POST to a stored query that is not a writable query now returns a 403 error. This was introduced in :ref:`1.0a3 <v1_0_a3>`. Thanks, `Orion Wills <https://github.com/brevitywithorion>`__, and thanks for the report, `Nicolás Bellino <https://github.com/Nikok97>`__. (:issue:`3172`, :pr:`3173`)
+- Fixed a security issue where a POST to a :ref:`stored query <stored_queries>` that is not a :ref:`writable query <queries_writable>` ran its SQL against the database's write connection. A stored query from configuration with ``"write": false``, or no ``write`` key, and SQL such as ``insert`` would write to the database when sent a POST. This now returns a 403 error. This was introduced in :ref:`1.0a3 <v1_0_a3>`. Thanks, `Orion Wills <https://github.com/brevitywithorion>`__, and thanks for the report, `Nicolás Bellino <https://github.com/Nikok97>`__. (:issue:`3172`, :pr:`3173`)
 
 Bug fixes
 ~~~~~~~~~
 
-- Editing a static file no longer needs a restart for its ``?_hash=`` URL and ``ETag`` to change. Both were cached for the life of the process, so an edited file could be answered with a ``304`` against its old ``ETag``. They are now calculated again when the file's modification time, size or inode changes. ``ETag`` values are now the file's SHA-256 instead of its MD5. See :ref:`customization_static_files`.
-- Fixed a bug where ``datasette.refresh_schemas(force=True)`` returned without doing anything if another refresh was already running. Two tables created at the same time could leave one of them missing from the database page until the next refresh.
-- With ``--cors``, the ``OPTIONS`` preflight request for the database and query pages, such as ``/db.json`` and ``/db/-/query.json``, now gets the CORS headers. Browsers send this request before a cross-origin request with an ``Authorization`` header, such as a query with an :ref:`API token <CreateTokenView>`, and previously refused to make it.
-- Link-styled buttons, such as "Open a file" in the create table and insert rows dialogs, no longer turn white on a white background when hovered. (:pr:`3176`)
-- The built-in homepage at ``/-/`` is now served when :ref:`setting_base_url` is set and a custom ``index.html`` template is in use. Previously a path such as ``/prefix/-/`` returned the custom homepage, without the ``noindex`` robots tag. Thanks, `biefan <https://github.com/biefan>`__. (:pr:`3182`)
+- Editing a static file no longer needs a restart for its ``?_hash=`` URL and ``ETag`` to change. Both are now calculated again when the file changes. ``ETag`` values are now the file's SHA-256 instead of its MD5. See :ref:`customization_static_files`.
+- Fixed a bug where ``datasette.refresh_schemas(force=True)`` returned without doing anything if another refresh was already running, which could leave a newly created table missing from the database page.
+- With ``--cors``, the ``OPTIONS`` preflight request for the database and query pages, such as ``/db.json`` and ``/db/-/query.json``, now gets the CORS headers. Browsers send this before a cross-origin request with an ``Authorization`` header, such as a query with an :ref:`API token <CreateTokenView>`.
+- The built-in homepage at ``/-/`` is now served when :ref:`setting_base_url` is set and a custom ``index.html`` template is in use. Thanks, `biefan <https://github.com/biefan>`__. (:pr:`3182`)
 
 .. _v1_0_a47:
 

@@ -1930,7 +1930,7 @@ async def test_hook_track_event():
 async def test_hook_track_event_rejects_unregistered_type():
     datasette = Datasette(memory=True)
     await datasette.invoke_startup()
-    with pytest.raises(AssertionError, match="Invalid event type"):
+    with pytest.raises(TypeError, match="Invalid event type"):
         await datasette.track_event(object())
     assert not getattr(datasette, "_tracked_events", [])
 

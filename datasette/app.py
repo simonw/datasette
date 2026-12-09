@@ -1821,7 +1821,7 @@ class Datasette:
 
     async def track_event(self, event: Event):
         if not isinstance(event, self.event_classes):
-            raise AssertionError(f"Invalid event type: {type(event)}")
+            raise TypeError(f"Invalid event type: {type(event)}")
         for hook in pm.hook.track_event(datasette=self, event=event):
             await await_me_maybe(hook)
 

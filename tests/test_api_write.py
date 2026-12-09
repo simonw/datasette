@@ -4913,3 +4913,12 @@ async def test_api_explorer_allowed_actions_for_restricted_token(ds_explorer):
         "/-/api.json?database=data&table=compound&action=insert-row", headers=headers
     )
     assert other.json()["allowed"] == {"insert-row": False}
+
+
+async def test_api_explorer_only_sends_to_this_instance(ds_explorer):
+    # The path is resolved and checked before anything is sent, so an API
+    # token cannot be sent to another site
+    html = (await ds_explorer.client.get("/-/api")).text
+    assert "url.origin !== window.location.origin" in html
+    assert "fetch(target, options)" in html
+    assert "fetch(path" not in html

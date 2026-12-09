@@ -406,6 +406,21 @@
     }
   });
 
+  // Requests only ever go to this Datasette instance. A path that names
+  // another site, such as https://example.com/ or //example.com/, would send
+  // it the API token. Returns the path to fetch, or null
+  var OTHER_SITE = "The path must be on this Datasette instance, starting with /";
+  function localPath(path) {
+    var url;
+    try {
+      url = new URL(path, window.location.href);
+    } catch (e) {
+      return null;
+    }
+    if (url.origin !== window.location.origin) return null;
+    return url.pathname + url.search;
+  }
+
   // The form is filled in from the #path=...&method=...&json=... fragment,
   // which is what the example links point to
   function fillFromFragment(fragment) {
@@ -414,9 +429,12 @@
     var method = params.get("method");
     if (method !== "GET" && method !== "POST") return false;
     setMethod(method);
-    pathInput.value = params.get("path") || "";
+    var path = params.get("path") || "";
+    // A link to this page cannot fill in the address of another site
+    var elsewhere = path && localPath(path) === null;
+    pathInput.value = elsewhere ? "" : path;
     if (method === "POST") jsonInput.value = params.get("json") || "";
-    showProblem(pathProblem);
+    showProblem(pathProblem, elsewhere ? OTHER_SITE : "");
     showProblem(jsonProblem);
     return true;
   }
@@ -540,6 +558,12 @@
       pathInput.focus();
       return;
     }
+    var target = localPath(path);
+    if (target === null) {
+      showProblem(pathProblem, OTHER_SITE);
+      pathInput.focus();
+      return;
+    }
     var options = { method: method, headers: { Accept: "application/json" } };
     var sendAs = getSendAs();
     if (sendAs === "token" && !tokenInput.value.trim()) {
@@ -568,7 +592,7 @@
     var started = performance.now();
     sendButton.disabled = true;
     root.classList.add("is-sending");
-    fetch(path, options)
+    fetch(target, options)
       .then(function (response) {
         return response.text().then(function (text) {
           showResponse(response, text, performance.now() - started, sentAs);

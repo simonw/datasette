@@ -32,6 +32,7 @@
 .api-explorer .send-as { display: flex; flex-wrap: wrap; gap: 0.4rem 1.3rem; align-items: center; min-height: 2.125rem; margin-top: 0.7rem; font-size: 0.9rem; }
 .api-explorer .send-as-label { color: #555; }
 .api-explorer .send-as label { font-weight: normal; margin: 0; }
+.api-explorer .send-as label.unavailable { color: #767676; }
 .api-explorer .send-as input[type=radio] { accent-color: var(--accent, #1a56db); }
 .api-explorer .send-as-token { display: flex; flex: 1 1 auto; flex-wrap: wrap; gap: 0.4rem 0.6rem; align-items: center; }
 .api-explorer input.api-token { flex: 1 1 14rem; min-width: 0; width: auto; box-sizing: border-box; height: 2.125rem; border: 1px solid #bfccd9; border-radius: 5px; padding: 0 0.6rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem; }
@@ -118,7 +119,8 @@
   {% set signed_in = request.actor and request.actor.id %}
   <div class="send-as" role="radiogroup" aria-labelledby="send-as-label">
     <span class="send-as-label" id="send-as-label">Send as</span>
-    {% if signed_in %}<label><input type="radio" name="send_as" value="you" checked> You, <strong>{{ request.actor.id }}</strong>, with your cookies</label>{% endif %}
+    {% if signed_in %}<label><input type="radio" name="send_as" value="you" checked> You, <strong>{{ request.actor.id }}</strong>, with your cookies</label>
+    {% else %}<label class="unavailable"><input type="radio" name="send_as" value="you" disabled> You, with your cookies (you are not signed in)</label>{% endif %}
     <label><input type="radio" name="send_as" value="nobody"{% if not signed_in %} checked{% endif %}> Anonymous</label>
     <span class="send-as-token">
       <label><input type="radio" name="send_as" value="token"> An API token</label>

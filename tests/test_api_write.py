@@ -4641,7 +4641,9 @@ async def test_api_explorer_immutable_database_has_no_write_examples(tmp_path_fa
 
 async def test_api_explorer_send_as_options(ds_many_tables):
     anonymous = (await ds_many_tables.client.get("/-/api")).text
-    assert 'name="send_as" value="you"' not in anonymous
+    # All three are always listed, but the first needs someone to be signed in
+    assert 'name="send_as" value="you" disabled' in anonymous
+    assert "you are not signed in" in anonymous
     assert 'name="send_as" value="nobody" checked' in anonymous
     assert 'name="send_as" value="token"' in anonymous
     signed_in = (await ds_many_tables.client.get("/-/api", actor={"id": "root"})).text

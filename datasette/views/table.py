@@ -32,7 +32,6 @@ from datasette.utils import (
     CustomJSONEncoder,
     InvalidSql,
     WriteJsonValueError,
-    add_cors_headers,
     await_me_maybe,
     compound_keys_after_sql,
     compound_keys_at_or_before_sql,
@@ -404,8 +403,7 @@ def _redirect(datasette, request, path, forward_querystring=True):
         path = f"{path}?{request.query_string}"
     r = Response.redirect(path)
     r.headers["Link"] = f"<{path}>; rel=preload"
-    if datasette.cors:
-        add_cors_headers(r.headers)
+    datasette.add_cors_headers(request, r.headers)
     return r
 
 
@@ -2373,8 +2371,7 @@ async def table_view(datasette, request):
         response = await table_view_traced(datasette, request)
 
     # CORS
-    if datasette.cors:
-        add_cors_headers(response.headers)
+    datasette.add_cors_headers(request, response.headers)
 
     # Cache TTL header
     ttl = request.args.get("_ttl", None)

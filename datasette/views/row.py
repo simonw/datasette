@@ -32,7 +32,6 @@ from datasette.utils import (
     CustomJSONEncoder,
     InvalidSql,
     WriteJsonValueError,
-    add_cors_headers,
     await_me_maybe,
     call_with_supported_arguments,
     decode_write_json_row,
@@ -201,8 +200,7 @@ class RowView(BaseView):
             path = f"{path}?{request.query_string}"
         response = Response.redirect(path)
         response.headers["Link"] = f"<{path}>; rel=preload"
-        if self.ds.cors:
-            add_cors_headers(response.headers)
+        self.ds.add_cors_headers(request, response.headers)
         return response
 
     async def get(self, request):
@@ -417,8 +415,7 @@ class RowView(BaseView):
                     ttl_header = f"max-age={ttl}"
                 response.headers["Cache-Control"] = ttl_header
         response.headers["Referrer-Policy"] = "same-origin"
-        if self.ds.cors:
-            add_cors_headers(response.headers)
+        self.ds.add_cors_headers(request, response.headers)
         return response
 
     async def data(self, request, default_labels=False, renderer_extras=None):

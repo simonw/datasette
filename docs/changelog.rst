@@ -40,6 +40,12 @@ Dropping and pasting files
 - Dropping, pasting or opening several files at once on a database page creates a table from each. The dialog shows the preview of each file in turn, with a note such as "1/3 files", "Back" and "Next file" buttons and a link to skip the file. Nothing is created until the last file has been confirmed. The tables are then created at the same time, with a progress bar for each, and the dialog stays open with a link to each new table.
 - Files that cannot be used are left out and listed above the preview. Two files of the same name start with different table names, and two files cannot be given the same table name. The table page still takes one file at a time.
 
+CORS for specific origins
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- The new ``cors`` block in ``datasette.yaml`` lists the origins that may make cross-origin requests to Datasette, such as ``https://example.com``, ``https://*.example.com`` or ``http://localhost:*``. Requests from those origins get the CORS headers with ``Access-Control-Allow-Origin`` set to their origin, and requests from anywhere else get none. A list of origins takes precedence over ``--cors``. See :ref:`configuration_reference_cors`.
+- New :ref:`datasette.add_cors_headers(request, headers) <datasette_add_cors_headers>` method, for plugins that return their own JSON responses. It sends the headers that ``--cors`` or the ``cors`` block calls for.
+
 Other changes
 ~~~~~~~~~~~~~
 
@@ -58,6 +64,7 @@ Bug fixes
 
 - Editing a static file no longer needs a restart for its ``?_hash=`` URL and ``ETag`` to change. Both were cached for the life of the process, so an edited file could be answered with a ``304`` against its old ``ETag``. They are now calculated again when the file's modification time, size or inode changes. ``ETag`` values are now the file's SHA-256 instead of its MD5. See :ref:`customization_static_files`.
 - Fixed a bug where ``datasette.refresh_schemas(force=True)`` returned without doing anything if another refresh was already running. Two tables created at the same time could leave one of them missing from the database page until the next refresh.
+- With ``--cors``, the ``OPTIONS`` preflight request for the database and query pages, such as ``/db.json`` and ``/db/-/query.json``, now gets the CORS headers. Browsers send this request before a cross-origin request with an ``Authorization`` header, such as a query with an :ref:`API token <CreateTokenView>`, and previously refused to make it.
 - Link-styled buttons, such as "Open a file" in the create table and insert rows dialogs, no longer turn white on a white background when hovered. (:pr:`3176`)
 
 .. _v1_0_a47:

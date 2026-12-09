@@ -584,31 +584,35 @@ def test_api_explorer_errors_are_shown_in_page(page, datasette_server):
 
     native_prompts = record_native_prompts(page)
     page.goto(datasette_server + "-/api")
-    alert = page.locator("dialog.modal-alert-dialog[open]")
-    message = alert.locator(".modal-confirm-message")
-    ok = alert.locator(".modal-alert-ok")
+    alert = page.locator("dialog.modal-alert-dialog")
+    json_input = page.locator("#apiJson")
+    json_problem = page.locator("#json-problem")
+    path_input = page.locator("#path")
+    send = page.locator('#api-explorer-form input[type="submit"]')
+    output = page.locator("#output")
 
-    page.locator("summary", has_text="POST").click()
-    post_form = page.locator("#api-explorer-post")
-    post_form.locator("textarea").fill("{not json")
-    format_button = page.locator("#json-format")
-    format_button.click()
-    expect(message).to_contain_text("Error parsing JSON: SyntaxError")
-    ok.click()
-    expect(alert).to_have_count(0)
-    expect(format_button).to_be_focused()
+    # The JSON box is only shown for POST
+    expect(page.locator("#request-body")).to_be_hidden()
+    page.locator(".method-toggle label", has_text="POST").click()
+    json_input.fill("{not json")
+    page.locator("#json-format").click()
+    expect(json_problem).to_contain_text("This is not valid JSON")
+    expect(json_input).to_be_focused()
 
-    post_form.locator('input[name="path"]').fill("/data/projects/-/insert")
-    post_form.locator('input[type="submit"]').click()
-    expect(message).to_contain_text("Invalid JSON: SyntaxError")
-    ok.click()
+    # Sending invalid JSON shows the same problem and sends nothing
+    json_problem.evaluate("el => { el.hidden = true; }")
+    path_input.fill("/data/projects/-/insert")
+    send.click()
+    expect(json_problem).to_contain_text("This is not valid JSON")
+    expect(output).to_be_hidden()
 
-    # A response that is not JSON
-    page.locator("summary", has_text="GET").click()
-    get_form = page.locator("#api-explorer-get")
-    get_form.locator('input[name="path"]').fill("/data/projects")
-    get_form.locator('input[type="submit"]').click()
-    expect(message).to_contain_text("SyntaxError")
-    ok.click()
+    # A response that is not JSON is shown, and labelled as such
+    page.locator(".method-toggle label", has_text="GET").click()
+    path_input.fill("/data/projects")
+    send.click()
+    expect(page.locator("#response-status")).to_contain_text("HTTP 200")
+    expect(page.locator("#response-meta")).to_contain_text("Not JSON: text/html")
+    expect(page.locator("#response-body")).to_contain_text("<html")
+
     expect(alert).to_have_count(0)
     assert native_prompts == []

@@ -196,8 +196,6 @@
       <li><a class="target-link" href="{{ urls.path('-/api') }}?{{ {"database": database}|urlencode }}">{{ database }}</a></li>
       {% endfor %}
     </ul>
-    {% elif target.kind == "database" %}
-    <p class="hint">Use the search box to find a table, view or stored query in this database.</p>
     {% endif %}
     {% endif %}
   </div>

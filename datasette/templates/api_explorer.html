@@ -107,7 +107,7 @@
 
 <p class="page-intro">Send requests to the
   {% if datasette_version %}<a href="https://docs.datasette.io/en/{{ datasette_version }}/json_api.html">Datasette JSON API</a>{% else %}Datasette JSON API{% endif %}
-  and see what comes back. Every example is listed, including ones you may not have permission to use.
+  and see what comes back. Every endpoint is listed, including ones you may not have permission to use.
 </p>
 
 <form class="core" method="get" action="{{ urls.path('-/api') }}" id="api-explorer-form">
@@ -157,7 +157,7 @@
 
 {% if example_links %}
 <section class="examples" aria-labelledby="examples-title">
-  <h2 id="examples-title">Examples</h2>
+  <h2 id="examples-title">API endpoints</h2>
   <datasette-autocomplete class="table-search" id="table-search" src="{{ urls.path('-/jump.json') }}?type=table" empty-message="No tables match" suggest-on-focus hidden>
     <input type="search" placeholder="Find a table…" aria-label="Find a table" spellcheck="false">
   </datasette-autocomplete>
@@ -577,11 +577,11 @@
       .then(function (data) {
         if (requestId !== foundRequest) return;
         if (data.ok) showFound(table, data.links);
-        else showFound(table, null, data.error || "The examples for this table could not be loaded.");
+        else showFound(table, null, data.error || "The endpoints for this table could not be loaded.");
       })
       .catch(function () {
         if (requestId !== foundRequest) return;
-        showFound(table, null, "The examples for this table could not be loaded.");
+        showFound(table, null, "The endpoints for this table could not be loaded.");
       });
   });
 })();

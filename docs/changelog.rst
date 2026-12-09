@@ -4,6 +4,22 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+API explorer
+~~~~~~~~~~~~
+
+- The ``/-/api`` API explorer has been rebuilt as documentation for one thing at a time. It used to work out and list a handful of example API calls for every table each time the page loaded, which was slow and unwieldy on instances with hundreds of tables. It now starts with the endpoints for the instance and a search box, using the same search as the jump menu, that finds a database, table, view or stored query and shows every API endpoint for it.
+- Many more endpoints are covered: reading a row, counting rows, column values, autocomplete, schemas, updating and deleting rows, altering a table, setting column types and label columns, foreign key suggestions and targets, running SQL, executing write SQL and running stored queries, plus the instance endpoints such as ``/-/versions.json``. Each has a description, the permissions it needs, a link to its documentation and an example built from the real columns and first row of the table.
+- Every endpoint is listed whether or not the actor has permission to use it, and the page says which are not allowed. Previously those were hidden.
+- ``?database=``, ``?table=`` and ``?query=`` choose what the page describes, so the endpoints for a table can be linked to.
+- Requests can be sent as the signed-in user with their cookies, anonymously, or with an API token that is pasted into the page. A pasted token is looked up using ``/-/actor.json`` straight away, and the page says who it acts as, when it expires and what it is restricted to. The endpoints are then marked with what whoever is chosen is allowed to do, which works for a token that is too restricted to view the page itself.
+- GET and POST share one form. Choosing a GET endpoint sends it straight away, while POST endpoints fill in the form and wait for the Send button. The response shows its HTTP status and how long it took, has a copy button, and shows responses that are not JSON instead of failing. Invalid JSON and other problems are shown beside the form. JSON responses are syntax highlighted in browsers that support the CSS Custom Highlight API.
+- The explorer only sends requests to the Datasette instance it is part of. A path that names another site is refused.
+- New ``/-/api.json`` endpoint returning the same endpoints as JSON, with the same query string arguments. Adding one or more ``?action=`` arguments returns whether the actor making the request is allowed each of those actions instead.
+- The ``example_links`` template variable has been replaced by ``target``, ``target_error``, ``groups`` and ``databases``, and there is a new ``actions`` variable.
+
 .. _v1_0_a48:
 
 1.0a48 (2026-12-08)

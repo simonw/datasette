@@ -3172,7 +3172,7 @@ ORDER BY allowed.parent, allowed.child
         )
         add_route(
             ApiExplorerView.as_view(self),
-            r"/-/api$",
+            r"/-/api(\.(?P<format>json))?$",
         )
         add_route(
             JumpView.as_view(self),

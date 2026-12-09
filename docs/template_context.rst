@@ -1189,13 +1189,21 @@ API explorer page
 
 The API explorer, a tool for trying out the JSON API, at ``/-/api``. Rendered using the ``api_explorer.html`` template.
 
+.. template-var:: api_explorer.actions list[dict]
+
+    Every registered action, each with ``name``, ``abbr`` and ``description`` keys. Used to describe the restrictions of an API token that is pasted into the page
+
 .. template-var:: api_explorer.api_path Callable
 
-    Function that takes one of those links and returns the URL of the API explorer with the form filled in for it
+    Function that takes one of those endpoints and returns the URL of the API explorer with the form filled in for it
 
-.. template-var:: api_explorer.example_links list[dict]
+.. template-var:: api_explorer.databases list[str]
 
-    Example API calls for the databases the actor can see. Each database has ``name``, ``links`` and ``tables`` keys, and each table has ``name`` and ``links``. A link has ``label``, ``method`` and ``path`` keys, plus ``json`` holding an example request body for write APIs
+    Names of the databases the actor can see
+
+.. template-var:: api_explorer.groups list[dict]
+
+    The API endpoints for the target, as a list of groups with ``title`` and ``endpoints`` keys. Each endpoint has ``method``, ``path``, ``title``, ``description``, ``actions`` (the names of the actions it needs permission for), ``allowed`` (whether the actor has them), ``docs`` (a page and anchor in the Datasette documentation) and, for endpoints that take one, ``json`` holding an example request body. Every endpoint is included whether or not the actor is allowed to use it, apart from write APIs for immutable databases
 
 .. template-var:: api_explorer.private bool
 
@@ -1204,6 +1212,14 @@ The API explorer, a tool for trying out the JSON API, at ``/-/api``. Rendered us
 .. template-var:: api_explorer.select_templates list[str]
 
     The template names Datasette considered, with an asterisk next to the one that was used
+
+.. template-var:: api_explorer.target dict
+
+    What the page is showing the API endpoints of: the whole instance, or the database, table, view or stored query chosen with ``?database=``, ``?table=`` and ``?query=``. Has ``kind`` (``instance``, ``database``, ``table``, ``view`` or ``query``), ``database``, ``name``, ``label`` and ``url`` keys
+
+.. template-var:: api_explorer.target_error str | None
+
+    Why nothing is shown, such as ``Table not found``, if the database, table or query does not exist or the actor cannot see it. Otherwise None
 
 Logout page
 -----------

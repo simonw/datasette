@@ -1308,7 +1308,7 @@ class ApiExplorerContext(Context):
 
     example_links: list[dict] = field(
         metadata={
-            "help": "Example API calls for the databases the actor can see. Each database has ``name``, ``links`` and ``tables`` keys, and each table has ``name`` and ``links``. A link has ``label``, ``method`` and ``path`` keys, plus ``json`` holding an example request body for write APIs"
+            "help": "Example API calls for the databases the actor can see. Each database has ``name``, ``links``, ``tables``, ``table_count`` and ``more_tables`` keys, and each table has ``name`` and ``links``. A link has ``label``, ``action`` (a shorter label that leaves out the name of the table, such as ``Insert rows``), ``method`` and ``path`` keys, plus ``json`` holding an example request body for write APIs. ``tables`` holds no more than the first ten tables of a database, and no more than fifty across the page: ``table_count`` is how many tables the actor can see in the database and ``more_tables`` is how many of them were left out. ``/-/api.json?database=...&table=...`` returns the links for any one table"
         }
     )
     api_path: Callable = field(
@@ -1326,134 +1326,208 @@ class ApiExplorerView(BaseView):
     name = "api_explorer"
     has_json_alternate = False
 
+    # How many tables get example links in the page: for each database, and
+    # in total. The rest are found with the search box, which fetches their
+    # links from /-/api.json
+    tables_per_database = 10
+    tables_per_page = 50
+
+    async def table_links(self, request, db, table):
+        "Example API calls for one table, which the actor must be able to see"
+        name = db.name
+        resource = TableResource(database=name, table=table)
+        links = [
+            {
+                "label": f"Get rows for {table}",
+                "action": "Get rows",
+                "method": "GET",
+                "path": self.ds.urls.table(name, table, format="json"),
+            }
+        ]
+        # If not mutable don't show any write APIs
+        if not db.is_mutable:
+            return links
+        if await self.ds.allowed(
+            action="insert-row", resource=resource, actor=request.actor
+        ):
+            pks = await db.primary_keys(table)
+            columns = await db.table_columns(table)
+            links.extend(
+                [
+                    {
+                        "path": self.ds.urls.table(name, table) + "/-/insert",
+                        "method": "POST",
+                        "label": f"Insert rows into {table}",
+                        "action": "Insert rows",
+                        "json": {
+                            "rows": [
+                                {
+                                    column: None
+                                    for column in columns
+                                    if column not in pks
+                                }
+                            ]
+                        },
+                    },
+                    {
+                        "path": self.ds.urls.table(name, table) + "/-/upsert",
+                        "method": "POST",
+                        "label": f"Upsert rows into {table}",
+                        "action": "Upsert rows",
+                        "json": {
+                            "rows": [
+                                {
+                                    column: "<{}{}>".format(
+                                        column,
+                                        (
+                                            " (primary key)"
+                                            if column in (pks or ["rowid"])
+                                            else ""
+                                        ),
+                                    )
+                                    for column in (
+                                        (["rowid"] if not pks else []) + columns
+                                    )
+                                }
+                            ]
+                        },
+                    },
+                ]
+            )
+        if await self.ds.allowed(
+            action="drop-table", resource=resource, actor=request.actor
+        ):
+            links.append(
+                {
+                    "path": self.ds.urls.table(name, table) + "/-/drop",
+                    "label": f"Drop table {table}",
+                    "action": "Drop table",
+                    "json": {"confirm": False},
+                    "method": "POST",
+                }
+            )
+        return links
+
+    async def database_links(self, request, db):
+        "Example API calls for a database, not counting those for its tables"
+        name = db.name
+        links = []
+        if db.is_mutable and await self.ds.allowed(
+            action="create-table",
+            resource=DatabaseResource(database=name),
+            actor=request.actor,
+        ):
+            links.append(
+                {
+                    "path": self.ds.urls.database(name) + "/-/create",
+                    "label": f"Create table in {name}",
+                    "action": "Create table",
+                    "json": {
+                        "table": "new_table",
+                        "columns": [
+                            {"name": "id", "type": "integer"},
+                            {"name": "name", "type": "text"},
+                        ],
+                        "pk": "id",
+                    },
+                    "method": "POST",
+                }
+            )
+        return links
+
+    async def visible_tables(self, request, db):
+        "Names of the tables in this database that the actor can see"
+        page = await self.ds.allowed_resources(
+            "view-table", request.actor, parent=db.name
+        )
+        allowed = {resource.child async for resource in page.all()}
+        return [table for table in await db.table_names() if table in allowed]
+
+    async def database_visible(self, request, name):
+        visible, _ = await self.ds.check_visibility(
+            request.actor,
+            action="view-database",
+            resource=DatabaseResource(database=name),
+        )
+        return visible
+
     async def example_links(self, request):
         databases = []
-        for name, db in self.ds.databases.items():
-            database_visible, _ = await self.ds.check_visibility(
-                request.actor,
-                action="view-database",
-                resource=DatabaseResource(database=name),
-            )
-            if not database_visible:
+        # Mutable databases first
+        for name, db in sorted(
+            self.ds.databases.items(), key=lambda item: not item[1].is_mutable
+        ):
+            if not await self.database_visible(request, name):
                 continue
-            tables = []
-            table_names = await db.table_names()
-            for table in table_names:
-                visible, _ = await self.ds.check_visibility(
-                    request.actor,
-                    action="view-table",
-                    resource=TableResource(database=name, table=table),
-                )
-                if not visible:
-                    continue
-                table_links = []
-                tables.append({"name": table, "links": table_links})
-                table_links.append(
-                    {
-                        "label": f"Get rows for {table}",
-                        "method": "GET",
-                        "path": self.ds.urls.table(name, table, format="json"),
-                    }
-                )
-                # If not mutable don't show any write APIs
-                if not db.is_mutable:
-                    continue
-
-                if await self.ds.allowed(
-                    action="insert-row",
-                    resource=TableResource(database=name, table=table),
-                    actor=request.actor,
-                ):
-                    pks = await db.primary_keys(table)
-                    table_links.extend(
-                        [
-                            {
-                                "path": self.ds.urls.table(name, table) + "/-/insert",
-                                "method": "POST",
-                                "label": f"Insert rows into {table}",
-                                "json": {
-                                    "rows": [
-                                        {
-                                            column: None
-                                            for column in await db.table_columns(table)
-                                            if column not in pks
-                                        }
-                                    ]
-                                },
-                            },
-                            {
-                                "path": self.ds.urls.table(name, table) + "/-/upsert",
-                                "method": "POST",
-                                "label": f"Upsert rows into {table}",
-                                "json": {
-                                    "rows": [
-                                        {
-                                            column: "<{}{}>".format(
-                                                column,
-                                                (
-                                                    " (primary key)"
-                                                    if column in (pks or ["rowid"])
-                                                    else ""
-                                                ),
-                                            )
-                                            for column in (
-                                                (["rowid"] if not pks else [])
-                                                + await db.table_columns(table)
-                                            )
-                                        }
-                                    ]
-                                },
-                            },
-                        ]
-                    )
-                if await self.ds.allowed(
-                    action="drop-table",
-                    resource=TableResource(database=name, table=table),
-                    actor=request.actor,
-                ):
-                    table_links.append(
-                        {
-                            "path": self.ds.urls.table(name, table) + "/-/drop",
-                            "label": f"Drop table {table}",
-                            "json": {"confirm": False},
-                            "method": "POST",
-                        }
-                    )
-            database_links = []
-            if (
-                await self.ds.allowed(
-                    action="create-table",
-                    resource=DatabaseResource(database=name),
-                    actor=request.actor,
-                )
-                and db.is_mutable
-            ):
-                database_links.append(
-                    {
-                        "path": self.ds.urls.database(name) + "/-/create",
-                        "label": f"Create table in {name}",
-                        "json": {
-                            "table": "new_table",
-                            "columns": [
-                                {"name": "id", "type": "integer"},
-                                {"name": "name", "type": "text"},
-                            ],
-                            "pk": "id",
-                        },
-                        "method": "POST",
-                    }
-                )
-            if database_links or tables:
+            table_names = await self.visible_tables(request, db)
+            database_links = await self.database_links(request, db)
+            if database_links or table_names:
                 databases.append(
                     {
                         "name": name,
                         "links": database_links,
-                        "tables": tables,
+                        "table_names": table_names,
+                        "table_count": len(table_names),
                     }
                 )
-        # Sort so that mutable databases are first
-        databases.sort(key=lambda d: not self.ds.databases[d["name"]].is_mutable)
+        # Only the first few tables get their links worked out here
+        remaining = self.tables_per_page
+        for database in databases:
+            db = self.ds.databases[database["name"]]
+            shown = database.pop("table_names")[
+                : min(self.tables_per_database, remaining)
+            ]
+            remaining -= len(shown)
+            database["tables"] = [
+                {"name": table, "links": await self.table_links(request, db, table)}
+                for table in shown
+            ]
+            database["more_tables"] = database["table_count"] - len(shown)
         return databases
+
+    async def examples_json(self, request):
+        "Example links for one database or one of its tables, for the search box"
+        name = request.args.get("database")
+        table = request.args.get("table")
+
+        def not_found(message):
+            return Response.json({"ok": False, "error": message}, status=404)
+
+        if not name:
+            return Response.json(
+                {"ok": True, "databases": await self.example_links(request)}
+            )
+        db = self.ds.databases.get(name)
+        # A database the actor cannot see is reported the same way as one
+        # that does not exist
+        if db is None or not await self.database_visible(request, name):
+            return not_found("Database not found")
+        if table is None:
+            return Response.json(
+                {
+                    "ok": True,
+                    "database": name,
+                    "links": await self.database_links(request, db),
+                    "table_count": len(await self.visible_tables(request, db)),
+                }
+            )
+        visible = await db.table_exists(table)
+        if visible:
+            visible, _ = await self.ds.check_visibility(
+                request.actor,
+                action="view-table",
+                resource=TableResource(database=name, table=table),
+            )
+        if not visible:
+            return not_found("Table not found")
+        return Response.json(
+            {
+                "ok": True,
+                "database": name,
+                "table": table,
+                "links": await self.table_links(request, db, table),
+            }
+        )
 
     async def get(self, request):
         visible, private = await self.ds.check_visibility(
@@ -1462,6 +1536,9 @@ class ApiExplorerView(BaseView):
         )
         if not visible:
             raise Forbidden("You do not have permission to view this instance")
+
+        if request.url_vars.get("format") == "json":
+            return await self.examples_json(request)
 
         def api_path(link):
             "URL of the API explorer with the form filled in for the given link"

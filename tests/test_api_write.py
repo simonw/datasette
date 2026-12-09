@@ -402,6 +402,114 @@ async def test_api_explorer_upsert_example_json_rowid_table(tmp_path_factory):
     assert '"score": "<score>"' in upsert_chunk
 
 
+@pytest.fixture
+def ds_many_tables(tmp_path_factory):
+    db_path = str(tmp_path_factory.mktemp("dbs") / "many.db")
+    conn = sqlite3.connect(db_path)
+    for i in range(60):
+        conn.execute(f"create table t{i:02d} (id integer primary key, name text)")
+    conn.close()
+    small_path = str(tmp_path_factory.mktemp("dbs") / "small.db")
+    conn = sqlite3.connect(small_path)
+    conn.execute("create table only_table (id integer primary key)")
+    conn.close()
+    ds = Datasette([db_path, small_path])
+    ds.root_enabled = True
+    return ds
+
+
+async def test_api_explorer_lists_first_tables_of_large_database(ds_many_tables):
+    # The page used to work out and list the examples for every table
+    response = await ds_many_tables.client.get("/-/api", actor={"id": "root"})
+    assert response.status_code == 200
+    assert "60 tables" in response.text
+    assert 'title="GET /many/t09.json"' in response.text
+    assert "/many/t10" not in response.text
+    assert "And 50 more tables." in response.text
+    # The other database is listed in full
+    assert "1 table<" in response.text
+    assert 'title="GET /small/only_table.json"' in response.text
+    assert response.text.count("more table") == 1
+
+    data = (await ds_many_tables.client.get("/-/api.json", actor={"id": "root"})).json()
+    assert data["ok"] is True
+    many, small = data["databases"]
+    assert (many["name"], many["table_count"], many["more_tables"]) == ("many", 60, 50)
+    assert [t["name"] for t in many["tables"]] == [f"t{i:02d}" for i in range(10)]
+    assert (small["table_count"], small["more_tables"]) == (1, 0)
+    assert [link["action"] for link in many["links"]] == ["Create table"]
+
+
+async def test_api_explorer_page_limit_across_databases(ds_many_tables, monkeypatch):
+    from datasette.views.special import ApiExplorerView
+
+    monkeypatch.setattr(ApiExplorerView, "tables_per_page", 10)
+    data = (await ds_many_tables.client.get("/-/api.json", actor={"id": "root"})).json()
+    many, small = data["databases"]
+    assert len(many["tables"]) == 10
+    assert (small["tables"], small["table_count"], small["more_tables"]) == ([], 1, 1)
+
+
+async def test_api_explorer_json_for_one_table(ds_many_tables):
+    client = ds_many_tables.client
+    response = await client.get(
+        "/-/api.json?database=many&table=t45", actor={"id": "root"}
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert (data["ok"], data["database"], data["table"]) == (True, "many", "t45")
+    assert [
+        (link["method"], link["path"], link["action"]) for link in data["links"]
+    ] == [
+        ("GET", "/many/t45.json", "Get rows"),
+        ("POST", "/many/t45/-/insert", "Insert rows"),
+        ("POST", "/many/t45/-/upsert", "Upsert rows"),
+        ("POST", "/many/t45/-/drop", "Drop table"),
+    ]
+    assert data["links"][1]["json"] == {"rows": [{"name": None}]}
+
+    # Without permission to write, just the one link
+    anonymous = (await client.get("/-/api.json?database=many&table=t45")).json()
+    assert [link["action"] for link in anonymous["links"]] == ["Get rows"]
+
+    database = (
+        await client.get("/-/api.json?database=many", actor={"id": "root"})
+    ).json()
+    assert database["table_count"] == 60
+    assert [link["path"] for link in database["links"]] == ["/many/-/create"]
+
+    for path, error in (
+        ("/-/api.json?database=nope", "Database not found"),
+        ("/-/api.json?database=nope&table=t45", "Database not found"),
+        ("/-/api.json?database=many&table=nope", "Table not found"),
+    ):
+        response = await client.get(path, actor={"id": "root"})
+        assert response.status_code == 404
+        assert response.json() == {"ok": False, "error": error}
+
+
+async def test_api_explorer_json_hides_tables_actor_cannot_see(tmp_path_factory):
+    db_path = str(tmp_path_factory.mktemp("dbs") / "data.db")
+    conn = sqlite3.connect(db_path)
+    conn.execute("create table secret (id integer primary key)")
+    conn.execute("create table public (id integer primary key)")
+    conn.close()
+    ds = Datasette(
+        [db_path],
+        config={
+            "databases": {"data": {"tables": {"secret": {"allow": {"id": "root"}}}}}
+        },
+    )
+    response = await ds.client.get("/-/api.json?database=data&table=secret")
+    assert response.status_code == 404
+    assert response.json() == {"ok": False, "error": "Table not found"}
+    assert (await ds.client.get("/-/api.json?database=data")).json()["table_count"] == 1
+    response = await ds.client.get(
+        "/-/api.json?database=data&table=secret", actor={"id": "root"}
+    )
+    assert response.status_code == 200
+
+
 @pytest.mark.parametrize(
     "content_type",
     (

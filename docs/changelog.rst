@@ -7,6 +7,14 @@ Changelog
 Unreleased
 ----------
 
+API explorer
+~~~~~~~~~~~~
+
+- The ``/-/api`` API explorer has been redesigned for instances with hundreds of tables. It used to work out and list the example API calls for every table each time the page loaded. It now lists the first ten tables of each database, and no more than fifty in total, with a search box that finds any other table using the same search as the jump menu.
+- GET and POST share one form. The response shows its HTTP status and how long it took, has a copy button, and shows responses that are not JSON instead of failing. Invalid JSON and other problems are shown beside the form.
+- New ``/-/api.json`` endpoint, which the search box uses: ``?database=...&table=...`` returns the example API calls for one table.
+- Template context: each link in ``example_links`` has a new ``action`` key, and each database has ``table_count`` and ``more_tables``.
+
 Create token page
 ~~~~~~~~~~~~~~~~~
 

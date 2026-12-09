@@ -157,8 +157,6 @@ The following URLs will now serve the content from those CSS and JS files::
     http://localhost:8001/assets/styles.css
     http://localhost:8001/assets/app.js
 
-Static files support HTTP ``Range`` requests, so a browser can seek within a video or audio file served this way, and Safari and iOS will play MP4 files from it. Requests for a single byte range get a ``206 Partial Content`` response. An ``If-Range`` header is checked against the file's ``ETag``.
-
 You can reference those files from ``datasette.yaml`` like this, see :ref:`custom CSS and JavaScript <configuration_reference_css_js>` for more details:
 
 .. [[[cog

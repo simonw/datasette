@@ -289,6 +289,8 @@
       form.requestSubmit();
     } else {
       window.history.pushState({}, "", location.pathname + fragment);
+      // The response on show is to an earlier request
+      output.hidden = true;
       showForm();
     }
   });

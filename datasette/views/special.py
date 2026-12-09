@@ -17,9 +17,12 @@ from datasette.utils import (
     add_cors_headers,
     await_me_maybe,
     error_body,
+    escape_sqlite,
     parse_size_limit,
+    path_from_row_pks,
     tilde_decode,
     tilde_encode,
+    untyped_columns,
 )
 from datasette.utils.asgi import Forbidden, Response
 
@@ -1308,7 +1311,7 @@ class ApiExplorerContext(Context):
 
     example_links: list[dict] = field(
         metadata={
-            "help": "Example API calls for the databases the actor can see. Each database has ``name``, ``links``, ``tables``, ``table_count`` and ``more_tables`` keys, and each table has ``name`` and ``links``. A link has ``label``, ``action`` (a shorter label that leaves out the name of the table, such as ``Insert rows``), ``method`` and ``path`` keys, plus ``json`` holding an example request body for write APIs. ``tables`` holds no more than the first ten tables of a database, and no more than fifty across the page: ``table_count`` is how many tables the actor can see in the database and ``more_tables`` is how many of them were left out. ``/-/api.json?database=...&table=...`` returns the links for any one table"
+            "help": "Example API calls for the databases and tables the actor can see. The write APIs are included whether or not the actor has permission to use them, but not for immutable databases. Each database has ``name``, ``links``, ``tables``, ``table_count`` and ``more_tables`` keys, and each table has ``name`` and ``links``. A link has ``label``, ``action`` (a shorter label that leaves out the name of the table, such as ``Insert``), ``method`` and ``path`` keys, plus ``json`` holding an example request body for write APIs. ``tables`` holds no more than the first ten tables of a database, and no more than fifty across the page: ``table_count`` is how many tables the actor can see in the database and ``more_tables`` is how many of them were left out. ``/-/api.json?database=...&table=...`` returns the links for any one table"
         }
     )
     api_path: Callable = field(
@@ -1333,90 +1336,123 @@ class ApiExplorerView(BaseView):
     tables_per_page = 50
 
     async def table_links(self, request, db, table):
-        "Example API calls for one table, which the actor must be able to see"
+        """
+        Example API calls for one table, which the actor must be able to see.
+        Every call is listed, whether or not the actor is allowed to make it:
+        the page is documentation as well as a tool.
+        """
         name = db.name
-        resource = TableResource(database=name, table=table)
         links = [
             {
                 "label": f"Get rows for {table}",
-                "action": "Get rows",
+                "action": "Rows",
                 "method": "GET",
                 "path": self.ds.urls.table(name, table, format="json"),
             }
         ]
-        # If not mutable don't show any write APIs
+        # The write APIs can never work for an immutable database
         if not db.is_mutable:
             return links
-        if await self.ds.allowed(
-            action="insert-row", resource=resource, actor=request.actor
-        ):
-            pks = await db.primary_keys(table)
-            columns = await db.table_columns(table)
-            links.extend(
-                [
-                    {
-                        "path": self.ds.urls.table(name, table) + "/-/insert",
-                        "method": "POST",
-                        "label": f"Insert rows into {table}",
-                        "action": "Insert rows",
-                        "json": {
-                            "rows": [
-                                {
-                                    column: None
-                                    for column in columns
-                                    if column not in pks
-                                }
-                            ]
-                        },
-                    },
-                    {
-                        "path": self.ds.urls.table(name, table) + "/-/upsert",
-                        "method": "POST",
-                        "label": f"Upsert rows into {table}",
-                        "action": "Upsert rows",
-                        "json": {
-                            "rows": [
-                                {
-                                    column: "<{}{}>".format(
-                                        column,
-                                        (
-                                            " (primary key)"
-                                            if column in (pks or ["rowid"])
-                                            else ""
-                                        ),
-                                    )
-                                    for column in (
-                                        (["rowid"] if not pks else []) + columns
-                                    )
-                                }
-                            ]
-                        },
-                    },
-                ]
-            )
-        if await self.ds.allowed(
-            action="drop-table", resource=resource, actor=request.actor
-        ):
-            links.append(
+        pks = await db.primary_keys(table)
+        columns = await db.table_columns(table)
+        links.extend(
+            [
                 {
-                    "path": self.ds.urls.table(name, table) + "/-/drop",
-                    "label": f"Drop table {table}",
-                    "action": "Drop table",
-                    "json": {"confirm": False},
+                    "path": self.ds.urls.table(name, table) + "/-/insert",
                     "method": "POST",
-                }
-            )
+                    "label": f"Insert rows into {table}",
+                    "action": "Insert",
+                    "json": {
+                        "rows": [
+                            {column: None for column in columns if column not in pks}
+                        ]
+                    },
+                },
+                {
+                    "path": self.ds.urls.table(name, table) + "/-/upsert",
+                    "method": "POST",
+                    "label": f"Upsert rows into {table}",
+                    "action": "Upsert",
+                    "json": {
+                        "rows": [
+                            {
+                                column: "<{}{}>".format(
+                                    column,
+                                    (
+                                        " (primary key)"
+                                        if column in (pks or ["rowid"])
+                                        else ""
+                                    ),
+                                )
+                                for column in ((["rowid"] if not pks else []) + columns)
+                            }
+                        ]
+                    },
+                },
+            ]
+        )
+        links.append(await self.update_link(db, table))
+        links.append(
+            {
+                "path": self.ds.urls.table(name, table) + "/-/drop",
+                "label": f"Drop table {table}",
+                "action": "Drop",
+                "json": {"confirm": False},
+                "method": "POST",
+            }
+        )
         return links
+
+    async def update_link(self, db, table):
+        """
+        Example call that updates the first row of the table. The JSON holds
+        the values the row already has, so sending it unchanged alters nothing.
+        """
+        pks = await db.primary_keys(table)
+        use_rowid = not pks
+        order_by = ", ".join(escape_sqlite(pk) for pk in pks) or "rowid"
+        result = await db.execute(
+            "select {}* from {} order by {} limit 1".format(
+                "rowid, " if use_rowid else "",
+                escape_sqlite(table),
+                order_by,
+            )
+        )
+        row = result.first()
+        if row is None or any(row[pk] is None for pk in pks):
+            # No row to use, so the path has a placeholder to replace
+            row_path = "<row-id>"
+            values = {
+                column: None
+                for column in await db.table_columns(table)
+                if column not in pks
+            }
+            row_url = f"{self.ds.urls.table(db.name, table)}/{row_path}"
+        else:
+            typed_columns = untyped_columns(await db.table_column_details(table))
+            row_path = path_from_row_pks(
+                row, pks, use_rowid, typed_columns=typed_columns
+            )
+            values = {
+                column: row[column]
+                for column in list(row.keys())
+                if column not in (pks or ["rowid"])
+                and not isinstance(row[column], bytes)
+            }
+            row_url = self.ds.urls.row(db.name, table, row_path)
+        return {
+            "path": row_url + "/-/update",
+            "method": "POST",
+            "label": f"Update a row in {table}",
+            "action": "Update",
+            "json": {"update": values},
+        }
 
     async def database_links(self, request, db):
         "Example API calls for a database, not counting those for its tables"
         name = db.name
         links = []
-        if db.is_mutable and await self.ds.allowed(
-            action="create-table",
-            resource=DatabaseResource(database=name),
-            actor=request.actor,
-        ):
+        if db.is_mutable:
             links.append(
                 {
                     "path": self.ds.urls.database(name) + "/-/create",

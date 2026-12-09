@@ -29,6 +29,13 @@
 .api-explorer input.api-path { flex: 1; min-width: 0; width: auto; box-sizing: border-box; height: 2.375rem; border: 1px solid #bfccd9; border-radius: 5px; padding: 0 0.6rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.875rem; }
 .api-explorer input.api-path:focus, .api-explorer textarea:focus { border-color: var(--accent, #1a56db); box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14); outline: none; }
 .api-explorer .request-line input[type=submit] { flex-shrink: 0; min-width: 5rem; }
+.api-explorer .send-as { display: flex; flex-wrap: wrap; gap: 0.4rem 1.3rem; align-items: center; min-height: 2.125rem; margin-top: 0.7rem; font-size: 0.9rem; }
+.api-explorer .send-as-label { color: #555; }
+.api-explorer .send-as label { font-weight: normal; margin: 0; }
+.api-explorer .send-as input[type=radio] { accent-color: var(--accent, #1a56db); }
+.api-explorer .send-as-token { display: flex; flex: 1 1 auto; flex-wrap: wrap; gap: 0.4rem 0.6rem; align-items: center; }
+.api-explorer input.api-token { flex: 1 1 14rem; min-width: 0; width: auto; box-sizing: border-box; height: 2.125rem; border: 1px solid #bfccd9; border-radius: 5px; padding: 0 0.6rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem; }
+.api-explorer input.api-token:focus { border-color: var(--accent, #1a56db); box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14); outline: none; }
 .api-explorer .request-body { margin-top: 0.8rem; }
 .api-explorer .request-body-head { display: flex; align-items: baseline; gap: 1rem; margin-bottom: 0.3rem; }
 .api-explorer .request-body-head label { font-size: 0.9rem; font-weight: normal; color: #333; }
@@ -69,12 +76,14 @@
 .api-explorer ul.example-tables li { display: flex; flex-wrap: wrap; gap: 0.15rem 1.2rem; align-items: baseline; padding: 0.4rem 0.2rem; border-bottom: 1px solid #ddd; font-size: 0.9rem; }
 .api-explorer .example-name { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
 .api-explorer .example-name.whole-database { color: #555; }
-.api-explorer .example-links { display: flex; flex-wrap: wrap; gap: 0.15rem 1.1rem; }
-.api-explorer .example-links a { white-space: nowrap; }
+.api-explorer .example-links { display: flex; flex-wrap: wrap; gap: 0.15rem 0; }
+.api-explorer .example-links a { white-space: nowrap; padding: 0 0.7rem; line-height: 1.1; }
+.api-explorer .example-links a + a { border-left: 1px solid #bbb; }
+.api-explorer .example-links a:last-child { padding-right: 0; }
 
 @media (pointer: coarse) {
   /* Avoid Mobile Safari zooming in on focus */
-  .api-explorer input.api-path, .api-explorer textarea, .api-explorer .table-search input { font-size: 16px; }
+  .api-explorer input.api-path, .api-explorer input.api-token, .api-explorer textarea, .api-explorer .table-search input { font-size: 16px; }
 }
 @media (max-width: 600px) {
   .api-explorer .request-line { flex-wrap: wrap; }
@@ -93,8 +102,7 @@
 
 <p class="page-intro">Send requests to the
   {% if datasette_version %}<a href="https://docs.datasette.io/en/{{ datasette_version }}/json_api.html">Datasette JSON API</a>{% else %}Datasette JSON API{% endif %}
-  and see what comes back.
-  {% if request.actor and request.actor.id %}They are sent as you, <strong>{{ request.actor.id }}</strong>.{% else %}You are not signed in, so they are sent without a user.{% endif %}
+  and see what comes back. Every example is listed, including ones you may not have permission to use.
 </p>
 
 <form class="core" method="get" action="{{ urls.path('-/api') }}" id="api-explorer-form">
@@ -107,6 +115,17 @@
     <input type="submit" value="Send">
   </div>
   <p class="problem" id="path-problem" role="alert" hidden></p>
+  {% set signed_in = request.actor and request.actor.id %}
+  <div class="send-as" role="radiogroup" aria-labelledby="send-as-label">
+    <span class="send-as-label" id="send-as-label">Send as</span>
+    {% if signed_in %}<label><input type="radio" name="send_as" value="you" checked> You, <strong>{{ request.actor.id }}</strong>, with your cookies</label>{% endif %}
+    <label><input type="radio" name="send_as" value="nobody"{% if not signed_in %} checked{% endif %}> Anonymous</label>
+    <span class="send-as-token">
+      <label><input type="radio" name="send_as" value="token"> An API token</label>
+      <input type="text" class="api-token" id="api-token" aria-label="API token" placeholder="Paste a token" spellcheck="false" autocapitalize="off" autocomplete="off" hidden>
+    </span>
+  </div>
+  <p class="problem" id="token-problem" role="alert" hidden></p>
   <div class="request-body" id="request-body" hidden>
     <div class="request-body-head">
       <label for="apiJson">JSON to send</label>
@@ -190,6 +209,22 @@
     radio.addEventListener("change", function () { setMethod(getMethod()); });
   });
   jsonInput.addEventListener("input", function () { showProblem(jsonProblem); });
+
+  // Who the request is sent as: the signed-in user, nobody, or a token's owner
+  var tokenInput = document.getElementById("api-token");
+  var tokenProblem = document.getElementById("token-problem");
+  function getSendAs() {
+    return form.querySelector("input[name=send_as]:checked").value;
+  }
+  form.querySelectorAll("input[name=send_as]").forEach(function (radio) {
+    radio.addEventListener("change", function () {
+      tokenInput.hidden = getSendAs() !== "token";
+      showProblem(tokenProblem);
+      if (!tokenInput.hidden) tokenInput.focus();
+    });
+  });
+  tokenInput.hidden = getSendAs() !== "token";
+  tokenInput.addEventListener("input", function () { showProblem(tokenProblem); });
   pathInput.addEventListener("input", function () { showProblem(pathProblem); });
 
   function parseJson() {
@@ -220,8 +255,9 @@
 
   // The form is filled in from the #path=...&method=...&json=... fragment,
   // which is what the example links point to
-  function fillFromFragment() {
-    var params = new URLSearchParams(window.location.hash.slice(1));
+  function fillFromFragment(fragment) {
+    if (typeof fragment !== "string") fragment = window.location.hash;
+    var params = new URLSearchParams(fragment.replace(/^#/, ""));
     var method = params.get("method");
     if (method !== "GET" && method !== "POST") return false;
     setMethod(method);
@@ -233,13 +269,31 @@
   }
   fillFromFragment();
   setMethod(getMethod());
+  function showForm() {
+    // Focusing the path scrolls the form into view
+    pathInput.focus();
+    root.scrollIntoView({ block: "nearest" });
+  }
   window.addEventListener("hashchange", function () {
-    if (!fillFromFragment()) return;
-    form.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    pathInput.focus({ preventScroll: true });
+    if (fillFromFragment()) showForm();
+  });
+  // Choosing an example fills in the form. A GET is sent straight away, but
+  // a POST can change things so it waits for the Send button
+  root.addEventListener("click", function (event) {
+    var link = event.target.closest(".examples a[href*='#']");
+    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    var fragment = link.getAttribute("href").slice(link.getAttribute("href").indexOf("#"));
+    if (!fillFromFragment(fragment)) return;
+    event.preventDefault();
+    if (getMethod() === "GET") {
+      form.requestSubmit();
+    } else {
+      window.history.pushState({}, "", location.pathname + fragment);
+      showForm();
+    }
   });
 
-  function showResponse(response, text, elapsed) {
+  function showResponse(response, text, elapsed, sentAs) {
     var data;
     var isJson = true;
     try {
@@ -249,7 +303,7 @@
     }
     statusEl.textContent = "HTTP " + response.status + (response.statusText ? " " + response.statusText : "");
     statusEl.classList.toggle("is-error", !response.ok);
-    var meta = [Math.round(elapsed) + " ms"];
+    var meta = [Math.round(elapsed) + " ms", sentAs];
     if (!isJson) {
       var type = (response.headers.get("content-type") || "").split(";")[0];
       meta.push(type ? "Not JSON: " + type : "Not JSON");
@@ -297,6 +351,20 @@
       return;
     }
     var options = { method: method, headers: { Accept: "application/json" } };
+    var sendAs = getSendAs();
+    if (sendAs !== "you") {
+      // Leave out the cookie that says who is signed in
+      options.credentials = "omit";
+    }
+    if (sendAs === "token") {
+      var token = tokenInput.value.trim();
+      if (!token) {
+        showProblem(tokenProblem, "Paste the API token to send the request with");
+        tokenInput.focus();
+        return;
+      }
+      options.headers.Authorization = "Bearer " + token;
+    }
     var fragment = new URLSearchParams({ path: path });
     if (method === "POST") {
       var parsed = parseJson();
@@ -309,13 +377,18 @@
     // So the address of the page can be shared, and Back restores the form
     window.history.pushState({}, "", location.pathname + "#" + fragment.toString());
 
+    var sentAs = {
+      you: "sent as you",
+      nobody: "sent anonymously",
+      token: "sent with the API token",
+    }[sendAs];
     var started = performance.now();
     sendButton.disabled = true;
     root.classList.add("is-sending");
     fetch(path, options)
       .then(function (response) {
         return response.text().then(function (text) {
-          showResponse(response, text, performance.now() - started);
+          showResponse(response, text, performance.now() - started, sentAs);
         });
       })
       .catch(function (err) {

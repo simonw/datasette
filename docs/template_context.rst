@@ -1195,7 +1195,7 @@ The API explorer, a tool for trying out the JSON API, at ``/-/api``. Rendered us
 
 .. template-var:: api_explorer.example_links list[dict]
 
-    Example API calls for the databases the actor can see. Each database has ``name``, ``links``, ``tables``, ``table_count`` and ``more_tables`` keys, and each table has ``name`` and ``links``. A link has ``label``, ``action`` (a shorter label that leaves out the name of the table, such as ``Insert rows``), ``method`` and ``path`` keys, plus ``json`` holding an example request body for write APIs. ``tables`` holds no more than the first ten tables of a database, and no more than fifty across the page: ``table_count`` is how many tables the actor can see in the database and ``more_tables`` is how many of them were left out. ``/-/api.json?database=...&table=...`` returns the links for any one table
+    Example API calls for the databases and tables the actor can see. The write APIs are included whether or not the actor has permission to use them, but not for immutable databases. Each database has ``name``, ``links``, ``tables``, ``table_count`` and ``more_tables`` keys, and each table has ``name`` and ``links``. A link has ``label``, ``action`` (a shorter label that leaves out the name of the table, such as ``Insert``), ``method`` and ``path`` keys, plus ``json`` holding an example request body for write APIs. ``tables`` holds no more than the first ten tables of a database, and no more than fifty across the page: ``table_count`` is how many tables the actor can see in the database and ``more_tables`` is how many of them were left out. ``/-/api.json?database=...&table=...`` returns the links for any one table
 
 .. template-var:: api_explorer.private bool
 

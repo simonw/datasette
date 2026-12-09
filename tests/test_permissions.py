@@ -1181,7 +1181,7 @@ def test_cli_create_token(options, expected):
     assert json.loads(result2.output) == {"ok": True, "actor": expected}
 
 
-_visible_tables_re = re.compile(r'title="GET \/((\w+)\/(\w+))\.json">Get rows<')
+_visible_tables_re = re.compile(r'title="GET \/((\w+)\/(\w+))\.json">Rows<')
 
 
 @pytest.mark.parametrize(
@@ -1235,7 +1235,7 @@ async def test_api_explorer_visibility(
         if expected_visible_tables:
             assert response.status_code == 200
             # Search HTML for stuff matching:
-            # 'title="GET /perms_ds_one/t2.json">Get rows<'
+            # 'title="GET /perms_ds_one/t2.json">Rows<'
             visible_tables = [
                 match[0] for match in _visible_tables_re.findall(response.text)
             ]

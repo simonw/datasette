@@ -461,16 +461,22 @@ async def test_api_explorer_json_for_one_table(ds_many_tables):
     assert [
         (link["method"], link["path"], link["action"]) for link in data["links"]
     ] == [
-        ("GET", "/many/t45.json", "Get rows"),
-        ("POST", "/many/t45/-/insert", "Insert rows"),
-        ("POST", "/many/t45/-/upsert", "Upsert rows"),
-        ("POST", "/many/t45/-/drop", "Drop table"),
+        ("GET", "/many/t45.json", "Rows"),
+        ("POST", "/many/t45/-/insert", "Insert"),
+        ("POST", "/many/t45/-/upsert", "Upsert"),
+        ("POST", "/many/t45/<row-id>/-/update", "Update"),
+        ("POST", "/many/t45/-/drop", "Drop"),
     ]
     assert data["links"][1]["json"] == {"rows": [{"name": None}]}
+    # The table is empty, so the update example has a placeholder for the row
+    assert data["links"][3]["json"] == {"update": {"name": None}}
 
-    # Without permission to write, just the one link
+    # Every call is listed, including those the actor is not allowed to make
     anonymous = (await client.get("/-/api.json?database=many&table=t45")).json()
-    assert [link["action"] for link in anonymous["links"]] == ["Get rows"]
+    assert anonymous["links"] == data["links"]
+    html = (await client.get("/-/api")).text
+    assert 'title="POST /many/t00/-/drop"' in html
+    assert 'title="POST /many/-/create"' in html
 
     database = (
         await client.get("/-/api.json?database=many", actor={"id": "root"})
@@ -4572,3 +4578,72 @@ async def test_insert_ignore_counts_inserted_and_ignored(
     assert [
         tuple(row) for row in await db.execute("select id, title from docs order by id")
     ] == [(1, "One"), (2, "Two"), (3, "3"), (4, "Four")]
+
+
+async def test_api_explorer_update_example_uses_first_row(tmp_path_factory):
+    db_path = str(tmp_path_factory.mktemp("dbs") / "data.db")
+    conn = sqlite3.connect(db_path)
+    conn.execute("create table docs (id integer primary key, title text, body blob)")
+    conn.execute("insert into docs values (5, 'Five', x'00ff'), (2, 'Two', null)")
+    conn.execute(
+        "create table compound (a text, b text, n integer, primary key (a, b))"
+    )
+    conn.execute("insert into compound values ('x/y', 'z', 3)")
+    conn.execute("create table no_pk (title text)")
+    conn.execute("insert into no_pk values ('first')")
+    conn.commit()
+    conn.close()
+    ds = Datasette([db_path])
+    ds.root_enabled = True
+
+    async def update_link(table):
+        data = (
+            await ds.client.get(
+                f"/-/api.json?database=data&table={table}", actor={"id": "root"}
+            )
+        ).json()
+        return next(link for link in data["links"] if link["action"] == "Update")
+
+    link = await update_link("docs")
+    assert link["path"] == "/data/docs/2/-/update"
+    # Values the row already has, leaving out primary keys and binary data
+    assert link["json"] == {"update": {"title": "Two", "body": None}}
+    conn = sqlite3.connect(db_path)
+    conn.execute("delete from docs where id = 2")
+    conn.commit()
+    conn.close()
+    assert (await update_link("docs"))["json"] == {"update": {"title": "Five"}}
+    link = await update_link("compound")
+    assert link["path"] == "/data/compound/x~2Fy,z/-/update"
+    assert link["json"] == {"update": {"n": 3}}
+    link = await update_link("no_pk")
+    assert link["path"] == "/data/no_pk/1/-/update"
+    assert link["json"] == {"update": {"title": "first"}}
+    # Sending the example as it is works, and changes nothing
+    response = await ds.client.post(
+        link["path"], json=link["json"], actor={"id": "root"}
+    )
+    assert response.status_code == 200
+
+
+async def test_api_explorer_immutable_database_has_no_write_examples(tmp_path_factory):
+    db_path = str(tmp_path_factory.mktemp("dbs") / "frozen.db")
+    conn = sqlite3.connect(db_path)
+    conn.execute("create table t (id integer primary key)")
+    conn.close()
+    ds = Datasette(immutables=[db_path])
+    data = (await ds.client.get("/-/api.json")).json()
+    assert data["databases"][0]["links"] == []
+    assert [link["action"] for link in data["databases"][0]["tables"][0]["links"]] == [
+        "Rows"
+    ]
+
+
+async def test_api_explorer_send_as_options(ds_many_tables):
+    anonymous = (await ds_many_tables.client.get("/-/api")).text
+    assert 'name="send_as" value="you"' not in anonymous
+    assert 'name="send_as" value="nobody" checked' in anonymous
+    assert 'name="send_as" value="token"' in anonymous
+    signed_in = (await ds_many_tables.client.get("/-/api", actor={"id": "root"})).text
+    assert 'name="send_as" value="you" checked' in signed_in
+    assert 'name="send_as" value="nobody">' in signed_in

@@ -1319,6 +1319,11 @@ class ApiExplorerContext(Context):
             "help": "Function that takes one of those links and returns the URL of the API explorer with the form filled in for it"
         }
     )
+    actions: list[dict] = field(
+        metadata={
+            "help": "Every registered action, each with ``name``, ``abbr`` and ``description`` keys. Used to describe the restrictions of an API token that is pasted into the page"
+        }
+    )
     private: bool = field(
         metadata={"help": "True if anonymous users cannot view this instance"}
     )
@@ -1595,6 +1600,14 @@ class ApiExplorerView(BaseView):
             ApiExplorerContext(
                 example_links=await self.example_links(request),
                 api_path=api_path,
+                actions=[
+                    {
+                        "name": action.name,
+                        "abbr": action.abbr,
+                        "description": action.description,
+                    }
+                    for action in self.ds.actions.values()
+                ],
                 private=private,
             ),
         )

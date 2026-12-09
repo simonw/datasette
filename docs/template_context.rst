@@ -1189,6 +1189,10 @@ API explorer page
 
 The API explorer, a tool for trying out the JSON API, at ``/-/api``. Rendered using the ``api_explorer.html`` template.
 
+.. template-var:: api_explorer.actions list[dict]
+
+    Every registered action, each with ``name``, ``abbr`` and ``description`` keys. Used to describe the restrictions of an API token that is pasted into the page
+
 .. template-var:: api_explorer.api_path Callable
 
     Function that takes one of those links and returns the URL of the API explorer with the form filled in for it

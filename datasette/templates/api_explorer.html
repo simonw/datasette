@@ -37,6 +37,10 @@
 .api-explorer .send-as-token { display: flex; flex: 1 1 auto; flex-wrap: wrap; gap: 0.4rem 0.6rem; align-items: center; }
 .api-explorer input.api-token { flex: 1 1 14rem; min-width: 0; width: auto; box-sizing: border-box; height: 2.125rem; border: 1px solid #bfccd9; border-radius: 5px; padding: 0 0.6rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem; }
 .api-explorer input.api-token:focus { border-color: var(--accent, #1a56db); box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14); outline: none; }
+.api-explorer .token-info { margin-top: 0.5rem; padding: 0.6rem 0.8rem; background: #f6f9fc; border: 1px solid #dde6ef; border-radius: 5px; font-size: 0.9rem; color: #333; }
+.api-explorer .token-info p { margin: 0; }
+.api-explorer .token-info ul { margin: 0.3rem 0 0; padding-left: 1.2rem; list-style: disc; }
+.api-explorer .token-info li { margin: 0 0 0.15rem; }
 .api-explorer .request-body { margin-top: 0.8rem; }
 .api-explorer .request-body-head { display: flex; align-items: baseline; gap: 1rem; margin-bottom: 0.3rem; }
 .api-explorer .request-body-head label { font-size: 0.9rem; font-weight: normal; color: #333; }
@@ -128,6 +132,8 @@
     </span>
   </div>
   <p class="problem" id="token-problem" role="alert" hidden></p>
+  <div class="token-info" id="token-info" data-src="{{ urls.path('-/actor.json') }}" aria-live="polite" hidden></div>
+  <script type="application/json" id="api-explorer-actions">{{ actions|tojson }}</script>
   <div class="request-body" id="request-body" hidden>
     <div class="request-body-head">
       <label for="apiJson">JSON to send</label>
@@ -222,11 +228,106 @@
     radio.addEventListener("change", function () {
       tokenInput.hidden = getSendAs() !== "token";
       showProblem(tokenProblem);
-      if (!tokenInput.hidden) tokenInput.focus();
+      tokenInfo.hidden = true;
+      if (!tokenInput.hidden) {
+        tokenInput.focus();
+        checkToken();
+      }
     });
   });
   tokenInput.hidden = getSendAs() !== "token";
-  tokenInput.addEventListener("input", function () { showProblem(tokenProblem); });
+
+  // A token that is pasted in is looked up straight away, to show who it
+  // acts as and what it is restricted to
+  var tokenInfo = document.getElementById("token-info");
+  var actionDescriptions = {};
+  JSON.parse(document.getElementById("api-explorer-actions").textContent).forEach(function (action) {
+    var description = action.description || action.name;
+    actionDescriptions[action.name] = description;
+    if (action.abbr) actionDescriptions[action.abbr] = description;
+  });
+  function describeActions(names) {
+    var items = names.map(function (name, index) {
+      var text = actionDescriptions[name] || name;
+      return index ? text.charAt(0).toLowerCase() + text.slice(1) : text;
+    });
+    if (items.length < 2) return items.join("");
+    return items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
+  }
+  function node(tag, text) {
+    var el = document.createElement(tag);
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+  function showTokenInfo(actor) {
+    tokenInfo.textContent = "";
+    var intro = node("p", "This token acts as ");
+    intro.appendChild(node("strong", actor.id === undefined ? JSON.stringify(actor) : String(actor.id)));
+    if (actor.token_expires) {
+      var expires = new Date(actor.token_expires * 1000);
+      intro.appendChild(document.createTextNode(" and expires " + expires.toLocaleString() + "."));
+    } else {
+      intro.appendChild(document.createTextNode(" and never expires."));
+    }
+    tokenInfo.appendChild(intro);
+    var restrictions = actor._r;
+    if (!restrictions) {
+      tokenInfo.appendChild(node("p", "It has no restrictions, so it can do everything its owner can."));
+    } else {
+      // [where, actions], with where left out for the whole instance
+      var rows = [];
+      if ((restrictions.a || []).length) rows.push([null, restrictions.a]);
+      Object.keys(restrictions.d || {}).forEach(function (database) {
+        rows.push([database, restrictions.d[database]]);
+      });
+      Object.keys(restrictions.r || {}).forEach(function (database) {
+        Object.keys(restrictions.r[database]).forEach(function (resource) {
+          rows.push([database + " / " + resource, restrictions.r[database][resource]]);
+        });
+      });
+      if (!rows.length) {
+        tokenInfo.appendChild(node("p", "It is restricted to nothing, so it cannot do anything."));
+      } else {
+        tokenInfo.appendChild(node("p", "It can only do the following, and only where its owner is allowed to:"));
+        var list = node("ul");
+        rows.forEach(function (row) {
+          var item = node("li", describeActions(row[1]) + (row[0] ? " in " : " anywhere"));
+          if (row[0]) item.appendChild(node("strong", row[0]));
+          list.appendChild(item);
+        });
+        tokenInfo.appendChild(list);
+      }
+    }
+    tokenInfo.hidden = false;
+  }
+  var tokenTimer = null;
+  var tokenRequest = 0;
+  function checkToken() {
+    var token = tokenInput.value.trim();
+    var requestId = ++tokenRequest;
+    tokenInfo.hidden = true;
+    showProblem(tokenProblem);
+    if (!token) return;
+    fetch(tokenInfo.dataset.src, {
+      credentials: "omit",
+      headers: { Accept: "application/json", Authorization: "Bearer " + token },
+    })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (requestId !== tokenRequest) return;
+        if (data && data.actor) showTokenInfo(data.actor);
+        else showProblem(tokenProblem, "This token is not valid here, or it has expired.");
+      })
+      .catch(function () {
+        if (requestId === tokenRequest) showProblem(tokenProblem, "The token could not be checked.");
+      });
+  }
+  tokenInput.addEventListener("input", function (event) {
+    clearTimeout(tokenTimer);
+    // A paste is checked at once, typing once it pauses
+    if (event.inputType === "insertFromPaste") checkToken();
+    else tokenTimer = setTimeout(checkToken, 400);
+  });
   pathInput.addEventListener("input", function () { showProblem(pathProblem); });
 
   function parseJson() {

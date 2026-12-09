@@ -1,3 +1,4 @@
+import json
 import time
 
 import pytest
@@ -4649,3 +4650,14 @@ async def test_api_explorer_send_as_options(ds_many_tables):
     signed_in = (await ds_many_tables.client.get("/-/api", actor={"id": "root"})).text
     assert 'name="send_as" value="you" checked' in signed_in
     assert 'name="send_as" value="nobody">' in signed_in
+
+
+async def test_api_explorer_actions_for_describing_tokens(ds_many_tables):
+    html = (await ds_many_tables.client.get("/-/api")).text
+    actions = json.loads(
+        html.split('id="api-explorer-actions">')[1].split("</script>")[0]
+    )
+    by_name = {action["name"]: action for action in actions}
+    assert by_name["view-table"]["abbr"] == "vt"
+    assert by_name["insert-row"]["description"]
+    assert set(by_name["view-table"]) == {"name", "abbr", "description"}

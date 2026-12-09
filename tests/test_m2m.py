@@ -986,6 +986,7 @@ async def test_m2m_facet_suggested(ds_client):
 async def test_m2m_self_referential_facet_suggested(m2m_ds):
     response = await m2m_ds.client.get("/data/people.json?_extra=suggested_facets")
     assert response.status_code == 200, response.text
+    # Alice and Carol both follow Bob. Each follower occurs only once.
     assert "follows.followed_id" in _m2m_suggestions(response.json())
 
 

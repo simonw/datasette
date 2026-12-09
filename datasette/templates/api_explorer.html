@@ -54,6 +54,11 @@
 .api-explorer ul.errors { margin: 0 0 0.6rem; padding: 0.6rem 0.8rem 0.6rem 2rem; list-style: disc; }
 .api-explorer pre.response-body { margin: 0; padding: 0.7rem 0.8rem; max-height: 32rem; overflow: auto; border: 1px solid #bfccd9; border-radius: 5px; background: #f6f9fc; font-size: 0.8rem; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
 .api-explorer.is-sending pre.response-body { opacity: 0.5; }
+.api-explorer .json-key { color: #1f4e8c; }
+.api-explorer .json-string { color: #0a6b3d; }
+.api-explorer .json-number { color: #9a4a00; }
+.api-explorer .json-literal { color: #7a3e9d; }
+.api-explorer .json-punct { color: #777; }
 
 /* The endpoints of one database, table, view or query, found with a search */
 .api-explorer .endpoint-section { margin-top: 2.2rem; }
@@ -439,6 +444,20 @@
     }
   });
 
+  // Syntax highlighting for JSON: keys, strings, numbers, literals, punctuation
+  var JSON_TOKEN = /("(?:[^"\\]|\\.)*")(?=\s*:)|("(?:[^"\\]|\\.)*")|(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)|(true|false|null)|([{}\[\],:])/g;
+  // Larger responses are left plain, to keep the page quick
+  var HIGHLIGHT_LIMIT = 500000;
+  function escapeHtml(text) {
+    return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+  function highlightJson(json) {
+    return json.replace(JSON_TOKEN, function (match, key, str, num, lit) {
+      var cls = key ? "key" : str ? "string" : num ? "number" : lit ? "literal" : "punct";
+      return '<span class="json-' + cls + '">' + escapeHtml(match) + "</span>";
+    });
+  }
+
   function showResponse(response, text, elapsed, sentAs) {
     var data;
     var isJson = true;
@@ -465,7 +484,11 @@
       errorList.appendChild(li);
     });
     errorList.hidden = !errors.length;
-    bodyEl.textContent = isJson ? JSON.stringify(data, null, 2) : text;
+    var pretty = isJson ? JSON.stringify(data, null, 2) : text;
+    // Only JSON that this page formatted is highlighted: everything outside
+    // its tokens is whitespace, so nothing from the response becomes HTML
+    if (isJson && pretty.length <= HIGHLIGHT_LIMIT) bodyEl.innerHTML = highlightJson(pretty);
+    else bodyEl.textContent = pretty;
     bodyEl.scrollTop = 0;
     reveal();
   }

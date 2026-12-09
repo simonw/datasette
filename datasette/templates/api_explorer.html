@@ -74,6 +74,7 @@
 .api-explorer .target-head .kind { font-weight: normal; font-size: 0.85rem; color: #555; margin-left: 0.3rem; }
 .api-explorer .target-head a { font-size: 0.85rem; }
 .api-explorer .endpoint-docs h4 { margin: 1.3rem 0 0; font-weight: bold; text-decoration: none; padding-bottom: 0.3rem; border-bottom: 1px solid #ddd; font-size: 0.95rem; }
+.api-explorer .group-note { margin: 0.5rem 0 0.2rem; }
 .api-explorer ul.endpoints { list-style: none; margin: 0; padding: 0; }
 .api-explorer ul.endpoints > li { padding: 0.55rem 0.2rem 0.6rem; border-bottom: 1px solid #e6e6e6; }
 .api-explorer a.endpoint-request { display: flex; gap: 0.8rem; align-items: baseline; text-decoration: none; }
@@ -178,6 +179,9 @@
     </div>
     {% for group in groups %}
     <h4>{{ group.title }}</h4>
+    {% if loop.first and target.kind in ("table", "view") %}
+    <p class="hint group-note">The <a href="{{ target.url }}">{{ target.kind }} page</a> builds these addresses for you: use its filters, then Export data to see the same rows as JSON.</p>
+    {% endif %}
     <ul class="endpoints">
       {% for endpoint in group.endpoints %}
       <li data-actions="{{ endpoint.actions|join(" ") }}">

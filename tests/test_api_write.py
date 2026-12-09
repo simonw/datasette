@@ -616,6 +616,8 @@ async def test_api_explorer_table(ds_explorer):
     assert anonymous["Insert"]["allowed"] is False
     html = (await client.get("/-/api?database=data&table=docs")).text
     assert "<code>insert-row</code>" in html
+    # The note about reading rows links to the table page
+    assert 'The <a href="/data/docs">table page</a> builds these addresses' in html
     assert '<span class="denied">, which is not allowed anonymously</span>' in html
     assert '<li data-actions="insert-row update-row">' in html
     html = (await client.get("/-/api?database=data&table=docs", actor={"id": "x"})).text

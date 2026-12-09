@@ -318,7 +318,7 @@ def database_endpoints(target):
     return endpoints
 
 
-def _rows_endpoints(target, docs_note):
+def _rows_endpoints(target):
     urls = target.datasette.urls
     rows = urls.table(target.database, target.name, format="json")
     return [
@@ -327,7 +327,7 @@ def _rows_endpoints(target, docs_note):
             "GET",
             rows,
             "Rows",
-            f"The first page of rows. {docs_note}",
+            "The first page of rows.",
             ("view-table",),
             "json_api.html#json-api-table-arguments",
         ),
@@ -358,10 +358,6 @@ def table_endpoints(target):
     base = urls.table(database, table)
     pks = target.pks
     example_column = (target.value_columns or target.columns or ["column"])[0]
-    table_page_note = (
-        "The table page builds these addresses for you: use its filters, "
-        "then Export data to see the same rows as JSON."
-    )
     if target.row_path is not None:
         row_base = urls.row(database, table, target.row_path)
         row_values = {
@@ -377,7 +373,7 @@ def table_endpoints(target):
     # Deleting is never pointed at a real row
     delete_base = f"{base}/{ROW_PLACEHOLDER}"
 
-    endpoints = _rows_endpoints(target, table_page_note)
+    endpoints = _rows_endpoints(target)
     endpoints.extend(
         [
             Endpoint(
@@ -566,11 +562,7 @@ def table_endpoints(target):
 
 def view_endpoints(target):
     base = target.datasette.urls.table(target.database, target.name)
-    endpoints = _rows_endpoints(
-        target,
-        "The page for the view builds these addresses for you: use its "
-        "filters, then Export data to see the same rows as JSON.",
-    )
+    endpoints = _rows_endpoints(target)
     if target.columns:
         endpoints.append(
             Endpoint(

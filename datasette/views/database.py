@@ -621,6 +621,12 @@ class QueryView(View):
         ):
             raise Forbidden("You do not have permission to view this query")
 
+        # Only stored queries marked as write queries can be executed with POST
+        if not stored_query.is_write:
+            raise Forbidden(
+                "This query is not a write query and cannot be run with POST"
+            )
+
         try:
             await _ensure_stored_query_execution_permissions(
                 datasette, db, stored_query, request.actor

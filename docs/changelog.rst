@@ -7,6 +7,11 @@ Changelog
 Unreleased
 ----------
 
+Security fix
+~~~~~~~~~~~~
+
+- Fixed a security issue where a POST to a :ref:`stored query <stored_queries>` that is not a :ref:`writable query <queries_writable>` ran its SQL against the database's write connection. A stored query from configuration with ``"write": false``, or no ``write`` key, and SQL such as ``insert`` would write to the database when sent a POST, without the permission checks that apply to writable queries. A POST to a stored query that is not a writable query now returns a 403 error. This was introduced in :ref:`1.0a3 <v1_0_a3>`. (:issue:`3172`, :pr:`3173`)
+
 Create token page
 ~~~~~~~~~~~~~~~~~
 

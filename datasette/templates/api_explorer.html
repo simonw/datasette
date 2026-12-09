@@ -59,6 +59,11 @@
 .api-explorer .json-number { color: #9a4a00; }
 .api-explorer .json-literal { color: #7a3e9d; }
 .api-explorer .json-punct { color: #777; }
+::highlight(api-json-key) { color: #1f4e8c; }
+::highlight(api-json-string) { color: #0a6b3d; }
+::highlight(api-json-number) { color: #9a4a00; }
+::highlight(api-json-literal) { color: #7a3e9d; }
+::highlight(api-json-punct) { color: #777; }
 
 /* The endpoints of one database, table, view or query, found with a search */
 .api-explorer .endpoint-section { margin-top: 2.2rem; }
@@ -451,11 +456,44 @@
   function escapeHtml(text) {
     return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
+  var JSON_CLASSES = ["key", "string", "number", "literal", "punct"];
+  function tokenClass(key, str, num, lit) {
+    return key ? "key" : str ? "string" : num ? "number" : lit ? "literal" : "punct";
+  }
   function highlightJson(json) {
     return json.replace(JSON_TOKEN, function (match, key, str, num, lit) {
-      var cls = key ? "key" : str ? "string" : num ? "number" : lit ? "literal" : "punct";
-      return '<span class="json-' + cls + '">' + escapeHtml(match) + "</span>";
+      return '<span class="json-' + tokenClass(key, str, num, lit) + '">' + escapeHtml(match) + "</span>";
     });
+  }
+  // The CSS Custom Highlight API colours ranges of the text without adding
+  // any elements to it. Browsers without it get spans instead
+  var hasHighlights = !!(window.CSS && CSS.highlights && window.Highlight);
+  function showBody(text, highlight) {
+    if (hasHighlights) {
+      JSON_CLASSES.forEach(function (cls) { CSS.highlights.delete("api-json-" + cls); });
+    }
+    if (!highlight || !hasHighlights) {
+      if (highlight) bodyEl.innerHTML = highlightJson(text);
+      else bodyEl.textContent = text;
+      return;
+    }
+    bodyEl.textContent = text;
+    var node = bodyEl.firstChild;
+    if (!node) return;
+    var highlights = {};
+    JSON_CLASSES.forEach(function (cls) { highlights[cls] = new Highlight(); });
+    JSON_TOKEN.lastIndex = 0;
+    var match;
+    while ((match = JSON_TOKEN.exec(text))) {
+      var range = new StaticRange({
+        startContainer: node,
+        startOffset: match.index,
+        endContainer: node,
+        endOffset: match.index + match[0].length,
+      });
+      highlights[tokenClass(match[1], match[2], match[3], match[4])].add(range);
+    }
+    JSON_CLASSES.forEach(function (cls) { CSS.highlights.set("api-json-" + cls, highlights[cls]); });
   }
 
   function showResponse(response, text, elapsed, sentAs) {
@@ -487,8 +525,7 @@
     var pretty = isJson ? JSON.stringify(data, null, 2) : text;
     // Only JSON that this page formatted is highlighted: everything outside
     // its tokens is whitespace, so nothing from the response becomes HTML
-    if (isJson && pretty.length <= HIGHLIGHT_LIMIT) bodyEl.innerHTML = highlightJson(pretty);
-    else bodyEl.textContent = pretty;
+    showBody(pretty, isJson && pretty.length <= HIGHLIGHT_LIMIT);
     bodyEl.scrollTop = 0;
     reveal();
   }
@@ -506,7 +543,7 @@
     li.textContent = message;
     errorList.appendChild(li);
     errorList.hidden = false;
-    bodyEl.textContent = "";
+    showBody("", false);
     reveal();
   }
 

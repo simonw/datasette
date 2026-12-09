@@ -32,7 +32,7 @@ CORS for specific origins
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
 - The new ``cors`` block in ``datasette.yaml`` lists the origins that may make cross-origin requests to Datasette, such as ``https://example.com``, ``https://*.example.com`` or ``http://localhost:*``. Requests from those origins get the CORS headers with ``Access-Control-Allow-Origin`` set to their origin, and requests from anywhere else get none. A list of origins takes precedence over ``--cors``. See :ref:`configuration_reference_cors`.
-- New :ref:`datasette.add_cors_headers(request, headers) <datasette_add_cors_headers>` method, for plugins that return their own JSON responses. It sends the headers that ``--cors`` or the ``cors`` block calls for. Plugins that check ``datasette.cors`` themselves send nothing when only specific origins are allowed.
+- New :ref:`datasette.add_cors_headers(request, headers) <datasette_add_cors_headers>` method, for plugins that return their own JSON responses. It sends the headers that ``--cors`` or the ``cors`` block calls for.
 
 Other changes
 ~~~~~~~~~~~~~

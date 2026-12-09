@@ -1623,7 +1623,7 @@ For example:
 ``headers`` - dictionary
     The headers of the response, which this method modifies in place
 
-Adds the :ref:`CORS headers <json_api_cors>` to ``headers`` if Datasette is configured to send them in response to this request. Plugins that return their own JSON responses should use this rather than checking ``datasette.cors``:
+Adds the :ref:`CORS headers <json_api_cors>` to ``headers`` if Datasette is configured to send them in response to this request. Plugins that return their own JSON responses can use this:
 
 .. code-block:: python
 

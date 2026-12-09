@@ -1,3 +1,4 @@
+import datetime
 import json
 import logging
 import secrets
@@ -8,7 +9,8 @@ from dataclasses import dataclass, field
 from datasette.events import CreateTokenEvent, LoginEvent, LogoutEvent
 from datasette.jump import JumpSQL, namespace_sql_params
 from datasette.plugins import pm
-from datasette.resources import DatabaseResource, TableResource
+from datasette.resources import DatabaseResource, QueryResource, TableResource
+from datasette.tokens import create_token_forbidden_reason
 from datasette.utils import (
     UNSTABLE_API_MESSAGE,
     actor_matches_allow,
@@ -1024,8 +1026,20 @@ class CreateTokenContext(Context):
     )
     database_with_tables: list[dict] = field(
         metadata={
-            "help": "The databases the actor can see. Each has ``name``, ``encoded`` (the name encoded for use in a form field) and ``tables``, a list of dictionaries with ``name`` and ``encoded`` keys"
+            "help": "The databases the actor can see. Each has ``name``, ``encoded`` (the name encoded for use in a form field), ``tables`` and ``queries``, lists of dictionaries with ``name`` and ``encoded`` keys for the tables and stored queries the actor can see"
         }
+    )
+    actions: list[dict] = field(
+        default_factory=list,
+        metadata={
+            "help": "Every action, as dictionaries with ``name``, ``description``, ``scope`` (the most specific thing the action can be restricted to: ``instance``, ``database``, ``table``, ``query``, or ``child`` for some other kind of resource inside a database) and ``also_requires`` (the name of another action this one needs, or None) keys"
+        },
+    )
+    form: dict = field(
+        default_factory=dict,
+        metadata={
+            "help": "The submitted form values, used to fill the form in again after an error"
+        },
     )
     errors: list[str] = field(
         default_factory=list,
@@ -1043,7 +1057,41 @@ class CreateTokenContext(Context):
             "help": "The decoded contents of the token that was created, or None"
         },
     )
+    token_expires: str | None = field(
+        default=None,
+        metadata={
+            "help": "When the token that was created expires, as an ISO 8601 UTC timestamp, or None if it never expires"
+        },
+    )
+    token_access: list[dict] | None = field(
+        default=None,
+        metadata={
+            "help": "What the token that was created is restricted to, or None if it has every permission of the actor that created it. Each item has ``actions``, a list of action descriptions, and a ``label`` naming the database or ``database / table`` they apply to, or None if they apply everywhere"
+        },
+    )
+    example_url: str | None = field(
+        default=None,
+        metadata={
+            "help": "Absolute URL of the ``/-/actor.json`` page, for an example of using the token"
+        },
+    )
     select_templates: list[str] = select_templates_field()
+
+
+def _action_scope(action):
+    resource_class = action.resource_class
+    if resource_class is None:
+        return "instance"
+    if resource_class is DatabaseResource:
+        return "database"
+    if resource_class is TableResource:
+        return "table"
+    if resource_class is QueryResource:
+        return "query"
+    # A plugin's own resource type: offer it where the matching core one is
+    return (
+        "database" if getattr(resource_class, "parent_class", None) is None else "child"
+    )
 
 
 class CreateTokenView(BaseView):
@@ -1051,53 +1099,40 @@ class CreateTokenView(BaseView):
     has_json_alternate = False
 
     def check_permission(self, request):
-        if not self.ds.setting("allow_signed_tokens"):
-            raise Forbidden("Signed tokens are not enabled for this Datasette instance")
-        if not request.actor:
-            raise Forbidden("You must be logged in to create a token")
-        if not request.actor.get("id"):
-            raise Forbidden(
-                "You must be logged in as an actor with an ID to create a token"
-            )
-        if request.actor.get("token"):
-            raise Forbidden(
-                "Token authentication cannot be used to create additional tokens"
-            )
-        if "_r" in request.actor:
-            raise Forbidden("Restricted actors cannot create API tokens")
+        reason = create_token_forbidden_reason(self.ds, request.actor)
+        if reason:
+            raise Forbidden(reason)
 
     async def shared(self, request):
         self.check_permission(request)
-        # Build list of databases and tables the user has permission to view
+        # Databases, tables and stored queries the actor has permission to view
         db_page = await self.ds.allowed_resources("view-database", request.actor)
         allowed_databases = [r async for r in db_page.all()]
 
         table_page = await self.ds.allowed_resources("view-table", request.actor)
         allowed_tables = [r async for r in table_page.all()]
 
-        # Build database -> tables mapping
+        query_page = await self.ds.allowed_resources("view-query", request.actor)
+        allowed_queries = [r async for r in query_page.all()]
+
+        def named(resources, database_name):
+            return [
+                {"name": r.child, "encoded": tilde_encode(r.child)}
+                for r in resources
+                if r.parent == database_name
+            ]
+
         database_with_tables = []
         for db_resource in allowed_databases:
             database_name = db_resource.parent
             if database_name == "_memory":
                 continue
-
-            # Find tables for this database
-            tables = []
-            for table_resource in allowed_tables:
-                if table_resource.parent == database_name:
-                    tables.append(
-                        {
-                            "name": table_resource.child,
-                            "encoded": tilde_encode(table_resource.child),
-                        }
-                    )
-
             database_with_tables.append(
                 {
                     "name": database_name,
                     "encoded": tilde_encode(database_name),
-                    "tables": tables,
+                    "tables": named(allowed_tables, database_name),
+                    "queries": named(allowed_queries, database_name),
                 }
             )
         return {
@@ -1109,6 +1144,15 @@ class CreateTokenView(BaseView):
                 key for key, value in self.ds.actions.items() if value.takes_child
             ],
             "database_with_tables": database_with_tables,
+            "actions": [
+                {
+                    "name": action.name,
+                    "description": action.description,
+                    "scope": _action_scope(action),
+                    "also_requires": action.also_requires,
+                }
+                for action in self.ds.actions.values()
+            ],
         }
 
     async def get(self, request):
@@ -1119,13 +1163,37 @@ class CreateTokenView(BaseView):
             CreateTokenContext(**await self.shared(request)),
         )
 
+    def _describe_access(self, restrictions):
+        def describe(names):
+            descriptions = []
+            for name in names:
+                action = self.ds.actions.get(name)
+                descriptions.append(
+                    action.description if action and action.description else name
+                )
+            return descriptions
+
+        access = []
+        if restrictions.all:
+            access.append({"label": None, "actions": describe(restrictions.all)})
+        for database, names in restrictions.database.items():
+            access.append({"label": database, "actions": describe(names)})
+        for database, resources in restrictions.resource.items():
+            for resource, names in resources.items():
+                access.append(
+                    {"label": f"{database} / {resource}", "actions": describe(names)}
+                )
+        return access
+
     async def post(self, request):
         self.check_permission(request)
         form = await request.form()
         errors = []
         expires_after = None
-        if form.get("expire_type"):
-            duration_string = form.get("expire_duration")
+        # "expires" is "never" or "after". Forms without it set expire_type
+        # only when the token should expire.
+        if form.get("expires") != "never" and form.get("expire_type"):
+            duration_string = (form.get("expire_duration") or "").strip()
             if (
                 not duration_string
                 or not duration_string.isdigit()
@@ -1143,29 +1211,44 @@ class CreateTokenView(BaseView):
                 else:
                     errors.append("Invalid expire duration unit")
 
-        if errors:
-            return await self.render(
-                ["create_token.html"],
-                request,
-                CreateTokenContext(**await self.shared(request), errors=errors),
-            )
-
-        # Are there any restrictions?
+        # Are there any restrictions? "access" is "all" or "only". Forms
+        # without it restrict the token if any actions are checked.
         from datasette.tokens import TokenRestrictions
 
         restrictions = TokenRestrictions()
 
-        for key in form:
-            if key.startswith("all:") and key.count(":") == 1:
-                restrictions.allow_all(key.split(":")[1])
-            elif key.startswith("database:") and key.count(":") == 2:
-                bits = key.split(":")
-                restrictions.allow_database(tilde_decode(bits[1]), bits[2])
-            elif key.startswith("resource:") and key.count(":") == 3:
-                bits = key.split(":")
-                restrictions.allow_resource(
-                    tilde_decode(bits[1]), tilde_decode(bits[2]), bits[3]
-                )
+        if form.get("access") != "all":
+            for key in form:
+                if key.startswith("all:") and key.count(":") == 1:
+                    restrictions.allow_all(key.split(":")[1])
+                elif key.startswith("database:") and key.count(":") == 2:
+                    bits = key.split(":")
+                    restrictions.allow_database(tilde_decode(bits[1]), bits[2])
+                elif key.startswith("resource:") and key.count(":") == 3:
+                    bits = key.split(":")
+                    restrictions.allow_resource(
+                        tilde_decode(bits[1]), tilde_decode(bits[2]), bits[3]
+                    )
+        has_restrictions = bool(
+            restrictions.all or restrictions.database or restrictions.resource
+        )
+        if form.get("access") == "only" and not has_restrictions:
+            # Without this the token would be able to do everything
+            errors.append(
+                "Choose at least one thing this token can do, or choose "
+                '"Everything you can do"'
+            )
+
+        if errors:
+            return await self.render(
+                ["create_token.html"],
+                request,
+                CreateTokenContext(
+                    **await self.shared(request),
+                    errors=errors,
+                    form={key: form.get(key) for key in form},
+                ),
+            )
 
         token = await self.ds.create_token(
             request.actor["id"],
@@ -1183,6 +1266,16 @@ class CreateTokenView(BaseView):
                 restrict_resource=restrictions.resource,
             )
         )
+        token_expires = None
+        if token_bits.get("d"):
+            token_expires = (
+                datetime.datetime.fromtimestamp(
+                    token_bits["t"] + token_bits["d"], datetime.UTC
+                )
+                .replace(microsecond=0)
+                .isoformat()
+                .replace("+00:00", "Z")
+            )
         return await self.render(
             ["create_token.html"],
             request,
@@ -1191,6 +1284,13 @@ class CreateTokenView(BaseView):
                 errors=errors,
                 token=token,
                 token_bits=token_bits,
+                token_expires=token_expires,
+                token_access=(
+                    self._describe_access(restrictions) if has_restrictions else None
+                ),
+                example_url=self.ds.absolute_url(
+                    request, self.ds.urls.path("/-/actor.json")
+                ),
             ),
         )
 

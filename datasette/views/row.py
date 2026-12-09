@@ -414,7 +414,7 @@ class RowView(BaseView):
                 else:
                     ttl_header = f"max-age={ttl}"
                 response.headers["Cache-Control"] = ttl_header
-        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Referrer-Policy"] = "same-origin"
         self.ds.add_cors_headers(request, response.headers)
         return response
 

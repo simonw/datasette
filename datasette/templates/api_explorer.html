@@ -265,7 +265,13 @@
     intro.appendChild(node("strong", actor.id === undefined ? JSON.stringify(actor) : String(actor.id)));
     if (actor.token_expires) {
       var expires = new Date(actor.token_expires * 1000);
-      intro.appendChild(document.createTextNode(" and expires " + expires.toLocaleString() + "."));
+      // yyyy-mm-dd, in the time zone of the browser
+      var day = [
+        expires.getFullYear(),
+        String(expires.getMonth() + 1).padStart(2, "0"),
+        String(expires.getDate()).padStart(2, "0"),
+      ].join("-");
+      intro.appendChild(document.createTextNode(" and expires " + day + "."));
     } else {
       intro.appendChild(document.createTextNode(" and never expires."));
     }

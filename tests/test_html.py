@@ -102,11 +102,14 @@ async def test_homepage_summary_counts(sql, expected):
     assert spans == expected
 
 
+@pytest.mark.parametrize("base_url", ("/", "/prefix/"))
 @pytest.mark.parametrize("path", ("/", "/-/"))
-async def test_homepage_alternative_location(path, tmp_path_factory):
+async def test_homepage_alternative_location(base_url, path, tmp_path_factory):
     template_dir = tmp_path_factory.mktemp("templates")
     (template_dir / "index.html").write_text("Custom homepage", "utf-8")
-    datasette = Datasette(template_dir=str(template_dir))
+    datasette = Datasette(
+        template_dir=str(template_dir), settings={"base_url": base_url}
+    )
     response = await datasette.client.get(path)
     assert response.status_code == 200
     html = response.text

@@ -1929,6 +1929,14 @@ async def test_hook_track_event():
     assert created.tzinfo == datetime.UTC
 
 
+async def test_hook_track_event_rejects_unregistered_type():
+    datasette = Datasette(memory=True)
+    await datasette.invoke_startup()
+    with pytest.raises(TypeError, match="Invalid event type"):
+        await datasette.track_event(object())
+    assert not getattr(datasette, "_tracked_events", [])
+
+
 async def test_hook_register_events():
     datasette = Datasette(memory=True)
     await datasette.invoke_startup()

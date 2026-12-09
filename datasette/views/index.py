@@ -9,6 +9,7 @@ from datasette.utils import (
     CustomJSONEncoder,
     await_me_maybe,
     make_slot_function,
+    request_route_path,
 )
 from datasette.utils.asgi import Response
 
@@ -245,7 +246,7 @@ class IndexView(BaseView):
             extra_links = await await_me_maybe(hook)
             if extra_links:
                 homepage_actions.extend(extra_links)
-        alternative_homepage = request.path == "/-/"
+        alternative_homepage = request_route_path(request) == "/-/"
         return await self.render(
             ["default:index.html" if alternative_homepage else "index.html"],
             request=request,
@@ -255,7 +256,7 @@ class IndexView(BaseView):
                 private=not await self.ds.allowed(action="view-instance", actor=None),
                 top_homepage=make_slot_function("top_homepage", self.ds, request),
                 homepage_actions=homepage_actions,
-                noindex=request.path == "/-/",
+                noindex=alternative_homepage,
             ),
         )
 

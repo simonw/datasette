@@ -105,11 +105,6 @@
 <div class="api-explorer" id="api-explorer">
 <h1>API explorer{% if private %} 🔒{% endif %}</h1>
 
-<p class="page-intro">Send requests to the
-  {% if datasette_version %}<a href="https://docs.datasette.io/en/{{ datasette_version }}/json_api.html">Datasette JSON API</a>{% else %}Datasette JSON API{% endif %}
-  and see what comes back. Find a database, table, view or stored query below to see everything its API can do.
-</p>
-
 <form class="core" method="get" action="{{ urls.path('-/api') }}" id="api-explorer-form">
   <div class="request-line">
     <div class="method-toggle" role="radiogroup" aria-label="Request method">

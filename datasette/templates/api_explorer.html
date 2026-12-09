@@ -61,6 +61,7 @@
 .api-explorer datasette-autocomplete.table-search { display: block; position: relative; max-width: 26rem; }
 .api-explorer .table-search input { box-sizing: border-box; width: 100%; height: 2.375rem; border: 1px solid #bfccd9; border-radius: 5px; padding: 0 0.6rem; font-family: inherit; font-size: 0.9rem; background: #fff; }
 .api-explorer .table-search input:focus { border-color: var(--accent, #1a56db); box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14); outline: none; }
+.api-explorer #allowed-note { margin-top: 0.8rem; }
 .api-explorer .endpoint-docs { margin-top: 1.2rem; }
 .api-explorer .endpoint-docs.is-loading { opacity: 0.5; }
 .api-explorer .target-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 1rem; margin: 0 0 0.2rem; }
@@ -154,6 +155,7 @@
     <input type="search" placeholder="Find a database, table, view or query…" aria-label="Find a database, table, view or query" spellcheck="false">
   </datasette-autocomplete>
 
+  <p class="hint" id="allowed-note" hidden></p>
   <div class="endpoint-docs" id="endpoint-docs" data-explorer="{{ urls.path('-/api') }}" aria-live="polite">
     {% set who = "as " ~ request.actor.id if request.actor and request.actor.id else "anonymously" %}
     {% if target_error %}
@@ -173,10 +175,10 @@
     <h4>{{ group.title }}</h4>
     <ul class="endpoints">
       {% for endpoint in group.endpoints %}
-      <li>
+      <li data-actions="{{ endpoint.actions|join(" ") }}">
         <a class="endpoint-request" href="{{ api_path(endpoint) }}"><span class="endpoint-method mono">{{ endpoint.method }}</span> <span class="endpoint-path mono">{{ endpoint.path }}</span></a>
         <p class="endpoint-about"><strong>{{ endpoint.title }}.</strong> {{ endpoint.description }}
-          {% if endpoint.actions %}Needs {% for action in endpoint.actions %}{% if not loop.first %} and {% endif %}<code>{{ action }}</code>{% endfor %}{% if not endpoint.allowed %}, <span class="denied">which is not allowed {{ who }}</span>{% endif %}.{% endif %}
+          {% if endpoint.actions %}Needs {% for action in endpoint.actions %}{% if not loop.first %} and {% endif %}<code>{{ action }}</code>{% endfor %}<span class="denied"{% if endpoint.allowed %} hidden{% endif %}>, which is not allowed {{ who }}</span>.{% endif %}
           {% if endpoint.docs and datasette_version %}<a href="https://docs.datasette.io/en/{{ datasette_version }}/{{ endpoint.docs }}">Documentation</a>{% endif %}
         </p>
       </li>
@@ -246,6 +248,8 @@
         tokenInput.focus();
         checkToken();
       }
+      // The response on show was sent as someone else
+      output.hidden = true;
       // What is allowed depends on who is asking
       if (tokenInput.hidden || !tokenInput.value.trim()) reloadDocs();
     });
@@ -338,6 +342,7 @@
   var tokenTimer = null;
   var tokenRequest = 0;
   function checkToken() {
+    output.hidden = true;
     var token = tokenInput.value.trim();
     var requestId = ++tokenRequest;
     tokenInfo.hidden = true;
@@ -539,15 +544,16 @@
   });
 
   // The endpoints of the instance, or of the database, table, view or query
-  // that was searched for. They are fetched as whoever requests are sent as,
-  // since that decides what can be seen and what is allowed
+  // that was searched for. They are fetched as whoever is looking at the
+  // page. What is allowed is then checked for whoever requests are sent as,
+  // who may not be able to view this page at all
   var docs = document.getElementById("endpoint-docs");
   var docsUrl = location.pathname + location.search;
   var docsRequest = 0;
   function loadDocs(url, push) {
     var requestId = ++docsRequest;
     docs.classList.add("is-loading");
-    return fetch(url, applyIdentity({ headers: { Accept: "text/html" } }))
+    return fetch(url, { headers: { Accept: "text/html" } })
       .then(function (response) { return response.text(); })
       .then(function (html) {
         if (requestId !== docsRequest) return;
@@ -558,11 +564,12 @@
           docs.textContent = "";
           var problem = document.createElement("p");
           problem.className = "problem";
-          problem.textContent = "This instance cannot be viewed by whoever the requests are being sent as.";
+          problem.textContent = "The endpoints could not be loaded.";
           docs.appendChild(problem);
         }
         docsUrl = url;
         if (push) window.history.pushState({}, "", url);
+        markAllowed();
       })
       .catch(function () {
         if (requestId !== docsRequest) return;
@@ -576,8 +583,51 @@
         if (requestId === docsRequest) docs.classList.remove("is-loading");
       });
   }
+  // Marks the endpoints that whoever requests are sent as is not allowed to
+  // use. The page arrives marked for whoever is looking at it
+  var allowedNote = document.getElementById("allowed-note");
+  var allowedRequest = 0;
+  function markAllowed() {
+    var requestId = ++allowedRequest;
+    var sendAs = getSendAs();
+    allowedNote.hidden = true;
+    if (sendAs === "you") return;
+    var items = Array.prototype.slice.call(docs.querySelectorAll("li[data-actions]"));
+    var names = {};
+    items.forEach(function (item) {
+      item.dataset.actions.split(" ").forEach(function (name) {
+        if (name) names[name] = true;
+      });
+    });
+    if (!Object.keys(names).length) return;
+    var params = new URLSearchParams(docsUrl.split("?")[1] || "");
+    Object.keys(names).forEach(function (name) { params.append("action", name); });
+    var who = sendAs === "token" && tokenInput.value.trim() ? "with this token" : "anonymously";
+    fetch(docs.dataset.explorer + ".json?" + params.toString(), applyIdentity({ headers: { Accept: "application/json" } }))
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (requestId !== allowedRequest) return;
+        if (!data || !data.allowed) throw new Error("No answer");
+        items.forEach(function (item) {
+          var denied = item.querySelector(".denied");
+          if (!denied) return;
+          var allowed = item.dataset.actions.split(" ").every(function (name) {
+            return !name || data.allowed[name];
+          });
+          denied.textContent = ", which is not allowed " + who;
+          denied.hidden = allowed;
+        });
+      })
+      .catch(function () {
+        if (requestId !== allowedRequest) return;
+        allowedNote.textContent = "What is allowed " + who + " could not be checked, so the endpoints below are marked for you instead.";
+        allowedNote.hidden = false;
+      });
+  }
   function reloadDocs() {
-    loadDocs(docsUrl);
+    // The fresh copy is marked for whoever is looking at the page
+    if (getSendAs() === "you") loadDocs(docsUrl);
+    else markAllowed();
   }
   root.addEventListener("click", function (event) {
     var link = event.target.closest("a.target-link");

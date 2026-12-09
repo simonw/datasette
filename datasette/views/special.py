@@ -6,7 +6,13 @@ import urllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from datasette.api_explorer import Target, endpoints_for, grouped, table_target
+from datasette.api_explorer import (
+    Target,
+    allowed_actions,
+    endpoints_for,
+    grouped,
+    table_target,
+)
 from datasette.events import CreateTokenEvent, LoginEvent, LogoutEvent
 from datasette.jump import JumpSQL, namespace_sql_params
 from datasette.plugins import pm
@@ -1395,6 +1401,27 @@ class ApiExplorerView(BaseView):
         return Target(self.ds, "database", database=name), None
 
     async def get(self, request):
+        is_json = request.url_vars.get("format") == "json"
+        action_names = request.args.getlist("action")
+        if is_json and action_names:
+            # Which of these actions the actor is allowed. The page asks this
+            # as whoever its requests are sent as, such as the owner of an API
+            # token, who may not be able to view the instance - so it is
+            # answered for any actor, about that actor alone
+            return Response.json(
+                {
+                    "ok": True,
+                    "allowed": await allowed_actions(
+                        self.ds,
+                        request.actor,
+                        action_names[:100],
+                        request.args.get("database"),
+                        request.args.get("table"),
+                        request.args.get("query"),
+                    ),
+                }
+            )
+
         visible, private = await self.ds.check_visibility(
             request.actor,
             action="view-instance",
@@ -1407,7 +1434,7 @@ class ApiExplorerView(BaseView):
         if target is not None:
             groups = grouped(await endpoints_for(self.ds, target, request.actor))
 
-        if request.url_vars.get("format") == "json":
+        if is_json:
             if error:
                 return Response.json({"ok": False, "error": error}, status=404)
             return Response.json(

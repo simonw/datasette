@@ -616,9 +616,16 @@ async def test_api_explorer_table(ds_explorer):
     assert anonymous["Insert"]["allowed"] is False
     html = (await client.get("/-/api?database=data&table=docs")).text
     assert "<code>insert-row</code>" in html
-    assert "which is not allowed anonymously" in html
+    assert '<span class="denied">, which is not allowed anonymously</span>' in html
+    assert '<li data-actions="insert-row update-row">' in html
     html = (await client.get("/-/api?database=data&table=docs", actor={"id": "x"})).text
     assert "which is not allowed as x" in html
+    # Marked as allowed, but ready to be marked for whoever requests are sent as
+    html = (
+        await client.get("/-/api?database=data&table=docs", actor={"id": "root"})
+    ).text
+    assert '<span class="denied" hidden>, which is not allowed as root</span>' in html
+    assert '<span class="denied">' not in html
 
 
 @pytest.mark.parametrize(
@@ -4846,3 +4853,61 @@ async def test_insert_ignore_counts_inserted_and_ignored(
     assert [
         tuple(row) for row in await db.execute("select id, title from docs order by id")
     ] == [(1, "One"), (2, "Two"), (3, "3"), (4, "Four")]
+
+
+async def test_api_explorer_allowed_actions(ds_explorer):
+    client = ds_explorer.client
+    path = (
+        "/-/api.json?database=data&table=docs&action=view-table&action=insert-row"
+        "&action=view-instance&action=create-table&action=view-query&action=nope"
+    )
+    assert (await client.get(path)).json() == {
+        "ok": True,
+        "allowed": {
+            "view-table": True,
+            "insert-row": False,
+            "view-instance": True,
+            "create-table": False,
+            # No query was named, and there is no action called nope
+            "view-query": False,
+            "nope": False,
+        },
+    }
+    root = (await client.get(path, actor={"id": "root"})).json()["allowed"]
+    assert root["insert-row"] is True and root["create-table"] is True
+    assert (
+        await client.get("/-/api.json?database=data&query=hidden&action=view-query")
+    ).json()["allowed"] == {"view-query": False}
+
+
+async def test_api_explorer_allowed_actions_for_restricted_token(ds_explorer):
+    # A token that cannot view the instance cannot load /-/api, but the page
+    # can still ask what that token is allowed to do
+    from datasette.tokens import TokenRestrictions
+
+    token = await ds_explorer.create_token(
+        "root",
+        restrictions=TokenRestrictions().allow_resource("data", "docs", "insert-row"),
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    assert (await ds_explorer.client.get("/-/api", headers=headers)).status_code == 403
+    assert (
+        await ds_explorer.client.get(
+            "/-/api.json?database=data&table=docs", headers=headers
+        )
+    ).status_code == 403
+    response = await ds_explorer.client.get(
+        "/-/api.json?database=data&table=docs&action=insert-row&action=update-row"
+        "&action=view-instance",
+        headers=headers,
+    )
+    assert response.status_code == 200
+    assert response.json()["allowed"] == {
+        "insert-row": True,
+        "update-row": False,
+        "view-instance": False,
+    }
+    other = await ds_explorer.client.get(
+        "/-/api.json?database=data&table=compound&action=insert-row", headers=headers
+    )
+    assert other.json()["allowed"] == {"insert-row": False}

@@ -642,6 +642,35 @@ ENDPOINT_BUILDERS = {
 }
 
 
+async def allowed_actions(datasette, actor, action_names, database, table, query):
+    """
+    {action: allowed} for the actor, against the database, table or query that
+    is named. Nothing is looked up, so this says nothing about what exists.
+    """
+    allowed = {}
+    for name in action_names:
+        action = datasette.actions.get(name)
+        if action is None:
+            allowed[name] = False
+            continue
+        resource_class = action.resource_class
+        resource = None
+        if resource_class is DatabaseResource and database:
+            resource = DatabaseResource(database=database)
+        elif resource_class is QueryResource and database and query:
+            resource = QueryResource(database=database, query=query)
+        elif resource_class is TableResource and database and table:
+            resource = TableResource(database=database, table=table)
+        if resource_class is not None and resource is None:
+            # The action needs something that was not named
+            allowed[name] = False
+            continue
+        allowed[name] = bool(
+            await datasette.allowed(action=name, resource=resource, actor=actor)
+        )
+    return allowed
+
+
 def _resource_for(datasette, target, action_name):
     action = datasette.actions.get(action_name)
     resource_class = action.resource_class if action else None

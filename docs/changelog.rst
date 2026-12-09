@@ -10,14 +10,14 @@ Unreleased
 API explorer
 ~~~~~~~~~~~~
 
-- The ``/-/api`` API explorer has been redesigned for instances with hundreds of tables. It used to work out and list the example API calls for every table each time the page loaded. It now lists the first ten tables of each database, and no more than fifty in total, with a search box that finds any other table using the same search as the jump menu.
-- Each table has a new example for the :ref:`row update API <RowUpdateView>`. It uses the first row of the table and the values that row already has, so sending it unchanged alters nothing.
-- Requests can be sent as the signed-in user with their cookies, anonymously, or with an API token that is pasted into the page. A pasted token is looked up using ``/-/actor.json`` straight away, and the page says who it acts as, when it expires and what it is restricted to.
-- Choosing a GET example sends it straight away. POST examples fill in the form and wait for the Send button.
-- Every example is listed for the tables an actor can see, including write APIs they do not have permission to use, since the page is also documentation. Previously those were hidden.
-- GET and POST share one form. The response shows its HTTP status and how long it took, has a copy button, and shows responses that are not JSON instead of failing. Invalid JSON and other problems are shown beside the form.
-- New ``/-/api.json`` endpoint, which the search box uses: ``?database=...&table=...`` returns the example API calls for one table.
-- Template context: each link in ``example_links`` has a new ``action`` key, and each database has ``table_count`` and ``more_tables``.
+- The ``/-/api`` API explorer has been rebuilt as documentation for one thing at a time. It used to work out and list a handful of example API calls for every table each time the page loaded, which was slow and unwieldy on instances with hundreds of tables. It now starts with the endpoints for the instance and a search box, using the same search as the jump menu, that finds a database, table, view or stored query and shows every API endpoint for it.
+- Many more endpoints are covered: reading a row, counting rows, column values, autocomplete, schemas, updating and deleting rows, altering a table, setting column types and label columns, foreign key suggestions and targets, running SQL, executing write SQL and running stored queries, plus the instance endpoints such as ``/-/versions.json``. Each has a description, the permissions it needs, a link to its documentation and an example built from the real columns and first row of the table.
+- Every endpoint is listed whether or not the actor has permission to use it, and the page says which are not allowed. Previously those were hidden.
+- ``?database=``, ``?table=`` and ``?query=`` choose what the page describes, so the endpoints for a table can be linked to.
+- Requests can be sent as the signed-in user with their cookies, anonymously, or with an API token that is pasted into the page. A pasted token is looked up using ``/-/actor.json`` straight away, and the page says who it acts as, when it expires and what it is restricted to. The list of endpoints is fetched again as whoever is chosen, to show what they are allowed to do.
+- GET and POST share one form. Choosing a GET endpoint sends it straight away, while POST endpoints fill in the form and wait for the Send button. The response shows its HTTP status and how long it took, has a copy button, and shows responses that are not JSON instead of failing. Invalid JSON and other problems are shown beside the form.
+- New ``/-/api.json`` endpoint returning the same endpoints as JSON, with the same query string arguments.
+- The ``example_links`` template variable has been replaced by ``target``, ``target_error``, ``groups`` and ``databases``, and there is a new ``actions`` variable.
 
 Create token page
 ~~~~~~~~~~~~~~~~~

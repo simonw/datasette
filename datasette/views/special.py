@@ -6,6 +6,7 @@ import urllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from datasette.api_explorer import Target, endpoints_for, grouped, table_target
 from datasette.events import CreateTokenEvent, LoginEvent, LogoutEvent
 from datasette.jump import JumpSQL, namespace_sql_params
 from datasette.plugins import pm
@@ -17,12 +18,9 @@ from datasette.utils import (
     add_cors_headers,
     await_me_maybe,
     error_body,
-    escape_sqlite,
     parse_size_limit,
-    path_from_row_pks,
     tilde_decode,
     tilde_encode,
-    untyped_columns,
 )
 from datasette.utils.asgi import Forbidden, Response
 
@@ -1309,14 +1307,27 @@ class ApiExplorerContext(Context):
     documented_template = "api_explorer.html"
     documented_title = "API explorer page"
 
-    example_links: list[dict] = field(
+    target: dict = field(
         metadata={
-            "help": "Example API calls for the databases and tables the actor can see. The write APIs are included whether or not the actor has permission to use them, but not for immutable databases. Each database has ``name``, ``links``, ``tables``, ``table_count`` and ``more_tables`` keys, and each table has ``name`` and ``links``. A link has ``label``, ``action`` (a shorter label that leaves out the name of the table, such as ``Insert``), ``method`` and ``path`` keys, plus ``json`` holding an example request body for write APIs. ``tables`` holds no more than the first ten tables of a database, and no more than fifty across the page: ``table_count`` is how many tables the actor can see in the database and ``more_tables`` is how many of them were left out. ``/-/api.json?database=...&table=...`` returns the links for any one table"
+            "help": "What the page is showing the API endpoints of: the whole instance, or the database, table, view or stored query chosen with ``?database=``, ``?table=`` and ``?query=``. Has ``kind`` (``instance``, ``database``, ``table``, ``view`` or ``query``), ``database``, ``name``, ``label`` and ``url`` keys"
         }
+    )
+    target_error: str | None = field(
+        metadata={
+            "help": "Why nothing is shown, such as ``Table not found``, if the database, table or query does not exist or the actor cannot see it. Otherwise None"
+        }
+    )
+    groups: list[dict] = field(
+        metadata={
+            "help": "The API endpoints for the target, as a list of groups with ``title`` and ``endpoints`` keys. Each endpoint has ``method``, ``path``, ``title``, ``description``, ``actions`` (the names of the actions it needs permission for), ``allowed`` (whether the actor has them), ``docs`` (a page and anchor in the Datasette documentation) and, for endpoints that take one, ``json`` holding an example request body. Every endpoint is included whether or not the actor is allowed to use it, apart from write APIs for immutable databases"
+        }
+    )
+    databases: list[str] = field(
+        metadata={"help": "Names of the databases the actor can see"}
     )
     api_path: Callable = field(
         metadata={
-            "help": "Function that takes one of those links and returns the URL of the API explorer with the form filled in for it"
+            "help": "Function that takes one of those endpoints and returns the URL of the API explorer with the form filled in for it"
         }
     )
     actions: list[dict] = field(
@@ -1334,241 +1345,54 @@ class ApiExplorerView(BaseView):
     name = "api_explorer"
     has_json_alternate = False
 
-    # How many tables get example links in the page: for each database, and
-    # in total. The rest are found with the search box, which fetches their
-    # links from /-/api.json
-    tables_per_database = 10
-    tables_per_page = 50
-
-    async def table_links(self, request, db, table):
+    async def resolve_target(self, request):
         """
-        Example API calls for one table, which the actor must be able to see.
-        Every call is listed, whether or not the actor is allowed to make it:
-        the page is documentation as well as a tool.
+        Returns (target, error) for ?database=, ?table= and ?query=. Something
+        the actor cannot see is reported the same way as something that does
+        not exist.
         """
-        name = db.name
-        links = [
-            {
-                "label": f"Get rows for {table}",
-                "action": "Rows",
-                "method": "GET",
-                "path": self.ds.urls.table(name, table, format="json"),
-            }
-        ]
-        # The write APIs can never work for an immutable database
-        if not db.is_mutable:
-            return links
-        pks = await db.primary_keys(table)
-        columns = await db.table_columns(table)
-        links.extend(
-            [
-                {
-                    "path": self.ds.urls.table(name, table) + "/-/insert",
-                    "method": "POST",
-                    "label": f"Insert rows into {table}",
-                    "action": "Insert",
-                    "json": {
-                        "rows": [
-                            {column: None for column in columns if column not in pks}
-                        ]
-                    },
-                },
-                {
-                    "path": self.ds.urls.table(name, table) + "/-/upsert",
-                    "method": "POST",
-                    "label": f"Upsert rows into {table}",
-                    "action": "Upsert",
-                    "json": {
-                        "rows": [
-                            {
-                                column: "<{}{}>".format(
-                                    column,
-                                    (
-                                        " (primary key)"
-                                        if column in (pks or ["rowid"])
-                                        else ""
-                                    ),
-                                )
-                                for column in ((["rowid"] if not pks else []) + columns)
-                            }
-                        ]
-                    },
-                },
-            ]
-        )
-        links.append(await self.update_link(db, table))
-        links.append(
-            {
-                "path": self.ds.urls.table(name, table) + "/-/drop",
-                "label": f"Drop table {table}",
-                "action": "Drop",
-                "json": {"confirm": False},
-                "method": "POST",
-            }
-        )
-        return links
-
-    async def update_link(self, db, table):
-        """
-        Example call that updates the first row of the table. The JSON holds
-        the values the row already has, so sending it unchanged alters nothing.
-        """
-        pks = await db.primary_keys(table)
-        use_rowid = not pks
-        order_by = ", ".join(escape_sqlite(pk) for pk in pks) or "rowid"
-        result = await db.execute(
-            "select {}* from {} order by {} limit 1".format(
-                "rowid, " if use_rowid else "",
-                escape_sqlite(table),
-                order_by,
-            )
-        )
-        row = result.first()
-        if row is None or any(row[pk] is None for pk in pks):
-            # No row to use, so the path has a placeholder to replace
-            row_path = "<row-id>"
-            values = {
-                column: None
-                for column in await db.table_columns(table)
-                if column not in pks
-            }
-            row_url = f"{self.ds.urls.table(db.name, table)}/{row_path}"
-        else:
-            typed_columns = untyped_columns(await db.table_column_details(table))
-            row_path = path_from_row_pks(
-                row, pks, use_rowid, typed_columns=typed_columns
-            )
-            values = {
-                column: row[column]
-                for column in list(row.keys())
-                if column not in (pks or ["rowid"])
-                and not isinstance(row[column], bytes)
-            }
-            row_url = self.ds.urls.row(db.name, table, row_path)
-        return {
-            "path": row_url + "/-/update",
-            "method": "POST",
-            "label": f"Update a row in {table}",
-            "action": "Update",
-            "json": {"update": values},
-        }
-
-    async def database_links(self, request, db):
-        "Example API calls for a database, not counting those for its tables"
-        name = db.name
-        links = []
-        if db.is_mutable:
-            links.append(
-                {
-                    "path": self.ds.urls.database(name) + "/-/create",
-                    "label": f"Create table in {name}",
-                    "action": "Create table",
-                    "json": {
-                        "table": "new_table",
-                        "columns": [
-                            {"name": "id", "type": "integer"},
-                            {"name": "name", "type": "text"},
-                        ],
-                        "pk": "id",
-                    },
-                    "method": "POST",
-                }
-            )
-        return links
-
-    async def visible_tables(self, request, db):
-        "Names of the tables in this database that the actor can see"
-        page = await self.ds.allowed_resources(
-            "view-table", request.actor, parent=db.name
-        )
-        allowed = {resource.child async for resource in page.all()}
-        return [table for table in await db.table_names() if table in allowed]
-
-    async def database_visible(self, request, name):
+        name = request.args.get("database")
+        table = request.args.get("table")
+        query_name = request.args.get("query")
+        if not name:
+            return Target(self.ds, "instance"), None
+        db = self.ds.databases.get(name)
+        if db is None:
+            return None, "Database not found"
         visible, _ = await self.ds.check_visibility(
             request.actor,
             action="view-database",
             resource=DatabaseResource(database=name),
         )
-        return visible
-
-    async def example_links(self, request):
-        databases = []
-        # Mutable databases first
-        for name, db in sorted(
-            self.ds.databases.items(), key=lambda item: not item[1].is_mutable
-        ):
-            if not await self.database_visible(request, name):
-                continue
-            table_names = await self.visible_tables(request, db)
-            database_links = await self.database_links(request, db)
-            if database_links or table_names:
-                databases.append(
-                    {
-                        "name": name,
-                        "links": database_links,
-                        "table_names": table_names,
-                        "table_count": len(table_names),
-                    }
-                )
-        # Only the first few tables get their links worked out here
-        remaining = self.tables_per_page
-        for database in databases:
-            db = self.ds.databases[database["name"]]
-            shown = database.pop("table_names")[
-                : min(self.tables_per_database, remaining)
-            ]
-            remaining -= len(shown)
-            database["tables"] = [
-                {"name": table, "links": await self.table_links(request, db, table)}
-                for table in shown
-            ]
-            database["more_tables"] = database["table_count"] - len(shown)
-        return databases
-
-    async def examples_json(self, request):
-        "Example links for one database or one of its tables, for the search box"
-        name = request.args.get("database")
-        table = request.args.get("table")
-
-        def not_found(message):
-            return Response.json({"ok": False, "error": message}, status=404)
-
-        if not name:
-            return Response.json(
-                {"ok": True, "databases": await self.example_links(request)}
-            )
-        db = self.ds.databases.get(name)
-        # A database the actor cannot see is reported the same way as one
-        # that does not exist
-        if db is None or not await self.database_visible(request, name):
-            return not_found("Database not found")
-        if table is None:
-            return Response.json(
-                {
-                    "ok": True,
-                    "database": name,
-                    "links": await self.database_links(request, db),
-                    "table_count": len(await self.visible_tables(request, db)),
-                }
-            )
-        visible = await db.table_exists(table)
-        if visible:
-            visible, _ = await self.ds.check_visibility(
-                request.actor,
-                action="view-table",
-                resource=TableResource(database=name, table=table),
-            )
         if not visible:
-            return not_found("Table not found")
-        return Response.json(
-            {
-                "ok": True,
-                "database": name,
-                "table": table,
-                "links": await self.table_links(request, db, table),
-            }
-        )
+            return None, "Database not found"
+        if query_name:
+            query = await self.ds.get_query(name, query_name)
+            if query is not None:
+                visible, _ = await self.ds.check_visibility(
+                    request.actor,
+                    action="view-query",
+                    resource=QueryResource(database=name, query=query_name),
+                )
+            if query is None or not visible:
+                return None, "Query not found"
+            return (
+                Target(self.ds, "query", database=name, name=query_name, query=query),
+                None,
+            )
+        if table:
+            is_view = await db.view_exists(table)
+            visible = is_view or await db.table_exists(table)
+            if visible:
+                visible, _ = await self.ds.check_visibility(
+                    request.actor,
+                    action="view-table",
+                    resource=TableResource(database=name, table=table),
+                )
+            if not visible:
+                return None, "Table not found"
+            return await table_target(self.ds, name, table, is_view=is_view), None
+        return Target(self.ds, "database", database=name), None
 
     async def get(self, request):
         visible, private = await self.ds.check_visibility(
@@ -1578,27 +1402,57 @@ class ApiExplorerView(BaseView):
         if not visible:
             raise Forbidden("You do not have permission to view this instance")
 
-        if request.url_vars.get("format") == "json":
-            return await self.examples_json(request)
+        target, error = await self.resolve_target(request)
+        groups = []
+        if target is not None:
+            groups = grouped(await endpoints_for(self.ds, target, request.actor))
 
-        def api_path(link):
-            "URL of the API explorer with the form filled in for the given link"
-            return "{}#{}".format(
-                self.ds.urls.path("/-/api"),
-                urllib.parse.urlencode(
-                    {
-                        key: json.dumps(value, indent=2) if key == "json" else value
-                        for key, value in link.items()
-                        if key in ("path", "method", "json")
-                    }
-                ),
+        if request.url_vars.get("format") == "json":
+            if error:
+                return Response.json({"ok": False, "error": error}, status=404)
+            return Response.json(
+                {
+                    "ok": True,
+                    "target": target.as_dict(),
+                    "groups": [
+                        {
+                            "title": group["title"],
+                            "endpoints": [
+                                endpoint.as_dict() for endpoint in group["endpoints"]
+                            ],
+                        }
+                        for group in groups
+                    ],
+                }
             )
 
-        return await self.render(
+        explorer_path = self.ds.urls.path("/-/api")
+        if target is not None and target.params:
+            explorer_path += "?" + urllib.parse.urlencode(target.params)
+
+        def api_path(endpoint):
+            "URL of the API explorer with the form filled in for the endpoint"
+            fragment = {"path": endpoint.path, "method": endpoint.method}
+            if endpoint.json is not None:
+                fragment["json"] = json.dumps(endpoint.json, indent=2)
+            return f"{explorer_path}#{urllib.parse.urlencode(fragment)}"
+
+        databases_page = await self.ds.allowed_resources("view-database", request.actor)
+        allowed_databases = {resource.parent async for resource in databases_page.all()}
+        response = await self.render(
             ["api_explorer.html"],
             request,
             ApiExplorerContext(
-                example_links=await self.example_links(request),
+                target=(
+                    target.as_dict()
+                    if target is not None
+                    else Target(self.ds, "instance").as_dict()
+                ),
+                target_error=error,
+                groups=groups,
+                databases=[
+                    name for name in self.ds.databases if name in allowed_databases
+                ],
                 api_path=api_path,
                 actions=[
                     {
@@ -1611,6 +1465,9 @@ class ApiExplorerView(BaseView):
                 private=private,
             ),
         )
+        if error:
+            response.status = 404
+        return response
 
 
 class JumpView(BaseView):

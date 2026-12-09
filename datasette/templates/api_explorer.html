@@ -2,10 +2,6 @@
 
 {% block title %}API explorer{% endblock %}
 
-{% macro endpoint_links(links) %}
-  {% for link in links %}<a href="{{ api_path(link) }}" title="{{ link.method }} {{ link.path }}">{{ link.action }}</a>{% endfor %}
-{% endmacro %}
-
 {% block extra_head %}
 <script src="{{ static('autocomplete.js') }}" defer></script>
 <style>
@@ -59,32 +55,30 @@
 .api-explorer pre.response-body { margin: 0; padding: 0.7rem 0.8rem; max-height: 32rem; overflow: auto; border: 1px solid #bfccd9; border-radius: 5px; background: #f6f9fc; font-size: 0.8rem; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
 .api-explorer.is-sending pre.response-body { opacity: 0.5; }
 
-/* Examples: a search box, then the first few tables of each database */
-.api-explorer .examples { margin-top: 2.2rem; }
-.api-explorer .examples h2 { margin: 0 0 0.6rem; font-size: 1.2rem; }
+/* The endpoints of one database, table, view or query, found with a search */
+.api-explorer .endpoint-section { margin-top: 2.2rem; }
+.api-explorer .endpoint-section h2 { margin: 0 0 0.6rem; font-size: 1.2rem; }
 .api-explorer datasette-autocomplete.table-search { display: block; position: relative; max-width: 26rem; }
 .api-explorer .table-search input { box-sizing: border-box; width: 100%; height: 2.375rem; border: 1px solid #bfccd9; border-radius: 5px; padding: 0 0.6rem; font-family: inherit; font-size: 0.9rem; background: #fff; }
 .api-explorer .table-search input:focus { border-color: var(--accent, #1a56db); box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14); outline: none; }
-.api-explorer .found { margin-top: 0.9rem; padding: 0.2rem 0 0.2rem 0.9rem; border-left: 3px solid #bfccd9; }
-.api-explorer .found h3 { margin: 0 0 0.3rem; font-size: 1rem; overflow-wrap: anywhere; }
+.api-explorer .endpoint-docs { margin-top: 1.2rem; }
+.api-explorer .endpoint-docs.is-loading { opacity: 0.5; }
+.api-explorer .target-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 1rem; margin: 0 0 0.2rem; }
+.api-explorer .target-head h3 { margin: 0; font-size: 1.1rem; overflow-wrap: anywhere; }
+.api-explorer .target-head .kind { font-weight: normal; font-size: 0.85rem; color: #555; margin-left: 0.3rem; }
+.api-explorer .target-head a { font-size: 0.85rem; }
+.api-explorer .endpoint-docs h4 { margin: 1.3rem 0 0; font-weight: bold; text-decoration: none; padding-bottom: 0.3rem; border-bottom: 1px solid #ddd; font-size: 0.95rem; }
 .api-explorer ul.endpoints { list-style: none; margin: 0; padding: 0; }
-.api-explorer ul.endpoints a { display: grid; grid-template-columns: 3rem auto minmax(0, 1fr); gap: 0.2rem 1.2rem; align-items: baseline; padding: 0.3rem 0.4rem; margin-left: -0.4rem; border-radius: 4px; color: inherit; text-decoration: none; font-size: 0.9rem; }
-.api-explorer ul.endpoints a:hover, .api-explorer ul.endpoints a:focus-visible { background: #eef6ff; }
-.api-explorer ul.endpoints .endpoint-method { font-size: 0.8rem; color: #555; }
-.api-explorer ul.endpoints .endpoint-path { font-size: 0.85rem; color: var(--link, #276890); overflow-wrap: anywhere; }
-.api-explorer ul.endpoints .endpoint-label { font-size: 0.85rem; color: #555; }
-
-.api-explorer .example-database { margin-top: 1.6rem; }
-.api-explorer .example-database h3 { margin: 0 0 0.4rem; font-size: 1rem; overflow-wrap: anywhere; }
-.api-explorer .example-database h3 .count { font-weight: normal; font-size: 0.85rem; color: #555; margin-left: 0.4rem; }
-.api-explorer ul.example-tables { list-style: none; margin: 0; padding: 0; border-top: 1px solid #ddd; }
-.api-explorer ul.example-tables li { display: flex; flex-wrap: wrap; gap: 0.15rem 1.2rem; align-items: baseline; padding: 0.4rem 0.2rem; border-bottom: 1px solid #ddd; font-size: 0.9rem; }
-.api-explorer .example-name { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
-.api-explorer .example-name.whole-database { color: #555; }
-.api-explorer .example-links { display: flex; flex-wrap: wrap; gap: 0.15rem 0; }
-.api-explorer .example-links a { white-space: nowrap; padding: 0 0.7rem; line-height: 1.1; }
-.api-explorer .example-links a + a { border-left: 1px solid #bbb; }
-.api-explorer .example-links a:last-child { padding-right: 0; }
+.api-explorer ul.endpoints > li { padding: 0.55rem 0.2rem 0.6rem; border-bottom: 1px solid #e6e6e6; }
+.api-explorer a.endpoint-request { display: flex; gap: 0.8rem; align-items: baseline; text-decoration: none; }
+.api-explorer .endpoint-method { flex: 0 0 2.6rem; font-size: 0.8rem; color: #555; }
+.api-explorer .endpoint-path { font-size: 0.85rem; color: var(--link, #276890); overflow-wrap: anywhere; min-width: 0; }
+.api-explorer a.endpoint-request:hover .endpoint-path, .api-explorer a.endpoint-request:focus-visible .endpoint-path { text-decoration: underline; }
+.api-explorer .endpoint-about { margin: 0.2rem 0 0 3.4rem; font-size: 0.85rem; color: #444; line-height: 1.45; }
+.api-explorer .endpoint-about code { font-size: 0.8rem; background: none; padding: 0; }
+.api-explorer .endpoint-about .denied { color: #a33; }
+.api-explorer ul.target-links { list-style: none; margin: 0; padding: 0; }
+.api-explorer ul.target-links li { padding: 0.4rem 0.2rem; border-bottom: 1px solid #e6e6e6; font-size: 0.9rem; overflow-wrap: anywhere; }
 
 @media (pointer: coarse) {
   /* Avoid Mobile Safari zooming in on focus */
@@ -95,8 +89,7 @@
   .api-explorer .method-toggle { height: 2.375rem; }
   .api-explorer input.api-path { flex-basis: 100%; order: 3; }
   .api-explorer .request-line input[type=submit] { margin-left: auto; }
-  .api-explorer ul.endpoints a { grid-template-columns: 3rem minmax(0, 1fr); }
-  .api-explorer ul.endpoints .endpoint-label { grid-column: 2; }
+  .api-explorer .endpoint-about { margin-left: 0; }
 }
 </style>
 {% endblock %}
@@ -107,7 +100,7 @@
 
 <p class="page-intro">Send requests to the
   {% if datasette_version %}<a href="https://docs.datasette.io/en/{{ datasette_version }}/json_api.html">Datasette JSON API</a>{% else %}Datasette JSON API{% endif %}
-  and see what comes back. Every endpoint is listed, including ones you may not have permission to use.
+  and see what comes back. Find a database, table, view or stored query below to see everything its API can do.
 </p>
 
 <form class="core" method="get" action="{{ urls.path('-/api') }}" id="api-explorer-form">
@@ -155,34 +148,54 @@
   <pre class="response-body" id="response-body" tabindex="0"></pre>
 </section>
 
-{% if example_links %}
-<section class="examples" aria-labelledby="examples-title">
-  <h2 id="examples-title">API endpoints</h2>
-  <datasette-autocomplete class="table-search" id="table-search" src="{{ urls.path('-/jump.json') }}?type=table" empty-message="No tables match" suggest-on-focus hidden>
-    <input type="search" placeholder="Find a table…" aria-label="Find a table" spellcheck="false">
+<section class="endpoint-section" aria-labelledby="endpoints-title">
+  <h2 id="endpoints-title">API endpoints</h2>
+  <datasette-autocomplete class="table-search" id="table-search" src="{{ urls.path('-/jump.json') }}?type=database&amp;type=table&amp;type=view&amp;type=query" empty-message="No databases, tables, views or queries match" suggest-on-focus hidden>
+    <input type="search" placeholder="Find a database, table, view or query…" aria-label="Find a database, table, view or query" spellcheck="false">
   </datasette-autocomplete>
-  <div class="found" id="found" data-src="{{ urls.path('-/api.json') }}" aria-live="polite" hidden></div>
 
-  {% for database in example_links %}
-  <section class="example-database">
-    <h3>{{ database.name }} <span class="count">{{ "{:,}".format(database.table_count) }} table{% if database.table_count != 1 %}s{% endif %}</span></h3>
-    {% if database.links or database.tables %}
-    <ul class="example-tables">
-      {% if database.links %}
-      <li><span class="example-name whole-database">Whole database</span> <span class="example-links">{{ endpoint_links(database.links) }}</span></li>
+  <div class="endpoint-docs" id="endpoint-docs" data-explorer="{{ urls.path('-/api') }}" aria-live="polite">
+    {% set who = "as " ~ request.actor.id if request.actor and request.actor.id else "anonymously" %}
+    {% if target_error %}
+    <p class="problem">{{ target_error }}. It may not exist, or it may not be visible {{ who }}. <a class="target-link" href="{{ urls.path('-/api') }}">Show the endpoints for this instance</a></p>
+    {% else %}
+    <div class="target-head">
+      {% if target.kind == "instance" %}
+      <h3>This instance</h3>
+      {% else %}
+      <h3>{{ target.label }} <span class="kind">{{ "stored query" if target.kind == "query" else target.kind }}</span></h3>
+      <a href="{{ target.url }}">Open this {{ "query" if target.kind == "query" else target.kind }}</a>
+      {% if target.kind != "database" %}<a class="target-link" href="{{ urls.path('-/api') }}?{{ {"database": target.database}|urlencode }}">Endpoints for {{ target.database }}</a>{% endif %}
+      <a class="target-link" href="{{ urls.path('-/api') }}">Endpoints for this instance</a>
       {% endif %}
-      {% for table in database.tables %}
-      <li><span class="example-name">{{ table.name }}</span> <span class="example-links">{{ endpoint_links(table.links) }}</span></li>
+    </div>
+    {% for group in groups %}
+    <h4>{{ group.title }}</h4>
+    <ul class="endpoints">
+      {% for endpoint in group.endpoints %}
+      <li>
+        <a class="endpoint-request" href="{{ api_path(endpoint) }}"><span class="endpoint-method mono">{{ endpoint.method }}</span> <span class="endpoint-path mono">{{ endpoint.path }}</span></a>
+        <p class="endpoint-about"><strong>{{ endpoint.title }}.</strong> {{ endpoint.description }}
+          {% if endpoint.actions %}Needs {% for action in endpoint.actions %}{% if not loop.first %} and {% endif %}<code>{{ action }}</code>{% endfor %}{% if not endpoint.allowed %}, <span class="denied">which is not allowed {{ who }}</span>{% endif %}.{% endif %}
+          {% if endpoint.docs and datasette_version %}<a href="https://docs.datasette.io/en/{{ datasette_version }}/{{ endpoint.docs }}">Documentation</a>{% endif %}
+        </p>
+      </li>
       {% endfor %}
     </ul>
+    {% endfor %}
+    {% if target.kind == "instance" and databases %}
+    <h4>Databases</h4>
+    <ul class="target-links">
+      {% for database in databases %}
+      <li><a class="target-link" href="{{ urls.path('-/api') }}?{{ {"database": database}|urlencode }}">{{ database }}</a></li>
+      {% endfor %}
+    </ul>
+    {% elif target.kind == "database" %}
+    <p class="hint">Use the search box to find a table, view or stored query in this database.</p>
     {% endif %}
-    {% if database.more_tables %}
-    <p class="hint">{% if database.tables %}And {{ "{:,}".format(database.more_tables) }} more table{% if database.more_tables != 1 %}s{% endif %}.{% endif %} <button type="button" class="text-button find-table" hidden>Find a table</button></p>
     {% endif %}
-  </section>
-  {% endfor %}
+  </div>
 </section>
-{% endif %}
 </div>
 
 <script>
@@ -233,6 +246,8 @@
         tokenInput.focus();
         checkToken();
       }
+      // What is allowed depends on who is asking
+      if (tokenInput.hidden || !tokenInput.value.trim()) reloadDocs();
     });
   });
   tokenInput.hidden = getSendAs() !== "token";
@@ -306,6 +321,20 @@
     }
     tokenInfo.hidden = false;
   }
+  // Makes a fetch() be sent as whoever is chosen
+  function applyIdentity(options) {
+    var sendAs = getSendAs();
+    if (sendAs !== "you") {
+      // Leave out the cookie that says who is signed in
+      options.credentials = "omit";
+    }
+    var token = tokenInput.value.trim();
+    if (sendAs === "token" && token) {
+      options.headers = options.headers || {};
+      options.headers.Authorization = "Bearer " + token;
+    }
+    return options;
+  }
   var tokenTimer = null;
   var tokenRequest = 0;
   function checkToken() {
@@ -323,6 +352,7 @@
         if (requestId !== tokenRequest) return;
         if (data && data.actor) showTokenInfo(data.actor);
         else showProblem(tokenProblem, "This token is not valid here, or it has expired.");
+        reloadDocs();
       })
       .catch(function () {
         if (requestId === tokenRequest) showProblem(tokenProblem, "The token could not be checked.");
@@ -389,7 +419,7 @@
   // Choosing an example fills in the form. A GET is sent straight away, but
   // a POST can change things so it waits for the Send button
   root.addEventListener("click", function (event) {
-    var link = event.target.closest(".examples a[href*='#']");
+    var link = event.target.closest("a.endpoint-request");
     if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     var fragment = link.getAttribute("href").slice(link.getAttribute("href").indexOf("#"));
     if (!fillFromFragment(fragment)) return;
@@ -397,7 +427,7 @@
     if (getMethod() === "GET") {
       form.requestSubmit();
     } else {
-      window.history.pushState({}, "", location.pathname + fragment);
+      window.history.pushState({}, "", location.pathname + location.search + fragment);
       // The response on show is to an earlier request
       output.hidden = true;
       showForm();
@@ -463,19 +493,12 @@
     }
     var options = { method: method, headers: { Accept: "application/json" } };
     var sendAs = getSendAs();
-    if (sendAs !== "you") {
-      // Leave out the cookie that says who is signed in
-      options.credentials = "omit";
+    if (sendAs === "token" && !tokenInput.value.trim()) {
+      showProblem(tokenProblem, "Paste the API token to send the request with");
+      tokenInput.focus();
+      return;
     }
-    if (sendAs === "token") {
-      var token = tokenInput.value.trim();
-      if (!token) {
-        showProblem(tokenProblem, "Paste the API token to send the request with");
-        tokenInput.focus();
-        return;
-      }
-      options.headers.Authorization = "Bearer " + token;
-    }
+    applyIdentity(options);
     var fragment = new URLSearchParams({ path: path });
     if (method === "POST") {
       var parsed = parseJson();
@@ -486,7 +509,7 @@
     }
     fragment.set("method", method);
     // So the address of the page can be shared, and Back restores the form
-    window.history.pushState({}, "", location.pathname + "#" + fragment.toString());
+    window.history.pushState({}, "", location.pathname + location.search + "#" + fragment.toString());
 
     var sentAs = {
       you: "sent as you",
@@ -510,85 +533,88 @@
         root.classList.remove("is-sending");
       });
   });
-  window.addEventListener("popstate", fillFromFragment);
-
-  // Find a table, to see the examples for it
-  var search = document.getElementById("table-search");
-  if (!search) return;
-  var searchInput = search.querySelector("input");
-  var found = document.getElementById("found");
-  var foundRequest = 0;
-  search.hidden = false;
-  document.querySelectorAll("button.find-table").forEach(function (button) {
-    button.hidden = false;
-    button.addEventListener("click", function () {
-      searchInput.focus();
-      search.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    });
+  window.addEventListener("popstate", function () {
+    fillFromFragment();
+    if (location.pathname + location.search !== docsUrl) loadDocs(location.pathname + location.search);
   });
+
+  // The endpoints of the instance, or of the database, table, view or query
+  // that was searched for. They are fetched as whoever requests are sent as,
+  // since that decides what can be seen and what is allowed
+  var docs = document.getElementById("endpoint-docs");
+  var docsUrl = location.pathname + location.search;
+  var docsRequest = 0;
+  function loadDocs(url, push) {
+    var requestId = ++docsRequest;
+    docs.classList.add("is-loading");
+    return fetch(url, applyIdentity({ headers: { Accept: "text/html" } }))
+      .then(function (response) { return response.text(); })
+      .then(function (html) {
+        if (requestId !== docsRequest) return;
+        var fresh = new DOMParser().parseFromString(html, "text/html").getElementById("endpoint-docs");
+        if (fresh) {
+          docs.innerHTML = fresh.innerHTML;
+        } else {
+          docs.textContent = "";
+          var problem = document.createElement("p");
+          problem.className = "problem";
+          problem.textContent = "This instance cannot be viewed by whoever the requests are being sent as.";
+          docs.appendChild(problem);
+        }
+        docsUrl = url;
+        if (push) window.history.pushState({}, "", url);
+      })
+      .catch(function () {
+        if (requestId !== docsRequest) return;
+        docs.textContent = "";
+        var problem = document.createElement("p");
+        problem.className = "problem";
+        problem.textContent = "The endpoints could not be loaded.";
+        docs.appendChild(problem);
+      })
+      .finally(function () {
+        if (requestId === docsRequest) docs.classList.remove("is-loading");
+      });
+  }
+  function reloadDocs() {
+    loadDocs(docsUrl);
+  }
+  root.addEventListener("click", function (event) {
+    var link = event.target.closest("a.target-link");
+    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    loadDocs(link.getAttribute("href"), true);
+  });
+
+  var search = document.getElementById("table-search");
+  var searchInput = search.querySelector("input");
+  search.hidden = false;
   search.rowsFromResponse = function (data) {
     var rows = [];
     ((data && data.matches) || []).forEach(function (match) {
-      if (typeof match.database !== "string" || typeof match.table !== "string") return;
-      rows.push({
-        pks: { name: match.database + " / " + match.table },
-        _table: { database: match.database, table: match.table },
-      });
+      if (typeof match.database !== "string") return;
+      var params = { database: match.database };
+      var label = match.database;
+      if (match.type === "query") {
+        if (typeof match.query !== "string") return;
+        params.query = match.query;
+        label += " / " + match.query;
+      } else if (match.type !== "database") {
+        if (typeof match.table !== "string") return;
+        params.table = match.table;
+        label += " / " + match.table;
+      }
+      rows.push({ pks: { name: label }, _note: match.type, _params: params });
     });
     return rows;
   };
   searchInput.addEventListener("keydown", function (event) {
     if (event.key === "Enter") event.preventDefault();
   });
-
-  function el(tag, className, text) {
-    var node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text !== undefined) node.textContent = text;
-    return node;
-  }
-  function fragmentFor(link) {
-    var params = new URLSearchParams({ path: link.path, method: link.method });
-    if (link.json !== undefined) params.set("json", JSON.stringify(link.json, null, 2));
-    return "#" + params.toString();
-  }
-  function showFound(table, links, problem) {
-    found.textContent = "";
-    found.appendChild(el("h3", "", table.database + " / " + table.table));
-    if (problem) {
-      found.appendChild(el("p", "problem", problem));
-    } else {
-      var list = el("ul", "endpoints");
-      links.forEach(function (link) {
-        var item = el("li");
-        var a = el("a");
-        a.href = fragmentFor(link);
-        a.appendChild(el("span", "endpoint-method mono", link.method));
-        a.appendChild(el("span", "endpoint-path mono", link.path));
-        a.appendChild(el("span", "endpoint-label", link.action || link.label));
-        item.appendChild(a);
-        list.appendChild(item);
-      });
-      found.appendChild(list);
-    }
-    found.hidden = false;
-  }
   search.addEventListener("datasette-autocomplete-select", function (event) {
-    var table = event.detail.row._table;
-    var requestId = ++foundRequest;
     searchInput.value = "";
-    var url = found.dataset.src + "?" + new URLSearchParams(table).toString();
-    fetch(url, { headers: { Accept: "application/json" } })
-      .then(function (response) { return response.json(); })
-      .then(function (data) {
-        if (requestId !== foundRequest) return;
-        if (data.ok) showFound(table, data.links);
-        else showFound(table, null, data.error || "The endpoints for this table could not be loaded.");
-      })
-      .catch(function () {
-        if (requestId !== foundRequest) return;
-        showFound(table, null, "The endpoints for this table could not be loaded.");
-      });
+    var url = docs.dataset.explorer + "?" + new URLSearchParams(event.detail.row._params).toString();
+    loadDocs(url, true);
   });
 })();
 </script>

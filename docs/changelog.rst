@@ -4,25 +4,12 @@
 Changelog
 =========
 
+.. _unreleased:
+
 Unreleased
 ----------
 
-Security fix
-~~~~~~~~~~~~
-
-- Fixed a security issue where a POST to a :ref:`stored query <stored_queries>` that is not a :ref:`writable query <queries_writable>` ran its SQL against the database's write connection. A stored query from configuration with ``"write": false``, or no ``write`` key, and SQL such as ``insert`` would write to the database when sent a POST, without the permission checks that apply to writable queries. A POST to a stored query that is not a writable query now returns a 403 error. This was introduced in :ref:`1.0a3 <v1_0_a3>`. (:issue:`3172`, :pr:`3173`)
-
-Create token page
-~~~~~~~~~~~~~~~~~
-
-- The :ref:`/-/create-token <CreateTokenView>` page has been redesigned. Expiry is a choice between "Never" and a number of minutes, hours or days. Restricting a token starts from "Only what I choose": search for databases, tables, views or stored queries to add, using the same search as the jump menu, then choose actions for each from a dialog that describes them, and a sentence below the form says what the token will be able to do. Actions that need another action, such as ``execute-sql`` needing ``view-database``, add it automatically. Stored queries can now be chosen as well as tables, and choosing "Only what I choose" without picking anything is an error instead of creating an unrestricted token.
-- The new token is shown with a copy button, its expiry date, a summary of what it can do and an example ``curl`` command.
-
-Trusted stored queries created by users
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-- New :ref:`trust-query <actions_trust_query>` permission. Actors who have it can save a stored query as trusted using a new "Trusted" checkbox on the create and edit query forms, or ``"is_trusted": true`` in the JSON API. Anyone who can view a trusted query can run it without ``execute-sql`` or the write permissions its SQL needs. Previously :ref:`trusted stored queries <trusted_stored_queries>` could only be defined in configuration. No actor has this permission by default. See :ref:`trusted_stored_queries_permission`.
-- Trusted queries that were created by users can be edited by actors with both ``update-query`` and ``trust-query``, and deleted by actors with ``delete-query``. Trusted queries from configuration still cannot be edited or deleted.
+Big improvements to the table filter form, a new page design for creating API tokens, users with ``trust-query`` can now create trusted SQL queries (which run even if the caller does not have the necessory permissions), and tables can now be created by dragging and dropping CSV, TSV and JSON files directly onto the database page.
 
 Table filter form
 ~~~~~~~~~~~~~~~~~
@@ -36,6 +23,18 @@ Table filter form
 - Tables can be filtered by whether other tables have rows that point at them. ``?_ref.TABLE.COLUMN=1`` returns the rows that have at least one, and ``?_ref.TABLE.COLUMN=0`` the rows that have none, such as ``/db/agencies?_ref.requests.agency_id=0`` for the agencies with no requests. These are in the filter form under "Tables that link here", with "has any" and "has none". See :ref:`json_api_table_ref`.
 - The ``date`` operator takes a ``yyyy-mm-dd`` date with a button that opens the browser's date picker. Operators that take no value, such as ``is null``, have no value box, and "has any" and "has none" say what they mean in its place, such as "neighborhoods with at least one row in requests".
 - The "Apply filters" button is now pale until the form differs from the filters and sort order on the page, when it fades to its usual blue. A new filter counts once it has a value. The button then says how many rows the form would return, such as "Apply filters · 78 rows", using the :ref:`count endpoint <TableCountView>`.
+
+Create token page
+~~~~~~~~~~~~~~~~~
+
+- The :ref:`/-/create-token <CreateTokenView>` page has been redesigned. Expiry is a choice between "Never" and a number of minutes, hours or days. Restricting a token starts from "Only what I choose": search for databases, tables, views or stored queries to add, using the same search as the jump menu, then choose actions for each from a dialog that describes them, and a sentence below the form says what the token will be able to do. Actions that need another action, such as ``execute-sql`` needing ``view-database``, add it automatically. Stored queries can now be chosen as well as tables, and choosing "Only what I choose" without picking anything is an error instead of creating an unrestricted token.
+- The new token is shown with a copy button, its expiry date, a summary of what it can do and an example ``curl`` command.
+
+Trusted stored queries created by users
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- New :ref:`trust-query <actions_trust_query>` permission. Actors who have it can save a stored query as trusted using a new "Trusted" checkbox on the create and edit query forms, or ``"is_trusted": true`` in the JSON API. Anyone who can view a trusted query can run it without ``execute-sql`` or the write permissions its SQL needs. Previously :ref:`trusted stored queries <trusted_stored_queries>` could only be defined in configuration. No actor has this permission by default. See :ref:`trusted_stored_queries_permission`.
+- Trusted queries that were created by users can be edited by actors with both ``update-query`` and ``trust-query``, and deleted by actors with ``delete-query``. Trusted queries from configuration still cannot be edited or deleted.
 
 Dropping and pasting files
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -63,6 +62,13 @@ Other changes
 - "count all" in the heading of the table page is now a button.
 - The Playwright browser tests have moved from ``tests/test_playwright.py`` to a ``tests/browser/`` package with one module per feature, run with ``pytest tests/browser --playwright``. See :ref:`contributing_running_tests`. (:issue:`3175`, :pr:`3177`)
 - Each database in the ``databases`` list on the homepage now includes ``title``, ``description`` and a ``metadata`` dictionary of its database-level :ref:`metadata <metadata>`, so custom ``index.html`` templates can show things like the ``source`` and ``license`` of each database. The same keys are returned by ``/.json``. The default homepage uses a database's title in place of its name, and shows the description, license and source of the selected database - or of the only database, if there is just one. (:issue:`646`)
+- Table and row pages now send ``Referrer-Policy: same-origin`` instead of ``no-referrer``. With ``no-referrer`` browsers sent ``Origin: null`` with form submissions, which failed Datasette's CSRF check on ``http://`` addresses other than ``localhost``. (:issue:`3197`)
+- :ref:`datasette.track_event() <datasette_track_event>` now raises a ``TypeError`` for an event that is not an instance of a registered event class. This was previously an ``assert``, which ``python -O`` removes. Thanks, `gztong666 <https://github.com/gztong666>`__. (:pr:`3185`)
+
+Security fix
+~~~~~~~~~~~~
+
+- Fixed a security issue where a POST to a :ref:`stored query <stored_queries>` that is not a :ref:`writable query <queries_writable>` ran its SQL against the database's write connection. A stored query from configuration with ``"write": false``, or no ``write`` key, and SQL such as ``insert`` would write to the database when sent a POST, without the permission checks that apply to writable queries. A POST to a stored query that is not a writable query now returns a 403 error. This was introduced in :ref:`1.0a3 <v1_0_a3>`. Thanks, `Orion Wills <https://github.com/brevitywithorion>`__, and thanks for the report, `Nicolás Bellino <https://github.com/Nikok97>`__. (:issue:`3172`, :pr:`3173`)
 
 Bug fixes
 ~~~~~~~~~
@@ -71,6 +77,7 @@ Bug fixes
 - Fixed a bug where ``datasette.refresh_schemas(force=True)`` returned without doing anything if another refresh was already running. Two tables created at the same time could leave one of them missing from the database page until the next refresh.
 - With ``--cors``, the ``OPTIONS`` preflight request for the database and query pages, such as ``/db.json`` and ``/db/-/query.json``, now gets the CORS headers. Browsers send this request before a cross-origin request with an ``Authorization`` header, such as a query with an :ref:`API token <CreateTokenView>`, and previously refused to make it.
 - Link-styled buttons, such as "Open a file" in the create table and insert rows dialogs, no longer turn white on a white background when hovered. (:pr:`3176`)
+- The built-in homepage at ``/-/`` is now served when :ref:`setting_base_url` is set and a custom ``index.html`` template is in use. Previously a path such as ``/prefix/-/`` returned the custom homepage, without the ``noindex`` robots tag. Thanks, `biefan <https://github.com/biefan>`__. (:pr:`3182`)
 
 .. _v1_0_a47:
 

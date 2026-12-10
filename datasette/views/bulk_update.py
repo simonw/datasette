@@ -181,8 +181,17 @@ def cleanup_expired_undo_tables(
     return swept
 
 
-def _choose_undo_table_name(conn, log_id: int) -> str:
-    candidate = f"{UNDO_TABLE_PREFIX}{log_id}"
+def _safe_undo_table_suffix(table_name: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "-", table_name).strip("-")
+    if not cleaned:
+        cleaned = "table"
+    return cleaned[:48].rstrip("-") or "table"
+
+
+def _choose_undo_table_name(conn, log_id: int, table_name: str) -> str:
+    suffix = _safe_undo_table_suffix(table_name)
+    base = f"{UNDO_TABLE_PREFIX}{log_id}_{suffix}"
+    candidate = base
     exists = conn.execute(
         "SELECT 1 FROM main.sqlite_master WHERE name = ? COLLATE NOCASE",
         (candidate,),
@@ -190,7 +199,7 @@ def _choose_undo_table_name(conn, log_id: int) -> str:
     if exists is None:
         return candidate
     while True:
-        candidate = f"{UNDO_TABLE_PREFIX}{log_id}_{secrets.token_hex(3)}"
+        candidate = f"{base}_{secrets.token_hex(3)}"
         exists = conn.execute(
             "SELECT 1 FROM main.sqlite_master WHERE name = ? COLLATE NOCASE",
             (candidate,),
@@ -1123,7 +1132,7 @@ class TableBulkUpdateView(BaseView):
                     },
                 )
                 log_id = int(log_cursor.lastrowid)
-                undo_table = _choose_undo_table_name(conn, log_id)
+                undo_table = _choose_undo_table_name(conn, log_id, table_name)
                 conn.execute(
                     f"CREATE TABLE {escape_sqlite(undo_table)} AS "
                     f"SELECT {backup_select_sql} FROM {table_sql}{changed_where_clause}",
@@ -1540,7 +1549,7 @@ class TableBulkDeleteView(BaseView):
                     },
                 )
                 log_id = int(log_cursor.lastrowid)
-                undo_table = _choose_undo_table_name(conn, log_id)
+                undo_table = _choose_undo_table_name(conn, log_id, table_name)
                 conn.execute(
                     f"CREATE TABLE {escape_sqlite(undo_table)} AS "
                     f"SELECT {backup_select_sql} FROM {table_sql}{scoped_where_clause}",

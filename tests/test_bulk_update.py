@@ -137,7 +137,7 @@ async def test_bulk_update_sqlite_undo_table_and_audit_log():
     assert exec_data["undo_available"] is True
     log_id = exec_data["log_id"]
     undo_table = exec_data["undo_table"]
-    assert undo_table == f"__undo_{log_id}"
+    assert undo_table == f"__undo_{log_id}_products"
     assert exec_data["audit_log_table"] == AUDIT_LOG_TABLE
 
     # Backup table exists in SQLite itself and holds the exact old values!
@@ -663,7 +663,7 @@ async def test_bulk_delete_filtered_selected_undo_and_audit_log():
     assert exec_data["undo_available"] is True
     log_id = exec_data["log_id"]
     undo_table = exec_data["undo_table"]
-    assert undo_table == f"__undo_{log_id}"
+    assert undo_table == f"__undo_{log_id}_products"
 
     # Only 2 active rows remain in target table; 2 deleted rows live in __undo_X
     remaining_ids = [

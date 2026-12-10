@@ -1743,7 +1743,7 @@ Restricting an actor with restriction_sql
 
 A restriction can only narrow what an actor can do. It is applied after the allow and deny rules have been resolved, and after the privacy gate: a resource that would otherwise be allowed is denied unless the restriction lists it. A row with a ``NULL`` ``child`` covers every child of that parent, and a row where both are ``NULL`` covers everything.
 
-If several restrictions are returned, by one plugin or by many, a resource has to be listed by every one of them.
+If several restrictions are returned, by one plugin or by many, Datasette intersects their rows and a resource has to be covered by a row that every one of them returned. Two restrictions should describe the same resources at the same level: one that returns ``('data', NULL)`` and another that returns ``('data', 'docs')`` have no row in common, so together they deny everything.
 
 ``sql`` is optional when ``restriction_sql`` is provided, and ``params`` are available to both.
 

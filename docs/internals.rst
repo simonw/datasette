@@ -2295,7 +2295,7 @@ When multiple ``PermissionSQL`` objects return conflicting rules for the same re
 Two further checks are then applied to a resource that those rules allow:
 
 4. **Privacy gate**: A resource that is :ref:`private to its owner <plugin_resource_ownership>` is denied unless the actor is its owner, or an allow row from a ``PermissionSQL`` with ``share=True`` names that resource or its parent
-5. **Restrictions**: The resource is denied unless every ``restriction_sql`` that was returned lists it
+5. **Restrictions**: The rows from every ``restriction_sql`` that was returned are intersected, and the resource is denied unless one of the rows they all share covers it
 
 .. _internals_database:
 

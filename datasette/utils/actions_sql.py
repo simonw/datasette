@@ -1025,6 +1025,7 @@ async def _explain_single_action(
     db = datasette.get_internal_database()
     matched_rules = []
     restrictions = []
+    restriction_covering_rows = []
     shares = []
     action_obj = datasette.actions[action]
     child_collation = _child_collation(action_obj)
@@ -1068,19 +1069,24 @@ async def _explain_single_action(
                     )
 
         if permission_sql.restriction_sql:
-            restriction_row = (
-                await db.execute(
-                    f"""
-                    SELECT EXISTS(
-                        SELECT 1 FROM ({permission_sql.restriction_sql}) AS restriction_rules
-                        WHERE (parent IS NULL OR parent = :{parent_param})
-                          AND (child IS NULL OR child COLLATE {child_collation} = :{child_param})
-                    ) AS resource_is_in_allowlist
-                    """,
-                    params,
-                )
-            ).first()
-            restriction_allowed = bool(restriction_row[0])
+            restriction_rows = await db.execute(
+                f"""
+                SELECT DISTINCT parent, child
+                FROM ({permission_sql.restriction_sql}) AS restriction_rules
+                WHERE (parent IS NULL OR parent = :{parent_param})
+                  AND (child IS NULL OR child COLLATE {child_collation} = :{child_param})
+                """,
+                params,
+            )
+            # Keep the rows that cover the resource, not just whether there
+            # were any. The restrictions are combined with INTERSECT, so the
+            # resource is only allowed if they all cover it with the same row
+            covering_rows = {
+                (row["parent"], action_obj.normalize_child(row["child"]))
+                for row in restriction_rows
+            }
+            restriction_covering_rows.append(covering_rows)
+            restriction_allowed = bool(covering_rows)
             restrictions.append(
                 {
                     "source": permission_sql.source,
@@ -1143,9 +1149,8 @@ async def _explain_single_action(
         "rule_allowed": rule_allowed,
         "privacy": privacy,
         "privacy_allowed": privacy is None or privacy["allowed"],
-        "restriction_allowed": all(
-            restriction["allowed"] for restriction in restrictions
-        ),
+        "restriction_allowed": not restriction_covering_rows
+        or bool(set.intersection(*restriction_covering_rows)),
         "winning_scope": winning_scope,
         "matched_rules": matched_rules,
         "restrictions": restrictions,
@@ -1246,6 +1251,12 @@ def _permission_explanation_summary(explanation: dict) -> str:
             "the actor is not the owner and it has not been shared with them."
         )
     if not explanation["restriction_allowed"]:
+        if all(restriction["allowed"] for restriction in explanation["restrictions"]):
+            return (
+                "Denied because the actor's restrictions have no row in common "
+                "that covers the resource. Restrictions are intersected, so one "
+                "listing a parent and another listing a child of it do not combine."
+            )
         return (
             "Denied because the resource is not included in the actor's restrictions."
         )

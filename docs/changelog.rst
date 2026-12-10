@@ -24,6 +24,7 @@ Bug fixes
 
 - Permission rules are now attributed to the plugin that returned them. ``/-/rules``, ``/-/check`` and the reasons from ``datasette.allowed_resources(include_reasons=True)`` previously named the wrong plugin as the source of most rules, usually ``datasette.default_permissions``.
 - Fixed an error from every permission check when a plugin that returns permission rules was registered under a name containing a single quote.
+- ``/-/check`` no longer reports a resource as allowed when it is denied because two actor restrictions each cover it with different rows.
 
 API explorer
 ~~~~~~~~~~~~

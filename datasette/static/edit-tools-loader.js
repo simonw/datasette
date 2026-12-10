@@ -94,6 +94,7 @@
     {
       selector: "button[data-insert-related]",
       open: "openRelatedRowInsertDialog",
+      releaseOnOpen: true,
       files: ["rows", "links"],
       enabled: function () {
         return !!document.querySelector("button[data-insert-related]");
@@ -234,24 +235,33 @@
     if (button) {
       button.setAttribute("aria-busy", "true");
     }
+    var released = false;
+    function release() {
+      if (released) {
+        return;
+      }
+      released = true;
+      pendingOpen = false;
+      if (button) {
+        button.removeAttribute("aria-busy");
+      }
+    }
     loadEditTools(action)
-      // Guard the script load. The dialog manages its own loading and can
-      // be cancelled while its data request is still pending.
-      .finally(function () {
-        pendingOpen = false;
-        if (button) {
-          button.removeAttribute("aria-busy");
-        }
-      })
       .then(function (editTools) {
-        return how(editTools, button);
+        var opened = how(editTools, button);
+        // The related-row form guards its own asynchronous data load.
+        if (action.releaseOnOpen) {
+          release();
+        }
+        return opened;
       })
       .catch(function (error) {
         console.error(error);
         window.DatasetteModal.alert({
           message: "Could not load the editing tools. Please try again.",
         });
-      });
+      })
+      .finally(release);
   }
 
   // Files whose name or type says they hold text that the import dialogs

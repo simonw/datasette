@@ -2,9 +2,11 @@
 // Loaded on demand by edit-tools-loader.js alongside edit-tools.js.
 (function () {
   var BULK_UPDATE_DIALOG_ID = "bulk-update-dialog";
+  var BULK_DELETE_DIALOG_ID = "bulk-delete-dialog";
   var PREVIEW_DEBOUNCE_MS = 240;
 
   var dialogState = null;
+  var deleteDialogState = null;
   var selectionState = {
     active: false,
     selected: new Set(),
@@ -15,6 +17,10 @@
 
   function bulkConfig() {
     return tablePageData().bulkUpdate || null;
+  }
+
+  function bulkDeleteConfig() {
+    return tablePageData().bulkDelete || null;
   }
 
   function formatNumber(n) {
@@ -183,7 +189,9 @@
       bar.textContent = "";
       return;
     }
-    var config = bulkConfig();
+    var config = bulkConfig() || bulkDeleteConfig();
+    var canBulkUpdate = !!bulkConfig();
+    var canBulkDelete = !!bulkDeleteConfig();
     var selectedCount = selectionState.selected.size;
     bar.hidden = false;
     bar.textContent = "";
@@ -209,7 +217,7 @@
         pageCheckedCount === pageRowCount &&
         ((totalCount !== null && totalCount > pageRowCount) ||
           !!document.querySelector(".page-position-next"));
-      if (hasMoreMatching) {
+      if (hasMoreMatching && canBulkUpdate) {
         var allLabel =
           totalCount !== null
             ? "Update all " + formatNumber(totalCount) + " matching rows instead"
@@ -231,23 +239,45 @@
     }
 
     var actions = _E("div", { class: "bu-select-bar-actions" });
-    var updateBtn = _E("button", {
-      type: "button",
-      class: "modal-btn modal-btn-primary bu-select-bar-update",
-      disabled: selectedCount === 0,
-      text:
-        selectedCount > 0
-          ? "Bulk update " + pluralize(selectedCount, "row") + "…"
-          : "Bulk update selected…",
-      on: {
-        click: function () {
-          openBulkUpdateDialog(updateBtn, selectionState.manager, {
-            forceScopeMode: "pks",
-          });
+    if (canBulkUpdate) {
+      var updateBtn = _E("button", {
+        type: "button",
+        class: "modal-btn modal-btn-primary bu-select-bar-update",
+        disabled: selectedCount === 0,
+        text:
+          selectedCount > 0
+            ? "Bulk update " + pluralize(selectedCount, "row") + "…"
+            : "Bulk update selected…",
+        on: {
+          click: function () {
+            openBulkUpdateDialog(updateBtn, selectionState.manager, {
+              forceScopeMode: "pks",
+            });
+          },
         },
-      },
-    });
-    actions.appendChild(updateBtn);
+      });
+      actions.appendChild(updateBtn);
+    }
+
+    if (canBulkDelete) {
+      var deleteBtn = _E("button", {
+        type: "button",
+        class: "modal-btn modal-btn-danger bu-select-bar-delete",
+        disabled: selectedCount === 0,
+        text:
+          selectedCount > 0
+            ? "Bulk delete " + pluralize(selectedCount, "row") + "…"
+            : "Bulk delete selected…",
+        on: {
+          click: function () {
+            openBulkDeleteDialog(deleteBtn, selectionState.manager, {
+              forceScopeMode: "pks",
+            });
+          },
+        },
+      });
+      actions.appendChild(deleteBtn);
+    }
 
     if (selectedCount > 0) {
       actions.appendChild(
@@ -892,9 +922,14 @@
     }
   }
 
-  function renderHistoryPanel(state, data) {
-    var panel = state.historyPanel;
-    var config = state.config;
+  function historyActionLabel(action) {
+    if (action === "delete") return "Delete";
+    if (action === "undo_update") return "Undo update";
+    if (action === "undo_delete") return "Undo delete";
+    return "Update";
+  }
+
+  function renderHistoryPanelInto(panel, config, data, onUndone) {
     panel.textContent = "";
 
     var header = _E("div", { class: "bu-history-header" });
@@ -922,7 +957,7 @@
       panel.appendChild(
         _E("div", {
           class: "bu-empty-preview",
-          text: "No bulk updates have been executed on " + config.tableName + " yet.",
+          text: "No bulk operations have been executed on " + config.tableName + " yet.",
         }),
       );
       return;
@@ -930,22 +965,32 @@
 
     var list = _E("div", { class: "bu-history-list" });
     entries.forEach(function (entry) {
+      var action = entry.action || "update";
+      var isUndoEntry = action === "undo_update" || action === "undo_delete";
       var item = _E("div", { class: "bu-history-item" });
 
       var top = _E("div", { class: "bu-history-item-top" });
       var meta = _E("div", { class: "bu-history-meta" });
-      meta.appendChild(
-        _E("strong", {
-          text:
-            "#" +
-            entry.id +
-            " · " +
-            pluralize(entry.row_count, "row") +
-            " (" +
-            (entry.columns || []).join(", ") +
-            ")",
+      var heading = _E("div", { class: "bu-history-heading" });
+      heading.appendChild(
+        _E("span", {
+          class: "bu-action-pill bu-action-pill-" + action,
+          text: historyActionLabel(action),
         }),
       );
+      var colSummary =
+        action === "delete" || action === "undo_delete"
+          ? ""
+          : entry.columns && entry.columns.length
+            ? " (" + entry.columns.join(", ") + ")"
+            : "";
+      heading.appendChild(
+        _E("strong", {
+          text: "#" + entry.id + " · " + pluralize(entry.row_count, "row") + colSummary,
+        }),
+      );
+      meta.appendChild(heading);
+
       var subParts = [entry.created_at];
       if (entry.actor_id) {
         subParts.push("by " + entry.actor_id);
@@ -959,7 +1004,7 @@
       top.appendChild(meta);
 
       var controls = _E("div", { class: "bu-history-controls" });
-      if (entry.undo_available && entry.undo_table) {
+      if (!isUndoEntry && entry.undo_available && entry.undo_table) {
         if (entry.undo_table_url) {
           controls.appendChild(
             _E("a", {
@@ -996,9 +1041,12 @@
                 if (!resp.ok || !undoData || undoData.ok === false) {
                   throw rowMutationRequestError(resp, undoData);
                 }
-                await refreshTableInPlace(undoData.columns || entry.columns);
-                await loadHistoryPanel(state);
-                schedulePreview(state, true);
+                await refreshTableInPlace(
+                  action === "delete" ? [] : undoData.columns || entry.columns,
+                );
+                if (onUndone) {
+                  await onUndone();
+                }
               } catch (err) {
                 undoBtn.disabled = false;
                 undoBtn.textContent = "Undo";
@@ -1010,7 +1058,7 @@
           },
         });
         controls.appendChild(undoBtn);
-      } else if (entry.undone_at) {
+      } else if (!isUndoEntry && entry.undone_at) {
         controls.appendChild(
           _E("span", {
             class: "bu-history-badge bu-history-badge-undone",
@@ -1018,7 +1066,7 @@
             attrs: { title: "Undone at " + entry.undone_at + (entry.undone_by ? " by " + entry.undone_by : "") },
           }),
         );
-      } else {
+      } else if (!isUndoEntry) {
         controls.appendChild(
           _E("span", {
             class: "bu-history-badge bu-history-badge-expired",
@@ -1043,6 +1091,13 @@
       list.appendChild(item);
     });
     panel.appendChild(list);
+  }
+
+  function renderHistoryPanel(state, data) {
+    renderHistoryPanelInto(state.historyPanel, state.config, data, async function () {
+      await loadHistoryPanel(state);
+      schedulePreview(state, true);
+    });
   }
 
   function renderScopeStrip(state) {
@@ -2520,7 +2575,708 @@
     });
   }
 
+  // =========================================================================
+  // Bulk Delete Confirmation Dialog
+  // =========================================================================
+
+  function ensureDeleteDialog(manager) {
+    if (deleteDialogState) {
+      deleteDialogState.manager = manager;
+      return deleteDialogState;
+    }
+    var modal = DatasetteModal.create();
+    var dialog = modal.dialog;
+    dialog.id = BULK_DELETE_DIALOG_ID;
+    dialog.className = "bulk-update-dialog bulk-delete-dialog";
+    dialog.setAttribute("aria-labelledby", "bulk-delete-title");
+    dialog.innerHTML = `
+      <div class="modal-header bu-header bd-header">
+        <div class="bu-header-title-wrap">
+          <h2 class="modal-title" id="bulk-delete-title">Bulk delete</h2>
+          <span class="modal-meta bd-table-meta"></span>
+        </div>
+        <button type="button" class="bu-close-btn bd-close-btn" aria-label="Close">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div class="bu-scope-strip bd-scope-strip"></div>
+      <div class="bd-body">
+        <div class="bd-impact-bar"></div>
+        <div class="bu-alerts bd-alerts" aria-live="polite"></div>
+        <div class="bu-preview-toolbar">
+          <div class="bu-preview-tabs" role="tablist">
+            <button type="button" class="bu-tab is-active" role="tab" aria-selected="true" data-bd-tab="rows">Rows to delete</button>
+            <button type="button" class="bu-tab" role="tab" aria-selected="false" data-bd-tab="sql">Generated SQL</button>
+            <button type="button" class="bu-tab" role="tab" aria-selected="false" data-bd-tab="history">Audit log</button>
+          </div>
+        </div>
+        <div class="bu-preview-content bd-content">
+          <div class="bd-rows-panel" role="tabpanel"></div>
+          <div class="bd-sql-panel" role="tabpanel" hidden></div>
+          <div class="bd-history-panel" role="tabpanel" hidden></div>
+        </div>
+        <p class="bu-builder-error bd-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-footer bu-footer">
+        <div class="bu-footer-left">
+          <label class="bu-confirm-all-wrap bd-confirm-all-wrap" hidden>
+            <input type="checkbox" class="bd-confirm-all-checkbox">
+            <span class="bd-confirm-all-label"></span>
+          </label>
+          <span class="bu-undo-hint bd-undo-hint" hidden></span>
+        </div>
+        <div class="bu-footer-actions">
+          <button type="button" class="modal-btn modal-btn-ghost bd-cancel-btn">Cancel</button>
+          <button type="button" class="modal-btn modal-btn-danger bd-submit-btn" disabled>Delete rows</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    deleteDialogState = {
+      modal: modal,
+      dialog: dialog,
+      manager: manager,
+      config: null,
+      scopeMode: "filter",
+      activeTab: "rows",
+      previewSeq: 0,
+      previewLoading: false,
+      previewData: null,
+      previewError: null,
+      isSubmitting: false,
+      tableMeta: dialog.querySelector(".bd-table-meta"),
+      closeBtn: dialog.querySelector(".bd-close-btn"),
+      scopeStrip: dialog.querySelector(".bd-scope-strip"),
+      impactBar: dialog.querySelector(".bd-impact-bar"),
+      alerts: dialog.querySelector(".bd-alerts"),
+      tabs: dialog.querySelectorAll("[data-bd-tab]"),
+      rowsPanel: dialog.querySelector(".bd-rows-panel"),
+      sqlPanel: dialog.querySelector(".bd-sql-panel"),
+      historyPanel: dialog.querySelector(".bd-history-panel"),
+      errorEl: dialog.querySelector(".bd-error"),
+      confirmAllWrap: dialog.querySelector(".bd-confirm-all-wrap"),
+      confirmAllCheckbox: dialog.querySelector(".bd-confirm-all-checkbox"),
+      confirmAllLabel: dialog.querySelector(".bd-confirm-all-label"),
+      undoHint: dialog.querySelector(".bd-undo-hint"),
+      cancelBtn: dialog.querySelector(".bd-cancel-btn"),
+      submitBtn: dialog.querySelector(".bd-submit-btn"),
+    };
+
+    deleteDialogState.closeBtn.addEventListener("click", function () {
+      modal.requestClose("cancel");
+    });
+    deleteDialogState.cancelBtn.addEventListener("click", function () {
+      modal.requestClose("cancel");
+    });
+    deleteDialogState.tabs.forEach(function (tab) {
+      tab.addEventListener("click", function () {
+        setDeleteActiveTab(deleteDialogState, tab.getAttribute("data-bd-tab"));
+      });
+    });
+    deleteDialogState.confirmAllCheckbox.addEventListener("change", function () {
+      updateDeleteSubmitButton(deleteDialogState);
+    });
+    deleteDialogState.submitBtn.addEventListener("click", function () {
+      submitBulkDelete(deleteDialogState);
+    });
+    dialog.addEventListener("close", function () {
+      deleteDialogState.isSubmitting = false;
+      deleteDialogState.modal.busy = false;
+    });
+
+    return deleteDialogState;
+  }
+
+  function setDeleteActiveTab(state, tabName) {
+    state.activeTab = tabName;
+    state.tabs.forEach(function (tab) {
+      var active = tab.getAttribute("data-bd-tab") === tabName;
+      tab.classList.toggle("is-active", active);
+      tab.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    state.rowsPanel.hidden = tabName !== "rows";
+    state.sqlPanel.hidden = tabName !== "sql";
+    state.historyPanel.hidden = tabName !== "history";
+    if (tabName === "history") {
+      loadDeleteHistoryPanel(state);
+    }
+  }
+
+  async function loadDeleteHistoryPanel(state) {
+    var config = state.config;
+    var panel = state.historyPanel;
+    if (!config || !config.historyPath) {
+      return;
+    }
+    panel.textContent = "";
+    panel.appendChild(
+      _E("div", { class: "bu-empty-preview", text: "Loading audit log…" }),
+    );
+    try {
+      var resp = await fetch(config.historyPath, {
+        headers: { Accept: "application/json" },
+      });
+      var data = await resp.json().catch(function () {
+        return null;
+      });
+      if (!resp.ok || !data || data.ok === false) {
+        throw rowMutationRequestError(resp, data);
+      }
+      renderHistoryPanelInto(panel, config, data, async function () {
+        await loadDeleteHistoryPanel(state);
+        await runDeletePreview(state);
+      });
+    } catch (err) {
+      panel.textContent = "";
+      panel.appendChild(
+        _E("div", {
+          class: "bu-alert bu-alert-error",
+          text: err.message || "Could not load audit log",
+        }),
+      );
+    }
+  }
+
+  function renderDeleteScopeStrip(state) {
+    var config = state.config;
+    var strip = state.scopeStrip;
+    strip.textContent = "";
+
+    var selectedCount = selectionState.selected.size;
+    var left = _E("div", { class: "bu-scope-left" });
+    left.appendChild(_E("span", { class: "bu-scope-label", text: "Target:" }));
+
+    if (selectedCount > 0) {
+      var seg = _E("div", {
+        class: "bu-segmented",
+        attrs: { role: "group", "aria-label": "Delete scope" },
+      });
+      seg.appendChild(
+        _E("button", {
+          type: "button",
+          class: "bu-seg-btn" + (state.scopeMode === "pks" ? " is-active" : ""),
+          text: pluralize(selectedCount, "selected row"),
+          on: {
+            click: function () {
+              if (state.scopeMode !== "pks") {
+                state.scopeMode = "pks";
+                state.confirmAllCheckbox.checked = false;
+                renderDeleteScopeStrip(state);
+                runDeletePreview(state);
+              }
+            },
+          },
+        }),
+      );
+      var filterLabel = config.hasFilters
+        ? "Filtered rows" + (typeof config.rowCount === "number" ? " (" + formatNumber(config.rowCount) + ")" : "")
+        : "All rows" + (typeof config.rowCount === "number" ? " (" + formatNumber(config.rowCount) + ")" : "");
+      seg.appendChild(
+        _E("button", {
+          type: "button",
+          class: "bu-seg-btn" + (state.scopeMode === "filter" ? " is-active" : ""),
+          text: filterLabel,
+          on: {
+            click: function () {
+              if (state.scopeMode !== "filter") {
+                state.scopeMode = "filter";
+                state.confirmAllCheckbox.checked = false;
+                renderDeleteScopeStrip(state);
+                runDeletePreview(state);
+              }
+            },
+          },
+        }),
+      );
+      left.appendChild(seg);
+    }
+
+    var badge = _E("span", { class: "bu-scope-pill" });
+    if (state.scopeMode === "pks") {
+      badge.classList.add("bu-scope-pill-selected");
+      badge.textContent = "Only the " + pluralize(selectedCount, "row") + " checked on this page";
+    } else if (config.hasFilters) {
+      badge.classList.add("bu-scope-pill-filtered");
+      badge.textContent = config.filterDescription || "Active table filters";
+    } else {
+      badge.classList.add("bu-scope-pill-danger");
+      badge.textContent = "Entire table (no filters active)";
+    }
+    left.appendChild(badge);
+    strip.appendChild(left);
+  }
+
+  async function runDeletePreview(state) {
+    var seq = ++state.previewSeq;
+    state.previewLoading = true;
+    state.previewError = null;
+    state.errorEl.hidden = true;
+    state.rowsPanel.classList.add("is-loading");
+    updateDeleteSubmitButton(state);
+
+    try {
+      var resp = await fetch(state.config.path, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          dry_run: true,
+          scope: currentScopePayload(state),
+          preview_limit: 25,
+        }),
+      });
+      var data = await resp.json().catch(function () {
+        return null;
+      });
+      if (seq !== state.previewSeq) {
+        return;
+      }
+      state.previewLoading = false;
+      state.rowsPanel.classList.remove("is-loading");
+      if (!resp.ok || !data || data.ok === false) {
+        state.previewData = null;
+        state.previewError = rowMutationRequestError(resp, data).message;
+        state.impactBar.textContent = "";
+        state.alerts.textContent = "";
+        state.alerts.appendChild(
+          _E("div", { class: "bu-alert bu-alert-error", text: state.previewError }),
+        );
+        state.rowsPanel.textContent = "";
+        state.sqlPanel.textContent = "";
+      } else {
+        state.previewData = data;
+        state.previewError = null;
+        renderDeletePreviewResult(state, data);
+      }
+    } catch (err) {
+      if (seq !== state.previewSeq) {
+        return;
+      }
+      state.previewLoading = false;
+      state.rowsPanel.classList.remove("is-loading");
+      state.previewData = null;
+      state.previewError = err.message || "Preview failed";
+      state.alerts.textContent = "";
+      state.alerts.appendChild(
+        _E("div", { class: "bu-alert bu-alert-error", text: state.previewError }),
+      );
+    }
+    updateDeleteSubmitButton(state);
+  }
+
+  function renderDeletePreviewResult(state, data) {
+    state.impactBar.textContent = "";
+    var card = _E(
+      "div",
+      { class: "bd-impact-summary" + (data.scope_count > 0 ? " is-danger" : "") },
+      _E("div", { class: "bd-impact-count", text: pluralize(data.scope_count, "row") + " will be deleted" }),
+      _E("div", {
+        class: "bd-impact-sub",
+        text:
+          data.scope_count > 0
+            ? "A full backup table (__undo_X) will be kept in SQLite for 1 hour so you can undo this delete, and the command will be logged permanently in _bulk_update_log."
+            : "No rows match the current scope.",
+      }),
+    );
+    state.impactBar.appendChild(card);
+
+    state.alerts.textContent = "";
+    (data.warnings || []).forEach(function (w) {
+      state.alerts.appendChild(
+        _E("div", {
+          class: data.is_unfiltered ? "bu-alert bu-alert-error" : "bu-alert bu-alert-warn",
+          text: w,
+        }),
+      );
+    });
+
+    // Rows preview table
+    var panel = state.rowsPanel;
+    panel.textContent = "";
+    if (!data.preview_rows || !data.preview_rows.length) {
+      panel.appendChild(
+        _E("div", { class: "bu-empty-preview", text: "No rows match the current scope." }),
+      );
+    } else {
+      var wrap = _E("div", { class: "bu-diff-table-wrap" });
+      var table = _E("table", { class: "bu-diff-table bd-preview-table" });
+      var cols = data.preview_columns || [];
+      var headRow = _E("tr", null, _E("th", { text: "Row" }));
+      cols.forEach(function (c) {
+        headRow.appendChild(_E("th", { text: c }));
+      });
+      table.appendChild(_E("thead", null, headRow));
+
+      var tbody = _E("tbody");
+      data.preview_rows.forEach(function (row) {
+        var tr = _E("tr", { class: "bd-row-to-delete" });
+        var pkTd = _E("td", { class: "bu-diff-pk-cell" });
+        pkTd.appendChild(_E("code", { text: row.pk_display }));
+        if (row.label) {
+          pkTd.appendChild(_E("span", { class: "bu-diff-row-label", text: row.label }));
+        }
+        tr.appendChild(pkTd);
+        cols.forEach(function (c) {
+          var td = _E("td");
+          td.appendChild(renderValueBadge(row.values ? row.values[c] : null));
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      panel.appendChild(wrap);
+
+      if (data.preview_truncated) {
+        panel.appendChild(
+          _E("p", {
+            class: "bu-diff-footnote",
+            text:
+              "Showing first " +
+              formatNumber(data.preview_rows.length) +
+              " of " +
+              pluralize(data.scope_count, "row") +
+              " to be deleted.",
+          }),
+        );
+      }
+    }
+
+    // Generated SQL panel
+    renderSqlPanelInto(
+      state.sqlPanel,
+      data,
+      "Parameterized SQLite DELETE statement",
+    );
+
+    // Footer safety
+    var needsConfirmAll = !!(data.is_unfiltered && data.scope_count > 0);
+    state.confirmAllWrap.hidden = !needsConfirmAll;
+    if (needsConfirmAll) {
+      state.confirmAllLabel.textContent =
+        "Confirm deleting all " +
+        pluralize(data.scope_count, "row") +
+        " in " +
+        state.config.tableName;
+      state.undoHint.hidden = true;
+    } else if (data.scope_count > 0) {
+      state.undoHint.hidden = false;
+      state.undoHint.textContent =
+        "Backup table saved in SQLite for 1 hour · audit log is permanent.";
+    } else {
+      state.undoHint.hidden = true;
+    }
+  }
+
+  function renderSqlPanelInto(panel, data, captionText) {
+    panel.textContent = "";
+    var copyBtn = _E("button", {
+      type: "button",
+      class: "bu-chip bu-copy-sql-btn",
+      text: "Copy SQL",
+      on: {
+        click: function () {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(data.sql || "").then(function () {
+              copyBtn.textContent = "Copied!";
+              setTimeout(function () {
+                copyBtn.textContent = "Copy SQL";
+              }, 1600);
+            });
+          }
+        },
+      },
+    });
+
+    panel.appendChild(
+      _E(
+        "div",
+        { class: "bu-sql-header" },
+        _E("span", { class: "bu-sql-caption", text: captionText }),
+        copyBtn,
+      ),
+    );
+    panel.appendChild(_E("pre", { class: "bu-sql-code", text: data.sql || "" }));
+
+    var paramKeys = Object.keys(data.sql_params || {});
+    if (paramKeys.length) {
+      var pTable = _E("table", { class: "bu-params-table" });
+      pTable.appendChild(
+        _E(
+          "thead",
+          null,
+          _E("tr", null, _E("th", { text: "Parameter" }), _E("th", { text: "Value" })),
+        ),
+      );
+      var pBody = _E("tbody");
+      paramKeys.forEach(function (k) {
+        pBody.appendChild(
+          _E(
+            "tr",
+            null,
+            _E("td", null, _E("code", { text: ":" + k })),
+            _E("td", null, _E("code", { text: JSON.stringify(data.sql_params[k]) })),
+          ),
+        );
+      });
+      pTable.appendChild(pBody);
+      panel.appendChild(pTable);
+    }
+  }
+
+  function updateDeleteSubmitButton(state) {
+    var data = state.previewData;
+    if (state.isSubmitting) {
+      state.submitBtn.disabled = true;
+      state.submitBtn.textContent = "Deleting…";
+      return;
+    }
+    if (state.previewLoading || state.previewError || !data) {
+      state.submitBtn.disabled = true;
+      state.submitBtn.textContent = "Delete rows";
+      return;
+    }
+    var needsConfirm = !!(data.is_unfiltered && data.scope_count > 0);
+    var confirmed = !needsConfirm || state.confirmAllCheckbox.checked;
+    state.submitBtn.textContent =
+      data.scope_count > 0
+        ? "Delete " + pluralize(data.scope_count, "row")
+        : "No rows to delete";
+    state.submitBtn.disabled = data.scope_count === 0 || !confirmed;
+  }
+
+  function showBulkDeleteStatusBanner(manager, config, result) {
+    var existing = document.querySelector(".bu-status-banner");
+    if (existing) {
+      existing.remove();
+    }
+    var banner = _E("div", {
+      class: "bu-status-banner",
+      attrs: { role: "status", "aria-live": "polite", tabindex: "-1" },
+    });
+
+    var mainRow = _E("div", { class: "bu-status-banner-main" });
+    var msgEl = _E("span", {
+      class: "bu-status-banner-msg",
+      text: "Deleted " + pluralize(result.deleted, "row") + " from " + config.tableName + ".",
+    });
+    mainRow.appendChild(msgEl);
+
+    var actions = _E("div", { class: "bu-status-banner-actions" });
+    var backupLink = null;
+
+    if (result.undo_available && result.log_id) {
+      if (result.undo_table && result.undo_table_url) {
+        backupLink = _E("a", {
+          class: "bu-status-link",
+          href: result.undo_table_url,
+          target: "_blank",
+          rel: "noopener",
+          text: "Backup: " + result.undo_table,
+          attrs: { title: "Inspect SQLite undo backup table (expires in 1 hour)" },
+        });
+        actions.appendChild(backupLink);
+      }
+      var undoBtn = _E("button", {
+        type: "button",
+        class: "bu-status-btn bu-status-btn-undo",
+        text: "Undo delete",
+        on: {
+          click: async function () {
+            undoBtn.disabled = true;
+            undoBtn.textContent = "Restoring…";
+            try {
+              var resp = await fetch(config.undoPath, {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Accept: "application/json",
+                },
+                body: JSON.stringify({ log_id: result.log_id }),
+              });
+              var undoData = await resp.json().catch(function () {
+                return null;
+              });
+              if (!resp.ok || !undoData || undoData.ok === false) {
+                throw rowMutationRequestError(resp, undoData);
+              }
+              await refreshTableInPlace([]);
+              msgEl.textContent =
+                "Undid bulk delete — restored " +
+                pluralize(undoData.restored, "row") +
+                (undoData.missing
+                  ? " (" + pluralize(undoData.missing, "row") + " skipped due to key conflict)"
+                  : "") +
+                ".";
+              undoBtn.remove();
+              if (backupLink) {
+                backupLink.remove();
+              }
+            } catch (err) {
+              undoBtn.disabled = false;
+              undoBtn.textContent = "Undo delete";
+              banner.classList.add("is-error");
+              msgEl.textContent = "Could not undo: " + (err.message || "Unknown error");
+            }
+          },
+        },
+      });
+      actions.appendChild(undoBtn);
+    }
+
+    if (result.audit_log_url) {
+      actions.appendChild(
+        _E("a", {
+          class: "bu-status-link",
+          href: result.audit_log_url,
+          target: "_blank",
+          rel: "noopener",
+          text: "Audit log",
+        }),
+      );
+    }
+
+    var sqlDetail = null;
+    if (result.sql) {
+      sqlDetail = _E("pre", { class: "bu-status-sql", text: result.sql, hidden: true });
+      var sqlBtn = _E("button", {
+        type: "button",
+        class: "bu-status-btn",
+        text: "View SQL",
+        on: {
+          click: function () {
+            sqlDetail.hidden = !sqlDetail.hidden;
+            sqlBtn.textContent = sqlDetail.hidden ? "View SQL" : "Hide SQL";
+          },
+        },
+      });
+      actions.appendChild(sqlBtn);
+    }
+
+    actions.appendChild(
+      _E("button", {
+        type: "button",
+        class: "bu-status-dismiss",
+        text: "×",
+        attrs: { "aria-label": "Dismiss" },
+        on: {
+          click: function () {
+            banner.remove();
+          },
+        },
+      }),
+    );
+
+    mainRow.appendChild(actions);
+    banner.appendChild(mainRow);
+    if (sqlDetail) {
+      banner.appendChild(sqlDetail);
+    }
+
+    var anchor =
+      document.querySelector(".bulk-select-bar") ||
+      document.querySelector(manager && manager.selectors ? manager.selectors.tableWrapper : ".table-wrapper");
+    if (anchor && anchor.parentNode) {
+      anchor.parentNode.insertBefore(banner, anchor);
+    } else {
+      document.body.appendChild(banner);
+    }
+    banner.focus({ preventScroll: true });
+  }
+
+  async function submitBulkDelete(state) {
+    if (state.isSubmitting || state.submitBtn.disabled) {
+      return;
+    }
+    var data = state.previewData;
+    var needsConfirmAll = !!(data && data.is_unfiltered && data.scope_count > 0);
+    if (needsConfirmAll && !state.confirmAllCheckbox.checked) {
+      return;
+    }
+
+    state.isSubmitting = true;
+    state.modal.busy = true;
+    state.errorEl.hidden = true;
+    updateDeleteSubmitButton(state);
+
+    try {
+      var resp = await fetch(state.config.path, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          dry_run: false,
+          scope: currentScopePayload(state),
+          confirm_all_rows: needsConfirmAll && state.confirmAllCheckbox.checked,
+        }),
+      });
+      var result = await resp.json().catch(function () {
+        return null;
+      });
+      if (!resp.ok || !result || result.ok === false) {
+        throw rowMutationRequestError(resp, result);
+      }
+
+      columnSuggestionsCache = {};
+      if (state.scopeMode === "pks") {
+        selectionState.selected.clear();
+        selectionState.lastClickedIndex = null;
+      }
+
+      state.isSubmitting = false;
+      state.modal.busy = false;
+      state.modal.close({ restoreFocus: false });
+
+      await refreshTableInPlace([]);
+      showBulkDeleteStatusBanner(state.manager, state.config, result);
+    } catch (err) {
+      state.isSubmitting = false;
+      state.modal.busy = false;
+      state.errorEl.hidden = false;
+      state.errorEl.textContent = err.message || "Bulk delete failed";
+      updateDeleteSubmitButton(state);
+    }
+  }
+
+  function openBulkDeleteDialog(button, manager, options) {
+    var config = bulkDeleteConfig();
+    if (!config) {
+      return;
+    }
+    var opts = options || {};
+    var state = ensureDeleteDialog(manager);
+    state.config = config;
+    state.tableMeta.textContent = config.tableName;
+    state.errorEl.hidden = true;
+    state.confirmAllCheckbox.checked = false;
+    state.previewData = null;
+    state.previewError = null;
+    setDeleteActiveTab(state, "rows");
+
+    if (opts.forceScopeMode === "pks" && selectionState.selected.size > 0) {
+      state.scopeMode = "pks";
+    } else if (opts.forceScopeMode === "filter") {
+      state.scopeMode = "filter";
+    } else {
+      state.scopeMode = selectionState.selected.size > 0 ? "pks" : "filter";
+    }
+
+    renderDeleteScopeStrip(state);
+    runDeletePreview(state);
+
+    state.modal.show({
+      returnFocusTo: opts.returnFocusTo || button,
+      initialFocus: state.cancelBtn,
+    });
+  }
+
   window.datasetteEditTools = window.datasetteEditTools || {};
   window.datasetteEditTools.openBulkUpdateDialog = openBulkUpdateDialog;
+  window.datasetteEditTools.openBulkDeleteDialog = openBulkDeleteDialog;
   window.datasetteEditTools.toggleBulkRowSelection = toggleBulkRowSelection;
 })();

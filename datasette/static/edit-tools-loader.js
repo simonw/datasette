@@ -110,11 +110,19 @@
       },
     },
     {
+      selector: 'button[data-table-action="bulk-delete"]',
+      open: "openBulkDeleteDialog",
+      files: ["bulk-update"],
+      enabled: function () {
+        return !!tablePageData().bulkDelete;
+      },
+    },
+    {
       selector: 'button[data-table-action="toggle-select-rows"]',
       open: "toggleBulkRowSelection",
       files: ["bulk-update"],
       enabled: function () {
-        return !!tablePageData().bulkUpdate;
+        return !!(tablePageData().bulkUpdate || tablePageData().bulkDelete);
       },
     },
   ];

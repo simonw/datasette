@@ -270,6 +270,12 @@ class TableContext(Context):
             "help": "Information needed to enable the bulk update UI, or ``None`` if bulk updating this table is not available to the current actor."
         },
     )
+    table_bulk_delete_ui: dict = field(
+        default=None,
+        metadata={
+            "help": "Information needed to enable the bulk delete UI, or ``None`` if bulk deleting from this table is not available to the current actor."
+        },
+    )
 
 
 LINK_WITH_LABEL = (
@@ -511,6 +517,7 @@ async def _table_page_data(
     table_alter_ui,
     execute_sql_ui=None,
     table_bulk_update_ui=None,
+    table_bulk_delete_ui=None,
 ):
     data = {
         "database": database_name,
@@ -523,6 +530,8 @@ async def _table_page_data(
         data["alterTable"] = table_alter_ui
     if table_bulk_update_ui:
         data["bulkUpdate"] = table_bulk_update_ui
+    if table_bulk_delete_ui:
+        data["bulkDelete"] = table_bulk_delete_ui
     if execute_sql_ui:
         data["executeSql"] = execute_sql_ui
     if not is_view:
@@ -689,6 +698,46 @@ async def _table_bulk_update_ui(
         "columns": editable_columns,
         "allColumns": all_columns,
         "canSql": can_sql,
+        "hasFilters": bool(has_filters),
+        "filterDescription": filter_description or "",
+        "rowCount": None if count_truncated else row_count,
+    }
+
+
+async def _table_bulk_delete_ui(
+    datasette,
+    request,
+    db,
+    database_name,
+    table_name,
+    is_view,
+    pks,
+    *,
+    has_filters=False,
+    filter_description="",
+    row_count=None,
+    count_truncated=False,
+):
+    if is_view or not db.is_mutable:
+        return None
+    if table_name == "_bulk_update_log" or table_name.startswith("__undo_"):
+        return None
+
+    resource = TableResource(database=database_name, table=table_name)
+    if not await datasette.allowed(
+        action="delete-row",
+        resource=resource,
+        actor=request.actor,
+    ):
+        return None
+
+    table_url = datasette.urls.table(database_name, table_name)
+    return {
+        "path": f"{table_url}/-/bulk-delete",
+        "undoPath": f"{table_url}/-/bulk-delete/undo",
+        "historyPath": f"{table_url}/-/bulk-update/history",
+        "tableName": table_name,
+        "primaryKeys": pks,
         "hasFilters": bool(has_filters),
         "filterDescription": filter_description or "",
         "rowCount": None if count_truncated else row_count,
@@ -2716,6 +2765,7 @@ async def table_view_traced(datasette, request):
             table_insert_ui=data["table_insert_ui"],
             table_alter_ui=data["table_alter_ui"],
             table_bulk_update_ui=data["table_bulk_update_ui"],
+            table_bulk_delete_ui=data["table_bulk_delete_ui"],
             row_mutation_ui=data["row_mutation_ui"],
         )
         r = Response.html(
@@ -3535,9 +3585,23 @@ async def table_view_data(
             row_count=data.get("count"),
             count_truncated=bool(data.get("count_truncated")),
         )
+        table_bulk_delete_ui = await _table_bulk_delete_ui(
+            datasette,
+            request,
+            db,
+            database_name,
+            table_name,
+            is_view,
+            pks,
+            has_filters=bool(filter_where_sql),
+            filter_description=data.get("filter_description_en") or "",
+            row_count=data.get("count"),
+            count_truncated=bool(data.get("count_truncated")),
+        )
         data["table_insert_ui"] = table_insert_ui
         data["table_alter_ui"] = table_alter_ui
         data["table_bulk_update_ui"] = table_bulk_update_ui
+        data["table_bulk_delete_ui"] = table_bulk_delete_ui
         row_mutation_ui = False
         if not is_view and db.is_mutable:
             row_action_permissions = await datasette.allowed_many(
@@ -3557,6 +3621,7 @@ async def table_view_data(
             table_insert_ui=table_insert_ui,
             table_alter_ui=table_alter_ui,
             table_bulk_update_ui=table_bulk_update_ui,
+            table_bulk_delete_ui=table_bulk_delete_ui,
             execute_sql_ui=await _execute_sql_ui(
                 datasette,
                 request,

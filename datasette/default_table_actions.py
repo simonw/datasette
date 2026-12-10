@@ -28,6 +28,26 @@ def table_actions(datasette, actor, database, table, request):
                     },
                 }
             )
+        if (
+            db.is_mutable
+            and table != "_bulk_update_log"
+            and not table.startswith("__undo_")
+            and not await db.view_exists(table)
+            and await datasette.allowed(
+                action="delete-row", resource=resource, actor=actor
+            )
+        ):
+            actions.append(
+                {
+                    "type": "button",
+                    "label": "Bulk delete rows",
+                    "description": "Preview and delete multiple rows with undo support.",
+                    "attrs": {
+                        "aria-label": f"Bulk delete rows from {table}",
+                        "data-table-action": "bulk-delete",
+                    },
+                }
+            )
         if db.is_mutable and await datasette.allowed(
             action="alter-table", resource=resource, actor=actor
         ):

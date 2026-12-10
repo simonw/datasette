@@ -4207,7 +4207,8 @@ dialog.column-stats-dialog {
 /* Same box as .quiet-button and the actions menu trigger. Needs .core
    to outrank the button.core[type=button] defaults. */
 button.core.table-insert-row,
-button.core.table-bulk-update {
+button.core.table-bulk-update,
+button.core.table-bulk-delete {
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
@@ -4219,8 +4220,21 @@ button.core.table-bulk-update {
     line-height: 1.2;
 }
 
+button.core.table-bulk-delete {
+    background: #fef2f2;
+    border-color: #fca5a5;
+    color: #b91c1c;
+}
+
+button.core.table-bulk-delete:hover {
+    background: #fee2e2;
+    border-color: #ef4444;
+    color: #991b1b;
+}
+
 button.table-insert-row svg,
-button.table-bulk-update svg {
+button.table-bulk-update svg,
+button.table-bulk-delete svg {
     display: block;
     flex-shrink: 0;
 }
@@ -9617,6 +9631,20 @@ table.rows-and-columns.is-column-removing > thead > tr > th.column-drag-cell {
     cursor: not-allowed;
 }
 
+.bulk-select-bar .modal-btn-danger {
+    background: #b91c1c;
+    color: #ffffff;
+}
+
+.bulk-select-bar .modal-btn-danger:hover:not(:disabled) {
+    background: #991b1b;
+}
+
+.bulk-select-bar .modal-btn-danger:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
 .bulk-select-bar .modal-btn-ghost {
     background: #ffffff;
     color: #374151;
@@ -9810,6 +9838,114 @@ table.rows-and-columns tbody tr.is-bulk-selected > td {
 .bu-history-badge-expired {
     background: #f1f5f9;
     color: #64748b;
+}
+
+.bu-history-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.bu-action-pill {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.bu-action-pill-update {
+    background: #dbeafe;
+    color: #1e40af;
+}
+
+.bu-action-pill-delete {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.bu-action-pill-undo_update,
+.bu-action-pill-undo_delete {
+    background: #dcfce7;
+    color: #166534;
+}
+
+/* Bulk Delete Confirmation Dialog */
+dialog.bulk-delete-dialog {
+    width: min(760px, calc(100vw - 32px));
+    height: min(640px, calc(100dvh - 32px));
+}
+
+.bd-body {
+    padding: 16px 20px;
+    overflow-y: auto;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.bu-scope-pill-danger {
+    background: #fee2e2;
+    color: #991b1b;
+    border: 1px solid #fca5a5;
+}
+
+.bd-impact-summary {
+    padding: 12px 14px;
+    border-radius: 8px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+}
+
+.bd-impact-summary.is-danger {
+    background: #fef2f2;
+    border-color: #fecaca;
+}
+
+.bd-impact-count {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #991b1b;
+}
+
+.bd-impact-summary:not(.is-danger) .bd-impact-count {
+    color: #334155;
+}
+
+.bd-impact-sub {
+    margin-top: 4px;
+    font-size: 0.8rem;
+    color: #64748b;
+    line-height: 1.4;
+}
+
+.bd-preview-table tbody tr.bd-row-to-delete td {
+    background: #fff8f8;
+    color: #7f1d1d;
+}
+
+.bd-preview-table tbody tr.bd-row-to-delete td.bu-diff-pk-cell {
+    background: #fef2f2;
+}
+
+.bd-confirm-all-wrap {
+    color: #991b1b;
+    background: #fef2f2;
+    border-color: #fca5a5;
+}
+
+.bulk-delete-dialog .modal-btn-danger {
+    background: #b91c1c;
+    color: #ffffff;
+}
+
+.bulk-delete-dialog .modal-btn-danger:hover:not(:disabled) {
+    background: #991b1b;
 }
 
 .bu-history-sql-details {

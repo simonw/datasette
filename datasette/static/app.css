@@ -7374,10 +7374,6 @@ button.column-menu-trigger[aria-expanded="true"] {
     border-radius: 2px;
     background: var(--db-color, #999);
 }
-.homepage-database-open {
-    margin-left: 0.25rem;
-    font-weight: 600;
-}
 .homepage-database-about {
     margin: 0 0 1.5rem;
     padding: 0.1rem 0 0.1rem 0.9rem;
@@ -7749,8 +7745,34 @@ button.catalog-column-more:focus-visible {
 .homepage-section-header h2 {
     margin: 0;
 }
-.homepage-section-link {
-    font-size: 0.875rem;
+/* Chip links: "Open database", "3 queries", "Schema" */
+.homepage a.homepage-section-link,
+.homepage a.homepage-database-open {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-height: 1.75rem;
+    padding: 0.1rem 0.6rem;
+    border: 1px solid var(--rule);
+    border-radius: 0.4rem;
+    background: var(--card);
+    color: var(--ink);
+    font-size: 0.8125rem;
+    text-decoration: none;
+    white-space: nowrap;
+}
+/* Sits in the row of database chips, so matches their size */
+.homepage a.homepage-database-open {
+    min-height: 1.875rem;
+    padding: 0.15rem 0.65rem;
+    font-size: inherit;
+}
+.homepage a.homepage-section-link:hover,
+.homepage a.homepage-section-link:focus-visible,
+.homepage a.homepage-database-open:hover,
+.homepage a.homepage-database-open:focus-visible {
+    border-color: var(--accent);
+    background: var(--accent-light);
 }
 
 /* Queries: compact rows */

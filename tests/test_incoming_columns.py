@@ -514,15 +514,28 @@ async def test_relationship_time_limit_is_shared_by_the_page(ds, monkeypatch):
     assert [cell.text.strip() for cell in cells] == ["timed out"] * 3
 
 
-async def test_row_reference_count_and_pills_use_child_index(monkeypatch):
+@pytest.mark.parametrize(
+    "parent_type, parent_id, target, child_type",
+    [
+        ("integer", "1", "id", "integer"),
+        ("integer", "1", "code", "integer"),
+        ("text", "003a518b-59fc-488e-a4be-72fb75b31810", "id", "text"),
+    ],
+)
+async def test_row_reference_count_and_pills_use_child_index(
+    monkeypatch, parent_type, parent_id, target, child_type
+):
     ds = Datasette(memory=True)
     db = ds.add_memory_database("test_row_reference_index", name="data")
-    await db.execute_write_script("""
-        create table parents (id integer primary key);
-        create table children (id integer primary key, parent_id integer references parents(id));
+    await db.execute_write_script(f"""
+        create table parents (id {parent_type} primary key, code integer unique);
+        create table children (
+            id integer primary key, parent_id {child_type} references parents({target})
+        );
         create index children_parent_id on children(parent_id);
-        insert into parents values (1);
-        insert into children values (2, 1);
+        insert into parents values ('{parent_id}', 101), ('2', 102);
+        insert into children select 7, {target} from parents where id = '{parent_id}';
+        insert into children select 8, {target} from parents where id = '2';
         """)
     execute = db.execute
     plans = []
@@ -539,15 +552,15 @@ async def test_row_reference_count_and_pills_use_child_index(monkeypatch):
 
     monkeypatch.setattr(db, "execute", inspect_queries)
     try:
-        soup = await _soup(ds, "/data/parents/1")
+        soup = await _soup(ds, f"/data/parents/{parent_id}")
         assert soup.select_one(".row-m2m-reference .row-m2m-total").text == "1 total"
         assert (
             soup.select_one(".row-m2m-reference .m2m-item")["href"]
-            == "/data/children/2"
+            == "/data/children/7"
         )
         assert len(plans) == 2, plans
         linked = await _soup(ds, soup.select_one("a.row-m2m-total")["href"])
-        assert linked.select_one(".rows-and-columns tbody tr")["data-row"] == "2"
+        assert linked.select_one(".rows-and-columns tbody tr")["data-row"] == "7"
         assert len(plans) > 2, plans
         for plan in plans:
             assert any(
@@ -576,6 +589,58 @@ async def test_row_references_compare_using_parent_affinity():
         assert second.select_one(".row-m2m-reference .m2m-item")["href"] == (
             "/data/children/3"
         )
+    finally:
+        ds.remove_database("data")
+
+
+async def test_row_reference_links_keep_child_row_identities():
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_row_reference_identities", name="data")
+    await db.execute_write_script("""
+        create table parents (id text primary key);
+        insert into parents values ('target'), ('other');
+        create table nullable_keys (
+            rowid integer, _rowid_ integer, code text, slot integer,
+            parent_id text references parents(id), label text,
+            primary key (code, slot)
+        );
+        insert into nullable_keys values
+            (1, 1, null, 2, 'target', 'nullable-one'),
+            (1, 1, null, 2, 'target', 'nullable-two'),
+            (1, 1, null, 2, 'other', 'unrelated');
+        create table typed_keys (
+            code, slot integer, parent_id text references parents(id), label text,
+            primary key (code, slot)
+        ) without rowid;
+        insert into typed_keys values
+            (1, 2, 'target', 'integer'),
+            (1, 3, 'other', 'different-slot'),
+            ('1', 2, 'other', 'different-type'),
+            (x'01', 2, 'target', 'blob');
+        create table shadowed_keys (
+            rowid integer, _rowid_ integer, oid integer, code text primary key,
+            parent_id text references parents(id), label text
+        );
+        insert into shadowed_keys values
+            (1, 1, 1, null, 'target', 'shadowed'),
+            (1, 1, 1, null, 'other', 'unrelated');
+        """)
+    try:
+        parent = await _soup(ds, "/data/parents/target")
+        for table, labels in (
+            ("nullable_keys", {"nullable-one", "nullable-two"}),
+            ("typed_keys", {"integer", "blob"}),
+            ("shadowed_keys", {"shadowed"}),
+        ):
+            section = parent.select_one(f'[data-referenced-by="{table}"]')
+            total = section.select_one("a.row-m2m-total")
+            assert total.text == f"{len(labels)} total"
+            path, args = total["href"].split("?", 1)
+            response = await ds.client.get(f"{path}.json?{args}")
+            assert response.status_code == 200
+            rows = response.json()["rows"]
+            assert len(rows) == len(labels)
+            assert {row["label"] for row in rows} == labels
     finally:
         ds.remove_database("data")
 

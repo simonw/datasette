@@ -5,7 +5,6 @@ section, which this also builds, see ``related_rows()``.
 """
 
 import json
-import sqlite3
 import urllib.parse
 from dataclasses import dataclass
 
@@ -25,6 +24,7 @@ from datasette.utils import (
     escape_sqlite,
     path_from_row_pks,
 )
+from datasette.utils.sqlite import sqlite3
 
 # Pills shown for each referencing table on the row page, the most recent by
 # primary key: the same number as each many-to-many section there
@@ -258,6 +258,37 @@ async def parent_reference_match(
     return f"{escape_sqlite(parent_alias)}.{escape_sqlite(referenced)} = {child}"
 
 
+async def _reference_child_key(db, table):
+    columns = await db.table_column_details(table)
+    column_names = {column.name.lower() for column in columns}
+    rowid = next(
+        (alias for alias in ("rowid", "_rowid_", "oid") if alias not in column_names),
+        None,
+    )
+    if rowid is not None:
+
+        def has_rowid(conn):
+            # A qualified identifier cannot fall back to a string literal.
+            try:
+                conn.execute(f"select t.{rowid} from {escape_sqlite(table)} t limit 0")
+            except sqlite3.OperationalError as ex:
+                if str(ex) != f"no such column: t.{rowid}":
+                    raise
+                return False
+            return True
+
+        if await db._cached_schema_lookup(
+            ("reference_has_rowid", table), has_rowid, table
+        ):
+            return (rowid,)
+
+    # WITHOUT ROWID tables have non-null primary keys. Declared keys on an
+    # ordinary table may contain NULLs and are then not an identity.
+    pks = await db.primary_keys(table)
+    nonnull = {column.name for column in columns if column.notnull}
+    return pks if nonnull.issuperset(pks) else ()
+
+
 async def row_reference_filter(db, parent, fk, parent_pk, parent_id, param):
     child = fk["other_table"]
     column = fk["other_column"]
@@ -277,6 +308,27 @@ async def row_reference_filter(db, parent, fk, parent_pk, parent_id, param):
         # equality equivalent, while letting SQLite search an index on the child.
         return f"{escape_sqlite(child)}.{escape_sqlite(column)} = (select {parent_key} {source})"
 
+    key_columns = await _reference_child_key(db, child)
+    if key_columns:
+        # Find referencing rows with the same parent-to-child join as the
+        # pills, which can seek through an index on the child foreign key.
+        # Match the resulting identities in the outer table query.
+        match = await parent_reference_match(
+            db, parent, fk, parent_pk, parent_alias=parent_alias
+        )
+        keys = ", ".join(escape_sqlite(key) for key in key_columns)
+        inner_keys = ", ".join(f"t.{escape_sqlite(key)}" for key in key_columns)
+        from_tables = (
+            f"from {escape_sqlite(parent)} {qualifier} "
+            f"join {escape_sqlite(child)} t on {match} "
+            f"where {parent_key} = :{param}"
+        )
+        if len(key_columns) > 1:
+            keys = f"({keys})"
+        return f"{keys} in (select {inner_keys} {from_tables})"
+
+    # All rowid aliases can be shadowed by real columns. Use the comparison
+    # directly when there is no other non-null key to identify a child row.
     match = await parent_reference_match(
         db, parent, fk, parent_pk, parent_alias=parent_alias, child_alias=child
     )

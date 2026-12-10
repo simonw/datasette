@@ -6954,7 +6954,10 @@ button.column-menu-trigger[aria-expanded="true"] {
     :where(dialog.table-create-dialog) .table-create-data-preview-type,
     datasette-autocomplete input[type="text"],
     .set-label-column-select,
-    .set-label-column-template {
+    .set-label-column-template,
+    .bu-col-select,
+    .bu-op-select,
+    .bulk-update-dialog select.bu-input {
         font-size: 16px;
     }
 }
@@ -10190,19 +10193,36 @@ dialog.bulk-update-dialog {
     gap: 6px;
 }
 
-.bu-col-select,
-.bu-op-select,
 .bu-input,
 .bu-textarea {
     width: 100%;
     box-sizing: border-box;
-    border: 1px solid #cbd5e1;
-    border-radius: 5px;
-    padding: 6px 9px;
-    font-size: 0.84rem;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+    padding: 7px 10px;
+    font-size: 0.9rem;
+    line-height: 1.25;
     font-family: inherit;
     color: var(--ink);
-    background: #ffffff;
+    background-color: #fff;
+}
+
+/* Match .set-label-column-select styling and custom chevron */
+.bu-col-select,
+.bu-op-select,
+.bulk-update-dialog select.bu-input {
+    width: 100%;
+    box-sizing: border-box;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+    appearance: none;
+    background: #fff url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%23444' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>") no-repeat right 12px center / 10px 6px;
+    color: var(--ink);
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 0.9rem;
+    line-height: 1.25;
+    padding: 7px 32px 7px 10px;
 }
 
 .bu-col-select {
@@ -10214,8 +10234,9 @@ dialog.bulk-update-dialog {
 .bu-op-select:focus,
 .bu-input:focus,
 .bu-textarea:focus {
-    outline: 2px solid rgba(26, 86, 219, 0.25);
-    border-color: #1a56db;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14);
+    outline: none;
 }
 
 .bu-input-mono {

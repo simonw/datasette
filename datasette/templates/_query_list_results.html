@@ -38,7 +38,7 @@
             {%- if query.private %} 🔒{% endif %}
             {% if actor_id and query.owner_id == actor_id %}<span class="type-tag type-tag-mine">yours</span>{% endif %}
             {% if query.is_write %}<span class="type-tag type-tag-write">writes</span>{% endif %}
-            {% if query.is_private %}<span class="type-tag type-tag-private" title="Only the owner can view this query">private</span>{% endif %}
+            {% if query.is_private %}<span class="type-tag type-tag-private" title="Only its owner, and anyone it has been shared with, can view this query">private</span>{% endif %}
             {% if query.is_trusted and query.source != "config" %}<span class="type-tag type-tag-trusted" title="Runs without the usual SQL and write permission checks">trusted</span>{% endif %}
             {% if multiple_databases and not database %}<span class="db-tag" style="--db-color: #{{ (database_chips|selectattr('name', 'equalto', query.database)|first or {}).color }}">{{ query.database }}</span>{% endif %}
             <span class="query-row-detail">

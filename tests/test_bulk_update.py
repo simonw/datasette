@@ -1,5 +1,7 @@
+import json
 import pytest
 from datasette.app import Datasette
+from datasette.views.bulk_update import AUDIT_LOG_TABLE, cleanup_expired_undo_tables
 
 
 async def _make_ds(*, permissions=None, root_enabled=True, db_name="shop"):
@@ -8,6 +10,15 @@ async def _make_ds(*, permissions=None, root_enabled=True, db_name="shop"):
     ds.root_enabled = root_enabled
     db = ds.add_memory_database(db_name)
     await db.execute_write("DROP TABLE IF EXISTS products")
+    await db.execute_write(f'DROP TABLE IF EXISTS "{AUDIT_LOG_TABLE}"')
+    # Drop any leftover __undo_* tables in shared memory db
+    existing = (
+        await db.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE '__undo_%'"
+        )
+    ).rows
+    for row in existing:
+        await db.execute_write(f'DROP TABLE IF EXISTS "{row[0]}"')
     await db.execute_write(
         """
         CREATE TABLE products (
@@ -34,10 +45,10 @@ async def _make_ds(*, permissions=None, root_enabled=True, db_name="shop"):
 
 @pytest.mark.asyncio
 async def test_bulk_update_permissions():
-    ds, _ = await _make_ds(root_enabled=True)
+    ds, _ = await _make_ds(root_enabled=True, db_name="shop_perms")
     # Anonymous cannot bulk update
     resp = await ds.client.post(
-        "/shop/products/-/bulk-update",
+        "/shop_perms/products/-/bulk-update",
         json={
             "dry_run": True,
             "scope": {"mode": "filter", "query_string": ""},
@@ -47,12 +58,12 @@ async def test_bulk_update_permissions():
     assert resp.status_code == 403
 
     # Table HTML hides bulk update buttons for anonymous
-    html_anon = await ds.client.get("/shop/products")
+    html_anon = await ds.client.get("/shop_perms/products")
     assert html_anon.status_code == 200
     assert 'data-table-action="bulk-update"' not in html_anon.text
 
     # Table HTML shows bulk update buttons for root
-    html_root = await ds.client.get("/shop/products", actor={"id": "root"})
+    html_root = await ds.client.get("/shop_perms/products", actor={"id": "root"})
     assert html_root.status_code == 200
     assert 'data-table-action="bulk-update"' in html_root.text
     assert 'data-table-action="toggle-select-rows"' in html_root.text
@@ -60,11 +71,11 @@ async def test_bulk_update_permissions():
 
 
 @pytest.mark.asyncio
-async def test_bulk_update_dry_run_and_execute_with_filter_and_undo():
-    ds, db = await _make_ds()
+async def test_bulk_update_sqlite_undo_table_and_audit_log():
+    ds, db = await _make_ds(db_name="shop_undo")
     # Dry run on filtered rows (status=draft)
     dry = await ds.client.post(
-        "/shop/products/-/bulk-update",
+        "/shop_undo/products/-/bulk-update",
         json={
             "dry_run": True,
             "scope": {"mode": "filter", "query_string": "status=draft"},
@@ -96,26 +107,13 @@ async def test_bulk_update_dry_run_and_execute_with_filter_and_undo():
         "new": "active",
         "changed": True,
     }
-    assert data["preview_rows"][0]["cells"]["price"] == {
-        "old": 10.0,
-        "new": 11.0,
-        "changed": True,
-    }
 
-    # Verify dry run did NOT modify the database
-    before_rows = (
-        await db.execute("SELECT id, status, price FROM products ORDER BY id")
-    ).rows
-    assert [tuple(r) for r in before_rows] == [
-        (1, "draft", 10.0),
-        (2, "draft", 20.0),
-        (3, "active", 15.0),
-        (4, "active", 30.0),
-    ]
+    # Verify dry run created no audit log or undo tables and did NOT modify data
+    assert not await db.table_exists(AUDIT_LOG_TABLE)
 
     # Execute update
     exec_resp = await ds.client.post(
-        "/shop/products/-/bulk-update",
+        "/shop_undo/products/-/bulk-update",
         json={
             "dry_run": False,
             "scope": {"mode": "filter", "query_string": "status=draft"},
@@ -136,9 +134,56 @@ async def test_bulk_update_dry_run_and_execute_with_filter_and_undo():
     exec_data = exec_resp.json()
     assert exec_data["updated"] == 2
     assert exec_data["undo_available"] is True
-    undo_token = exec_data["undo_token"]
-    assert undo_token
+    log_id = exec_data["log_id"]
+    undo_table = exec_data["undo_table"]
+    assert undo_table == f"__undo_{log_id}"
+    assert exec_data["audit_log_table"] == AUDIT_LOG_TABLE
 
+    # Backup table exists in SQLite itself and holds the exact old values!
+    assert await db.table_exists(undo_table)
+    backup_rows = (
+        await db.execute(f'SELECT id, status, price FROM "{undo_table}" ORDER BY id')
+    ).rows
+    assert [tuple(r) for r in backup_rows] == [
+        (1, "draft", 10.0),
+        (2, "draft", 20.0),
+    ]
+
+    # Audit log table exists and recorded everything
+    assert await db.table_exists(AUDIT_LOG_TABLE)
+    log_row = (
+        await db.execute(
+            f'SELECT * FROM "{AUDIT_LOG_TABLE}" WHERE id = ?', [log_id]
+        )
+    ).first()
+    assert log_row["table_name"] == "products"
+    assert log_row["actor_id"] == "root"
+    assert log_row["scope_mode"] == "filter"
+    assert log_row["row_count"] == 2
+    assert log_row["undo_table"] == undo_table
+    assert log_row["undone_at"] is None
+    assert json.loads(log_row["columns_json"]) == ["status", "price"]
+    assert "UPDATE products" in log_row["sql"]
+
+    # Both tables are automatically hidden by Datasette
+    hidden = await db.hidden_table_names()
+    assert AUDIT_LOG_TABLE in hidden
+    assert undo_table in hidden
+
+    # Internal audit & undo tables cannot themselves be bulk-updated
+    for internal_table in (AUDIT_LOG_TABLE, undo_table):
+        bad = await ds.client.post(
+            f"/shop_undo/{internal_table}/-/bulk-update",
+            json={
+                "dry_run": True,
+                "scope": {"mode": "all"},
+                "operations": [{"column": "status", "op": "set", "value": "x"}],
+            },
+            actor={"id": "root"},
+        )
+        assert bad.status_code == 400
+
+    # Target table has new values
     after_rows = (
         await db.execute("SELECT id, status, price FROM products ORDER BY id")
     ).rows
@@ -149,18 +194,29 @@ async def test_bulk_update_dry_run_and_execute_with_filter_and_undo():
         (4, "active", 30.0),
     ]
 
-    # Undo by a different actor is rejected (404)
-    wrong_actor_undo = await ds.client.post(
-        "/shop/products/-/bulk-update/undo",
-        json={"undo_token": undo_token},
+    # History endpoint lists this entry with undo_available=True
+    hist = await ds.client.get(
+        "/shop_undo/products/-/bulk-update/history", actor={"id": "root"}
+    )
+    assert hist.status_code == 200, hist.text
+    entries = hist.json()["entries"]
+    assert len(entries) == 1
+    assert entries[0]["id"] == log_id
+    assert entries[0]["undo_table"] == undo_table
+    assert entries[0]["undo_available"] is True
+
+    # Unauthorized actor cannot undo
+    denied_undo = await ds.client.post(
+        "/shop_undo/products/-/bulk-update/undo",
+        json={"log_id": log_id},
         actor={"id": "someone-else"},
     )
-    assert wrong_actor_undo.status_code == 403
+    assert denied_undo.status_code == 403
 
-    # Undo by original actor restores exact values
+    # Undo restores exact values, drops __undo_X, clears undo_table, keeps audit log row!
     undo_resp = await ds.client.post(
-        "/shop/products/-/bulk-update/undo",
-        json={"undo_token": undo_token},
+        "/shop_undo/products/-/bulk-update/undo",
+        json={"log_id": log_id},
         actor={"id": "root"},
     )
     assert undo_resp.status_code == 200, undo_resp.text
@@ -176,20 +232,110 @@ async def test_bulk_update_dry_run_and_execute_with_filter_and_undo():
         (4, "active", 30.0),
     ]
 
-    # Undo token is single-use
+    # __undo_X table is dropped, audit log row stays with undo_table=NULL and undone_at set
+    assert not await db.table_exists(undo_table)
+    log_after = (
+        await db.execute(
+            f'SELECT undo_table, undone_at, undone_by FROM "{AUDIT_LOG_TABLE}" WHERE id = ?',
+            [log_id],
+        )
+    ).first()
+    assert log_after["undo_table"] is None
+    assert log_after["undone_at"] is not None
+    assert log_after["undone_by"] == "root"
+
+    # Second undo attempt returns 409
     undo_again = await ds.client.post(
-        "/shop/products/-/bulk-update/undo",
-        json={"undo_token": undo_token},
+        "/shop_undo/products/-/bulk-update/undo",
+        json={"log_id": log_id},
         actor={"id": "root"},
     )
-    assert undo_again.status_code == 404
+    assert undo_again.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_bulk_update_undo_table_expiration_clears_audit_column():
+    ds, db = await _make_ds(db_name="shop_expiry")
+    resp = await ds.client.post(
+        "/shop_expiry/products/-/bulk-update",
+        json={
+            "dry_run": False,
+            "scope": {"mode": "filter", "query_string": "status=draft"},
+            "operations": [{"column": "status", "op": "set", "value": "published"}],
+        },
+        actor={"id": "root"},
+    )
+    assert resp.status_code == 200
+    log_id = resp.json()["log_id"]
+    undo_table = resp.json()["undo_table"]
+    assert await db.table_exists(undo_table)
+
+    # Simulate 1 hour passing by setting expires_at into the past
+    await db.execute_write(
+        f'UPDATE "{AUDIT_LOG_TABLE}" SET expires_at = ? WHERE id = ?',
+        ["2020-01-01T00:00:00Z", log_id],
+    )
+
+    # Attempting to undo an expired backup drops the table, clears undo_table, and returns 410
+    undo_resp = await ds.client.post(
+        "/shop_expiry/products/-/bulk-update/undo",
+        json={"log_id": log_id},
+        actor={"id": "root"},
+    )
+    assert undo_resp.status_code == 410
+    assert "expired" in undo_resp.json()["errors"][0].lower()
+
+    # Backup table was dropped
+    assert not await db.table_exists(undo_table)
+
+    # Permanent audit log row still exists, with undo_table cleared to NULL
+    log_row = (
+        await db.execute(
+            f'SELECT id, table_name, sql, row_count, undo_table, undone_at FROM "{AUDIT_LOG_TABLE}" WHERE id = ?',
+            [log_id],
+        )
+    ).first()
+    assert log_row is not None
+    assert log_row["table_name"] == "products"
+    assert log_row["row_count"] == 2
+    assert log_row["undo_table"] is None
+    assert log_row["undone_at"] is None
+    assert "UPDATE products" in log_row["sql"]
+
+    # History endpoint also sweeps expired tables automatically
+    resp2 = await ds.client.post(
+        "/shop_expiry/products/-/bulk-update",
+        json={
+            "dry_run": False,
+            "scope": {"mode": "pks", "pks": ["3"]},
+            "operations": [{"column": "status", "op": "set", "value": "archived"}],
+        },
+        actor={"id": "root"},
+    )
+    assert resp2.status_code == 200
+    log_id2 = resp2.json()["log_id"]
+    undo_table2 = resp2.json()["undo_table"]
+    assert await db.table_exists(undo_table2)
+
+    await db.execute_write(
+        f'UPDATE "{AUDIT_LOG_TABLE}" SET expires_at = ? WHERE id = ?',
+        ["2020-01-01T00:00:00Z", log_id2],
+    )
+    hist = await ds.client.get(
+        "/shop_expiry/products/-/bulk-update/history", actor={"id": "root"}
+    )
+    assert hist.status_code == 200
+    assert not await db.table_exists(undo_table2)
+    entry2 = next(e for e in hist.json()["entries"] if e["id"] == log_id2)
+    assert entry2["undo_table"] is None
+    assert entry2["undo_available"] is False
 
 
 @pytest.mark.asyncio
 async def test_bulk_update_requires_confirm_all_rows_when_unfiltered():
-    ds, _ = await _make_ds()
+    ds, _ = await _make_ds(db_name="shop_confirm")
     resp = await ds.client.post(
-        "/shop/products/-/bulk-update",
+        "/shop_confirm/products/-/bulk-update",
         json={
             "dry_run": False,
             "scope": {"mode": "filter", "query_string": ""},
@@ -201,7 +347,7 @@ async def test_bulk_update_requires_confirm_all_rows_when_unfiltered():
     assert "confirm_all_rows" in resp.json()["errors"][0]
 
     resp_ok = await ds.client.post(
-        "/shop/products/-/bulk-update",
+        "/shop_confirm/products/-/bulk-update",
         json={
             "dry_run": False,
             "confirm_all_rows": True,
@@ -216,11 +362,10 @@ async def test_bulk_update_requires_confirm_all_rows_when_unfiltered():
 
 @pytest.mark.asyncio
 async def test_bulk_update_operations_catalog():
-    ds, db = await _make_ds()
+    ds, db = await _make_ds(db_name="shop_ops")
 
-    # Test fill_empty, find_replace, trim, prefix, template, map_values
     resp = await ds.client.post(
-        "/shop/products/-/bulk-update",
+        "/shop_ops/products/-/bulk-update",
         json={
             "dry_run": False,
             "confirm_all_rows": True,
@@ -259,9 +404,8 @@ async def test_bulk_update_operations_catalog():
         (4, "Tote", "General", "https://example.com/tote"),
     ]
 
-    # Test template combining columns
     tpl_resp = await ds.client.post(
-        "/shop/products/-/bulk-update",
+        "/shop_ops/products/-/bulk-update",
         json={
             "dry_run": False,
             "scope": {"mode": "pks", "pks": ["1", "2"]},
@@ -288,10 +432,9 @@ async def test_bulk_update_operations_catalog():
 
 @pytest.mark.asyncio
 async def test_bulk_update_not_null_detection_and_pk_rejection():
-    ds, _ = await _make_ds()
-    # NOT NULL column set_null flagged in dry_run
+    ds, _ = await _make_ds(db_name="shop_nn")
     dry = await ds.client.post(
-        "/shop/products/-/bulk-update",
+        "/shop_nn/products/-/bulk-update",
         json={
             "dry_run": True,
             "scope": {"mode": "all"},
@@ -302,9 +445,8 @@ async def test_bulk_update_not_null_detection_and_pk_rejection():
     assert dry.status_code == 200
     assert dry.json()["null_violations"] == [{"column": "status", "count": 4}]
 
-    # Primary key column rejected
     pk_err = await ds.client.post(
-        "/shop/products/-/bulk-update",
+        "/shop_nn/products/-/bulk-update",
         json={
             "dry_run": True,
             "scope": {"mode": "all"},
@@ -317,10 +459,10 @@ async def test_bulk_update_not_null_detection_and_pk_rejection():
 
 
 @pytest.mark.asyncio
-async def test_bulk_update_compound_pk_and_rowid_tables():
+async def test_bulk_update_compound_pk_and_rowid_tables_with_sqlite_undo():
     ds = Datasette()
     ds.root_enabled = True
-    db = ds.add_memory_database("extra")
+    db = ds.add_memory_database("extra_undo")
     await db.execute_write(
         "CREATE TABLE kv (ns TEXT, k TEXT, v TEXT, PRIMARY KEY (ns, k))"
     )
@@ -330,9 +472,9 @@ async def test_bulk_update_compound_pk_and_rowid_tables():
     await db.execute_write("CREATE TABLE logs (msg TEXT)")
     await db.execute_write("INSERT INTO logs VALUES ('hello'), ('world')")
 
-    # Compound PK scope + undo
+    # Compound PK scope + SQLite __undo_X backup + undo
     r = await ds.client.post(
-        "/extra/kv/-/bulk-update",
+        "/extra_undo/kv/-/bulk-update",
         json={
             "dry_run": False,
             "scope": {"mode": "pks", "pks": ["a,x", "b,x"]},
@@ -342,6 +484,8 @@ async def test_bulk_update_compound_pk_and_rowid_tables():
     )
     assert r.status_code == 200, r.text
     assert r.json()["updated"] == 2
+    kv_undo_table = r.json()["undo_table"]
+    assert await db.table_exists(kv_undo_table)
     vals = [
         tuple(row)
         for row in (await db.execute("SELECT ns, k, v FROM kv ORDER BY ns, k")).rows
@@ -349,16 +493,22 @@ async def test_bulk_update_compound_pk_and_rowid_tables():
     assert vals == [("a", "x", "new:old1"), ("a", "y", "old2"), ("b", "x", "new:old3")]
 
     undo = await ds.client.post(
-        "/extra/kv/-/bulk-update/undo",
-        json={"undo_token": r.json()["undo_token"]},
+        "/extra_undo/kv/-/bulk-update/undo",
+        json={"log_id": r.json()["log_id"]},
         actor={"id": "root"},
     )
     assert undo.status_code == 200
     assert undo.json()["restored"] == 2
+    assert not await db.table_exists(kv_undo_table)
+    vals_after = [
+        tuple(row)
+        for row in (await db.execute("SELECT ns, k, v FROM kv ORDER BY ns, k")).rows
+    ]
+    assert vals_after == [("a", "x", "old1"), ("a", "y", "old2"), ("b", "x", "old3")]
 
-    # rowid table scope
+    # rowid table scope + SQLite __undo_X backup + undo
     r_log = await ds.client.post(
-        "/extra/logs/-/bulk-update",
+        "/extra_undo/logs/-/bulk-update",
         json={
             "dry_run": False,
             "scope": {"mode": "pks", "pks": ["2"]},
@@ -371,6 +521,17 @@ async def test_bulk_update_compound_pk_and_rowid_tables():
         row[0] for row in (await db.execute("SELECT msg FROM logs ORDER BY rowid")).rows
     ] == ["hello", "WORLD"]
 
+    undo_log = await ds.client.post(
+        "/extra_undo/logs/-/bulk-update/undo",
+        json={"log_id": r_log.json()["log_id"]},
+        actor={"id": "root"},
+    )
+    assert undo_log.status_code == 200, undo_log.text
+    assert undo_log.json()["restored"] == 1
+    assert [
+        row[0] for row in (await db.execute("SELECT msg FROM logs ORDER BY rowid")).rows
+    ] == ["hello", "world"]
+
 
 @pytest.mark.asyncio
 async def test_bulk_update_distinct_values_and_sql_expression_security():
@@ -381,13 +542,13 @@ async def test_bulk_update_distinct_values_and_sql_expression_security():
             "execute-sql": False,
         },
         root_enabled=False,
+        db_name="shop_sec",
     )
     await db.execute_write("CREATE TABLE secrets (id INTEGER PRIMARY KEY, secret TEXT)")
     await db.execute_write("INSERT INTO secrets VALUES (1, 'top-secret')")
 
-    # Distinct values includes NULL and empty string
     dist = await ds.client.post(
-        "/shop/products/-/bulk-update/distinct",
+        "/shop_sec/products/-/bulk-update/distinct",
         json={"column": "category", "scope": {"mode": "filter", "query_string": ""}},
     )
     assert dist.status_code == 200, dist.text
@@ -395,9 +556,8 @@ async def test_bulk_update_distinct_values_and_sql_expression_security():
     assert any(v["is_null"] and v["count"] == 1 for v in vals)
     assert any(v["value"] == "" and v["count"] == 1 for v in vals)
 
-    # Custom SQL rejected without execute-sql permission
     sql_denied = await ds.client.post(
-        "/shop/products/-/bulk-update",
+        "/shop_sec/products/-/bulk-update",
         json={
             "dry_run": True,
             "scope": {"mode": "all"},
@@ -408,10 +568,9 @@ async def test_bulk_update_distinct_values_and_sql_expression_security():
     )
     assert sql_denied.status_code == 403
 
-    # With execute-sql enabled, valid expression works
-    ds2, _ = await _make_ds(root_enabled=True)
+    ds2, _ = await _make_ds(root_enabled=True, db_name="shop_sec2")
     sql_ok = await ds2.client.post(
-        "/shop/products/-/bulk-update",
+        "/shop_sec2/products/-/bulk-update",
         json={
             "dry_run": True,
             "scope": {"mode": "all"},

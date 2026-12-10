@@ -10,6 +10,8 @@ def table_actions(datasette, actor, database, table, request):
         actions = []
         if (
             db.is_mutable
+            and table != "_bulk_update_log"
+            and not table.startswith("__undo_")
             and not await db.view_exists(table)
             and await datasette.allowed(
                 action="update-row", resource=resource, actor=actor

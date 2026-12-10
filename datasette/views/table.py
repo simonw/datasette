@@ -539,6 +539,8 @@ async def _table_insert_ui(
 ):
     if is_view or not db.is_mutable:
         return None
+    if table_name == "_bulk_update_log" or table_name.startswith("__undo_"):
+        return None
 
     if not await datasette.allowed(
         action="insert-row",
@@ -619,6 +621,8 @@ async def _table_bulk_update_ui(
 ):
     if is_view or not db.is_mutable:
         return None
+    if table_name == "_bulk_update_log" or table_name.startswith("__undo_"):
+        return None
 
     resource = TableResource(database=database_name, table=table_name)
     if not await datasette.allowed(
@@ -678,6 +682,7 @@ async def _table_bulk_update_ui(
         "path": f"{table_url}/-/bulk-update",
         "undoPath": f"{table_url}/-/bulk-update/undo",
         "distinctPath": f"{table_url}/-/bulk-update/distinct",
+        "historyPath": f"{table_url}/-/bulk-update/history",
         "columnValuesPath": f"{table_url}/-/column-values",
         "tableName": table_name,
         "primaryKeys": pks,
@@ -749,6 +754,8 @@ async def _table_alter_ui(
     datasette, request, db, database_name, table_name, is_view, pks
 ):
     if is_view or not db.is_mutable:
+        return None
+    if table_name == "_bulk_update_log" or table_name.startswith("__undo_"):
         return None
 
     if not await datasette.allowed(

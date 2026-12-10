@@ -1253,6 +1253,21 @@ async def test_ttl_parameter(ds_client, path, expected_cache_control):
 
 
 @pytest.mark.parametrize(
+    "path",
+    (
+        "/fixtures/facetable",
+        "/fixtures/facetable.json",
+        "/fixtures/simple_primary_key/1",
+        "/fixtures/simple_primary_key/1.json",
+    ),
+)
+async def test_referrer_policy_same_origin(ds_client, path):
+    response = await ds_client.get(path)
+    assert response.status_code == 200
+    assert response.headers["Referrer-Policy"] == "same-origin"
+
+
+@pytest.mark.parametrize(
     "querystring,expected_values",
     (
         pytest.param("", [None, None, 1.5], id="returned_as_null"),

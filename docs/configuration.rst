@@ -249,6 +249,66 @@ Settings
 
 The full list of settings is available in the :ref:`settings documentation <settings>`. Settings can also be passed to Datasette using one or more ``--setting name value`` command line options.`
 
+.. _configuration_reference_cors:
+
+CORS
+~~~~
+
+The ``--cors`` option lets JavaScript on any website read Datasette's JSON API, as described in :ref:`json_api_cors`. To allow only specific websites, list their origins with the ``cors`` key:
+
+.. [[[cog
+    from metadata_doc import config_example
+    import textwrap
+    config_example(cog, textwrap.dedent(
+      """
+        # inside datasette.yaml
+        cors:
+          origins:
+          - https://simonwillison.net
+          - https://*.simonwillison.net
+          - http://localhost:*
+        """).strip()
+      )
+.. ]]]
+
+.. tab:: datasette.yaml
+
+    .. code-block:: yaml
+
+        # inside datasette.yaml
+        cors:
+          origins:
+          - https://simonwillison.net
+          - https://*.simonwillison.net
+          - http://localhost:*
+
+.. tab:: datasette.json
+
+    .. code-block:: json
+
+        {
+          "cors": {
+            "origins": [
+              "https://simonwillison.net",
+              "https://*.simonwillison.net",
+              "http://localhost:*"
+            ]
+          }
+        }
+.. [[[end]]]
+
+Datasette compares the ``Origin`` header of each request with this list. If it matches, the response gets the :ref:`CORS headers <json_api_cors>` with ``Access-Control-Allow-Origin`` set to that origin. Requests from other origins get no CORS headers, so browsers will not let JavaScript on those sites read the response. Responses also get a ``Vary: Origin`` header, so that caches do not serve a response meant for one origin to another.
+
+An origin is a scheme, a host and an optional port, with no path. Browsers send them exactly, so ``https://simonwillison.net`` does not allow ``http://simonwillison.net``, ``https://www.simonwillison.net`` or ``https://simonwillison.net:8443``. Each item in the list can be:
+
+- An origin, such as ``https://simonwillison.net`` or ``http://localhost:8001``.
+- A host with no scheme, such as ``simonwillison.net``, which means ``https://simonwillison.net``.
+- An origin starting ``*.``, such as ``https://*.simonwillison.net``, which allows every subdomain at any depth: ``https://www.simonwillison.net`` and ``https://a.b.simonwillison.net``, but not ``https://simonwillison.net`` itself.
+- An origin with ``*`` as its port, such as ``http://localhost:*``, which allows any port, including none.
+- ``*``, which allows every origin, like ``--cors``.
+
+A list of origins takes precedence over ``--cors``.
+
 .. _configuration_reference_plugins:
 
 Plugin configuration

@@ -21,11 +21,11 @@ export DATASETTE_SECRET := "not_a_secret"
 
 # Run Playwright tests, Chromium by default
 @playwright browser="chromium" *options:
-  uv run --group playwright pytest tests/test_playwright.py --playwright --browser {{browser}} {{options}}
+  uv run --group playwright pytest tests/browser --playwright --browser {{browser}} {{options}}
 
 # Run Playwright tests against all supported browsers
 @playwright-all *options:
-  uv run --group playwright pytest tests/test_playwright.py --playwright --browser chromium --browser firefox --browser webkit {{options}}
+  uv run --group playwright pytest tests/browser --playwright --browser chromium --browser firefox --browser webkit {{options}}
 
 @codespell:
   uv run codespell README.md --ignore-words docs/codespell-ignore-words.txt

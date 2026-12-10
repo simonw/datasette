@@ -104,10 +104,9 @@ based on the file contents and takes the ``base_url`` setting into account.
 When the hash in the URL matches the current file contents, Datasette will serve
 the static asset with a far-future immutable ``Cache-Control`` header.
 
-When Datasette is run using ``--reload``, the file contents are hashed every time
-the template is rendered, so edits to static files will update their URLs
-without restarting Datasette. Without ``--reload``, the hash is cached for the
-lifetime of the Datasette process.
+Datasette caches the hash of each file and calculates it again when the file's
+modification time, size or inode changes, so edits to static files update their
+URLs without restarting Datasette.
 
 For Datasette's bundled static assets, pass the path to the asset:
 

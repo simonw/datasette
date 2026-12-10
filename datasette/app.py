@@ -45,6 +45,7 @@ from . import stored_queries, write_sql
 from .background_tasks import BackgroundTask, BackgroundTaskSupervisor
 from .column_types import SQLiteType
 from .context_debug import build_context_debug, context_as_json
+from .cors import parse_cors_config
 from .csrf import CrossOriginProtectionMiddleware
 from .database import Database, QueryInterrupted, _schema_checks
 from .events import Event
@@ -91,7 +92,7 @@ from .utils import (
     resolve_env_secrets,
     resolve_routes,
     row_sql_params_pks,
-    sha256_file,
+    sha256_file_cached,
     tilde_decode,
     tilde_encode,
     to_css_class,
@@ -162,6 +163,7 @@ from .views.stored_queries import (
 )
 from .views.table import (
     TableAutocompleteView,
+    TableColumnValuesView,
     TableCountView,
     TableDropView,
     TableFragmentView,
@@ -572,7 +574,6 @@ class Datasette:
         self._internal_database.name = INTERNAL_DB_NAME
 
         self.cache_headers = cache_headers
-        self._static_asset_hashes = {}
         self.cors = cors
         config_files = []
         metadata_files = []
@@ -661,6 +662,13 @@ class Datasette:
                         )
 
         self.config = config
+        # A list of origins in the config file takes precedence over cors=True,
+        # so that a deployment that always passes --cors cannot widen it
+        self._cors_config = parse_cors_config(config.get("cors"))
+        if self._cors_config is not None:
+            self.cors = self._cors_config.allow_all
+            if self._cors_config.allow_all:
+                self._cors_config = None
         # CLI settings should overwrite datasette.json settings
         self._settings = {
             **DEFAULT_SETTINGS,
@@ -805,7 +813,10 @@ class Datasette:
         ):
             return
         self._last_schema_refresh = time.monotonic()
-        if self._refresh_schemas_lock.locked():
+        # A refresh that is already running may have read the schema before
+        # the change that a forced refresh is for, so that one waits its
+        # turn instead of leaving it to the refresh in progress
+        if self._refresh_schemas_lock.locked() and not force:
             return
         async with self._refresh_schemas_lock:
             await self._refresh_schemas()
@@ -1092,6 +1103,26 @@ class Datasette:
 
     def setting(self, key):
         return self._settings.get(SETTING_ALIASES.get(key, key), None)
+
+    def add_cors_headers(self, request, headers):
+        """
+        Add CORS headers to the ``headers`` dictionary, modifying it in place,
+        if Datasette is configured to send them in response to ``request``.
+
+        With ``--cors`` these are the headers that ``add_cors_headers()`` adds.
+        With a list of origins in the ``cors:`` block of the configuration,
+        they are only added if the request's ``Origin`` header matches one of
+        them, and ``Access-Control-Allow-Origin`` is set to that origin.
+        """
+        if self.cors:
+            add_cors_headers(headers)
+            return
+        if self._cors_config is None:
+            return
+        origin = request.headers.get("origin")
+        if self._cors_config.origin_allowed(origin):
+            add_cors_headers(headers)
+            headers["Access-Control-Allow-Origin"] = origin
 
     def settings_dict(self):
         # Returns a fully resolved settings dictionary, useful for templates
@@ -1681,15 +1712,7 @@ class Datasette:
         raise FileNotFoundError(f"No static mount found for {mount_name}")
 
     def _static_asset_hash(self, filepath):
-        filepath = Path(filepath)
-        if self.cache_headers:
-            cached = self._static_asset_hashes.get(filepath)
-            if cached:
-                return cached
-        digest = sha256_file(filepath)[:12]
-        if self.cache_headers:
-            self._static_asset_hashes[filepath] = digest
-        return digest
+        return sha256_file_cached(filepath)[:12]
 
     def static(self, path, plugin=None, mount=None):
         if plugin and mount:
@@ -1820,9 +1843,8 @@ class Datasette:
         return result
 
     async def track_event(self, event: Event):
-        assert isinstance(
-            event, self.event_classes
-        ), f"Invalid event type: {type(event)}"
+        if not isinstance(event, self.event_classes):
+            raise TypeError(f"Invalid event type: {type(event)}")
         for hook in pm.hook.track_event(datasette=self, event=event):
             await await_me_maybe(hook)
 
@@ -3151,7 +3173,7 @@ ORDER BY allowed.parent, allowed.child
         )
         add_route(
             ApiExplorerView.as_view(self),
-            r"/-/api$",
+            r"/-/api(\.(?P<format>json))?$",
         )
         add_route(
             JumpView.as_view(self),
@@ -3313,6 +3335,10 @@ ORDER BY allowed.parent, allowed.child
         add_route(
             TableAutocompleteView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/autocomplete$",
+        )
+        add_route(
+            TableColumnValuesView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/column-values$",
         )
         add_route(
             TableDropView.as_view(self),
@@ -3581,7 +3607,11 @@ class DatasetteRouter:
                     if part.strip()
                 ]
                 if b"*" not in vary:
-                    for name in (b"Cookie", b"Authorization"):
+                    vary_names = [b"Cookie", b"Authorization"]
+                    if self.ds._cors_config is not None:
+                        # Access-Control-Allow-Origin depends on the Origin
+                        vary_names.append(b"Origin")
+                    for name in vary_names:
                         if name.lower() not in {part.lower() for part in vary}:
                             vary.append(name)
                 headers = [(k, v) for k, v in headers if k.lower() != b"vary"]
@@ -3682,8 +3712,7 @@ class DatasetteRouter:
         # A presented bearer token was recognized by a handler but rejected.
         # Bearer tokens are API credentials, so this is always JSON.
         headers = {"www-authenticate": 'Bearer error="invalid_token"'}
-        if self.ds.cors:
-            add_cors_headers(headers)
+        self.ds.add_cors_headers(request, headers)
         response = Response.error([str(exception)], 401, headers=headers)
         await response.asgi_send(send)
 

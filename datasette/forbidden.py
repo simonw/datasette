@@ -1,6 +1,6 @@
 from datasette import Response, hookimpl
 
-from .utils import add_cors_headers, request_wants_json
+from .utils import request_wants_json
 from .views.base import ErrorContext
 
 
@@ -8,8 +8,7 @@ from .views.base import ErrorContext
 def forbidden(datasette, request, message):
     async def inner():
         headers = {}
-        if datasette.cors:
-            add_cors_headers(headers)
+        datasette.add_cors_headers(request, headers)
         # Errors on explicit .csv and .tsv URLs are plain text, matching
         # handle_exception()
         if request.path.split("?")[0].endswith((".csv", ".tsv")):

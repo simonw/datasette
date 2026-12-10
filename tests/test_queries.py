@@ -912,7 +912,7 @@ async def test_global_query_list_api_and_html():
     ]
 
 
-async def test_query_store_api_rejects_is_trusted():
+async def test_query_store_api_is_trusted_requires_trust_query():
     ds = Datasette(
         memory=True,
         default_deny=True,
@@ -937,8 +937,9 @@ async def test_query_store_api_rejects_is_trusted():
         json={"query": {"name": "trusted", "sql": "select 1", "is_trusted": True}},
     )
 
-    assert response.status_code == 400
-    assert response.json()["errors"] == ["Invalid keys: is_trusted"]
+    assert response.status_code == 403
+    assert response.json()["errors"] == ["Permission denied: need trust-query"]
+    assert await ds.get_query("data", "trusted") is None
 
 
 async def test_query_store_rejects_config_only_fields():
@@ -3973,3 +3974,335 @@ async def test_query_store_rejects_name_ending_in_newline(name):
 
     assert response.status_code == 400
     assert response.json()["errors"] == ["Invalid query name"]
+
+
+def _trust_query_datasette(name, extra_permissions=None):
+    # truster can create trusted queries, editor can update and delete
+    # queries but not trust them, viewer can only view queries
+    ds = Datasette(
+        memory=True,
+        default_deny=True,
+        config={
+            "databases": {
+                "data": {
+                    "permissions": {
+                        "view-database": {"id": ["truster", "editor", "viewer"]},
+                        "view-query": {"id": ["truster", "editor", "viewer"]},
+                        "execute-sql": {"id": ["truster", "editor"]},
+                        "store-query": {"id": ["truster", "editor"]},
+                        "update-query": {"id": ["truster", "editor"]},
+                        "delete-query": {"id": ["truster", "editor"]},
+                        "trust-query": {"id": "truster"},
+                        **(extra_permissions or {}),
+                    }
+                }
+            }
+        },
+    )
+    ds.add_memory_database(name, name="data")
+    return ds
+
+
+async def test_trust_query_action_registered():
+    ds = Datasette(memory=True)
+    await ds.invoke_startup()
+    action = ds.get_action("trust-query")
+    assert action.resource_class is DatabaseResource
+    assert action.also_requires == "store-query"
+
+
+async def test_trust_query_permission_creates_trusted_query():
+    ds = _trust_query_datasette("trust_query_create")
+    await ds.invoke_startup()
+
+    response = await ds.client.post(
+        "/data/-/queries/store",
+        actor={"id": "truster"},
+        json={
+            "query": {"name": "report", "sql": "select 1 as one", "is_trusted": True}
+        },
+    )
+    assert response.status_code == 201
+    query = response.json()["query"]
+    assert query["is_trusted"] is True
+    # Trusted queries are not private unless that was asked for
+    assert query["is_private"] is False
+    assert query["source"] == "user"
+    assert query["owner_id"] == "truster"
+
+    # viewer has no execute-sql but can run the trusted query
+    viewer = await ds.client.get("/data/report.json", actor={"id": "viewer"})
+    assert viewer.status_code == 200
+    assert viewer.json()["rows"] == [{"one": 1}]
+    # and still cannot run SQL of their own
+    assert (
+        await ds.client.get("/data/-/query.json?sql=select+1", actor={"id": "viewer"})
+    ).status_code == 403
+
+
+async def test_trusted_query_cannot_be_private():
+    ds = _trust_query_datasette("trust_query_private")
+    await ds.invoke_startup()
+
+    response = await ds.client.post(
+        "/data/-/queries/store",
+        actor={"id": "truster"},
+        json={
+            "query": {
+                "name": "report",
+                "sql": "select 1",
+                "is_trusted": True,
+                "is_private": True,
+            }
+        },
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == ["Trusted queries cannot be private"]
+
+    await ds.add_query(
+        "data", "shared", "select 1", is_trusted=True, source="user", owner_id="truster"
+    )
+    response = await ds.client.post(
+        "/data/shared/-/update",
+        actor={"id": "truster"},
+        json={"update": {"is_private": True}},
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == ["Trusted queries cannot be private"]
+
+
+async def test_trust_query_form_checkbox_only_for_trust_query():
+    ds = _trust_query_datasette("trust_query_form")
+    await ds.invoke_startup()
+
+    truster = await ds.client.get("/data/-/queries/store", actor={"id": "truster"})
+    editor = await ds.client.get("/data/-/queries/store", actor={"id": "editor"})
+    assert truster.status_code == editor.status_code == 200
+    assert 'name="is_trusted"' in truster.text
+    assert 'name="is_trusted"' not in editor.text
+
+    # Form submission creates a trusted query
+    response = await ds.client.post(
+        "/data/-/queries/store",
+        actor={"id": "truster"},
+        data={
+            "name": "report",
+            "sql": "select 1 as one",
+            "is_private": "0",
+            "is_trusted": "1",
+        },
+    )
+    assert response.status_code == 302
+    assert (await ds.get_query("data", "report")).is_trusted is True
+
+    # The same form submission from editor is refused
+    response = await ds.client.post(
+        "/data/-/queries/store",
+        actor={"id": "editor"},
+        data={
+            "name": "report2",
+            "sql": "select 1 as one",
+            "is_private": "0",
+            "is_trusted": "1",
+        },
+    )
+    assert response.status_code == 403
+    assert await ds.get_query("data", "report2") is None
+
+
+async def test_user_trusted_query_edit_requires_trust_query():
+    ds = _trust_query_datasette("trust_query_edit")
+    await ds.invoke_startup()
+    ds.get_database("data")
+    await ds.get_database("data").execute_write(
+        "create table secrets (id integer primary key, secret text)"
+    )
+    await ds.add_query(
+        "data",
+        "report",
+        "select 1 as one",
+        is_trusted=True,
+        source="user",
+        owner_id="truster",
+    )
+
+    # editor has update-query and execute-sql, but not trust-query
+    for path, kwargs in (
+        ("/data/report/-/update", {"json": {"update": {"sql": "select 2"}}}),
+        ("/data/report/-/update", {"json": {"update": {"title": "New"}}}),
+        ("/data/report/-/edit", {"data": {"sql": "select 2", "title": "x"}}),
+    ):
+        response = await ds.client.post(path, actor={"id": "editor"}, **kwargs)
+        assert response.status_code == 403, path
+        assert "need trust-query" in response.text
+    assert (
+        await ds.client.get("/data/report/-/edit", actor={"id": "editor"})
+    ).status_code == 403
+    assert (await ds.get_query("data", "report")).sql == "select 1 as one"
+
+    # The edit link is only shown to truster
+    editor_page = await ds.client.get("/data/report", actor={"id": "editor"})
+    truster_page = await ds.client.get("/data/report", actor={"id": "truster"})
+    assert "/data/report/-/edit" not in editor_page.text
+    assert "/data/report/-/edit" in truster_page.text
+
+    # truster can edit it, and it stays trusted
+    response = await ds.client.post(
+        "/data/report/-/update",
+        actor={"id": "truster"},
+        json={"update": {"sql": "select 2 as two"}, "return": True},
+    )
+    assert response.status_code == 200
+    assert response.json()["query"]["is_trusted"] is True
+    assert response.json()["query"]["sql"] == "select 2 as two"
+
+    # and through the form, where unticking the box removes the trust
+    form = await ds.client.get("/data/report/-/edit", actor={"id": "truster"})
+    assert form.status_code == 200
+    assert 'name="is_trusted" value="1" checked' in form.text
+    response = await ds.client.post(
+        "/data/report/-/edit",
+        actor={"id": "truster"},
+        data={"sql": "select 2 as two", "is_private": "0", "is_trusted": "0"},
+    )
+    assert response.status_code == 302
+    assert (await ds.get_query("data", "report")).is_trusted is False
+    # Now it is an ordinary query, so viewer needs execute-sql to run it
+    assert (
+        await ds.client.get("/data/report.json", actor={"id": "viewer"})
+    ).status_code == 403
+
+
+async def test_update_cannot_trust_query_without_trust_query():
+    ds = _trust_query_datasette("trust_query_escalate")
+    await ds.invoke_startup()
+    await ds.add_query(
+        "data", "mine", "select 1", source="user", owner_id="editor", is_private=False
+    )
+
+    response = await ds.client.post(
+        "/data/mine/-/update",
+        actor={"id": "editor"},
+        json={"update": {"is_trusted": True}},
+    )
+    assert response.status_code == 403
+    assert response.json()["errors"] == ["Permission denied: need trust-query"]
+    # Nor through the form, which has no checkbox for editor
+    response = await ds.client.post(
+        "/data/mine/-/edit",
+        actor={"id": "editor"},
+        data={"sql": "select 1", "is_private": "0", "is_trusted": "1"},
+    )
+    assert response.status_code == 403
+    assert (await ds.get_query("data", "mine")).is_trusted is False
+
+    # truster can trust a query somebody else wrote
+    response = await ds.client.post(
+        "/data/mine/-/update",
+        actor={"id": "truster"},
+        json={"update": {"is_trusted": True}},
+    )
+    assert response.status_code == 200
+    assert (await ds.get_query("data", "mine")).is_trusted is True
+
+
+async def test_trusting_write_query_requires_its_write_permissions():
+    # truster cannot write to the table, so cannot vouch for SQL that does
+    ds = _trust_query_datasette(
+        "trust_query_write",
+        extra_permissions={"execute-write-sql": {"id": ["truster", "editor"]}},
+    )
+    ds.config["databases"]["data"]["tables"] = {
+        "notes": {"permissions": {"insert-row": {"id": "editor"}}}
+    }
+    await ds.invoke_startup()
+    await ds.get_database("data").execute_write(
+        "create table notes (id integer primary key, note text)"
+    )
+    await ds.refresh_schemas()
+    await ds.add_query(
+        "data",
+        "add_note",
+        "insert into notes (note) values (:note)",
+        is_write=True,
+        source="user",
+        owner_id="editor",
+        is_private=False,
+    )
+
+    response = await ds.client.post(
+        "/data/add_note/-/update",
+        actor={"id": "truster"},
+        json={"update": {"is_trusted": True}},
+    )
+    assert response.status_code == 403
+    assert (await ds.get_query("data", "add_note")).is_trusted is False
+
+
+async def test_user_trusted_query_can_be_deleted_with_delete_query():
+    ds = _trust_query_datasette("trust_query_delete")
+    await ds.invoke_startup()
+    await ds.add_query(
+        "data", "report", "select 1", is_trusted=True, source="user", owner_id="truster"
+    )
+    response = await ds.client.post(
+        "/data/report/-/delete", actor={"id": "editor"}, json={}
+    )
+    assert response.status_code == 200
+    assert await ds.get_query("data", "report") is None
+
+
+async def test_trust_query_permission_creates_trusted_write_query():
+    ds = _trust_query_datasette(
+        "trust_query_write_run",
+        extra_permissions={
+            "execute-write-sql": {"id": "truster"},
+            "insert-row": {"id": "truster"},
+            "update-row": {"id": "truster"},
+            "delete-row": {"id": "truster"},
+        },
+    )
+    await ds.invoke_startup()
+    db = ds.get_database("data")
+    await db.execute_write("create table notes (id integer primary key, note text)")
+    await ds.refresh_schemas()
+
+    response = await ds.client.post(
+        "/data/-/queries/store",
+        actor={"id": "truster"},
+        json={
+            "query": {
+                "name": "add_note",
+                "sql": "insert into notes (note) values (:note)",
+                "is_trusted": True,
+            }
+        },
+    )
+    assert response.status_code == 201
+    assert response.json()["query"]["is_write"] is True
+    assert response.json()["query"]["is_trusted"] is True
+
+    # viewer has no write permissions of their own
+    assert (
+        await ds.client.post(
+            "/data/-/execute-write",
+            actor={"id": "viewer"},
+            data={"sql": "insert into notes (note) values ('direct')"},
+        )
+    ).status_code == 403
+    # but can run the trusted writable query
+    response = await ds.client.post(
+        "/data/add_note?_json=1", actor={"id": "viewer"}, data={"note": "from viewer"}
+    )
+    assert response.status_code == 200
+    assert response.json()["ok"] is True
+    assert [r["note"] for r in (await db.execute("select note from notes")).rows] == [
+        "from viewer"
+    ]
+
+    # Once it is no longer trusted the viewer cannot run it
+    await ds.update_query("data", "add_note", is_trusted=False)
+    response = await ds.client.post(
+        "/data/add_note?_json=1", actor={"id": "viewer"}, data={"note": "again"}
+    )
+    assert response.status_code == 403

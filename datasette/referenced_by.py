@@ -19,11 +19,18 @@ from datasette.m2m import (
 )
 from datasette.m2m_html import m2m_items_html
 from datasette.resources import TableResource
-from datasette.utils import CustomJSONEncoder, escape_sqlite, path_from_row_pks
+from datasette.utils import (
+    CustomJSONEncoder,
+    encode_key_value,
+    escape_sqlite,
+    path_from_row_pks,
+)
 
 # Pills shown for each referencing table on the row page, the most recent by
 # primary key: the same number as each many-to-many section there
 REFERENCED_BY_PILLS = M2M_ROW_DEFAULT_SIZE
+
+NUMERIC_AFFINITIES = (SQLiteType.INTEGER, SQLiteType.REAL, SQLiteType.NUMERIC)
 
 
 async def related_rows(
@@ -229,28 +236,51 @@ async def _column_affinity(db, table, name):
     return SQLiteType.from_declared_type(column.type)
 
 
-async def parent_reference_match(db, parent_table, fk, parent_pk):
+async def parent_reference_match(
+    db, parent_table, fk, parent_pk, *, parent_alias="p", child_alias="t"
+):
     # SQLite applies the parent column's affinity and collation when it
     # compares a foreign key. Putting the parent on the left supplies its
     # collation. Preserve a plain child column when normal comparison also
     # uses the parent's affinity, so SQLite can search an index on it.
     referenced = fk["column"] or parent_pk
     parent_affinity = await _column_affinity(db, parent_table, referenced)
-    use_child = parent_affinity in (
-        SQLiteType.INTEGER,
-        SQLiteType.REAL,
-        SQLiteType.NUMERIC,
-    )
+    use_child = parent_affinity in NUMERIC_AFFINITIES
     if parent_affinity in (SQLiteType.TEXT, SQLiteType.BLOB):
         child_affinity = await _column_affinity(
             db, fk["other_table"], fk["other_column"]
         )
         use_child = child_affinity in (parent_affinity, SQLiteType.BLOB)
     # Otherwise unary + removes the child's affinity without converting its value.
-    child = f"t.{escape_sqlite(fk['other_column'])}"
+    child = f"{escape_sqlite(child_alias)}.{escape_sqlite(fk['other_column'])}"
     if not use_child:
         child = "+" + child
-    return f"p.{escape_sqlite(referenced)} = {child}"
+    return f"{escape_sqlite(parent_alias)}.{escape_sqlite(referenced)} = {child}"
+
+
+async def row_reference_filter(db, parent, fk, parent_pk, parent_id, param):
+    child = fk["other_table"]
+    column = fk["other_column"]
+    # Qualify both columns so the same clause works for self-references.
+    parent_alias = child + "_fk_parent"
+    qualifier = escape_sqlite(parent_alias)
+    parent_key = f"{qualifier}.{escape_sqlite(parent_pk)}"
+    source = f"from {escape_sqlite(parent)} {qualifier} where {parent_key} = :{param}"
+    referenced = fk["column"] or parent_pk
+    if (
+        isinstance(parent_id, (int, float))
+        and referenced.lower() == parent_pk.lower()
+        and await _column_affinity(db, parent, parent_pk) in NUMERIC_AFFINITIES
+        and await _column_affinity(db, child, column) in NUMERIC_AFFINITIES
+    ):
+        # A numeric parent key and numeric affinity on both sides make this
+        # equality equivalent, while letting SQLite search an index on the child.
+        return f"{escape_sqlite(child)}.{escape_sqlite(column)} = (select {parent_key} {source})"
+
+    match = await parent_reference_match(
+        db, parent, fk, parent_pk, parent_alias=parent_alias, child_alias=child
+    )
+    return f"exists (select 1 {source} and {match})"
 
 
 async def row_reference_pills(ds, request, db, fk, parent_table, parent_pk, parent_id):
@@ -282,6 +312,22 @@ async def row_reference_pills(ds, request, db, fk, parent_table, parent_pk, pare
             row["_label"] = None
         items.append(pill_for_row(ds, db.name, query, row))
     return items
+
+
+def row_reference_filter_url(ds, database, parent_table, fk, parent_id):
+    # A column filter compares using the child column. Use the parent
+    # row and actual relationship so the link uses the same comparison
+    # as the count and pills, including the parent's collation.
+    reference = [
+        parent_table,
+        fk["column"],
+        fk["other_column"],
+        encode_key_value(parent_id, typed=True),
+    ]
+    return ds.urls.modify(
+        ds.urls.table(database, fk["other_table"]),
+        add={"_fk": json.dumps(reference, separators=(",", ":"))},
+    )
 
 
 def reference_filter_url(ds, database, fk, value):

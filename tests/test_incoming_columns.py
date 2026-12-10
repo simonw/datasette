@@ -14,7 +14,8 @@ import datasette.database
 import datasette.m2m
 from datasette.app import Datasette
 from datasette.database import QueryInterrupted
-from datasette.utils.sqlite import supports_json
+from datasette.utils import encode_key_value
+from datasette.utils.sqlite import supports_generated_columns, supports_json
 
 pytestmark = pytest.mark.skipif(
     not supports_json(), reason="Needs SQLite's JSON functions"
@@ -527,7 +528,11 @@ async def test_row_reference_count_and_pills_use_child_index(monkeypatch):
     plans = []
 
     async def inspect_queries(sql, *args, **kwargs):
-        if "parents p" in sql and "children t" in sql:
+        if ("parents p" in sql and "children t" in sql) or (
+            sql.startswith("select ")
+            and "from children where" in sql
+            and "fk_parent_0" in sql
+        ):
             plan = await execute("explain query plan " + sql, *args, **kwargs)
             plans.append([row[-1] for row in plan.rows])
         return await execute(sql, *args, **kwargs)
@@ -541,6 +546,9 @@ async def test_row_reference_count_and_pills_use_child_index(monkeypatch):
             == "/data/children/2"
         )
         assert len(plans) == 2, plans
+        linked = await _soup(ds, soup.select_one("a.row-m2m-total")["href"])
+        assert linked.select_one(".rows-and-columns tbody tr")["data-row"] == "2"
+        assert len(plans) > 2, plans
         for plan in plans:
             assert any(
                 "SEARCH" in detail and "children_parent_id" in detail for detail in plan
@@ -568,6 +576,97 @@ async def test_row_references_compare_using_parent_affinity():
         assert second.select_one(".row-m2m-reference .m2m-item")["href"] == (
             "/data/children/3"
         )
+    finally:
+        ds.remove_database("data")
+
+
+@pytest.mark.parametrize("private", (False, True))
+async def test_row_reference_total_links_to_matching_child_rows(private):
+    reader = {"id": "reader"}
+    ds = Datasette(
+        memory=True,
+        config={
+            "permissions": {"execute-sql": False},
+            "databases": {
+                "data": {
+                    "tables": {
+                        "parent &.+ ": {
+                            "permissions": {"view-table": reader if private else True}
+                        }
+                    }
+                }
+            },
+        },
+    )
+    db = ds.add_memory_database("test_row_reference_link", name="data")
+    await db.execute_write_script("""
+        create table "parent &.+ " (id text primary key, code text collate nocase unique);
+        create table "child +.?" (
+            id integer primary key,
+            "parent + code" text references "parent &.+ "(code)
+        );
+        insert into "parent &.+ " values ('p&+# /?', 'apples'), ('pear', 'pear');
+        insert into "child +.?" values (7, 'APPLES'), (8, 'pear'), (9, null);
+    """)
+    try:
+        parent_url = ds.urls.row("data", "parent &.+ ", encode_key_value("p&+# /?"))
+        parent_response = await ds.client.get(parent_url, actor=reader)
+        assert parent_response.status_code == 200
+        parent = Soup(parent_response.text, "html.parser")
+        total = parent.select_one("a.row-m2m-total")
+        assert total.text == "1 total"
+        children_response = await ds.client.get(total["href"], actor=reader)
+        assert children_response.status_code == 200
+        if private:
+            assert children_response.headers["cache-control"] == "private, no-store"
+            denied = await ds.client.get(total["href"])
+            assert denied.status_code == 400
+        children = Soup(children_response.text, "html.parser")
+        assert [
+            row["data-row"] for row in children.select(".rows-and-columns tbody tr")
+        ] == ["7"]
+        plain = ds.urls.modify(
+            ds.urls.table("data", "child +.?"), add={"parent + code": "apples"}
+        )
+        unlinked = await _soup(ds, plain)
+        assert not unlinked.select(".rows-and-columns tbody tr")
+    finally:
+        ds.remove_database("data")
+
+
+@pytest.mark.skipif(
+    not supports_generated_columns(), reason="SQLite generated columns require 3.31"
+)
+async def test_generated_foreign_key_does_not_offer_prepopulated_insert():
+    ds = Datasette(
+        memory=True,
+        config={
+            "permissions": {"insert-row": True},
+            "settings": {"template_debug": True},
+        },
+    )
+    db = ds.add_memory_database("test_row_reference_generated", name="data")
+    await db.execute_write_script("""
+        create table parents (id integer primary key);
+        create table children (
+            id integer primary key,
+            source integer default 2,
+            parent_id integer generated always as (source) stored references parents(id)
+        );
+        insert into parents values (1), (2);
+        insert into children (id, source) values (7, 1);
+    """)
+    try:
+        page = await _soup(ds, "/data/parents/1")
+        section = page.select_one('[data-referenced-by-column="parent_id"]')
+        assert not section.select_one("template[data-related-insert-button]")
+        total = section.select_one("a.row-m2m-total")
+        assert total.text == "1 total"
+        linked = await _soup(ds, total["href"])
+        assert linked.select_one(".rows-and-columns tbody tr")["data-row"] == "7"
+        empty = await _soup(ds, "/data/parents/2")
+        assert not empty.select_one("template[data-related-insert-button]")
+        assert empty.select_one(".row-m2m-empty-references")
     finally:
         ds.remove_database("data")
 
@@ -618,7 +717,7 @@ async def test_binary_values_do_not_break_the_pages():
         soup = await _soup(ds, "/data/authors/1")
         section = soup.select_one('.row-m2m-reference[data-referenced-by="files"]')
         assert section.select_one("a.row-m2m-total")["href"] == (
-            "/data/files?author_id=1"
+            "/data/files?_fk=%5B%22authors%22%2C%22id%22%2C%22author_id%22%2C%22i%3A1%22%5D"
         )
     finally:
         ds.remove_database("data")

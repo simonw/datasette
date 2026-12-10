@@ -12,8 +12,10 @@ from datasette.utils.asgi import BadRequest
 from datasette.views.base import DatasetteError
 
 from .utils import (
+    decode_key_value,
     detect_json1,
     escape_sqlite,
+    key_value_display,
 )
 
 
@@ -271,6 +273,71 @@ def ref_filters(request, database, table, datasette):
                         f"{other_table}, 0 for rows that have none"
                     )
         return FilterArguments(where_clauses, {}, human_descriptions)
+
+    return inner
+
+
+@hookimpl(specname="filters_from_request")
+def foreign_key_filters(request, database, table, datasette):
+    # Links from a row's incoming references. The table, columns and key
+    # identify that exact relationship and row, and never supply SQL.
+    if "_fk" not in request.args:
+        return None
+
+    async def inner():
+        from datasette.m2m import incoming_foreign_keys_for_table
+        from datasette.referenced_by import row_reference_filter
+
+        where_clauses = []
+        params = {}
+        descriptions = []
+        for value in request.args.getlist("_fk"):
+            try:
+                reference = json.loads(value)
+                if not isinstance(reference, list) or len(reference) != 4:
+                    raise ValueError
+                parent, referenced_column, column, key = reference
+                if not all(isinstance(part, str) for part in (parent, column, key)):
+                    raise ValueError
+                if referenced_column is not None and not isinstance(
+                    referenced_column, str
+                ):
+                    raise ValueError
+                parent_id = decode_key_value(key)
+            except (ValueError, RecursionError) as ex:
+                raise BadRequest("Invalid foreign key filter") from ex
+
+            db = datasette.get_database(database)
+            fk = {
+                "other_table": table,
+                "column": referenced_column,
+                "other_column": column,
+            }
+            if fk not in await incoming_foreign_keys_for_table(db, parent):
+                raise BadRequest("Invalid foreign key filter")
+            visible, private = await datasette.check_visibility(
+                request.actor,
+                action="view-table",
+                resource=TableResource(database=database, table=parent),
+            )
+            if not visible:
+                raise BadRequest("Invalid foreign key filter")
+            if private:
+                request._datasette_private_response = True
+
+            parent_pks = await db.primary_keys(parent) or ["rowid"]
+            if len(parent_pks) != 1 or not await db.table_exists(parent):
+                raise BadRequest("Invalid foreign key filter")
+            parent_pk = parent_pks[0]
+            param = f"fk_parent_{len(params)}"
+            params[param] = parent_id
+            where_clauses.append(
+                await row_reference_filter(db, parent, fk, parent_pk, parent_id, param)
+            )
+            descriptions.append(
+                f"{column} references {parent} row {key_value_display(parent_id)}"
+            )
+        return FilterArguments(where_clauses, params, descriptions)
 
     return inner
 

@@ -532,6 +532,10 @@ async def _table_page_data(
     return data
 
 
+def insert_form_columns(columns):
+    return [column for column in columns if not column.hidden and not column.generated]
+
+
 async def _table_insert_ui(
     datasette, request, db, database_name, table_name, is_view, pks
 ):
@@ -555,9 +559,7 @@ async def _table_insert_ui(
     columns = []
     bulk_columns = []
     column_details = await db.table_column_details(table_name)
-    for column in column_details:
-        if column.hidden or column.generated:
-            continue
+    for column in insert_form_columns(column_details):
         is_pk = column.name in pks
         is_auto_pk = (
             is_pk

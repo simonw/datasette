@@ -80,6 +80,33 @@ def test_insert_related_row_with_fk_changed(page, datasette_server):
 
 
 @pytest.mark.playwright
+def test_cancel_related_insert_while_loading_then_open_another(page, datasette_server):
+    pending = []
+    page.route("**/related_notes/-/insert.json", lambda route: pending.append(route))
+
+    page.goto(f"{datasette_server}data/projects/1")
+    dialog = page.locator("#row-edit-dialog")
+    first = page.locator('[data-referenced-by-column="project_id"] button')
+    second = page.locator('[data-referenced-by-column="large_project_id"] button')
+    with page.expect_request("**/related_notes/-/insert.json"):
+        first.click()
+    expect(dialog.get_by_text("Loading insert form...")).to_be_visible()
+    dialog.get_by_role("button", name="Cancel").click()
+    expect(dialog).to_be_hidden()
+    expect(first).to_be_focused()
+
+    second.click()
+    field = dialog.get_by_label("large_project_id", exact=True)
+    expect(field).to_have_value("1", timeout=3000)
+    with page.expect_request_finished(
+        lambda request: request.url.endswith("/related_notes/-/insert.json")
+    ):
+        pending[0].continue_()
+    expect(dialog.get_by_text("Insert row into related_large_keys")).to_be_visible()
+    expect(field).to_have_value("1")
+
+
+@pytest.mark.playwright
 def test_insert_related_row_form_load_error(page, datasette_server):
     page.route(
         "**/related_notes/-/insert.json",

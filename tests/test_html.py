@@ -869,7 +869,7 @@ async def test_row_links_from_other_tables(ds_client):
         "facetable where _city_id = this 6 total"
     )
     assert block.select_one("a.row-m2m-total")["href"] == (
-        "/fixtures/facetable?_city_id__exact=1"
+        "/fixtures/facetable?_fk=%5B%22facet_cities%22%2C%22id%22%2C%22_city_id%22%2C%22i%3A1%22%5D"
     )
     pills = block.select("a.m2m-item")
     assert len(pills) == 6
@@ -2011,7 +2011,7 @@ async def test_insert_related_row_permissions_and_context(tmp_path, immutable):
         )
         assert (
             refs["parent_code"]["total_url"]
-            == "/prefix/data/notes?parent_code=a%26b%2B+c"
+            == "/prefix/data/notes?_fk=%5B%22parent%22%2C%22code%22%2C%22parent_code%22%2C%22i%3A1%22%5D"
         )
         expected_form = "/prefix/data/notes/-/insert.json"
         if immutable:

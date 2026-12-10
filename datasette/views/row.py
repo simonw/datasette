@@ -29,6 +29,7 @@ from datasette.referenced_by import (
     parent_reference_match,
     reference_filter_url,
     related_rows,
+    row_reference_filter_url,
 )
 from datasette.resources import TableResource
 from datasette.rows import label_rows
@@ -66,6 +67,7 @@ from .base import (
 from .table import (
     _table_page_data,
     display_columns_and_rows,
+    insert_form_columns,
     row_label_from_table_label,
 )
 from .table_extras import (
@@ -722,6 +724,7 @@ class RowView(BaseView):
         db = self.ds.databases[database]
         foreign_keys = []
         table_permissions = {}
+        insertable_columns = {}
         # The same as db.get_all_foreign_keys()[table]["incoming"], from the
         # cached foreign keys rather than a PRAGMA for every table
         for fk in await incoming_foreign_keys_for_table(db, table):
@@ -740,10 +743,22 @@ class RowView(BaseView):
                             action="view-table", resource=resource, actor=actor
                         )
                     }
+                permissions = table_permissions[other_table]
+                if permissions["view-table"] and permissions.get("insert-row"):
+                    insertable_columns[other_table] = {
+                        column.name
+                        for column in insert_form_columns(
+                            await db.table_column_details(other_table)
+                        )
+                    }
             permissions = table_permissions[other_table]
             if permissions["view-table"]:
                 if include_insert_permissions:
-                    fk = {**fk, "can_insert": permissions.get("insert-row", False)}
+                    fk = {
+                        **fk,
+                        "can_insert": fk["other_column"]
+                        in insertable_columns.get(other_table, ()),
+                    }
                 foreign_keys.append(fk)
         return foreign_keys
 
@@ -843,7 +858,11 @@ class RowView(BaseView):
                 **fk,
                 "count": count,
                 "count_capped": count_capped,
-                "link": reference_filter_url(self.ds, database, fk, value),
+                "link": (
+                    row_reference_filter_url(self.ds, database, table, fk, row[pk])
+                    if include_value
+                    else reference_filter_url(self.ds, database, fk, value)
+                ),
             }
             if include_value:
                 item["value"] = value

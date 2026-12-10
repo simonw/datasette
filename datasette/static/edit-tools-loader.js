@@ -235,6 +235,14 @@
       button.setAttribute("aria-busy", "true");
     }
     loadEditTools(action)
+      // Guard the script load. The dialog manages its own loading and can
+      // be cancelled while its data request is still pending.
+      .finally(function () {
+        pendingOpen = false;
+        if (button) {
+          button.removeAttribute("aria-busy");
+        }
+      })
       .then(function (editTools) {
         return how(editTools, button);
       })
@@ -243,12 +251,6 @@
         window.DatasetteModal.alert({
           message: "Could not load the editing tools. Please try again.",
         });
-      })
-      .finally(function () {
-        pendingOpen = false;
-        if (button) {
-          button.removeAttribute("aria-busy");
-        }
       });
   }
 

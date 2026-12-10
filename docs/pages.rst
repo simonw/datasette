@@ -191,6 +191,8 @@ Note that this URL includes the encoded primary key of the record.
 
 Rows that are related to other rows through a junction table show those rows in a "Related rows" section - see :ref:`many_to_many_row_page`.
 
+The count for a direct foreign key reference links to rows that point here, using SQLite's foreign key comparison rules.
+
 In "Related rows", each direct foreign key reference with an **Insert** button opens the usual insert dialog for that referencing table, even if no rows point here yet.
 The referencing column starts with the current row's value and can be edited.
 After saving, Datasette refreshes the related row counts and links on the page and shows a link to the inserted row.

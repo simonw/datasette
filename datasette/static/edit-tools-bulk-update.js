@@ -731,6 +731,7 @@
             <div class="bu-preview-tabs" role="tablist">
               <button type="button" class="bu-tab is-active" role="tab" aria-selected="true" data-bu-tab="diff">Diff preview</button>
               <button type="button" class="bu-tab" role="tab" aria-selected="false" data-bu-tab="sql">Generated SQL</button>
+              <button type="button" class="bu-tab" role="tab" aria-selected="false" data-bu-tab="history">Audit log</button>
             </div>
             <label class="bu-changed-only-toggle">
               <input type="checkbox" class="bu-changed-only-checkbox" checked>
@@ -740,6 +741,7 @@
           <div class="bu-preview-content">
             <div class="bu-diff-panel" role="tabpanel"></div>
             <div class="bu-sql-panel" role="tabpanel" hidden></div>
+            <div class="bu-history-panel" role="tabpanel" hidden></div>
           </div>
         </div>
       </div>
@@ -788,6 +790,7 @@
       changedOnlyCheckbox: dialog.querySelector(".bu-changed-only-checkbox"),
       diffPanel: dialog.querySelector(".bu-diff-panel"),
       sqlPanel: dialog.querySelector(".bu-sql-panel"),
+      historyPanel: dialog.querySelector(".bu-history-panel"),
       confirmAllWrap: dialog.querySelector(".bu-confirm-all-wrap"),
       confirmAllCheckbox: dialog.querySelector(".bu-confirm-all-checkbox"),
       confirmAllLabel: dialog.querySelector(".bu-confirm-all-label"),
@@ -838,7 +841,208 @@
     });
     state.diffPanel.hidden = tabName !== "diff";
     state.sqlPanel.hidden = tabName !== "sql";
+    state.historyPanel.hidden = tabName !== "history";
     state.changedOnlyToggle.hidden = tabName !== "diff";
+    if (tabName === "history") {
+      loadHistoryPanel(state);
+    }
+  }
+
+  function formatRemainingTime(isoStr) {
+    if (!isoStr) {
+      return "";
+    }
+    var ms = Date.parse(isoStr) - Date.now();
+    if (isNaN(ms) || ms <= 0) {
+      return "expiring soon";
+    }
+    var mins = Math.max(1, Math.ceil(ms / 60000));
+    return mins === 1 ? "expires in 1 min" : "expires in " + mins + " mins";
+  }
+
+  async function loadHistoryPanel(state) {
+    var config = state.config;
+    var panel = state.historyPanel;
+    if (!config || !config.historyPath) {
+      return;
+    }
+    panel.textContent = "";
+    panel.appendChild(
+      _E("div", { class: "bu-empty-preview", text: "Loading audit log…" }),
+    );
+    try {
+      var resp = await fetch(config.historyPath, {
+        headers: { Accept: "application/json" },
+      });
+      var data = await resp.json().catch(function () {
+        return null;
+      });
+      if (!resp.ok || !data || data.ok === false) {
+        throw rowMutationRequestError(resp, data);
+      }
+      renderHistoryPanel(state, data);
+    } catch (err) {
+      panel.textContent = "";
+      panel.appendChild(
+        _E("div", {
+          class: "bu-alert bu-alert-error",
+          text: err.message || "Could not load audit log",
+        }),
+      );
+    }
+  }
+
+  function renderHistoryPanel(state, data) {
+    var panel = state.historyPanel;
+    var config = state.config;
+    panel.textContent = "";
+
+    var header = _E("div", { class: "bu-history-header" });
+    header.appendChild(
+      _E("span", {
+        class: "bu-sql-caption",
+        text: "Permanent audit log (" + (data.audit_log_table || "_bulk_update_log") + ") · undo backups expire after 1 hour",
+      }),
+    );
+    if (data.audit_log_url) {
+      header.appendChild(
+        _E("a", {
+          class: "bu-history-table-link",
+          href: data.audit_log_url,
+          target: "_blank",
+          rel: "noopener",
+          text: "Browse full log →",
+        }),
+      );
+    }
+    panel.appendChild(header);
+
+    var entries = (data && data.entries) || [];
+    if (!entries.length) {
+      panel.appendChild(
+        _E("div", {
+          class: "bu-empty-preview",
+          text: "No bulk updates have been executed on " + config.tableName + " yet.",
+        }),
+      );
+      return;
+    }
+
+    var list = _E("div", { class: "bu-history-list" });
+    entries.forEach(function (entry) {
+      var item = _E("div", { class: "bu-history-item" });
+
+      var top = _E("div", { class: "bu-history-item-top" });
+      var meta = _E("div", { class: "bu-history-meta" });
+      meta.appendChild(
+        _E("strong", {
+          text:
+            "#" +
+            entry.id +
+            " · " +
+            pluralize(entry.row_count, "row") +
+            " (" +
+            (entry.columns || []).join(", ") +
+            ")",
+        }),
+      );
+      var subParts = [entry.created_at];
+      if (entry.actor_id) {
+        subParts.push("by " + entry.actor_id);
+      }
+      if (entry.scope_description) {
+        subParts.push(entry.scope_description);
+      }
+      meta.appendChild(
+        _E("div", { class: "bu-history-sub", text: subParts.join(" · ") }),
+      );
+      top.appendChild(meta);
+
+      var controls = _E("div", { class: "bu-history-controls" });
+      if (entry.undo_available && entry.undo_table) {
+        if (entry.undo_table_url) {
+          controls.appendChild(
+            _E("a", {
+              class: "bu-history-backup-link",
+              href: entry.undo_table_url,
+              target: "_blank",
+              rel: "noopener",
+              text: entry.undo_table,
+              attrs: { title: "Inspect backup table (" + formatRemainingTime(entry.expires_at) + ")" },
+            }),
+          );
+        }
+        var undoBtn = _E("button", {
+          type: "button",
+          class: "bu-status-btn bu-status-btn-undo",
+          text: "Undo",
+          attrs: { title: formatRemainingTime(entry.expires_at) },
+          on: {
+            click: async function () {
+              undoBtn.disabled = true;
+              undoBtn.textContent = "Undoing…";
+              try {
+                var resp = await fetch(config.undoPath, {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    Accept: "application/json",
+                  },
+                  body: JSON.stringify({ log_id: entry.id }),
+                });
+                var undoData = await resp.json().catch(function () {
+                  return null;
+                });
+                if (!resp.ok || !undoData || undoData.ok === false) {
+                  throw rowMutationRequestError(resp, undoData);
+                }
+                await refreshTableInPlace(undoData.columns || entry.columns);
+                await loadHistoryPanel(state);
+                schedulePreview(state, true);
+              } catch (err) {
+                undoBtn.disabled = false;
+                undoBtn.textContent = "Undo";
+                DatasetteModal.alert({
+                  message: "Could not undo: " + (err.message || "Unknown error"),
+                });
+              }
+            },
+          },
+        });
+        controls.appendChild(undoBtn);
+      } else if (entry.undone_at) {
+        controls.appendChild(
+          _E("span", {
+            class: "bu-history-badge bu-history-badge-undone",
+            text: "Undone",
+            attrs: { title: "Undone at " + entry.undone_at + (entry.undone_by ? " by " + entry.undone_by : "") },
+          }),
+        );
+      } else {
+        controls.appendChild(
+          _E("span", {
+            class: "bu-history-badge bu-history-badge-expired",
+            text: "Backup expired",
+          }),
+        );
+      }
+
+      top.appendChild(controls);
+      item.appendChild(top);
+
+      if (entry.sql) {
+        var details = _E(
+          "details",
+          { class: "bu-history-sql-details" },
+          _E("summary", { text: "SQL executed" }),
+          _E("pre", { class: "bu-history-sql", text: entry.sql }),
+        );
+        item.appendChild(details);
+      }
+
+      list.appendChild(item);
+    });
+    panel.appendChild(list);
   }
 
   function renderScopeStrip(state) {
@@ -1924,7 +2128,8 @@
       state.undoHint.hidden = true;
     } else if (data.changed_count > 0 && data.undo_will_be_available) {
       state.undoHint.hidden = false;
-      state.undoHint.textContent = "One-click undo will be available after applying.";
+      state.undoHint.textContent =
+        "Backup table saved in SQLite for 1 hour · audit log is permanent.";
     } else {
       state.undoHint.hidden = true;
     }
@@ -2093,8 +2298,20 @@
     mainRow.appendChild(msgEl);
 
     var actions = _E("div", { class: "bu-status-banner-actions" });
+    var backupLink = null;
 
-    if (result.undo_available && result.undo_token) {
+    if (result.undo_available && result.log_id) {
+      if (result.undo_table && result.undo_table_url) {
+        backupLink = _E("a", {
+          class: "bu-status-link",
+          href: result.undo_table_url,
+          target: "_blank",
+          rel: "noopener",
+          text: "Backup: " + result.undo_table,
+          attrs: { title: "Inspect SQLite undo backup table (expires in 1 hour)" },
+        });
+        actions.appendChild(backupLink);
+      }
       var undoBtn = _E("button", {
         type: "button",
         class: "bu-status-btn bu-status-btn-undo",
@@ -2110,7 +2327,7 @@
                   "Content-Type": "application/json",
                   Accept: "application/json",
                 },
-                body: JSON.stringify({ undo_token: result.undo_token }),
+                body: JSON.stringify({ log_id: result.log_id }),
               });
               var undoData = await resp.json().catch(function () {
                 return null;
@@ -2127,6 +2344,9 @@
                   : "") +
                 ".";
               undoBtn.remove();
+              if (backupLink) {
+                backupLink.remove();
+              }
             } catch (err) {
               undoBtn.disabled = false;
               undoBtn.textContent = "Undo update";
@@ -2137,6 +2357,18 @@
         },
       });
       actions.appendChild(undoBtn);
+    }
+
+    if (result.audit_log_url) {
+      actions.appendChild(
+        _E("a", {
+          class: "bu-status-link",
+          href: result.audit_log_url,
+          target: "_blank",
+          rel: "noopener",
+          text: "Audit log",
+        }),
+      );
     }
 
     var sqlDetail = null;

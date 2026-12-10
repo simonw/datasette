@@ -9713,6 +9713,128 @@ table.rows-and-columns tbody tr.is-bulk-selected > td {
     background: #047857;
 }
 
+.bu-status-link {
+    font-size: 0.78rem;
+    font-weight: 500;
+    color: #065f46;
+    text-decoration: underline;
+    padding: 0 0.25rem;
+}
+
+.bu-status-link:hover {
+    color: #047857;
+}
+
+/* Audit log / History tab */
+.bu-history-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.bu-history-table-link,
+.bu-history-backup-link {
+    font-size: 0.76rem;
+    font-weight: 500;
+    color: #1a56db;
+    text-decoration: none;
+}
+
+.bu-history-table-link:hover,
+.bu-history-backup-link:hover {
+    text-decoration: underline;
+}
+
+.bu-history-backup-link {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    padding: 2px 7px;
+    border-radius: 4px;
+}
+
+.bu-history-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.bu-history-item {
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    padding: 10px 12px;
+    background: #fafcff;
+}
+
+.bu-history-item-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.bu-history-meta strong {
+    font-size: 0.84rem;
+    color: var(--ink);
+}
+
+.bu-history-sub {
+    font-size: 0.74rem;
+    color: #64748b;
+    margin-top: 2px;
+}
+
+.bu-history-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.bu-history-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 600;
+}
+
+.bu-history-badge-undone {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.bu-history-badge-expired {
+    background: #f1f5f9;
+    color: #64748b;
+}
+
+.bu-history-sql-details {
+    margin-top: 7px;
+    font-size: 0.76rem;
+}
+
+.bu-history-sql-details summary {
+    cursor: pointer;
+    color: #475569;
+    font-weight: 500;
+}
+
+.bu-history-sql {
+    margin: 6px 0 0;
+    padding: 8px 10px;
+    background: #0f172a;
+    color: #e2e8f0;
+    border-radius: 5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.75rem;
+    white-space: pre-wrap;
+    overflow-x: auto;
+}
+
 .bu-status-dismiss {
     background: transparent;
     border: none;

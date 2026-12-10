@@ -599,3 +599,97 @@ async def test_multiple_plugins_with_own_parameters(db):
     assert any(
         "value2" in r.get("reason", "") for r in plugin_two_rows
     ), "Plugin two's :plugin2_param should be bound"
+
+
+def _source_plugins():
+    from datasette import hookimpl
+
+    class First:
+        @hookimpl
+        def permission_resources_sql(self, datasette, actor, action):
+            return PermissionSQL.allow(reason="from first")
+
+    class Silent:
+        @hookimpl
+        def permission_resources_sql(self, datasette, actor, action):
+            return None
+
+    class Second:
+        @hookimpl
+        async def permission_resources_sql(self, datasette, actor, action):
+            return [
+                PermissionSQL.deny(reason="from second"),
+                PermissionSQL(
+                    sql="SELECT NULL AS parent, NULL AS child, 1 AS allow, 'named' AS reason",
+                    source="chosen_by_plugin",
+                ),
+            ]
+
+    return {
+        "source_first": First(),
+        "source_silent": Silent(),
+        "source_second": Second(),
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_wrapper", (False, True))
+async def test_permission_sql_source_is_the_plugin_that_returned_it(with_wrapper):
+    # Results used to be matched to plugins by position, which went wrong
+    # because pluggy calls them in reverse and drops those returning None
+    from datasette import hookimpl
+    from datasette.utils.permissions import gather_permission_sql_from_hooks
+
+    plugins = _source_plugins()
+    wrapper_calls = []
+    if with_wrapper:
+
+        class Wrapper:
+            @hookimpl(hookwrapper=True)
+            def permission_resources_sql(self, datasette, actor, action):
+                wrapper_calls.append(action)
+                yield
+
+        plugins["source_wrapper"] = Wrapper()
+
+    ds = Datasette()
+    await ds.invoke_startup()
+    for name, plugin in plugins.items():
+        ds.pm.register(plugin, name=name)
+    try:
+        permission_sqls = await gather_permission_sql_from_hooks(
+            datasette=ds, actor=None, action="view-table", namespace_params=False
+        )
+        sources = {}
+        for permission_sql in permission_sqls:
+            reason = next(
+                (
+                    value
+                    for key, value in permission_sql.params.items()
+                    if key.startswith("reason_")
+                ),
+                None,
+            )
+            sources[reason or permission_sql.sql] = permission_sql.source
+        assert sources["from first"] == "source_first"
+        assert sources["from second"] == "source_second"
+        assert "chosen_by_plugin" in sources.values()
+        assert (
+            sources["default allow for view-table"] == "datasette.default_permissions"
+        )
+        assert "datasette.default_permissions.sqlite_statistics" in sources.values()
+        assert "source_silent" not in sources.values()
+        assert bool(wrapper_calls) is with_wrapper
+
+        # And that is what the debugging tools report
+        from datasette.utils.actions_sql import explain_permission_for_resource
+
+        explanation = await explain_permission_for_resource(
+            datasette=ds, actor=None, action="view-table", parent="db", child="t"
+        )
+        assert {
+            (rule["reason"], rule["source"]) for rule in explanation["matched_rules"]
+        } >= {("from first", "source_first"), ("from second", "source_second")}
+    finally:
+        for name in plugins:
+            ds.pm.unregister(name=name)

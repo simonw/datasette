@@ -7,6 +7,11 @@ Changelog
 Unreleased
 ----------
 
+Bug fixes
+~~~~~~~~~
+
+- Permission rules are now attributed to the plugin that returned them. ``/-/rules``, ``/-/check`` and the reasons from ``datasette.allowed_resources(include_reasons=True)`` previously named the wrong plugin as the source of most rules, usually ``datasette.default_permissions``.
+
 API explorer
 ~~~~~~~~~~~~
 

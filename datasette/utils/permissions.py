@@ -91,17 +91,14 @@ async def gather_permission_sql_from_hooks(
     if _skip_permission_checks.get():
         return SKIP_PERMISSION_CHECKS
 
-    hook_caller = pm.hook.permission_resources_sql
-    hookimpls = hook_caller.get_hookimpls()
-    hook_results = list(hook_caller(datasette=datasette, actor=actor, action=action))
-
     collected: list[PermissionSQL] = []
     prefix = _permission_sql_param_prefix(datasette, action)
     actor_json = json.dumps(actor) if actor is not None else None
     actor_id = actor.get("id") if isinstance(actor, dict) else None
 
-    for index, result in enumerate(hook_results):
-        hookimpl = hookimpls[index]
+    for hookimpl, result in _call_permission_resources_sql_hooks(
+        datasette=datasette, actor=actor, action=action
+    ):
         resolved = await await_me_maybe(result)
         default_source = _plugin_name_from_hookimpl(hookimpl)
         for permission_sql in _iter_permission_sql_from_result(resolved, action=action):
@@ -122,6 +119,51 @@ async def gather_permission_sql_from_hooks(
             collected.append(permission_sql)
 
     return collected
+
+
+def _call_permission_resources_sql_hooks(**kwargs) -> list[tuple[Any, Any]]:
+    """
+    Call every permission_resources_sql implementation, returning a list of
+    (hookimpl, result) pairs in the order pluggy calls them.
+
+    Calling the hook in the usual way returns a list of results that cannot
+    be matched to the plugins they came from: pluggy calls implementations
+    in the reverse of the order get_hookimpls() lists them, and leaves out
+    any that returned None.
+    """
+    hook_caller = pm.hook.permission_resources_sql
+    hookimpls = hook_caller.get_hookimpls()
+    if any(
+        getattr(hookimpl, "wrapper", False) or hookimpl.hookwrapper
+        for hookimpl in hookimpls
+    ):
+        # Wrappers have to go through pluggy. Call the hook once for each
+        # plugin, with the wrappers still in place around it
+        implementations = [
+            hookimpl
+            for hookimpl in hookimpls
+            if not (getattr(hookimpl, "wrapper", False) or hookimpl.hookwrapper)
+        ]
+        # One plugin can have several implementations, using specname=
+        representatives = {
+            id(hookimpl.plugin): hookimpl for hookimpl in reversed(implementations)
+        }
+        pairs = []
+        for hookimpl in representatives.values():
+            others = [
+                other.plugin
+                for other in representatives.values()
+                if other.plugin is not hookimpl.plugin
+            ]
+            subset = pm.subset_hook_caller("permission_resources_sql", others)
+            pairs.extend((hookimpl, result) for result in subset(**kwargs))
+        return pairs
+    pairs = []
+    for hookimpl in reversed(hookimpls):
+        result = hookimpl.function(*(kwargs[name] for name in hookimpl.argnames))
+        if result is not None:
+            pairs.append((hookimpl, result))
+    return pairs
 
 
 def _plugin_name_from_hookimpl(hookimpl) -> str:

@@ -280,13 +280,32 @@ async def _reference_child_key(db, table):
         if await db._cached_schema_lookup(
             ("reference_has_rowid", table), has_rowid, table
         ):
-            return (rowid,)
+            return ((rowid, None),)
 
     # WITHOUT ROWID tables have non-null primary keys. Declared keys on an
     # ordinary table may contain NULLs and are then not an identity.
     pks = await db.primary_keys(table)
     nonnull = {column.name for column in columns if column.notnull}
-    return pks if nonnull.issuperset(pks) else ()
+    if not pks or not nonnull.issuperset(pks):
+        return ()
+
+    def pk_collations(conn):
+        # A PRIMARY KEY term can override the column's declared collation.
+        for index in conn.execute(f"PRAGMA index_list({escape_sqlite(table)})"):
+            if index[3] == "pk":
+                return {
+                    term[2]: term[4]
+                    for term in conn.execute(
+                        f"PRAGMA index_xinfo({escape_sqlite(index[1])})"
+                    )
+                    if term[5]
+                }
+        return {}
+
+    collations = await db._cached_schema_lookup(
+        ("reference_pk_collations", table), pk_collations, table
+    )
+    return tuple((pk, collations.get(pk)) for pk in pks)
 
 
 async def row_reference_filter(db, parent, fk, parent_pk, parent_id, param):
@@ -316,8 +335,15 @@ async def row_reference_filter(db, parent, fk, parent_pk, parent_id, param):
         match = await parent_reference_match(
             db, parent, fk, parent_pk, parent_alias=parent_alias
         )
-        keys = ", ".join(escape_sqlite(key) for key in key_columns)
-        inner_keys = ", ".join(f"t.{escape_sqlite(key)}" for key in key_columns)
+        keys = ", ".join(
+            (
+                f"{escape_sqlite(key)} collate {escape_sqlite(collation)}"
+                if collation is not None
+                else escape_sqlite(key)
+            )
+            for key, collation in key_columns
+        )
+        inner_keys = ", ".join(f"t.{escape_sqlite(key)}" for key, _ in key_columns)
         from_tables = (
             f"from {escape_sqlite(parent)} {qualifier} "
             f"join {escape_sqlite(child)} t on {match} "

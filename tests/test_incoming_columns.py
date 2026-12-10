@@ -609,14 +609,17 @@ async def test_row_reference_links_keep_child_row_identities():
             (1, 1, null, 2, 'target', 'nullable-two'),
             (1, 1, null, 2, 'other', 'unrelated');
         create table typed_keys (
-            code, slot integer, parent_id text references parents(id), label text,
-            primary key (code, slot)
+            code collate nocase, slot integer,
+            parent_id text references parents(id), label text,
+            primary key (code collate binary, slot)
         ) without rowid;
         insert into typed_keys values
             (1, 2, 'target', 'integer'),
             (1, 3, 'other', 'different-slot'),
             ('1', 2, 'other', 'different-type'),
-            (x'01', 2, 'target', 'blob');
+            (x'01', 2, 'target', 'blob'),
+            ('a', 2, 'target', 'lowercase'),
+            ('A', 2, 'other', 'uppercase');
         create table shadowed_keys (
             rowid integer, _rowid_ integer, oid integer, code text primary key,
             parent_id text references parents(id), label text
@@ -629,7 +632,7 @@ async def test_row_reference_links_keep_child_row_identities():
         parent = await _soup(ds, "/data/parents/target")
         for table, labels in (
             ("nullable_keys", {"nullable-one", "nullable-two"}),
-            ("typed_keys", {"integer", "blob"}),
+            ("typed_keys", {"integer", "blob", "lowercase"}),
             ("shadowed_keys", {"shadowed"}),
         ):
             section = parent.select_one(f'[data-referenced-by="{table}"]')

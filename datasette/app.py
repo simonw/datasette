@@ -126,6 +126,11 @@ from .views.database import (
     QueryView,
     database_download,
 )
+from .views.bulk_update import (
+    TableBulkUpdateDistinctView,
+    TableBulkUpdateUndoView,
+    TableBulkUpdateView,
+)
 from .views.execute_write import ExecuteWriteAnalyzeView, ExecuteWriteView
 from .views.index import IndexView
 from .views.m2m_schema import M2MRelationshipsView
@@ -3302,6 +3307,18 @@ ORDER BY allowed.parent, allowed.child
         add_route(
             TableUpsertView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/upsert$",
+        )
+        add_route(
+            TableBulkUpdateView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/bulk-update$",
+        )
+        add_route(
+            TableBulkUpdateUndoView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/bulk-update/undo$",
+        )
+        add_route(
+            TableBulkUpdateDistinctView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/bulk-update/distinct$",
         )
         add_route(
             TableAlterView.as_view(self),

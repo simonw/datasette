@@ -200,6 +200,27 @@ class UpdateRowEvent(Event):
 
 
 @dataclass
+class UpdateRowsEvent(Event):
+    """
+    Event name: ``update-rows``
+
+    Multiple rows were updated in a table via bulk update.
+
+    :ivar database: The name of the database where the rows were updated.
+    :type database: str
+    :ivar table: The name of the table where the rows were updated.
+    :type table: str
+    :ivar num_rows: The number of rows that were updated.
+    :type num_rows: int
+    """
+
+    name = "update-rows"
+    database: str
+    table: str
+    num_rows: int
+
+
+@dataclass
 class RenameTableEvent(Event):
     """
     Event name: ``rename-table``
@@ -331,5 +352,6 @@ def register_events():
         InsertRowsEvent,
         UpsertRowsEvent,
         UpdateRowEvent,
+        UpdateRowsEvent,
         DeleteRowEvent,
     ]

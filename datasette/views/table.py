@@ -187,6 +187,9 @@ class TableContext(Context):
             "help": "On pages after the first (``?_next=`` is set) a dictionary with ``first_url`` (this page without ``?_next=``), ``count_before_url`` (POST to count the rows before this page), ``after_column`` and ``after_value`` (a description of the pagination cursor). ``None`` on the first page."
         }
     )
+    page_size: int = field(
+        metadata={"help": "Maximum number of rows requested for the current page."}
+    )
     filter_description_en: str = field(
         metadata={
             "help": 'Human readable description of the filters, search and ``?_where=`` clauses applied to the table, for example ``where state = "CA"``, or an empty string if there are none.'
@@ -2583,6 +2586,7 @@ async def table_view_traced(datasette, request):
             extra_wheres_for_ui=data["extra_wheres_for_ui"],
             clear_filters_url=data["clear_filters_url"],
             page_position=data["page_position"],
+            page_size=data["page_size"],
             url_csv=data["url_csv"],
             url_csv_path=data["url_csv_path"],
             url_csv_hidden_args=data["url_csv_hidden_args"],
@@ -3403,6 +3407,7 @@ async def table_view_data(
         data["page_position"] = _page_position(
             datasette, request, is_view, sort, sort_desc, pks, use_rowid
         )
+        data["page_size"] = page_size
         # if no sort specified AND table has a single primary key,
         # set sort to that so arrow is displayed
         if not sort and not sort_desc:

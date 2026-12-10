@@ -530,6 +530,10 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 
     On pages after the first (``?_next=`` is set) a dictionary with ``first_url`` (this page without ``?_next=``), ``count_before_url`` (POST to count the rows before this page), ``after_column`` and ``after_value`` (a description of the pagination cursor). ``None`` on the first page.
 
+.. template-var:: table.page_size int
+
+    Maximum number of rows requested for the current page.
+
 .. template-var:: table.primary_keys list
 
     List of primary key column names for this table, or an empty list if the table has no explicit primary key.

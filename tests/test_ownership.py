@@ -429,6 +429,67 @@ async def test_resource_with_no_ownership_row_is_not_gated(ds):
         del ds.actions["view-loose-doc"]
 
 
+async def test_case_insensitive_child(ds):
+    class CaseDocs(DocResource):
+        name = "case-doc"
+        case_insensitive_child = True
+
+    ds.actions["view-case-doc"] = Action(
+        name="view-case-doc",
+        description="View a document, ignoring the case of its name",
+        resource_class=CaseDocs,
+        owner_allowed=True,
+    )
+
+    class AllowCase:
+        __name__ = "AllowCase"
+
+        @hookimpl
+        def permission_resources_sql(self, datasette, actor, action):
+            if action == "view-case-doc":
+                return [
+                    PermissionSQL.allow(reason="anyone"),
+                    PermissionSQL(
+                        share=True,
+                        sql="""
+                            SELECT 'news' AS parent, 'OTHER' AS child,
+                              1 AS allow, 'shared' AS reason
+                            WHERE :actor_id = 'carol'
+                        """,
+                    ),
+                ]
+
+    ds.pm.register(AllowCase(), name="allow_case")
+    try:
+        # The ownership row is found whatever case the name is given in
+        for name in ("draft", "DRAFT"):
+            resource = CaseDocs("news", name)
+            assert await ds.allowed(
+                action="view-case-doc", resource=resource, actor=ALICE
+            )
+            assert not await ds.allowed(
+                action="view-case-doc", resource=resource, actor=CAROL
+            )
+            assert await ds.resource_ownership(resource) == ResourceOwnership(
+                owner_id="alice", is_private=True
+            )
+        # And so is a share
+        assert await ds.allowed(
+            action="view-case-doc", resource=CaseDocs("news", "Other"), actor=CAROL
+        )
+        assert await listed(ds, "view-case-doc", CAROL) == {
+            ("news", "public"),
+            ("news", "other"),
+        }
+        assert await listed(ds, "view-case-doc", BOB) == {
+            ("news", "public"),
+            ("news", "other"),
+        }
+    finally:
+        ds.pm.unregister(name="allow_case")
+        del ds.actions["view-case-doc"]
+
+
 async def test_include_ownership(ds):
     await share(ds, "carol", "view-doc", "news", "draft")
     page = await ds.allowed_resources("view-doc", CAROL, include_ownership=True)

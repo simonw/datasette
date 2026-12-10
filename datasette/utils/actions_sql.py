@@ -63,11 +63,15 @@ async def _ownership_sql(datasette: "Datasette", action: "Action") -> str | None
     return await action.resource_class.ownership_sql(datasette)
 
 
-def _ownership_cte_sql(ownership_sql: str, child_collation: str) -> str:
+def _ownership_cte_sql(ownership_sql: str) -> str:
     # Anything other than 0 or NULL counts as private, so that an unexpected
-    # value hides the resource instead of exposing it
+    # value hides the resource instead of exposing it.
+    # child is selected as it is, with the collation applied where it is
+    # compared in _ownership_match(). Applying it here would stop SQLite
+    # using an index on that column, which makes a listing scan every
+    # ownership row once for each resource
     return (
-        f"SELECT parent, child COLLATE {child_collation} AS child, owner_id, "
+        "SELECT parent, child, owner_id, "
         "COALESCE(is_private, 0) != 0 AS owner_private "
         f"FROM (\n{ownership_sql}\n)"
     )
@@ -86,7 +90,10 @@ def _ownership_match(action: "Action", ownership: str, parent: str, child: str) 
     """Condition matching the ownership row for one resource."""
     if action.resource_class.parent_class is None:
         return f"{ownership}.parent = {parent} AND {ownership}.child IS NULL"
-    return f"{ownership}.parent = {parent} AND {ownership}.child = {child}"
+    return (
+        f"{ownership}.parent = {parent} "
+        f"AND {ownership}.child COLLATE {_child_collation(action)} = {child}"
+    )
 
 
 def _reserved_params(actor: dict | None, action: str) -> dict:
@@ -255,7 +262,7 @@ async def _build_single_action_sql(
         if include_ownership and ownership_sql:
             cols += ", o.owner_id, COALESCE(o.owner_private, 0) AS owner_private"
             join = (
-                f" LEFT JOIN ({_ownership_cte_sql(ownership_sql, child_collation)}) o"
+                f" LEFT JOIN ({_ownership_cte_sql(ownership_sql)}) o"
                 f" ON {_ownership_match(action_obj, 'o', 'b.parent', 'b.child')}"
             )
         elif include_ownership:
@@ -314,7 +321,7 @@ async def _build_single_action_sql(
         query_parts.extend(
             [
                 "ownership AS (",
-                f"  {_ownership_cte_sql(ownership_sql, child_collation)}",
+                f"  {_ownership_cte_sql(ownership_sql)}",
                 "),",
             ]
         )
@@ -832,7 +839,7 @@ async def check_permissions_for_actions(
                 ownership_cte = ownership_ctes[ownership_sql] = f"a{i}_ownership"
                 ctes.append(
                     f"{ownership_cte} AS (\n"
-                    + _ownership_cte_sql(ownership_sql, child_collation)
+                    + _ownership_cte_sql(ownership_sql)
                     + "\n)"
                 )
             blocked = f"""EXISTS (
@@ -1162,7 +1169,7 @@ async def _explain_privacy_gate(
             f"""
             SELECT owner_id, owner_private,
               (owner_id IS NOT NULL AND owner_id = :actor_id) AS is_owner
-            FROM ({_ownership_cte_sql(ownership_sql, _child_collation(action_obj))}) o
+            FROM ({_ownership_cte_sql(ownership_sql)}) o
             WHERE {_ownership_match(action_obj, "o", ":parent", ":child")}
             LIMIT 1
             """,

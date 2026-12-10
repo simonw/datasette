@@ -2319,3 +2319,37 @@ async def test_hook_register_column_types():
     assert "email" in ds._column_types
     assert "json" in ds._column_types
     assert "nonexistent" not in ds._column_types
+
+
+async def test_hook_register_value_converters():
+    from datasette.value_converters import ValueConverter
+
+    class DoubleConverter(ValueConverter):
+        name = "test_double_str"
+        label = "Double string"
+
+        def convert(self, value, options):
+            return f"{value}{value}"
+
+    class Plugin:
+        __name__ = "test_value_converter_plugin"
+
+        @hookimpl
+        def register_value_converters(self, datasette):
+            return [DoubleConverter()]
+
+    ds = Datasette()
+    # Core built-in converters should be registered
+    converters = ds.get_value_converters()
+    assert "normalize_date" in converters
+    assert "trim" in converters
+    assert "test_double_str" not in converters
+
+    plugin = Plugin()
+    pm.register(plugin, name="test_value_converter_plugin")
+    try:
+        converters = ds.get_value_converters()
+        assert "test_double_str" in converters
+        assert converters["test_double_str"].convert("ab", {}) == "abab"
+    finally:
+        pm.unregister(plugin)

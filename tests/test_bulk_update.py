@@ -877,3 +877,402 @@ async def test_lifo_undo_stack_preview_and_toolbar_button():
     assert 'data-table-action="bulk-undo" hidden' in html2.text
 
 
+@pytest.mark.asyncio
+async def test_bulk_update_not_duplicated_in_table_actions_menu():
+    ds, _ = await _make_ds(db_name="shop_menu")
+    html = await ds.client.get("/shop_menu/products", actor={"id": "root"})
+    assert html.status_code == 200
+    # Visible toolbar buttons exist
+    assert 'data-table-action="bulk-update"' in html.text
+    assert 'data-table-action="bulk-delete"' in html.text
+    # Redundant Table actions menu entries were removed
+    assert "Bulk update rows" not in html.text
+    assert "Bulk delete rows" not in html.text
+
+
+@pytest.mark.asyncio
+async def test_normalize_date_converter_modes_and_error_handling():
+    ds = Datasette()
+    ds.root_enabled = True
+    db = ds.add_memory_database("dates_db")
+    await db.execute_write("DROP TABLE IF EXISTS events")
+    await db.execute_write(f'DROP TABLE IF EXISTS "{AUDIT_LOG_TABLE}"')
+    await db.execute_write(
+        "CREATE TABLE events (id INTEGER PRIMARY KEY, raw_date TEXT)"
+    )
+    await db.execute_write(
+        """
+        INSERT INTO events (id, raw_date) VALUES
+            (1, 'March 15, 2024'),
+            (2, '2024/03/15 14:30'),
+            (3, '2024-03-15 00:00:00'),
+            (4, '05/04/2024'),
+            (5, 'TBD'),
+            (6, NULL)
+        """
+    )
+
+    # Dry run in auto mode with on_error='keep'
+    dry = await ds.client.post(
+        "/dates_db/events/-/bulk-update",
+        json={
+            "dry_run": True,
+            "scope": {"mode": "all"},
+            "changed_only": False,
+            "operations": [
+                {
+                    "column": "raw_date",
+                    "op": "convert",
+                    "converter": "normalize_date",
+                    "options": {"mode": "auto", "dayfirst": False, "fuzzy": False},
+                    "on_error": "keep",
+                }
+            ],
+        },
+        actor={"id": "root"},
+    )
+    assert dry.status_code == 200, dry.text
+    d = dry.json()
+    by_pk = {r["pk_display"]: r["cells"]["raw_date"] for r in d["preview_rows"]}
+    assert by_pk["1"]["new"] == "2024-03-15"
+    assert by_pk["2"]["new"] == "2024-03-15 14:30:00"
+    # Explicit midnight still detected as having a time component
+    assert by_pk["3"]["new"] == "2024-03-15 00:00:00"
+    assert by_pk["4"]["new"] == "2024-05-04"
+    assert by_pk["5"]["new"] == "TBD"
+    assert by_pk["5"]["changed"] is False
+    assert by_pk["6"]["new"] is None
+    assert len(d["conversion_errors"]) == 1
+    assert d["conversion_errors"][0]["count"] == 1
+    assert d["conversion_errors"][0]["samples"][0]["value"] == "TBD"
+    assert "-- Python converter:" in d["sql"]
+
+    # Dayfirst=True parses 05/04/2024 as 2024-04-05
+    dry_df = await ds.client.post(
+        "/dates_db/events/-/bulk-update",
+        json={
+            "dry_run": True,
+            "scope": {"mode": "pks", "pks": ["4"]},
+            "operations": [
+                {
+                    "column": "raw_date",
+                    "op": "convert",
+                    "converter": "normalize_date",
+                    "options": {"mode": "date", "dayfirst": True},
+                    "on_error": "keep",
+                }
+            ],
+        },
+        actor={"id": "root"},
+    )
+    assert dry_df.status_code == 200, dry_df.text
+    assert dry_df.json()["preview_rows"][0]["cells"]["raw_date"]["new"] == "2024-04-05"
+
+    # Datetime mode forces YYYY-MM-DD HH:MM:SS even for date-only input
+    dry_dt = await ds.client.post(
+        "/dates_db/events/-/bulk-update",
+        json={
+            "dry_run": True,
+            "scope": {"mode": "pks", "pks": ["1"]},
+            "operations": [
+                {
+                    "column": "raw_date",
+                    "op": "convert",
+                    "converter": "normalize_date",
+                    "options": {"mode": "datetime"},
+                    "on_error": "keep",
+                }
+            ],
+        },
+        actor={"id": "root"},
+    )
+    assert dry_dt.status_code == 200, dry_dt.text
+    assert (
+        dry_dt.json()["preview_rows"][0]["cells"]["raw_date"]["new"]
+        == "2024-03-15 00:00:00"
+    )
+
+    # on_error='null' converts 'TBD' to NULL
+    dry_null = await ds.client.post(
+        "/dates_db/events/-/bulk-update",
+        json={
+            "dry_run": True,
+            "scope": {"mode": "pks", "pks": ["5"]},
+            "operations": [
+                {
+                    "column": "raw_date",
+                    "op": "convert",
+                    "converter": "normalize_date",
+                    "options": {"mode": "auto"},
+                    "on_error": "null",
+                }
+            ],
+        },
+        actor={"id": "root"},
+    )
+    assert dry_null.status_code == 200, dry_null.text
+    assert dry_null.json()["preview_rows"][0]["cells"]["raw_date"]["new"] is None
+
+    # on_error='fail' blocks execution and rolls back cleanly with detailed error
+    fail_exec = await ds.client.post(
+        "/dates_db/events/-/bulk-update",
+        json={
+            "dry_run": False,
+            "scope": {"mode": "all"},
+            "confirm_all_rows": True,
+            "operations": [
+                {
+                    "column": "raw_date",
+                    "op": "convert",
+                    "converter": "normalize_date",
+                    "options": {"mode": "auto"},
+                    "on_error": "fail",
+                }
+            ],
+        },
+        actor={"id": "root"},
+    )
+    assert fail_exec.status_code == 400
+    assert "TBD" in fail_exec.json()["errors"][0]
+    # Table remains untouched
+    assert (
+        await db.execute("SELECT raw_date FROM events WHERE id = 1")
+    ).single_value() == "March 15, 2024"
+
+    # Execute with on_error='keep', then verify undo restores original values
+    ok_exec = await ds.client.post(
+        "/dates_db/events/-/bulk-update",
+        json={
+            "dry_run": False,
+            "scope": {"mode": "all"},
+            "confirm_all_rows": True,
+            "operations": [
+                {
+                    "column": "raw_date",
+                    "op": "convert",
+                    "converter": "normalize_date",
+                    "options": {"mode": "auto"},
+                    "on_error": "keep",
+                }
+            ],
+        },
+        actor={"id": "root"},
+    )
+    assert ok_exec.status_code == 200, ok_exec.text
+    assert ok_exec.json()["updated"] == 3  # ids 1, 2, 4 changed (3 already matched)
+    rows_after = dict(
+        (await db.execute("SELECT id, raw_date FROM events ORDER BY id")).rows
+    )
+    assert rows_after == {
+        1: "2024-03-15",
+        2: "2024-03-15 14:30:00",
+        3: "2024-03-15 00:00:00",
+        4: "2024-05-04",
+        5: "TBD",
+        6: None,
+    }
+
+    undo = await ds.client.post(
+        "/dates_db/events/-/bulk-update/undo",
+        json={"log_id": ok_exec.json()["log_id"]},
+        actor={"id": "root"},
+    )
+    assert undo.status_code == 200, undo.text
+    assert (
+        await db.execute("SELECT raw_date FROM events WHERE id = 1")
+    ).single_value() == "March 15, 2024"
+
+
+@pytest.mark.asyncio
+async def test_builtin_value_converters():
+    ds = Datasette()
+    ds.root_enabled = True
+    db = ds.add_memory_database("conv_db")
+    await db.execute_write("DROP TABLE IF EXISTS items")
+    await db.execute_write(
+        """
+        CREATE TABLE items (
+            id INTEGER PRIMARY KEY,
+            ts TEXT,
+            title TEXT,
+            html_col TEXT,
+            empty_col TEXT,
+            price_text TEXT,
+            flag TEXT,
+            tags TEXT,
+            payload TEXT,
+            link TEXT
+        )
+        """
+    )
+    await db.execute_write(
+        """
+        INSERT INTO items VALUES (
+            1,
+            '1700000000',
+            '  hello   café\tWORLD  ',
+            '<p>Hello &amp; <b>world</b></p>',
+            '   ',
+            '$1,234.50',
+            'Yes',
+            'python, sqlite, , datasette',
+            '{"b": 1, "a": 2}',
+            'https://www.Example.com/post?id=42&utm_source=x&fbclid=abc#frag'
+        )
+        """
+    )
+
+    async def preview(col, converter, options=None):
+        resp = await ds.client.post(
+            "/conv_db/items/-/bulk-update",
+            json={
+                "dry_run": True,
+                "scope": {"mode": "pks", "pks": ["1"]},
+                "changed_only": False,
+                "operations": [
+                    {
+                        "column": col,
+                        "op": "convert",
+                        "converter": converter,
+                        "options": options or {},
+                    }
+                ],
+            },
+            actor={"id": "root"},
+        )
+        assert resp.status_code == 200, resp.text
+        return resp.json()["preview_rows"][0]["cells"][col]["new"]
+
+    assert await preview("ts", "unix_timestamp", {"mode": "datetime"}) == "2023-11-14 22:13:20"
+    assert await preview("ts", "unix_timestamp", {"mode": "date"}) == "2023-11-14"
+    assert await preview("title", "trim", {"side": "both"}) == "hello   café\tWORLD"
+    assert await preview("title", "collapse_whitespace") == "hello café WORLD"
+    assert await preview("title", "title_case") == "  Hello   Café\tWorld  "
+    assert await preview("title", "slugify") == "hello-cafe-world"
+    assert (
+        await preview(
+            "title",
+            "regex_replace",
+            {"pattern": r"\s+", "replacement": "_", "ignore_case": False},
+        )
+        == "_hello_café_WORLD_"
+    )
+    assert await preview("html_col", "strip_html") == "Hello & world"
+    assert await preview("empty_col", "empty_to_null") is None
+    assert await preview("price_text", "parse_number") == 1234.5
+    assert await preview("flag", "parse_boolean") == 1
+    assert (
+        await preview("tags", "split_to_json_array", {"delimiter": ","})
+        == '["python", "sqlite", "datasette"]'
+    )
+    assert (
+        await preview("payload", "format_json", {"style": "compact"})
+        == '{"b":1,"a":2}'
+    )
+    assert (
+        await preview("link", "extract_domain", {"strip_www": True}) == "example.com"
+    )
+    assert (
+        await preview("link", "clean_url", {"strip_tracking": True})
+        == "https://www.example.com/post?id=42#frag"
+    )
+
+
+@pytest.mark.asyncio
+async def test_custom_plugin_register_value_converters_hook():
+    from datasette import hookimpl
+    from datasette.plugins import pm
+    from datasette.value_converters import ConverterOption, ValueConverter
+
+    class ReverseTextConverter(ValueConverter):
+        name = "test_reverse_text"
+        label = "Reverse text"
+        description = "Reverse characters in a string."
+        category = "Custom plugin"
+        options = (
+            ConverterOption(
+                name="suffix",
+                label="Append suffix",
+                type="text",
+                default="",
+            ),
+        )
+
+        def convert(self, value, options):
+            return str(value)[::-1] + options["suffix"]
+
+    class CustomConverterPlugin:
+        __name__ = "custom_converter_test_plugin"
+
+        @hookimpl
+        def register_value_converters(self, datasette):
+            return [ReverseTextConverter()]
+
+    plugin = CustomConverterPlugin()
+    pm.register(plugin, name="custom_converter_test_plugin")
+    try:
+        ds, db = await _make_ds(db_name="shop_plugin_conv")
+        assert "test_reverse_text" in ds.get_value_converters()
+
+        # Exposed in table page UI metadata
+        html = await ds.client.get("/shop_plugin_conv/products", actor={"id": "root"})
+        assert html.status_code == 200
+        assert "test_reverse_text" in html.text
+        assert "Custom plugin" in html.text
+
+        # Executes cleanly in bulk update + undo
+        resp = await ds.client.post(
+            "/shop_plugin_conv/products/-/bulk-update",
+            json={
+                "dry_run": False,
+                "scope": {"mode": "pks", "pks": ["2"]},
+                "operations": [
+                    {
+                        "column": "name",
+                        "op": "convert",
+                        "converter": "test_reverse_text",
+                        "options": {"suffix": "!"},
+                    }
+                ],
+            },
+            actor={"id": "root"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert (
+            await db.execute("SELECT name FROM products WHERE id = 2")
+        ).single_value() == "norpA!"
+
+        undo = await ds.client.post(
+            "/shop_plugin_conv/products/-/bulk-update/undo",
+            json={"log_id": resp.json()["log_id"]},
+            actor={"id": "root"},
+        )
+        assert undo.status_code == 200
+        assert (
+            await db.execute("SELECT name FROM products WHERE id = 2")
+        ).single_value() == "Apron"
+    finally:
+        pm.unregister(plugin)
+
+
+@pytest.mark.asyncio
+async def test_undo_delete_sets_flash_message_when_requested():
+    ds, _ = await _make_ds(db_name="shop_flash")
+    del_resp = await ds.client.post(
+        "/shop_flash/products/-/bulk-delete",
+        json={"dry_run": False, "scope": {"mode": "pks", "pks": ["1"]}},
+        actor={"id": "root"},
+    )
+    assert del_resp.status_code == 200
+    log_id = del_resp.json()["log_id"]
+
+    undo_resp = await ds.client.post(
+        "/shop_flash/products/-/bulk-delete/undo",
+        json={"log_id": log_id, "flash": True},
+        actor={"id": "root"},
+    )
+    assert undo_resp.status_code == 200, undo_resp.text
+    assert "ds_messages" in undo_resp.cookies
+
+
+

@@ -696,6 +696,10 @@ async def _table_bulk_update_ui(
         actor=request.actor,
     )
     table_url = datasette.urls.table(database_name, table_name)
+    converters = [
+        converter.to_metadata()
+        for converter in datasette.get_value_converters().values()
+    ]
     return {
         "path": f"{table_url}/-/bulk-update",
         "undoPath": f"{table_url}/-/bulk-update/undo",
@@ -706,6 +710,7 @@ async def _table_bulk_update_ui(
         "primaryKeys": pks,
         "columns": editable_columns,
         "allColumns": all_columns,
+        "converters": converters,
         "canSql": can_sql,
         "hasFilters": bool(has_filters),
         "filterDescription": filter_description or "",

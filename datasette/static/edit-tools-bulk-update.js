@@ -125,7 +125,7 @@
     return wrap;
   }
 
-  function renderCellDiff(cell, opType) {
+  function renderCellDiff(cell, opInfo) {
     if (!cell.changed) {
       var unchanged = _E("div", { class: "bu-cell-unchanged" });
       unchanged.appendChild(renderValueBadge(cell.old));
@@ -133,15 +133,24 @@
     }
     var oldStr = valueDisplayText(cell.old);
     var newStr = valueDisplayText(cell.new);
+    var opType = typeof opInfo === "string" ? opInfo : opInfo && opInfo.op;
+    var convName = opInfo && typeof opInfo === "object" ? opInfo.converter : null;
+    var useInlineDiff =
+      opType === "find_replace" ||
+      opType === "trim" ||
+      opType === "prefix" ||
+      opType === "suffix" ||
+      (opType === "convert" &&
+        (convName === "trim" ||
+          convName === "collapse_whitespace" ||
+          convName === "regex_replace" ||
+          convName === "strip_html"));
     if (
       oldStr !== null &&
       newStr !== null &&
       oldStr.length <= 240 &&
       newStr.length <= 240 &&
-      (opType === "find_replace" ||
-        opType === "trim" ||
-        opType === "prefix" ||
-        opType === "suffix")
+      useInlineDiff
     ) {
       return renderHighlightedStringDiff(oldStr, newStr);
     }
@@ -476,6 +485,20 @@
     });
   }
 
+  function converterByName(config, name) {
+    return ((config && config.converters) || []).find(function (c) {
+      return c.name === name;
+    });
+  }
+
+  function defaultConverterOptions(conv) {
+    var opts = {};
+    ((conv && conv.options) || []).forEach(function (optDef) {
+      opts[optDef.name] = optDef.default;
+    });
+    return opts;
+  }
+
   function defaultOpForColumn(col) {
     return {
       id: nextOpId++,
@@ -492,6 +515,9 @@
       source_column: "",
       template: "",
       expression: "",
+      converter: "",
+      converterOptions: {},
+      on_error: "keep",
       // Map distinct values state
       distinctLoaded: false,
       distinctLoading: false,
@@ -608,6 +634,29 @@
         mapPayload.else_value = op.else_value || "";
       }
       return mapPayload;
+    }
+    if (op.op === "convert") {
+      var conv = converterByName(config, op.converter);
+      if (!conv) {
+        return { _incomplete: "Choose a conversion function for " + op.column };
+      }
+      var convOpts = Object.assign(
+        defaultConverterOptions(conv),
+        op.converterOptions || {},
+      );
+      if (conv.name === "regex_replace" && !String(convOpts.pattern || "")) {
+        return { _incomplete: "Enter a regex pattern for " + op.column };
+      }
+      if (conv.name === "split_to_json_array" && !String(convOpts.delimiter || "")) {
+        return { _incomplete: "Enter a delimiter for " + op.column };
+      }
+      return {
+        column: op.column,
+        op: "convert",
+        converter: conv.name,
+        options: convOpts,
+        on_error: op.on_error || "keep",
+      };
     }
     if (op.op === "sql") {
       if (!String(op.expression || "").trim()) {
@@ -779,7 +828,7 @@
         <div class="bu-builder-pane">
           <div class="bu-pane-header">
             <h3 class="bu-pane-title">Changes to apply</h3>
-            <button type="button" class="bu-add-op-btn">+ Add column</button>
+            <button type="button" class="bu-add-op-btn">+ Add another</button>
           </div>
           <div class="bu-op-list"></div>
           <p class="bu-builder-error" role="alert" hidden></p>
@@ -1063,7 +1112,10 @@
                     "Content-Type": "application/json",
                     Accept: "application/json",
                   },
-                  body: JSON.stringify({ log_id: entry.id }),
+                  body: JSON.stringify({
+                    log_id: entry.id,
+                    flash: action === "delete",
+                  }),
                 });
                 var undoData = await resp.json().catch(function () {
                   return null;
@@ -1071,9 +1123,11 @@
                 if (!resp.ok || !undoData || undoData.ok === false) {
                   throw rowMutationRequestError(resp, undoData);
                 }
-                await refreshTableInPlace(
-                  action === "delete" ? [] : undoData.columns || entry.columns,
-                );
+                if (action === "delete") {
+                  location.reload();
+                  return;
+                }
+                await refreshTableInPlace(undoData.columns || entry.columns);
                 syncToolbarUndoButton(undoData.next_undo || null);
                 if (onUndone) {
                   await onUndone();
@@ -1264,6 +1318,34 @@
   }
 
   function buildOpSelect(state, op, col) {
+    var converters = (state.config && state.config.converters) || [];
+    var convByCategory = {};
+    var categoryOrder = [];
+    converters.forEach(function (c) {
+      var cat = c.category || "Convert";
+      if (!convByCategory[cat]) {
+        convByCategory[cat] = [];
+        categoryOrder.push(cat);
+      }
+      convByCategory[cat].push(["conv:" + c.name, c.label]);
+    });
+
+    var usedCategories = new Set();
+    function takeCategory(name) {
+      usedCategories.add(name);
+      return convByCategory[name] || [];
+    }
+
+    var textItems = [
+      ["find_replace", "Find & replace"],
+      ["prefix", "Add prefix"],
+      ["suffix", "Add suffix"],
+    ].concat(takeCategory("Text"));
+
+    var numberItems = [["math", "Math (+, −, ×, ÷, %, round)"]].concat(
+      takeCategory("Numbers & nulls"),
+    );
+
     var groups = [
       {
         label: "Values",
@@ -1274,20 +1356,34 @@
         ],
       },
       {
-        label: "Text",
-        items: [
-          ["find_replace", "Find & replace"],
-          ["trim", "Trim whitespace"],
-          ["lower", "Convert to lowercase"],
-          ["upper", "Convert to UPPERCASE"],
-          ["prefix", "Add prefix"],
-          ["suffix", "Add suffix"],
-        ],
+        label: "Dates & times",
+        items: takeCategory("Dates & times"),
       },
       {
-        label: "Numbers",
-        items: [["math", "Math (+, −, ×, ÷, %, round)"]],
+        label: "Text",
+        items: textItems,
       },
+      {
+        label: "Numbers & nulls",
+        items: numberItems,
+      },
+      {
+        label: "JSON & web",
+        items: takeCategory("JSON & web"),
+      },
+    ];
+
+    // Append any custom converter categories registered by plugins
+    categoryOrder.forEach(function (cat) {
+      if (!usedCategories.has(cat)) {
+        groups.push({
+          label: cat,
+          items: convByCategory[cat],
+        });
+      }
+    });
+
+    groups.push(
       {
         label: "Data cleanup",
         items: [["map_values", "Map distinct values…"]],
@@ -1299,7 +1395,7 @@
           ["template", "Combine columns (template)"],
         ],
       },
-    ];
+    );
     if (state.config.canSql) {
       groups.push({
         label: "Advanced",
@@ -1307,14 +1403,28 @@
       });
     }
 
+    var currentVal =
+      op.op === "convert" ? "conv:" + (op.converter || "") : op.op;
+
     var select = _E("select", {
       class: "bu-op-select",
       attrs: { "aria-label": "Operation for " + op.column },
       on: {
         change: function () {
-          op.op = select.value;
-          if (op.op === "map_values" && !op.distinctLoaded && !op.distinctLoading) {
-            loadDistinctValuesForOp(state, op);
+          var val = select.value;
+          if (val.indexOf("conv:") === 0) {
+            var convName = val.slice(5);
+            var conv = converterByName(state.config, convName);
+            op.op = "convert";
+            op.converter = convName;
+            op.converterOptions = defaultConverterOptions(conv);
+            op.on_error = op.on_error || "keep";
+          } else {
+            op.op = val;
+            op.converter = "";
+            if (op.op === "map_values" && !op.distinctLoaded && !op.distinctLoading) {
+              loadDistinctValuesForOp(state, op);
+            }
           }
           renderOperations(state);
           schedulePreview(state, true);
@@ -1323,10 +1433,13 @@
     });
 
     groups.forEach(function (group) {
+      if (!group.items || !group.items.length) {
+        return;
+      }
       var optgroup = _E("optgroup", { attrs: { label: group.label } });
       group.items.forEach(function (pair) {
         var opt = _E("option", { value: pair[0], text: pair[1] });
-        if (pair[0] === op.op) {
+        if (pair[0] === currentVal) {
           opt.selected = true;
         }
         optgroup.appendChild(opt);
@@ -1640,6 +1753,128 @@
 
     if (op.op === "map_values") {
       return renderMapValuesControl(state, op, col);
+    }
+
+    if (op.op === "convert") {
+      var conv = converterByName(config, op.converter);
+      if (!conv) {
+        container.appendChild(
+          _E("p", {
+            class: "bu-op-note bu-op-note-danger",
+            text: "Unknown conversion function.",
+          }),
+        );
+        return container;
+      }
+      if (!op.converterOptions) {
+        op.converterOptions = defaultConverterOptions(conv);
+      }
+      if (conv.description) {
+        container.appendChild(
+          _E("p", { class: "bu-op-note", text: conv.description }),
+        );
+      }
+      (conv.options || []).forEach(function (optDef) {
+        var currentVal =
+          optDef.name in op.converterOptions
+            ? op.converterOptions[optDef.name]
+            : optDef.default;
+        if (optDef.type === "checkbox") {
+          var cb = _E("input", {
+            type: "checkbox",
+            checked: !!currentVal,
+            on: {
+              change: function () {
+                op.converterOptions[optDef.name] = cb.checked;
+                schedulePreview(state, true);
+              },
+            },
+          });
+          container.appendChild(
+            _E("label", { class: "bu-inline-check" }, cb, " " + optDef.label),
+          );
+        } else if (optDef.type === "select") {
+          var field = _E("div", { class: "bu-conv-field" });
+          var selectEl = _E("select", {
+            class: "bu-input",
+            attrs: { "aria-label": optDef.label + " for " + col.name },
+            on: {
+              change: function () {
+                op.converterOptions[optDef.name] = selectEl.value;
+                schedulePreview(state, true);
+              },
+            },
+          });
+          (optDef.choices || []).forEach(function (choice) {
+            var optEl = _E("option", { value: choice[0], text: choice[1] });
+            if (choice[0] === currentVal) {
+              optEl.selected = true;
+            }
+            selectEl.appendChild(optEl);
+          });
+          field.appendChild(
+            _E("label", { class: "bu-conv-label", text: optDef.label }),
+          );
+          field.appendChild(selectEl);
+          container.appendChild(field);
+        } else {
+          var textField = _E("div", { class: "bu-conv-field" });
+          var inp = _E("input", {
+            type: "text",
+            class: "bu-input",
+            value: currentVal === null || typeof currentVal === "undefined" ? "" : String(currentVal),
+            placeholder: optDef.placeholder || "",
+            attrs: { "aria-label": optDef.label + " for " + col.name },
+            on: {
+              input: function () {
+                op.converterOptions[optDef.name] = inp.value;
+                schedulePreview(state);
+              },
+            },
+          });
+          textField.appendChild(
+            _E("label", { class: "bu-conv-label", text: optDef.label }),
+          );
+          textField.appendChild(inp);
+          container.appendChild(textField);
+        }
+        if (optDef.help) {
+          container.appendChild(
+            _E("p", { class: "bu-op-note", text: optDef.help }),
+          );
+        }
+      });
+
+      if (conv.uses_python) {
+        var errField = _E("div", { class: "bu-conv-field bu-conv-on-error-field" });
+        var errSelect = _E("select", {
+          class: "bu-input bu-conv-on-error",
+          attrs: { "aria-label": "On conversion error for " + col.name },
+          on: {
+            change: function () {
+              op.on_error = errSelect.value;
+              schedulePreview(state, true);
+            },
+          },
+        });
+        [
+          ["keep", "Keep original value"],
+          ["null", "Set to NULL"],
+          ["fail", "Block update on error"],
+        ].forEach(function (pair) {
+          var optEl = _E("option", { value: pair[0], text: pair[1] });
+          if (pair[0] === (op.on_error || "keep")) {
+            optEl.selected = true;
+          }
+          errSelect.appendChild(optEl);
+        });
+        errField.appendChild(
+          _E("label", { class: "bu-conv-label", text: "On conversion error" }),
+        );
+        errField.appendChild(errSelect);
+        container.appendChild(errField);
+      }
+      return container;
     }
 
     if (op.op === "sql") {
@@ -2145,6 +2380,51 @@
         _E("div", { class: "bu-alert bu-alert-error", text: errText }),
       );
     });
+    (data.conversion_errors || []).forEach(function (ce) {
+      var sampleVals = (ce.samples || [])
+        .slice(0, 3)
+        .map(function (s) {
+          return JSON.stringify(s.value);
+        })
+        .join(", ");
+      var sampleNote = sampleVals ? " (e.g. " + sampleVals + ")" : "";
+      if (ce.on_error === "fail") {
+        alerts.appendChild(
+          _E("div", {
+            class: "bu-alert bu-alert-error",
+            text:
+              pluralize(ce.count, "value") +
+              " in " +
+              ce.column +
+              " could not be converted by " +
+              ce.label +
+              sampleNote +
+              ' — fix values or change "On conversion error" to continue.',
+          }),
+        );
+      } else {
+        var policyText =
+          ce.on_error === "null"
+            ? "will be set to NULL"
+            : "keeping original values";
+        alerts.appendChild(
+          _E("div", {
+            class: "bu-alert bu-alert-warn",
+            text:
+              pluralize(ce.count, "value") +
+              " in " +
+              ce.column +
+              " could not be converted by " +
+              ce.label +
+              " (" +
+              policyText +
+              ")" +
+              sampleNote +
+              ".",
+          }),
+        );
+      }
+    });
     (data.warnings || []).forEach(function (w) {
       alerts.appendChild(
         _E("div", { class: "bu-alert bu-alert-warn", text: w }),
@@ -2155,9 +2435,9 @@
     var diffPanel = state.diffPanel;
     diffPanel.textContent = "";
 
-    var opTypeByCol = {};
+    var opByCol = {};
     state.operations.forEach(function (o) {
-      opTypeByCol[o.column] = o.op;
+      opByCol[o.column] = o;
     });
 
     if (!data.preview_rows || !data.preview_rows.length) {
@@ -2192,7 +2472,7 @@
         data.columns.forEach(function (col) {
           var cell = row.cells[col];
           var td = _E("td", { class: cell.changed ? "is-cell-changed" : "" });
-          td.appendChild(renderCellDiff(cell, opTypeByCol[col]));
+          td.appendChild(renderCellDiff(cell, opByCol[col]));
           tr.appendChild(td);
         });
         tbody.appendChild(tr);
@@ -2309,9 +2589,13 @@
       state.submitBtn.textContent = "Update rows";
       return;
     }
+    var hasConversionBlocker = (data.conversion_errors || []).some(function (ce) {
+      return ce.on_error === "fail" && ce.count > 0;
+    });
     var hasBlockers =
       (data.null_violations && data.null_violations.length > 0) ||
-      (data.column_type_errors && data.column_type_errors.length > 0);
+      (data.column_type_errors && data.column_type_errors.length > 0) ||
+      hasConversionBlocker;
     var needsConfirm = !!(data.is_unfiltered && data.changed_count > 0);
     var confirmed = !needsConfirm || state.confirmAllCheckbox.checked;
 
@@ -3146,7 +3430,7 @@
                   "Content-Type": "application/json",
                   Accept: "application/json",
                 },
-                body: JSON.stringify({ log_id: result.log_id }),
+                body: JSON.stringify({ log_id: result.log_id, flash: true }),
               });
               var undoData = await resp.json().catch(function () {
                 return null;
@@ -3154,19 +3438,8 @@
               if (!resp.ok || !undoData || undoData.ok === false) {
                 throw rowMutationRequestError(resp, undoData);
               }
-              await refreshTableInPlace([]);
-              syncToolbarUndoButton(undoData.next_undo || null);
-              msgEl.textContent =
-                "Undid bulk delete — restored " +
-                pluralize(undoData.restored, "row") +
-                (undoData.missing
-                  ? " (" + pluralize(undoData.missing, "row") + " skipped due to key conflict)"
-                  : "") +
-                ".";
-              undoBtn.remove();
-              if (backupLink) {
-                backupLink.remove();
-              }
+              location.reload();
+              return;
             } catch (err) {
               undoBtn.disabled = false;
               undoBtn.textContent = "Undo delete";
@@ -3669,7 +3942,10 @@
           "Content-Type": "application/json",
           Accept: "application/json",
         },
-        body: JSON.stringify({ log_id: entry.id }),
+        body: JSON.stringify({
+          log_id: entry.id,
+          flash: entry.action === "delete",
+        }),
       });
       var undoData = await resp.json().catch(function () {
         return null;
@@ -3678,14 +3954,17 @@
         throw rowMutationRequestError(resp, undoData);
       }
 
+      if (entry.action === "delete") {
+        location.reload();
+        return;
+      }
+
       columnSuggestionsCache = {};
       state.isSubmitting = false;
       state.modal.busy = false;
       state.modal.close({ restoreFocus: false });
 
-      await refreshTableInPlace(
-        entry.action === "delete" ? [] : undoData.columns || entry.columns || [],
-      );
+      await refreshTableInPlace(undoData.columns || entry.columns || []);
       syncToolbarUndoButton(undoData.next_undo || null);
 
       var banner = document.querySelector(".bu-status-banner");

@@ -10413,6 +10413,23 @@ dialog.bulk-update-dialog {
     cursor: pointer;
 }
 
+.bu-conv-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.bu-conv-label {
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: #475569;
+}
+
+.bu-conv-on-error-field {
+    padding-top: 4px;
+    border-top: 1px dashed #e2e8f0;
+}
+
 /* Segmented pills */
 .bu-segmented {
     display: inline-flex;

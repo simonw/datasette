@@ -1532,6 +1532,18 @@ class Datasette:
             return None
         return ct_cls(config=json.loads(config) if config else None)
 
+    def get_value_converters(self) -> dict:
+        """Return {converter_name: ValueConverter instance} from all
+        register_value_converters plugins."""
+        converters = {}
+        for hook in pm.hook.register_value_converters(datasette=self):
+            if not hook:
+                continue
+            for item in hook:
+                instance = item() if isinstance(item, type) else item
+                converters[instance.name] = instance
+        return converters
+
     async def get_column_types(self, database: str, resource: str) -> dict:
         """
         Return {column_name: ColumnType instance (with config)}

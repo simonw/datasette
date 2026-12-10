@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime
 import json
 import math
@@ -489,11 +490,106 @@ def _compile_template(
 
 
 @dataclass
+class _PythonConverterBinding:
+    fn_name: str
+    check_fn_name: str
+    column: str
+    converter_name: str
+    converter_label: str
+    options: dict
+    on_error: str
+    raw_fn: object
+    handle_null: bool
+    comment: str
+
+
+@contextlib.contextmanager
+def _with_python_converters(
+    conn,
+    bindings: list[_PythonConverterBinding],
+    *,
+    dry_run: bool,
+):
+    """Temporarily register Python converter SQLite UDFs on ``conn`` and
+    return per-binding error tracking dicts, always unregistering on exit."""
+    error_trackers: dict[str, dict] = {}
+    registered_names: list[str] = []
+    fatal_error: list[str | None] = [None]
+
+    def _make_udf(binding: _PythonConverterBinding, tracker: dict):
+        raw_fn = binding.raw_fn
+        handle_null = binding.handle_null
+        on_error = binding.on_error
+
+        def _udf(value):
+            if value is None and not handle_null:
+                return None
+            try:
+                return raw_fn(value)
+            except Exception as e:  # noqa: BLE001
+                if not dry_run and on_error == "fail":
+                    msg = (
+                        f"{binding.column} ({binding.converter_label}): "
+                        f"could not convert {value!r}: {e}"
+                    )
+                    if fatal_error[0] is None:
+                        fatal_error[0] = msg
+                    return value
+                if on_error == "null":
+                    return None
+                return value
+
+        def _check(value):
+            if value is None and not handle_null:
+                return 0
+            try:
+                raw_fn(value)
+                return 0
+            except Exception as e:  # noqa: BLE001
+                tracker["count"] += 1
+                if len(tracker["samples"]) < 5:
+                    tracker["samples"].append(
+                        {"value": value, "error": str(e)}
+                    )
+                return 1
+
+        return _udf, _check
+
+    try:
+        for binding in bindings:
+            tracker = {
+                "column": binding.column,
+                "converter": binding.converter_name,
+                "label": binding.converter_label,
+                "on_error": binding.on_error,
+                "count": 0,
+                "samples": [],
+            }
+            error_trackers[binding.fn_name] = tracker
+            udf_fn, check_fn = _make_udf(binding, tracker)
+            conn.create_function(binding.fn_name, 1, udf_fn)
+            registered_names.append(binding.fn_name)
+            if dry_run:
+                conn.create_function(binding.check_fn_name, 1, check_fn)
+                registered_names.append(binding.check_fn_name)
+        yield error_trackers
+        if not dry_run and fatal_error[0] is not None:
+            raise BulkUpdateError(fatal_error[0], status=400)
+    finally:
+        for name in registered_names:
+            try:
+                conn.create_function(name, 1, None)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+@dataclass
 class _CompiledOp:
     column: str
     op: str
     expr_sql: str
     uses_custom_sql: bool = False
+    python_binding: _PythonConverterBinding | None = None
 
 
 def _compile_operations(
@@ -501,22 +597,64 @@ def _compile_operations(
     column_details_map: dict,
     all_columns: set[str],
     pk_set: set[str],
+    converters: dict | None = None,
 ) -> tuple[list[_CompiledOp], dict]:
     if not isinstance(raw_ops, list) or not raw_ops:
         raise BulkUpdateError("At least one update operation is required")
     if len(raw_ops) > 50:
         raise BulkUpdateError("Too many operations in a single bulk update")
 
+    converters = converters or {}
     compiled: list[_CompiledOp] = []
     seen_columns: set[str] = set()
     params: dict = {}
     next_idx = [0]
+    next_conv_idx = [0]
 
     def alloc_param(val):
         p = _param_name(next_idx[0])
         next_idx[0] += 1
         params[p] = val
         return f":{p}"
+
+    def compile_converter(column: str, col_sql: str, conv_name: str, raw_options, on_error: str):
+        converter = converters.get(conv_name)
+        if converter is None:
+            raise BulkUpdateError(f"Unknown converter: {conv_name!r}")
+        if on_error not in {"keep", "null", "fail"}:
+            raise BulkUpdateError(f"Invalid on_error policy: {on_error!r}")
+        try:
+            validated_opts = converter.validate_options(raw_options)
+        except ValueError as e:
+            raise BulkUpdateError(str(e))
+        sql_expr = converter.sql_expression(col_sql, validated_opts, alloc_param)
+        if sql_expr is not None:
+            return sql_expr, None
+        c_idx = next_conv_idx[0]
+        next_conv_idx[0] += 1
+        fn_name = f"_bu_conv_{c_idx}"
+        check_fn_name = f"_bu_conv_check_{c_idx}"
+        try:
+            raw_fn = converter.make_converter(validated_opts)
+        except Exception as e:  # noqa: BLE001
+            raise BulkUpdateError(f"Invalid converter configuration: {e}")
+        opts_summary = ", ".join(
+            f"{k}={json.dumps(v)}" for k, v in validated_opts.items()
+        )
+        comment_args = f"{opts_summary}, on_error={json.dumps(on_error)}" if opts_summary else f"on_error={json.dumps(on_error)}"
+        binding = _PythonConverterBinding(
+            fn_name=fn_name,
+            check_fn_name=check_fn_name,
+            column=column,
+            converter_name=converter.name,
+            converter_label=converter.label,
+            options=validated_opts,
+            on_error=on_error,
+            raw_fn=raw_fn,
+            handle_null=bool(converter.handle_null),
+            comment=f"-- Python converter: {fn_name} = {converter.name}({comment_args})",
+        )
+        return f"{fn_name}({col_sql})", binding
 
     for item in raw_ops:
         if not isinstance(item, dict):
@@ -544,6 +682,7 @@ def _compile_operations(
             raise BulkUpdateError(f"Missing operation type for column {column!r}")
         col_sql = escape_sqlite(column)
         uses_custom_sql = False
+        python_binding = None
 
         if op == "set":
             if "value" not in item:
@@ -590,18 +729,29 @@ def _compile_operations(
                 f"ELSE replace({col_sql}, {p_find}, {p_repl}) END"
             )
 
+        elif op == "convert":
+            conv_name = item.get("converter")
+            if not isinstance(conv_name, str) or not conv_name:
+                raise BulkUpdateError(f"Missing converter name for column {column!r}")
+            on_error = item.get("on_error", "keep")
+            expr_sql, python_binding = compile_converter(
+                column, col_sql, conv_name, item.get("options"), on_error
+            )
+
         elif op == "trim":
-            side = item.get("side", "both")
-            fn = {"both": "trim", "left": "ltrim", "right": "rtrim"}.get(side)
-            if not fn:
-                raise BulkUpdateError(f"Invalid trim side: {side!r}")
-            expr_sql = f"{fn}({col_sql})"
+            expr_sql, python_binding = compile_converter(
+                column, col_sql, "trim", {"side": item.get("side", "both")}, "keep"
+            )
 
         elif op == "lower":
-            expr_sql = f"lower({col_sql})"
+            expr_sql, python_binding = compile_converter(
+                column, col_sql, "lower", {}, "keep"
+            )
 
         elif op == "upper":
-            expr_sql = f"upper({col_sql})"
+            expr_sql, python_binding = compile_converter(
+                column, col_sql, "upper", {}, "keep"
+            )
 
         elif op == "prefix":
             prefix = item.get("value")
@@ -751,6 +901,7 @@ def _compile_operations(
                 op=op,
                 expr_sql=expr_sql,
                 uses_custom_sql=uses_custom_sql,
+                python_binding=python_binding,
             )
         )
 
@@ -930,6 +1081,8 @@ def _format_update_sql(
     table_name: str,
     compiled_ops: list[_CompiledOp],
     where_sql: str,
+    *,
+    include_comments: bool = False,
 ) -> str:
     set_lines = [
         f"  {escape_sqlite(op.column)} = {op.expr_sql}" for op in compiled_ops
@@ -937,6 +1090,14 @@ def _format_update_sql(
     sql = f"UPDATE {escape_sqlite(table_name)}\nSET\n" + ",\n".join(set_lines)
     if where_sql:
         sql += f"\nWHERE {where_sql}"
+    if include_comments:
+        comments = [
+            op.python_binding.comment
+            for op in compiled_ops
+            if op.python_binding is not None
+        ]
+        if comments:
+            sql = "\n".join(comments) + "\n" + sql
     return sql
 
 
@@ -1070,12 +1231,14 @@ class TableBulkUpdateView(BaseView):
             all_columns.add("rowid")
 
         raw_operations = body.get("operations")
+        converters = self.ds.get_value_converters()
         try:
             compiled_ops, op_params = _compile_operations(
                 raw_operations,
                 column_details_map,
                 all_columns,
                 pk_set,
+                converters=converters,
             )
             scope = body.get("scope") or {"mode": "filter", "query_string": ""}
             where_sql, scope_params, is_unfiltered, scope_mode, scope_description = (
@@ -1087,12 +1250,22 @@ class TableBulkUpdateView(BaseView):
             return Response.error([e.message], e.status)
 
         all_params = {**scope_params, **op_params}
-        update_sql = _format_update_sql(table_name, compiled_ops, where_sql)
+        update_sql = _format_update_sql(
+            table_name, compiled_ops, where_sql, include_comments=True
+        )
+        python_bindings = [
+            op.python_binding
+            for op in compiled_ops
+            if op.python_binding is not None
+        ]
 
         if any(op.uses_custom_sql for op in compiled_ops):
+            # Validate only custom-SQL expressions (without temporary Python UDFs)
+            custom_only_ops = [op for op in compiled_ops if op.uses_custom_sql]
+            custom_sql = _format_update_sql(table_name, custom_only_ops, where_sql)
             try:
                 await _validate_custom_sql(
-                    self.ds, db, table_name, update_sql, all_params, request.actor
+                    self.ds, db, table_name, custom_sql, all_params, request.actor
                 )
             except BulkUpdateError as e:
                 return Response.error([e.message], e.status)
@@ -1137,14 +1310,22 @@ class TableBulkUpdateView(BaseView):
                     f"({op.expr_sql}) AS {escape_sqlite(op.column)}"
                     for op in targeted_ct_cols
                 )
+                ct_sql = f"SELECT DISTINCT {select_new} FROM {table_sql}{changed_where_clause} LIMIT 500"
                 try:
-                    check_res = await db.execute(
-                        f"SELECT DISTINCT {select_new} FROM {table_sql}{changed_where_clause} LIMIT 500",
-                        all_params,
-                    )
-                except (sqlite3.DatabaseError, InvalidSql) as e:
-                    return Response.error([str(e)], 400)
-                sample_dicts = [dict(row) for row in check_res.rows]
+                    if python_bindings:
+                        def _read_ct(conn):
+                            with _with_python_converters(conn, python_bindings, dry_run=False):
+                                cur = conn.execute(ct_sql, all_params)
+                                cols = [d[0] for d in cur.description]
+                                return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+                        sample_dicts = await db.execute_fn(_read_ct)
+                    else:
+                        check_res = await db.execute(ct_sql, all_params)
+                        sample_dicts = [dict(row) for row in check_res.rows]
+                except (BulkUpdateError, sqlite3.DatabaseError, InvalidSql) as e:
+                    msg = e.message if isinstance(e, BulkUpdateError) else str(e)
+                    return Response.error([msg], 400)
                 ct_errors = await _validate_column_types(
                     self.ds, db.name, table_name, sample_dicts
                 )
@@ -1186,74 +1367,75 @@ class TableBulkUpdateView(BaseView):
         def run_bulk_update(conn):
             check_structured_write_table(conn, table_name)
             swept = cleanup_expired_undo_tables(conn, now_iso)
-            scope_count = conn.execute(
-                f"SELECT count(*) FROM {table_sql}{scoped_where_clause}",
-                all_params,
-            ).fetchone()[0]
-            changed_count = conn.execute(
-                f"SELECT count(*) FROM {table_sql}{changed_where_clause}",
-                all_params,
-            ).fetchone()[0]
-
-            log_id = None
-            undo_table = None
-            updated = 0
-            if changed_count > 0:
-                _ensure_audit_log_table(conn)
-                log_sql = escape_sqlite(AUDIT_LOG_TABLE)
-                log_cursor = conn.execute(
-                    f"""
-                    INSERT INTO {log_sql} (
-                        action, created_at, expires_at, actor_id, actor_json,
-                        table_name, scope_mode, scope_description,
-                        operations_json, sql, sql_params_json,
-                        columns_json, pk_columns_json, backup_pk_columns_json,
-                        row_count, undo_table
-                    ) VALUES (
-                        'update', :created_at, :expires_at, :actor_id, :actor_json,
-                        :table_name, :scope_mode, :scope_description,
-                        :operations_json, :sql, :sql_params_json,
-                        :columns_json, :pk_columns_json, :backup_pk_columns_json,
-                        :row_count, NULL
-                    )
-                    """,
-                    {
-                        "created_at": now_iso,
-                        "expires_at": expires_iso,
-                        "actor_id": actor_id,
-                        "actor_json": actor_json,
-                        "table_name": table_name,
-                        "scope_mode": scope_mode,
-                        "scope_description": scope_description,
-                        "operations_json": operations_json,
-                        "sql": update_sql,
-                        "sql_params_json": sql_params_json,
-                        "columns_json": columns_json,
-                        "pk_columns_json": pk_columns_json,
-                        "backup_pk_columns_json": backup_pk_columns_json,
-                        "row_count": int(changed_count),
-                    },
-                )
-                log_id = int(log_cursor.lastrowid)
-                undo_table = _choose_undo_table_name(conn, log_id, table_name)
-                conn.execute(
-                    f"CREATE TABLE {escape_sqlite(undo_table)} AS "
-                    f"SELECT {backup_select_sql} FROM {table_sql}{changed_where_clause}",
+            with _with_python_converters(conn, python_bindings, dry_run=False):
+                scope_count = conn.execute(
+                    f"SELECT count(*) FROM {table_sql}{scoped_where_clause}",
                     all_params,
-                )
-                conn.execute(
-                    f"UPDATE {log_sql} SET undo_table = :undo_table WHERE id = :id",
-                    {"undo_table": undo_table, "id": log_id},
-                )
-                cursor = conn.execute(exec_update_sql, all_params)
-                updated = cursor.rowcount
-                if updated != changed_count:
-                    conn.execute(
-                        f"UPDATE {log_sql} SET row_count = :row_count WHERE id = :id",
-                        {"row_count": int(updated), "id": log_id},
-                    )
+                ).fetchone()[0]
+                changed_count = conn.execute(
+                    f"SELECT count(*) FROM {table_sql}{changed_where_clause}",
+                    all_params,
+                ).fetchone()[0]
 
-            return scope_count, updated, log_id, undo_table, bool(swept)
+                log_id = None
+                undo_table = None
+                updated = 0
+                if changed_count > 0:
+                    _ensure_audit_log_table(conn)
+                    log_sql = escape_sqlite(AUDIT_LOG_TABLE)
+                    log_cursor = conn.execute(
+                        f"""
+                        INSERT INTO {log_sql} (
+                            action, created_at, expires_at, actor_id, actor_json,
+                            table_name, scope_mode, scope_description,
+                            operations_json, sql, sql_params_json,
+                            columns_json, pk_columns_json, backup_pk_columns_json,
+                            row_count, undo_table
+                        ) VALUES (
+                            'update', :created_at, :expires_at, :actor_id, :actor_json,
+                            :table_name, :scope_mode, :scope_description,
+                            :operations_json, :sql, :sql_params_json,
+                            :columns_json, :pk_columns_json, :backup_pk_columns_json,
+                            :row_count, NULL
+                        )
+                        """,
+                        {
+                            "created_at": now_iso,
+                            "expires_at": expires_iso,
+                            "actor_id": actor_id,
+                            "actor_json": actor_json,
+                            "table_name": table_name,
+                            "scope_mode": scope_mode,
+                            "scope_description": scope_description,
+                            "operations_json": operations_json,
+                            "sql": update_sql,
+                            "sql_params_json": sql_params_json,
+                            "columns_json": columns_json,
+                            "pk_columns_json": pk_columns_json,
+                            "backup_pk_columns_json": backup_pk_columns_json,
+                            "row_count": int(changed_count),
+                        },
+                    )
+                    log_id = int(log_cursor.lastrowid)
+                    undo_table = _choose_undo_table_name(conn, log_id, table_name)
+                    conn.execute(
+                        f"CREATE TABLE {escape_sqlite(undo_table)} AS "
+                        f"SELECT {backup_select_sql} FROM {table_sql}{changed_where_clause}",
+                        all_params,
+                    )
+                    conn.execute(
+                        f"UPDATE {log_sql} SET undo_table = :undo_table WHERE id = :id",
+                        {"undo_table": undo_table, "id": log_id},
+                    )
+                    cursor = conn.execute(exec_update_sql, all_params)
+                    updated = cursor.rowcount
+                    if updated != changed_count:
+                        conn.execute(
+                            f"UPDATE {log_sql} SET row_count = :row_count WHERE id = :id",
+                            {"row_count": int(updated), "id": log_id},
+                        )
+
+                return scope_count, updated, log_id, undo_table, bool(swept)
 
         try:
             scope_count, updated, log_id, undo_table, had_swept = (
@@ -1329,6 +1511,11 @@ class TableBulkUpdateView(BaseView):
         changed_only = bool(body.get("changed_only", True))
 
         time_limit_ms = db.ds.capped_time_limit_ms(PREVIEW_TIME_LIMIT_MS)
+        python_bindings = [
+            op.python_binding
+            for op in compiled_ops
+            if op.python_binding is not None
+        ]
 
         agg_parts = ["count(*) AS _scope_count"]
         agg_parts.append(
@@ -1346,37 +1533,14 @@ class TableBulkUpdateView(BaseView):
                 agg_parts.append(
                     f"coalesce(sum(CASE WHEN ({op.expr_sql}) IS NULL THEN 1 ELSE 0 END), 0) AS _nn_viol_{idx}"
                 )
+            if op.python_binding is not None:
+                agg_parts.append(
+                    f"coalesce(sum({op.python_binding.check_fn_name}({col_sql})), 0) AS _conv_err_{idx}"
+                )
 
         stats_sql = (
             f"SELECT {', '.join(agg_parts)} FROM {table_sql}{scoped_where_clause}"
         )
-        try:
-            stats_res = await db.execute(
-                stats_sql, all_params, custom_time_limit=time_limit_ms
-            )
-        except QueryInterrupted:
-            return Response.error(
-                ["Preview timed out on this table; try narrowing your filters"],
-                400,
-            )
-        except (sqlite3.DatabaseError, InvalidSql) as e:
-            return Response.error([str(e)], 400)
-
-        stats_row = stats_res.first()
-        scope_count = int(stats_row["_scope_count"] or 0)
-        changed_count = int(stats_row["_changed_count"] or 0)
-        unchanged_count = max(0, scope_count - changed_count)
-
-        per_column_changes = {}
-        null_violations = []
-        becomes_null_total = 0
-        for idx, op in enumerate(compiled_ops):
-            per_column_changes[op.column] = int(stats_row[f"_chg_{idx}"] or 0)
-            becomes_null_total += int(stats_row[f"_to_null_{idx}"] or 0)
-            if column_details_map[op.column].notnull:
-                viol_count = int(stats_row[f"_nn_viol_{idx}"] or 0)
-                if viol_count > 0:
-                    null_violations.append({"column": op.column, "count": viol_count})
 
         table_label = await db.table_label(table_name)
         label_cols = []
@@ -1407,18 +1571,58 @@ class TableBulkUpdateView(BaseView):
             f"{preview_where} ORDER BY {order_by} LIMIT {preview_limit + 1}"
         )
 
+        conversion_errors = []
         try:
-            preview_res = await db.execute(
-                preview_sql, all_params, custom_time_limit=time_limit_ms
-            )
+            if python_bindings:
+                def _run_dry_with_python(conn):
+                    with _with_python_converters(conn, python_bindings, dry_run=True) as trackers:
+                        s_cur = conn.execute(stats_sql, all_params)
+                        s_cols = [d[0] for d in s_cur.description]
+                        s_row = dict(zip(s_cols, s_cur.fetchone()))
+
+                        p_cur = conn.execute(preview_sql, all_params)
+                        p_cols = [d[0] for d in p_cur.description]
+                        p_rows = [dict(zip(p_cols, r)) for r in p_cur.fetchall()]
+                        c_errs = [
+                            t for t in trackers.values() if t["count"] > 0
+                        ]
+                        return s_row, p_rows, c_errs
+
+                stats_row, raw_preview_rows, conversion_errors = await db.execute_fn(
+                    _run_dry_with_python
+                )
+            else:
+                stats_res = await db.execute(
+                    stats_sql, all_params, custom_time_limit=time_limit_ms
+                )
+                stats_row = stats_res.first()
+                preview_res = await db.execute(
+                    preview_sql, all_params, custom_time_limit=time_limit_ms
+                )
+                raw_preview_rows = list(preview_res.rows)
         except QueryInterrupted:
             return Response.error(
-                ["Preview query timed out; try narrowing your filters"], 400
+                ["Preview timed out on this table; try narrowing your filters"],
+                400,
             )
         except (sqlite3.DatabaseError, InvalidSql) as e:
             return Response.error([str(e)], 400)
 
-        raw_preview_rows = list(preview_res.rows)
+        scope_count = int(stats_row["_scope_count"] or 0)
+        changed_count = int(stats_row["_changed_count"] or 0)
+        unchanged_count = max(0, scope_count - changed_count)
+
+        per_column_changes = {}
+        null_violations = []
+        becomes_null_total = 0
+        for idx, op in enumerate(compiled_ops):
+            per_column_changes[op.column] = int(stats_row[f"_chg_{idx}"] or 0)
+            becomes_null_total += int(stats_row[f"_to_null_{idx}"] or 0)
+            if column_details_map[op.column].notnull:
+                viol_count = int(stats_row[f"_nn_viol_{idx}"] or 0)
+                if viol_count > 0:
+                    null_violations.append({"column": op.column, "count": viol_count})
+
         preview_truncated = len(raw_preview_rows) > preview_limit
         raw_preview_rows = raw_preview_rows[:preview_limit]
 
@@ -1500,6 +1704,7 @@ class TableBulkUpdateView(BaseView):
                 "per_column_changes": per_column_changes,
                 "null_violations": null_violations,
                 "column_type_errors": ct_errors,
+                "conversion_errors": conversion_errors,
                 "warnings": warnings,
                 "undo_will_be_available": changed_count > 0,
                 "undo_expiry_seconds": UNDO_EXPIRY_SECONDS,
@@ -2186,6 +2391,19 @@ class TableBulkUpdateUndoView(BaseView):
                         num_rows=restored,
                     )
                 )
+
+        if body.get("flash"):
+            msg = (
+                f"Undid bulk {orig_action} #{raw_log_id} — restored "
+                f"{restored:,} row{'' if restored == 1 else 's'}"
+                + (
+                    f" ({missing:,} skipped)"
+                    if missing
+                    else ""
+                )
+                + "."
+            )
+            self.ds.add_message(request, msg, self.ds.INFO)
 
         next_undo = await latest_undoable_for_table(
             self.ds, db, table_name, actor=request.actor

@@ -71,6 +71,7 @@ class PaginatedResources:
     _parent: str | None = dataclasses.field(default=None, repr=False)
     _include_is_private: bool = dataclasses.field(default=False, repr=False)
     _include_reasons: bool = dataclasses.field(default=False, repr=False)
+    _include_ownership: bool = dataclasses.field(default=False, repr=False)
     _limit: int = dataclasses.field(default=100, repr=False)
 
     async def all(self):
@@ -101,6 +102,7 @@ class PaginatedResources:
                 parent=self._parent,
                 include_is_private=self._include_is_private,
                 include_reasons=self._include_reasons,
+                include_ownership=self._include_ownership,
                 limit=self._limit,
                 next=next_token,
             )

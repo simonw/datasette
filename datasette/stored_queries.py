@@ -401,9 +401,7 @@ async def count_queries(
         where_clauses.append("q.source = :query_source")
         params["query_source"] = source
     if owner_id is not None:
-        # This must not be called :query_owner_id, because allowed_params
-        # already uses that name for the actor the private query rules in
-        # default_query_permissions_sql() are evaluated against
+        # Not :actor_id, which allowed_params binds to the actor's own ID
         where_clauses.append("q.owner_id = :query_filter_owner_id")
         params["query_filter_owner_id"] = owner_id
 
@@ -520,9 +518,7 @@ async def list_queries(
         where_clauses.append("q.source = :query_source")
         params["query_source"] = source
     if owner_id is not None:
-        # This must not be called :query_owner_id, because allowed_params
-        # already uses that name for the actor the private query rules in
-        # default_query_permissions_sql() are evaluated against
+        # Not :actor_id, which allowed_params binds to the actor's own ID
         where_clauses.append("q.owner_id = :query_filter_owner_id")
         params["query_filter_owner_id"] = owner_id
 

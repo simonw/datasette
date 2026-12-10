@@ -654,8 +654,8 @@ Actions for which no plugin provides any permission rules are resolved to ``Fals
 
 .. _datasette_allowed_resources:
 
-await .allowed_resources(action, actor=None, \*, parent=None, include_is_private=False, include_reasons=False, limit=100, next=None)
-------------------------------------------------------------------------------------------------------------------------------------
+await .allowed_resources(action, actor=None, \*, parent=None, include_is_private=False, include_reasons=False, include_ownership=False, limit=100, next=None)
+-------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 Returns a ``PaginatedResources`` object containing resources that the actor can access for the specified action, with support for keyset pagination.
 
@@ -673,6 +673,9 @@ Returns a ``PaginatedResources`` object containing resources that the actor can 
 
 ``include_reasons`` - boolean, optional
     If True, adds a ``.reasons`` attribute with a list of strings describing why access was granted (useful for debugging)
+
+``include_ownership`` - boolean, optional
+    If True, adds ``.owner_id`` and ``.owner_private`` attributes to each Resource. ``.owner_private`` is True if the resource is :ref:`private to its owner <authentication_ownership>`. For resource types that do not have owners these are ``None`` and ``False``.
 
 ``limit`` - integer, optional
     Maximum number of results to return per page (1-1000, default 100)
@@ -731,8 +734,8 @@ This method uses :ref:`datasette_allowed_resources_sql` under the hood and is an
 
 .. _datasette_allowed_resources_sql:
 
-await .allowed_resources_sql(\*, action, actor=None, parent=None, include_is_private=False)
--------------------------------------------------------------------------------------------
+await .allowed_resources_sql(\*, action, actor=None, parent=None, include_is_private=False, include_ownership=False)
+--------------------------------------------------------------------------------------------------------------------
 
 Builds the SQL query that Datasette uses to determine which resources an actor may access for a specific action. Returns a ``(sql: str, params: dict)`` namedtuple that can be executed against the internal ``catalog_*`` database tables. ``parent`` can be used to limit results to a specific database, and ``include_is_private`` adds a column indicating whether anonymous users would be denied access to that resource.
 
@@ -744,6 +747,47 @@ The SQL query built by this method will return the following columns:
 - ``child``: The child resource identifier (or NULL)
 - ``reason``: The reason from the rule that granted access
 - ``is_private``: (if ``include_is_private``) 1 if anonymous users cannot access, 0 otherwise
+- ``owner_id``: (if ``include_ownership``) the ID of the actor that owns the resource, or NULL
+- ``owner_private``: (if ``include_ownership``) 1 if the resource is :ref:`private to its owner <authentication_ownership>`, 0 otherwise
+
+.. _datasette_resource_ownership:
+
+await .resource_ownership(resource)
+-----------------------------------
+
+``resource`` - Resource object
+    The resource to look up.
+
+Returns a ``datasette.permissions.ResourceOwnership`` object with ``owner_id`` and ``is_private`` attributes, describing who owns the resource and whether it is :ref:`private to its owner <authentication_ownership>`.
+
+Returns ``None`` if the resource type does not have owners, or has no ownership information for that resource.
+
+.. code-block:: python
+
+    from datasette.resources import QueryResource
+
+    ownership = await datasette.resource_ownership(
+        QueryResource(database="fixtures", query="my-query")
+    )
+    if ownership and ownership.is_private:
+        print("Private to", ownership.owner_id)
+
+.. _datasette_can_share:
+
+await .can_share(actor, resource)
+---------------------------------
+
+``actor`` - dictionary or None
+    The actor who wants to share the resource.
+
+``resource`` - Resource object
+    The resource they want to share.
+
+Returns ``True`` if the actor is allowed to share this resource with other actors. This checks the action named by the ``share_action`` of the resource's class, which for a stored query is ``update-query``. It returns ``False`` for resource types that have no ``share_action``.
+
+``await datasette.ensure_can_share(actor, resource)`` is the same check, raising ``datasette.Forbidden`` if the actor is not allowed.
+
+A plugin that lets users share :ref:`private resources <plugin_resource_ownership>` should call one of these before it records a share. Removing a share only ever reduces access, so it does not need this check.
 
 .. _datasette_ensure_permission:
 
@@ -2125,9 +2169,19 @@ The ``PermissionSQL`` class is used by plugins to contribute SQL-based permissio
 
     @dataclass
     class PermissionSQL:
-        source: str  # Plugin name for auditing
-        sql: str  # SQL query returning permission rules
-        params: Dict[str, Any]  # Parameters for the SQL query
+        sql: str | None = (
+            None  # SQL query returning permission rules
+        )
+        params: dict | None = (
+            None  # Parameters for the SQL query
+        )
+        source: str | None = None  # Plugin name for auditing
+        restriction_sql: str | None = (
+            None  # Resources the actor is limited to
+        )
+        share: bool = (
+            False  # Allow rows also share private resources
+        )
 
 **Attributes:**
 
@@ -2144,6 +2198,12 @@ The ``PermissionSQL`` class is used by plugins to contribute SQL-based permissio
 
 ``params`` - dictionary
     A dictionary of parameters to bind into the SQL query. Parameter names should not include the ``:`` prefix.
+
+``restriction_sql`` - string
+    A SQL query returning ``parent`` and ``child`` columns for the resources this actor is restricted to. See :ref:`plugin_permission_resources_sql_restriction`.
+
+``share`` - boolean
+    Set to ``True`` if the allow rows returned by ``sql`` record that a resource has been shared with the actor, which lets them reach a resource that is private to its owner. See :ref:`plugin_permission_resources_sql_share`.
 
 .. _permission_sql_parameters:
 
@@ -2231,6 +2291,11 @@ When multiple ``PermissionSQL`` objects return conflicting rules for the same re
 1. **Specificity**: Child-level rules (with both ``parent`` and ``child``) override parent-level rules (with only ``parent``), which override root-level rules (with neither ``parent`` nor ``child``)
 2. **Deny over allow**: At the same specificity level, deny (``allow=0``) takes precedence over allow (``allow=1``)
 3. **Implicit deny**: If no rules match a resource, access is denied by default
+
+Two further checks are then applied to a resource that those rules allow:
+
+4. **Privacy gate**: A resource that is :ref:`private to its owner <plugin_resource_ownership>` is denied unless the actor is its owner, or an allow row from a ``PermissionSQL`` with ``share=True`` names that resource or its parent
+5. **Restrictions**: The resource is denied unless every ``restriction_sql`` that was returned lists it
 
 .. _internals_database:
 

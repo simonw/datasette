@@ -19,6 +19,13 @@ The core pattern is:
   - global: match on (NULL, NULL)
 - At the same level, DENY (allow=0) beats ALLOW (allow=1)
 - Across levels, child beats parent beats global
+
+Resource types that define ownership_sql() then go through the privacy gate.
+A resource that is private to its owner is only allowed if the winning rule
+is an allow AND the actor is the owner or holds a share for the action: an
+allow row, naming the resource or its parent, from a PermissionSQL that has
+share=True. Restrictions are applied after the gate, so a share can never
+widen what a restricted actor (such as an API token) can reach.
 """
 
 import asyncio
@@ -44,6 +51,39 @@ def _child_collation(action: "Action") -> str:
     return "BINARY"
 
 
+async def _ownership_sql(datasette: "Datasette", action: "Action") -> str | None:
+    """SQL returning (parent, child, owner_id, is_private), or None."""
+    if action.resource_class is None:
+        return None
+    return await action.resource_class.ownership_sql(datasette)
+
+
+def _ownership_cte_sql(ownership_sql: str, child_collation: str) -> str:
+    # Anything other than 0 or NULL counts as private, so that an unexpected
+    # value hides the resource instead of exposing it
+    return (
+        f"SELECT parent, child COLLATE {child_collation} AS child, owner_id, "
+        "COALESCE(is_private, 0) != 0 AS owner_private "
+        f"FROM (\n{ownership_sql}\n)"
+    )
+
+
+def _shares_cte_sql(share_sqls: list[str], child_collation: str) -> str:
+    # A share needs a parent: a global row would bypass privacy for everything
+    return "\nUNION ALL\n".join(
+        f"SELECT parent, child COLLATE {child_collation} AS child FROM (\n{sql}\n) "
+        "WHERE allow = 1 AND parent IS NOT NULL"
+        for sql in share_sqls
+    )
+
+
+def _ownership_match(action: "Action", ownership: str, parent: str, child: str) -> str:
+    """Condition matching the ownership row for one resource."""
+    if action.resource_class.parent_class is None:
+        return f"{ownership}.parent = {parent} AND {ownership}.child IS NULL"
+    return f"{ownership}.parent = {parent} AND {ownership}.child = {child}"
+
+
 def _reserved_params(actor: dict | None, action: str) -> dict:
     # Plugin params are renamed by gather_permission_sql_from_hooks(), so
     # these names are only ever bound to the values Datasette gives them
@@ -61,6 +101,7 @@ async def build_allowed_resources_sql(
     *,
     parent: str | None = None,
     include_is_private: bool = False,
+    include_ownership: bool = False,
 ) -> tuple[str, dict]:
     """
     Build a SQL query that returns all resources the actor can access for this action.
@@ -71,6 +112,7 @@ async def build_allowed_resources_sql(
         action: The action name (e.g., "view-table", "view-database")
         parent: Optional parent filter to limit results (e.g., database name)
         include_is_private: If True, add is_private column showing if anonymous cannot access
+        include_ownership: If True, add owner_id and owner_private columns
 
     Returns:
         A tuple of (sql_query, params_dict)
@@ -80,6 +122,8 @@ async def build_allowed_resources_sql(
         - child: The child resource identifier (or NULL)
         - reason: The reason from the rule that granted access
         - is_private: (if include_is_private) 1 if anonymous cannot access, 0 otherwise
+        - owner_id: (if include_ownership) the actor ID of the owner, or NULL
+        - owner_private: (if include_ownership) 1 if private to its owner, 0 otherwise
 
     Example:
         For action="view-table", this might return:
@@ -104,6 +148,7 @@ async def build_allowed_resources_sql(
             action,
             parent=parent,
             include_is_private=include_is_private,
+            include_ownership=include_ownership,
         )
         required_sql, required_params = await _build_single_action_sql(
             datasette,
@@ -132,6 +177,8 @@ SELECT m.parent, m.child, m.reason"""
 
         if include_is_private:
             combined_sql += ", m.is_private"
+        if include_ownership:
+            combined_sql += ", m.owner_id, m.owner_private"
 
         combined_sql += """
 FROM main_allowed m
@@ -149,7 +196,12 @@ INNER JOIN required_allowed r
 
     # No also_requires, build single action query
     return await _build_single_action_sql(
-        datasette, actor, action, parent=parent, include_is_private=include_is_private
+        datasette,
+        actor,
+        action,
+        parent=parent,
+        include_is_private=include_is_private,
+        include_ownership=include_ownership,
     )
 
 
@@ -160,6 +212,7 @@ async def _build_single_action_sql(
     *,
     parent: str | None = None,
     include_is_private: bool = False,
+    include_ownership: bool = False,
 ) -> tuple[str, dict]:
     """
     Build SQL for a single action (internal helper for build_allowed_resources_sql).
@@ -177,6 +230,7 @@ async def _build_single_action_sql(
     base_resources_sql = await action_obj.resource_class.resources_sql(
         datasette, actor=actor
     )
+    ownership_sql = await _ownership_sql(datasette, action_obj)
 
     permission_sqls = await gather_permission_sql_from_hooks(
         datasette=datasette,
@@ -189,14 +243,24 @@ async def _build_single_action_sql(
     from datasette.utils.permissions import SKIP_PERMISSION_CHECKS
 
     if permission_sqls is SKIP_PERMISSION_CHECKS:
-        cols = "parent, child, 'skip_permission_checks' AS reason"
+        cols = "b.parent, b.child, 'skip_permission_checks' AS reason"
         if include_is_private:
             cols += ", 0 AS is_private"
-        return f"SELECT {cols} FROM ({base_resources_sql})", {}
+        join = ""
+        if include_ownership and ownership_sql:
+            cols += ", o.owner_id, COALESCE(o.owner_private, 0) AS owner_private"
+            join = (
+                f" LEFT JOIN ({_ownership_cte_sql(ownership_sql, child_collation)}) o"
+                f" ON {_ownership_match(action_obj, 'o', 'b.parent', 'b.child')}"
+            )
+        elif include_ownership:
+            cols += ", NULL AS owner_id, 0 AS owner_private"
+        return f"SELECT {cols} FROM ({base_resources_sql}) b{join}", {}
 
     all_params = _reserved_params(actor, action)
     rule_sqls = []
     restriction_sqls = []
+    share_sqls = []
 
     for permission_sql in permission_sqls:
         # Always collect params (even from restriction-only plugins)
@@ -209,6 +273,8 @@ async def _build_single_action_sql(
         # Skip plugins that only provide restriction_sql (no permission rules)
         if permission_sql.sql is None:
             continue
+        if permission_sql.share:
+            share_sqls.append(permission_sql.sql)
         rule_sqls.append(f"""
             SELECT parent, child COLLATE {child_collation} AS child, allow, reason, '{permission_sql.source}' AS source_plugin FROM (
                 {permission_sql.sql}
@@ -220,6 +286,8 @@ async def _build_single_action_sql(
         empty_cols = "NULL AS parent, NULL AS child, NULL AS reason"
         if include_is_private:
             empty_cols += ", NULL AS is_private"
+        if include_ownership:
+            empty_cols += ", NULL AS owner_id, NULL AS owner_private"
         return f"SELECT {empty_cols} WHERE 0", {}
 
     # Build the cascading permission query
@@ -236,6 +304,35 @@ async def _build_single_action_sql(
         "),",
     ]
 
+    # The privacy gate: who owns each resource, and what was shared with the actor
+    if ownership_sql:
+        query_parts.extend(
+            [
+                "ownership AS (",
+                f"  {_ownership_cte_sql(ownership_sql, child_collation)}",
+                "),",
+            ]
+        )
+        if share_sqls:
+            # Split by NULL-pattern so the final filter uses equality lookups
+            query_parts.extend(
+                [
+                    "shares AS (",
+                    f"  {_shares_cte_sql(share_sqls, child_collation)}",
+                    "),",
+                    "share_exact AS (",
+                    "  SELECT DISTINCT parent, child FROM shares WHERE child IS NOT NULL",
+                    "),",
+                    "share_parent AS (",
+                    "  SELECT DISTINCT parent FROM shares WHERE child IS NULL",
+                    "),",
+                ]
+            )
+
+    # Is an owner-private resource shared with anonymous actors? Only needed
+    # for is_private, replaced below if a plugin has share rules for them
+    anon_shared_sql = "0"
+
     # If include_is_private, we need to build anonymous permissions too
     if include_is_private:
         anon_permission_sqls = await gather_permission_sql_from_hooks(
@@ -244,6 +341,7 @@ async def _build_single_action_sql(
             action=action,
         )
         anon_sqls_rewritten = []
+        anon_share_sqls = []
         anon_params = {}
 
         for permission_sql in anon_permission_sqls:
@@ -257,8 +355,23 @@ async def _build_single_action_sql(
             )
             anon_params.update(anon_permission_sql.params)
             anon_sqls_rewritten.append(anon_permission_sql.sql)
+            if anon_permission_sql.share:
+                anon_share_sqls.append(anon_permission_sql.sql)
 
         all_params.update(anon_params)
+
+        if ownership_sql and anon_share_sqls:
+            query_parts.extend(
+                [
+                    "anon_shares AS (",
+                    f"  {_shares_cte_sql(anon_share_sqls, child_collation)}",
+                    "),",
+                ]
+            )
+            anon_shared_sql = (
+                "EXISTS (SELECT 1 FROM anon_shares s WHERE s.parent = b.parent"
+                " AND (s.child IS NULL OR s.child = b.child))"
+            )
 
         if anon_sqls_rewritten:
             anon_rules_union = " UNION ALL ".join(anon_sqls_rewritten)
@@ -370,6 +483,13 @@ async def _build_single_action_sql(
     )
 
     if include_is_private:
+        # Anonymous actors own nothing, so a resource that is private to
+        # its owner is out of their reach unless it was shared with them
+        anon_gate = (
+            f" OR (COALESCE(o.owner_private, 0) = 1 AND NOT {anon_shared_sql})"
+            if ownership_sql
+            else ""
+        )
         query_parts.append(
             "    , CASE WHEN ("
             "CASE"
@@ -380,8 +500,16 @@ async def _build_single_action_sql(
             " WHEN aga.any_deny = 1 THEN 0"
             " WHEN aga.any_allow = 1 THEN 1"
             " ELSE 0 END"
-            ") = 0 THEN 1 ELSE 0 END AS is_private"
+            f") = 0{anon_gate} THEN 1 ELSE 0 END AS is_private"
         )
+
+    if ownership_sql:
+        query_parts.append(
+            "    , o.owner_id AS owner_id,"
+            " COALESCE(o.owner_private, 0) AS owner_private"
+        )
+    elif include_ownership:
+        query_parts.append("    , NULL AS owner_id, 0 AS owner_private")
 
     query_parts.extend(
         [
@@ -391,6 +519,12 @@ async def _build_single_action_sql(
             "  CROSS JOIN global_agg ga",
         ]
     )
+
+    if ownership_sql:
+        query_parts.append(
+            "  LEFT JOIN ownership o ON "
+            + _ownership_match(action_obj, "o", "b.parent", "b.child")
+        )
 
     if include_is_private:
         query_parts.extend(
@@ -439,10 +573,27 @@ async def _build_single_action_sql(
     select_cols = "parent, child, reason"
     if include_is_private:
         select_cols += ", is_private"
+    if include_ownership:
+        select_cols += ", owner_id, owner_private"
 
     query_parts.append(f"SELECT {select_cols}")
     query_parts.append("FROM decisions")
     query_parts.append("WHERE is_allowed = 1")
+
+    # The privacy gate: private resources need their owner, or a share
+    if ownership_sql:
+        gate = [
+            "owner_private = 0",
+            "(owner_id IS NOT NULL AND owner_id = :actor_id)",
+        ]
+        if share_sqls:
+            gate.extend(
+                [
+                    "EXISTS (SELECT 1 FROM share_parent s WHERE s.parent = decisions.parent)",
+                    "EXISTS (SELECT 1 FROM share_exact s WHERE s.parent = decisions.parent AND s.child = decisions.child)",
+                ]
+            )
+        query_parts.append("  AND (\n    " + "\n    OR ".join(gate) + "\n  )")
 
     # Add restriction filter if there are restrictions
     if restriction_sqls:
@@ -473,7 +624,7 @@ async def build_permission_rules_sql(
 
     Returns:
         A tuple of (sql, params) where sql is a UNION ALL query that returns
-        (parent, child, allow, reason, source_plugin) rows.
+        (parent, child, allow, reason, source_plugin, share) rows.
     """
     # Get the Action object
     action_obj = datasette.actions.get(action)
@@ -492,14 +643,14 @@ async def build_permission_rules_sql(
 
     if permission_sqls is SKIP_PERMISSION_CHECKS:
         return (
-            "SELECT NULL AS parent, NULL AS child, 1 AS allow, 'skip_permission_checks' AS reason, 'skip' AS source_plugin",
+            "SELECT NULL AS parent, NULL AS child, 1 AS allow, 'skip_permission_checks' AS reason, 'skip' AS source_plugin, 0 AS share",
             {},
             [],
         )
 
     if not permission_sqls:
         return (
-            "SELECT NULL AS parent, NULL AS child, 0 AS allow, NULL AS reason, NULL AS source_plugin WHERE 0",
+            "SELECT NULL AS parent, NULL AS child, 0 AS allow, NULL AS reason, NULL AS source_plugin, 0 AS share WHERE 0",
             {},
             [],
         )
@@ -521,10 +672,17 @@ async def build_permission_rules_sql(
             continue
 
         union_parts.append(f"""
-            SELECT parent, child COLLATE {child_collation} AS child, allow, reason, '{permission_sql.source}' AS source_plugin FROM (
+            SELECT parent, child COLLATE {child_collation} AS child, allow, reason, '{permission_sql.source}' AS source_plugin, {1 if permission_sql.share else 0} AS share FROM (
                 {permission_sql.sql}
             )
             """.strip())
+
+    if not union_parts:
+        return (
+            "SELECT NULL AS parent, NULL AS child, 0 AS allow, NULL AS reason, NULL AS source_plugin, 0 AS share WHERE 0",
+            all_params,
+            restriction_sqls,
+        )
 
     rules_union = " UNION ALL ".join(union_parts)
     return rules_union, all_params, restriction_sqls
@@ -556,7 +714,8 @@ async def check_permissions_for_actions(
     namespaced per action to avoid collisions) plus an optional
     restriction allowlist CTE. One internal database query resolves
     the winning rule per action using the same specificity-then-deny
-    ordering as the rest of the permission system.
+    ordering as the rest of the permission system. Actions on a resource
+    type with ownership_sql() also get the privacy gate.
 
     Note: this resolves each action independently - also_requires
     dependencies are handled by the caller (Datasette.allowed_many).
@@ -586,16 +745,24 @@ async def check_permissions_for_actions(
     if any(result is SKIP_PERMISSION_CHECKS for result in gathered):
         return {action: True for action in unique_actions}
 
-    params = {"_check_parent": parent, "_check_child": child}
+    params = {
+        "_check_parent": parent,
+        "_check_child": child,
+        "_check_actor_id": actor.get("id") if isinstance(actor, dict) else None,
+    }
     ctes = []
     result_rows = []
     verdicts = {}
+    # Actions for the same resource type share one ownership CTE
+    ownership_ctes: dict[str, str] = {}
 
     for i, (action, permission_sqls) in enumerate(zip(unique_actions, gathered)):
-        child_collation = _child_collation(datasette.actions[action])
+        action_obj = datasette.actions[action]
+        child_collation = _child_collation(action_obj)
         prefix = f"a{i}_"
         rule_parts = []
         restriction_parts = []
+        share_parts = []
 
         for permission_sql in permission_sqls:
             sql = permission_sql.sql
@@ -617,6 +784,8 @@ async def check_permissions_for_actions(
             # Skip plugins that only provide restriction_sql (no permission rules)
             if sql is None:
                 continue
+            if permission_sql.share:
+                share_parts.append(sql)
             rule_parts.append(
                 f"SELECT parent, child COLLATE {child_collation} AS child, allow, reason, '{permission_sql.source}' AS source_plugin FROM (\n{sql}\n)"
             )
@@ -648,6 +817,42 @@ async def check_permissions_for_actions(
     LIMIT 1
   )
 ), 0)"""
+
+        # The privacy gate. This goes before the restrictions so that those
+        # still narrow whatever a share lets through
+        ownership_sql = await _ownership_sql(datasette, action_obj)
+        if ownership_sql:
+            ownership_cte = ownership_ctes.get(ownership_sql)
+            if ownership_cte is None:
+                ownership_cte = ownership_ctes[ownership_sql] = f"a{i}_ownership"
+                ctes.append(
+                    f"{ownership_cte} AS (\n"
+                    + _ownership_cte_sql(ownership_sql, child_collation)
+                    + "\n)"
+                )
+            blocked = f"""EXISTS (
+  SELECT 1 FROM {ownership_cte} o
+  WHERE {_ownership_match(action_obj, "o", ":_check_parent", ":_check_child")}
+    AND o.owner_private = 1
+    AND (
+      o.owner_id IS NULL
+      OR :_check_actor_id IS NULL
+      OR o.owner_id != :_check_actor_id
+    )
+)"""
+            gate_sql = f"NOT {blocked}"
+            if share_parts:
+                ctes.append(
+                    f"a{i}_shares AS (\n"
+                    + _shares_cte_sql(share_parts, child_collation)
+                    + "\n)"
+                )
+                gate_sql = f"""({gate_sql} OR EXISTS (
+  SELECT 1 FROM a{i}_shares s
+  WHERE s.parent = :_check_parent
+    AND (s.child IS NULL OR s.child = :_check_child)
+))"""
+            verdict_sql = f"({verdict_sql}) AND {gate_sql}"
 
         if restriction_parts:
             # Database-level restrictions (parent, NULL) match all children
@@ -723,7 +928,8 @@ async def explain_permission_for_resource(
     This is intended for Datasette's permission debugging tools. It uses the
     same ``permission_resources_sql`` hook results and the same resolution
     rules as :func:`check_permissions_for_actions`, but also returns the
-    matching rules, actor restriction results and ``also_requires`` chain.
+    matching rules, the privacy gate result, actor restriction results and
+    the ``also_requires`` chain.
 
     The returned dictionary is part of Datasette's unstable debugging API.
     """
@@ -754,6 +960,7 @@ async def explain_permission_for_resource(
     explanation["required_actions"] = required_actions
     explanation["allowed"] = bool(
         explanation["rule_allowed"]
+        and explanation["privacy_allowed"]
         and explanation["restriction_allowed"]
         and all(required["allowed"] for required in required_actions)
     )
@@ -793,17 +1000,22 @@ async def _explain_single_action(
                     "effect": "allow",
                     "source": "skip_permission_checks",
                     "reason": "Permission checks were explicitly skipped",
+                    "share": False,
                     "decisive": True,
                     "ignored_because": None,
                 }
             ],
+            "privacy": None,
+            "privacy_allowed": True,
             "restrictions": [],
         }
 
     db = datasette.get_internal_database()
     matched_rules = []
     restrictions = []
-    child_collation = _child_collation(datasette.actions[action])
+    shares = []
+    action_obj = datasette.actions[action]
+    child_collation = _child_collation(action_obj)
 
     for permission_sql in permission_sqls:
         params = dict(permission_sql.params or {})
@@ -834,9 +1046,14 @@ async def _explain_single_action(
                         "effect": "allow" if row["allow"] else "deny",
                         "source": permission_sql.source,
                         "reason": row["reason"],
+                        "share": bool(permission_sql.share),
                         "_specificity": specificity,
                     }
                 )
+                if permission_sql.share and row["allow"] and row["parent"] is not None:
+                    shares.append(
+                        {"source": permission_sql.source, "reason": row["reason"]}
+                    )
 
         if permission_sql.restriction_sql:
             restriction_row = (
@@ -900,15 +1117,82 @@ async def _explain_single_action(
             rule["decisive"] = True
             rule["ignored_because"] = None
 
+    privacy = await _explain_privacy_gate(
+        datasette=datasette,
+        actor=actor,
+        action_obj=action_obj,
+        parent=parent,
+        child=child,
+        shares=shares,
+    )
+
     return {
         "action": action,
         "rule_allowed": rule_allowed,
+        "privacy": privacy,
+        "privacy_allowed": privacy is None or privacy["allowed"],
         "restriction_allowed": all(
             restriction["allowed"] for restriction in restrictions
         ),
         "winning_scope": winning_scope,
         "matched_rules": matched_rules,
         "restrictions": restrictions,
+    }
+
+
+async def _explain_privacy_gate(
+    *, datasette, actor, action_obj, parent, child, shares
+) -> dict | None:
+    """
+    Describe what the privacy gate does for this actor and resource.
+
+    Returns None if the gate does not apply: the resource type has no
+    ownership_sql(), or it returned no row for this resource.
+    """
+    ownership_sql = await _ownership_sql(datasette, action_obj)
+    if not ownership_sql:
+        return None
+    row = (
+        await datasette.get_internal_database().execute(
+            f"""
+            SELECT owner_id, owner_private,
+              (owner_id IS NOT NULL AND owner_id = :actor_id) AS is_owner
+            FROM ({_ownership_cte_sql(ownership_sql, _child_collation(action_obj))}) o
+            WHERE {_ownership_match(action_obj, "o", ":parent", ":child")}
+            LIMIT 1
+            """,
+            {
+                "parent": parent,
+                "child": child,
+                "actor_id": actor.get("id") if isinstance(actor, dict) else None,
+            },
+        )
+    ).first()
+    if row is None:
+        return None
+    owner_private = bool(row["owner_private"])
+    is_owner = bool(row["is_owner"])
+    if not owner_private:
+        allowed = True
+        reason = "Not private to its owner, so the matching rules decide"
+    elif is_owner:
+        allowed = True
+        reason = "Private, and the actor is the owner"
+    elif shares:
+        allowed = True
+        reason = "Private, shared with the actor: " + "; ".join(
+            share["reason"] or "no reason supplied" for share in shares
+        )
+    else:
+        allowed = False
+        reason = "Private, not owner, no share"
+    return {
+        "owner_id": row["owner_id"],
+        "owner_private": owner_private,
+        "is_owner": is_owner,
+        "shares": shares,
+        "allowed": allowed,
+        "reason": reason,
     }
 
 
@@ -943,8 +1227,17 @@ def _permission_explanation_summary(explanation: dict) -> str:
             f"Denied by a {explanation['winning_scope']}-level rule. "
             "Deny rules take precedence over allow rules at the same scope."
         )
+    privacy = explanation["privacy"]
+    if not explanation["privacy_allowed"]:
+        return (
+            "Denied by the privacy gate: the resource is private to its owner, "
+            "the actor is not the owner and it has not been shared with them."
+        )
     if not explanation["restriction_allowed"]:
         return (
             "Denied because the resource is not included in the actor's restrictions."
         )
-    return f"Allowed by the matching {explanation['winning_scope']}-level rule."
+    summary = f"Allowed by the matching {explanation['winning_scope']}-level rule."
+    if privacy and privacy["owner_private"] and not privacy["is_owner"]:
+        summary += " The resource is private to its owner. " + privacy["reason"] + "."
+    return summary

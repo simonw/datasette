@@ -153,7 +153,7 @@ function displayResults(data) {
             html += `<td>${escapeHtml(item.parent || '—')}</td>`;
             html += `<td>${escapeHtml(item.child || '—')}</td>`;
             html += `<td>${escapeHtml(item.source_plugin || '—')}</td>`;
-            html += `<td>${escapeHtml(item.reason || '—')}</td>`;
+            html += `<td>${escapeHtml(item.reason || '—')}${item.share ? ' <span title="An allow from this rule also opens the privacy gate for a resource that is private to its owner" style="background: #e3f2fd; color: #0d47a1; padding: 0.1em 0.4em; border-radius: 3px; font-size: 0.85em;">share</span>' : ''}</td>`;
             html += '</tr>';
         }
 

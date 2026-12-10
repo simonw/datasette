@@ -1084,6 +1084,14 @@ The fields of the ``Action`` dataclass are as follows:
     - Implement an async ``resources_sql(cls, datasette, actor=None)`` classmethod that returns SQL returning all resources as ``(parent, child)`` columns
     - Have an ``__init__`` method that accepts appropriate parameters and calls ``super().__init__(parent=..., child=...)``
 
+    It can also define ``ownership_sql()`` and ``share_action``, see :ref:`plugin_resource_ownership`.
+
+``also_requires`` - string or None
+    The name of another action that the actor must also be allowed, for the same resource.
+
+``owner_allowed`` - boolean
+    Set this to ``True`` if the owner of a resource should always be allowed to perform this action on it. Defaults to ``False``. This only has an effect if the ``resource_class`` defines ``ownership_sql()``.
+
 .. _plugin_resources_sql:
 
 The ``resources_sql(datasette, actor)`` method
@@ -1117,6 +1125,65 @@ For example, if you're building a document management plugin with collections an
 This tells Datasette "here's how to find all documents in the system - look in the documents table and get the collection name and document ID for each one."
 
 The permission system then uses this query along with rules from plugins to determine which documents each user can access, all efficiently in SQL rather than loading everything into Python.
+
+.. _plugin_resource_ownership:
+
+Owners, private resources and sharing
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A resource type can have owners, and resources that are private to their owner. Datasette then enforces the rules described in :ref:`authentication_ownership`, so your plugin does not have to write permission SQL for them.
+
+To opt in, add an ``ownership_sql()`` classmethod to your ``Resource`` subclass:
+
+.. code-block:: python
+
+    class DocumentResource(Resource):
+        name = "document"
+        parent_class = DocumentCollectionResource
+        share_action = "share-document"
+
+        def __init__(self, collection, document):
+            super().__init__(parent=collection, child=document)
+
+        @classmethod
+        async def resources_sql(
+            cls, datasette, actor=None
+        ) -> str:
+            return """
+                SELECT collection_name AS parent, document_id AS child
+                FROM documents
+            """
+
+        @classmethod
+        async def ownership_sql(cls, datasette) -> str:
+            return """
+                SELECT collection_name AS parent, document_id AS child,
+                       owner_id, is_private
+                FROM documents
+            """
+
+The SQL is run against the :ref:`internal database <internals_internal>` and **must** return four columns:
+
+- ``parent`` and ``child`` - the same identifiers that ``resources_sql()`` returns
+- ``owner_id`` - the ``id`` of the actor that owns the resource, or ``NULL`` if it has no owner
+- ``is_private`` - ``1`` if the resource is private to its owner, otherwise ``0``
+
+Return one row for each resource. A resource with no row has no owner and is not private. A private resource with a ``NULL`` owner can only be reached through a share.
+
+Datasette does not pass privacy down from a parent resource to its children. If both of your resource types can be private, return the value that should apply to each resource, for example by joining to the parent's table.
+
+Datasette reads ownership but never writes it. Changing the owner of a resource, or whether it is private, is up to your plugin.
+
+With that method in place:
+
+- An action registered with ``owner_allowed=True`` is always allowed for the owner of the resource. This is a rule for that exact resource, so it wins over a deny for its parent or for the whole instance.
+- For every action that uses the resource type, a private resource is only allowed for its owner, or for an actor who holds a share for that action. Everyone else is denied whatever other rules say. This is the **privacy gate**.
+
+A **share** is an allow row returned by a ``PermissionSQL`` that has ``share=True``, see :ref:`plugin_hook_permission_resources_sql`. That is how a plugin that implements sharing, such as one for teams or projects, opens private resources of any type to the right people.
+
+``share_action`` names the action that controls who is allowed to share a resource of this type. A plugin that records shares should call :ref:`datasette.ensure_can_share(actor, resource) <datasette_can_share>` before it creates one. Give that action ``owner_allowed=True`` so that owners can share their own resources.
+
+Use :ref:`datasette.resource_ownership(resource) <datasette_resource_ownership>` to read the owner of one resource, and the ``include_ownership=True`` option of :ref:`datasette_allowed_resources` to get it for each resource in a listing.
 
 .. _plugin_register_column_types:
 
@@ -1612,6 +1679,75 @@ You can also use return ``PermissionSQL.allow(reason="reason goes here")`` or ``
         'reason goes here' AS reason
 
 Or ``0 AS allow`` for denies.
+
+.. _plugin_permission_resources_sql_share:
+
+Sharing private resources
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Some resources can be :ref:`private to their owner <authentication_ownership>`. Rules from this hook do not reach those resources, however broad they are. The exception is a ``PermissionSQL`` created with ``share=True``:
+
+.. code-block:: python
+
+    from datasette import hookimpl
+    from datasette.permissions import PermissionSQL
+
+
+    @hookimpl
+    def permission_resources_sql(datasette, actor, action):
+        if not actor:
+            return None
+        return PermissionSQL(
+            share=True,
+            sql="""
+                SELECT a.parent, a.child, 1 AS allow,
+                       'member of project ' || p.name AS reason
+                FROM project_attachments a
+                JOIN project_members m ON m.project_id = a.project_id
+                JOIN projects p ON p.id = a.project_id
+                WHERE m.actor_id = :actor_id
+                  AND a.action = :action
+                  AND a.resource_type = :resource_type
+            """,
+            params={
+                "resource_type": datasette.actions[
+                    action
+                ].resource_class.name
+            },
+        )
+
+These are ordinary rules that also open the privacy gate:
+
+- The rows take part in permission resolution like any others. A deny at the same level still wins.
+- Each allow row also marks the resource as shared with this actor, for this action. Sharing ``view-query`` does not let the actor do anything else to the query.
+- A row with a ``parent`` and a ``NULL`` ``child`` shares every child of that parent.
+- A row with a ``NULL`` ``parent`` is not a share. It is still an allow rule for resources that are not private.
+
+Use ``share=True`` only for rules that record a decision to share specific resources with specific actors, and call :ref:`datasette.ensure_can_share() <datasette_can_share>` before recording one. Rules that grant broad access should not be shares.
+
+.. _plugin_permission_resources_sql_restriction:
+
+Restricting an actor with restriction_sql
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``PermissionSQL`` also accepts ``restriction_sql``: a SQL query returning ``parent`` and ``child`` columns that lists everything the actor is restricted to.
+
+.. code-block:: python
+
+    @hookimpl
+    def permission_resources_sql(datasette, actor, action):
+        if actor and actor.get("sandbox"):
+            return PermissionSQL(
+                restriction_sql="SELECT 'sandbox' AS parent, NULL AS child"
+            )
+
+A restriction can only narrow what an actor can do. It is applied after the allow and deny rules have been resolved, and after the privacy gate: a resource that would otherwise be allowed is denied unless the restriction lists it. A row with a ``NULL`` ``child`` covers every child of that parent, and a row where both are ``NULL`` covers everything.
+
+If several restrictions are returned, by one plugin or by many, a resource has to be listed by every one of them.
+
+``sql`` is optional when ``restriction_sql`` is provided, and ``params`` are available to both.
+
+This is intended for scoping an actor, which is how Datasette implements :ref:`API token restrictions <authentication_cli_create_token_restrict>`. Do not use it to make resources private to their owner, because no other plugin could then share them. Use :ref:`ownership_sql() <plugin_resource_ownership>` for that.
 
 Permission plugin examples
 ~~~~~~~~~~~~~~~~~~~~~~~~~~

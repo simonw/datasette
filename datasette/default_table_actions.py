@@ -8,6 +8,24 @@ def table_actions(datasette, actor, database, table, request):
         db = datasette.get_database(database)
         resource = TableResource(database=database, table=table)
         actions = []
+        if (
+            db.is_mutable
+            and not await db.view_exists(table)
+            and await datasette.allowed(
+                action="update-row", resource=resource, actor=actor
+            )
+        ):
+            actions.append(
+                {
+                    "type": "button",
+                    "label": "Bulk update rows",
+                    "description": "Preview and update values across multiple rows at once.",
+                    "attrs": {
+                        "aria-label": f"Bulk update rows in {table}",
+                        "data-table-action": "bulk-update",
+                    },
+                }
+            )
         if db.is_mutable and await datasette.allowed(
             action="alter-table", resource=resource, actor=actor
         ):

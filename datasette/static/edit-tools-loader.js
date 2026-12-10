@@ -101,6 +101,22 @@
       open: "openRowDeleteDialog",
       files: ["delete"],
     },
+    {
+      selector: 'button[data-table-action="bulk-update"]',
+      open: "openBulkUpdateDialog",
+      files: ["bulk-update"],
+      enabled: function () {
+        return !!tablePageData().bulkUpdate;
+      },
+    },
+    {
+      selector: 'button[data-table-action="toggle-select-rows"]',
+      open: "toggleBulkRowSelection",
+      files: ["bulk-update"],
+      enabled: function () {
+        return !!tablePageData().bulkUpdate;
+      },
+    },
   ];
 
   // Fetches the file whose URL is in attribute, once. label names the file
@@ -532,6 +548,18 @@
         return tools[match.action.open](button, manager);
       });
     });
+
+    var bulkUpdateAction = actions.filter(function (action) {
+      return action.open === "openBulkUpdateDialog";
+    })[0];
+    if (bulkUpdateAction) {
+      window.datasetteOpenBulkUpdate = function (options) {
+        var opts = options || {};
+        openDialog(bulkUpdateAction, opts.returnFocusTo || null, function (tools) {
+          return tools.openBulkUpdateDialog(opts.returnFocusTo || null, manager, opts);
+        });
+      };
+    }
 
     // A page has at most one dialog that a file can be dropped onto
     var dropAction = actions.filter(function (action) {

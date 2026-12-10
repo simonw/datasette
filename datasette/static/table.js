@@ -464,6 +464,35 @@ function buildColumnActionItems(manager, th, options) {
     });
   }
 
+  var bulkUpdateConfig =
+    window._datasetteTableData && window._datasetteTableData.bulkUpdate;
+  if (
+    bulkUpdateConfig &&
+    !isLinkColumn &&
+    th.dataset.isPk !== "1" &&
+    Array.isArray(bulkUpdateConfig.columns) &&
+    bulkUpdateConfig.columns.some(function (c) {
+      return c.name === column;
+    })
+  ) {
+    columnActions.push({
+      label: "Bulk update this column",
+      href: "#",
+      onClick: function (ev) {
+        ev.preventDefault();
+        if (window.DatasetteMenu) window.DatasetteMenu.close();
+        window.setTimeout(function () {
+          if (typeof window.datasetteOpenBulkUpdate === "function") {
+            window.datasetteOpenBulkUpdate({
+              initialColumn: column,
+              returnFocusTo: th.querySelector('button[aria-haspopup="menu"]') || th,
+            });
+          }
+        }, 0);
+      },
+    });
+  }
+
   if (th.dataset.isPk !== "1" && hasMultipleVisibleColumns(manager)) {
     columnActions.push({
       label: "Hide this column",

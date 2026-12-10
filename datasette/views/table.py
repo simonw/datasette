@@ -264,6 +264,12 @@ class TableContext(Context):
             "help": "Information needed to enable the alter table UI, or ``None`` if altering this table is not available to the current actor. When present it has ``path``, ``tableName``, ``columns``, ``primaryKeys``, ``columnTypes``, ``defaultExpressions`` and ``foreignKeyTargetsPath`` keys, plus ``m2mPath``, the :ref:`many-to-many relationships API <M2MRelationshipsView>` for the table, ``m2mTableSearchPath``, the :ref:`jump API <JumpView>` URL that the Relationships section searches the database's tables with, and optional ``customColumnTypes`` and ``dropPath`` keys."
         }
     )
+    table_bulk_update_ui: dict = field(
+        default=None,
+        metadata={
+            "help": "Information needed to enable the bulk update UI, or ``None`` if bulk updating this table is not available to the current actor."
+        },
+    )
 
 
 LINK_WITH_LABEL = (
@@ -504,6 +510,7 @@ async def _table_page_data(
     table_insert_ui,
     table_alter_ui,
     execute_sql_ui=None,
+    table_bulk_update_ui=None,
 ):
     data = {
         "database": database_name,
@@ -514,6 +521,8 @@ async def _table_page_data(
         data["insertRow"] = table_insert_ui
     if table_alter_ui:
         data["alterTable"] = table_alter_ui
+    if table_bulk_update_ui:
+        data["bulkUpdate"] = table_bulk_update_ui
     if execute_sql_ui:
         data["executeSql"] = execute_sql_ui
     if not is_view:
@@ -592,6 +601,93 @@ async def _table_insert_ui(
             f"{datasette.urls.table(database_name, table_name)}/-/upsert"
         )
     return data
+
+
+async def _table_bulk_update_ui(
+    datasette,
+    request,
+    db,
+    database_name,
+    table_name,
+    is_view,
+    pks,
+    *,
+    has_filters=False,
+    filter_description="",
+    row_count=None,
+    count_truncated=False,
+):
+    if is_view or not db.is_mutable:
+        return None
+
+    resource = TableResource(database=database_name, table=table_name)
+    if not await datasette.allowed(
+        action="update-row",
+        resource=resource,
+        actor=request.actor,
+    ):
+        return None
+
+    column_details = await db.table_column_details(table_name)
+    column_types_map = await datasette.get_column_types(database_name, table_name)
+    fk_map = {
+        fk["column"]: {
+            "other_table": fk["other_table"],
+            "other_column": fk["other_column"],
+        }
+        for fk in await db.foreign_keys_for_table(table_name)
+    }
+
+    pk_set = set(pks)
+    editable_columns = []
+    all_columns = []
+    for column in column_details:
+        if column.hidden:
+            continue
+        all_columns.append(column.name)
+        if column.generated or column.name in pk_set:
+            continue
+        ct = column_types_map.get(column.name)
+        editable_columns.append(
+            {
+                "name": column.name,
+                "sqlite_type": _column_sqlite_type_for_insert_form(column),
+                "declared_type": (column.type or "").upper() or "ANY",
+                "notnull": bool(column.notnull),
+                "default": column.default_value,
+                "value_kind": _column_value_kind_for_insert_form(column),
+                "column_type": (
+                    {"type": ct.name, "config": ct.config}
+                    if ct is not None
+                    else None
+                ),
+                "foreign_key": fk_map.get(column.name),
+            }
+        )
+
+    if not editable_columns:
+        return None
+
+    can_sql = await datasette.allowed(
+        action="execute-sql",
+        resource=DatabaseResource(database=database_name),
+        actor=request.actor,
+    )
+    table_url = datasette.urls.table(database_name, table_name)
+    return {
+        "path": f"{table_url}/-/bulk-update",
+        "undoPath": f"{table_url}/-/bulk-update/undo",
+        "distinctPath": f"{table_url}/-/bulk-update/distinct",
+        "columnValuesPath": f"{table_url}/-/column-values",
+        "tableName": table_name,
+        "primaryKeys": pks,
+        "columns": editable_columns,
+        "allColumns": all_columns,
+        "canSql": can_sql,
+        "hasFilters": bool(has_filters),
+        "filterDescription": filter_description or "",
+        "rowCount": None if count_truncated else row_count,
+    }
 
 
 async def _execute_sql_ui(
@@ -2612,6 +2708,7 @@ async def table_view_traced(datasette, request):
             table_page_data=data["table_page_data"],
             table_insert_ui=data["table_insert_ui"],
             table_alter_ui=data["table_alter_ui"],
+            table_bulk_update_ui=data["table_bulk_update_ui"],
             row_mutation_ui=data["row_mutation_ui"],
         )
         r = Response.html(
@@ -3418,8 +3515,22 @@ async def table_view_data(
         table_alter_ui = await _table_alter_ui(
             datasette, request, db, database_name, table_name, is_view, pks
         )
+        table_bulk_update_ui = await _table_bulk_update_ui(
+            datasette,
+            request,
+            db,
+            database_name,
+            table_name,
+            is_view,
+            pks,
+            has_filters=bool(filter_where_sql),
+            filter_description=data.get("filter_description_en") or "",
+            row_count=data.get("count"),
+            count_truncated=bool(data.get("count_truncated")),
+        )
         data["table_insert_ui"] = table_insert_ui
         data["table_alter_ui"] = table_alter_ui
+        data["table_bulk_update_ui"] = table_bulk_update_ui
         row_mutation_ui = False
         if not is_view and db.is_mutable:
             row_action_permissions = await datasette.allowed_many(
@@ -3438,6 +3549,7 @@ async def table_view_data(
             is_view=is_view,
             table_insert_ui=table_insert_ui,
             table_alter_ui=table_alter_ui,
+            table_bulk_update_ui=table_bulk_update_ui,
             execute_sql_ui=await _execute_sql_ui(
                 datasette,
                 request,

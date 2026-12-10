@@ -125,6 +125,14 @@
         return !!(tablePageData().bulkUpdate || tablePageData().bulkDelete);
       },
     },
+    {
+      selector: 'button[data-table-action="bulk-undo"]',
+      open: "openBulkUndoDialog",
+      files: ["bulk-update"],
+      enabled: function () {
+        return !!(tablePageData().bulkUpdate || tablePageData().bulkDelete);
+      },
+    },
   ];
 
   // Fetches the file whose URL is in attribute, once. label names the file

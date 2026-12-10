@@ -276,6 +276,12 @@ class TableContext(Context):
             "help": "Information needed to enable the bulk delete UI, or ``None`` if bulk deleting from this table is not available to the current actor."
         },
     )
+    table_bulk_undo_ui: dict = field(
+        default=None,
+        metadata={
+            "help": "Top-of-stack active undoable bulk operation for this table, or ``None`` if none is currently available."
+        },
+    )
 
 
 LINK_WITH_LABEL = (
@@ -518,6 +524,7 @@ async def _table_page_data(
     execute_sql_ui=None,
     table_bulk_update_ui=None,
     table_bulk_delete_ui=None,
+    table_bulk_undo_ui=None,
 ):
     data = {
         "database": database_name,
@@ -532,6 +539,8 @@ async def _table_page_data(
         data["bulkUpdate"] = table_bulk_update_ui
     if table_bulk_delete_ui:
         data["bulkDelete"] = table_bulk_delete_ui
+    if table_bulk_undo_ui:
+        data["bulkUndo"] = table_bulk_undo_ui
     if execute_sql_ui:
         data["executeSql"] = execute_sql_ui
     if not is_view:
@@ -2766,6 +2775,7 @@ async def table_view_traced(datasette, request):
             table_alter_ui=data["table_alter_ui"],
             table_bulk_update_ui=data["table_bulk_update_ui"],
             table_bulk_delete_ui=data["table_bulk_delete_ui"],
+            table_bulk_undo_ui=data["table_bulk_undo_ui"],
             row_mutation_ui=data["row_mutation_ui"],
         )
         r = Response.html(
@@ -3598,10 +3608,18 @@ async def table_view_data(
             row_count=data.get("count"),
             count_truncated=bool(data.get("count_truncated")),
         )
+        table_bulk_undo_ui = None
+        if not is_view and db.is_mutable and (table_bulk_update_ui or table_bulk_delete_ui):
+            from .bulk_update import latest_undoable_for_table
+
+            table_bulk_undo_ui = await latest_undoable_for_table(
+                datasette, db, table_name, actor=request.actor
+            )
         data["table_insert_ui"] = table_insert_ui
         data["table_alter_ui"] = table_alter_ui
         data["table_bulk_update_ui"] = table_bulk_update_ui
         data["table_bulk_delete_ui"] = table_bulk_delete_ui
+        data["table_bulk_undo_ui"] = table_bulk_undo_ui
         row_mutation_ui = False
         if not is_view and db.is_mutable:
             row_action_permissions = await datasette.allowed_many(
@@ -3622,6 +3640,7 @@ async def table_view_data(
             table_alter_ui=table_alter_ui,
             table_bulk_update_ui=table_bulk_update_ui,
             table_bulk_delete_ui=table_bulk_delete_ui,
+            table_bulk_undo_ui=table_bulk_undo_ui,
             execute_sql_ui=await _execute_sql_ui(
                 datasette,
                 request,

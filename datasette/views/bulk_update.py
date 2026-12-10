@@ -108,6 +108,109 @@ def _iso_utc(dt: datetime.datetime) -> str:
     return dt.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _seconds_until(iso_str: str | None, now: datetime.datetime | None = None) -> int:
+    if not iso_str:
+        return 0
+    now = now or _utcnow()
+    try:
+        dt = datetime.datetime.strptime(iso_str, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=datetime.timezone.utc
+        )
+    except ValueError:
+        try:
+            dt = datetime.datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
+        except ValueError:
+            return 0
+    return max(0, int((dt - now).total_seconds()))
+
+
+def _format_undo_entry_dict(
+    datasette, db_name: str, table_name: str, row_dict: dict
+) -> dict:
+    table_url = datasette.urls.table(db_name, table_name)
+    undo_table = row_dict["undo_table"]
+    action = row_dict.get("action") or "update"
+    return {
+        "id": int(row_dict["id"]),
+        "action": action,
+        "created_at": row_dict["created_at"],
+        "expires_at": row_dict["expires_at"],
+        "seconds_remaining": _seconds_until(row_dict["expires_at"]),
+        "actor_id": row_dict["actor_id"],
+        "scope_description": row_dict["scope_description"],
+        "columns": json.loads(row_dict["columns_json"]),
+        "row_count": int(row_dict["row_count"]),
+        "sql": row_dict.get("sql"),
+        "undo_table": undo_table,
+        "undo_table_url": datasette.urls.table(db_name, undo_table)
+        if undo_table
+        else None,
+        "audit_log_url": f"{datasette.urls.table(db_name, AUDIT_LOG_TABLE)}?table_name={urllib.parse.quote(table_name)}",
+        "undo_path": f"{table_url}/-/bulk-update/undo",
+        "preview_path": f"{table_url}/-/bulk-update/undo-preview",
+    }
+
+
+async def latest_undoable_for_table(
+    datasette, db, table_name: str, actor=None, now_iso: str | None = None
+) -> dict | None:
+    """Pure read-only lookup of the top-of-stack undoable bulk operation for
+    ``table_name``. Returns None if there is no audit log, the latest
+    non-undone bulk operation has expired, or the actor lacks permission."""
+    if not db.is_mutable or is_internal_bulk_update_table(table_name):
+        return None
+    if not await db.table_exists(AUDIT_LOG_TABLE):
+        return None
+
+    now_iso = now_iso or _iso_utc(_utcnow())
+    log_cols = set(await db.table_columns(AUDIT_LOG_TABLE))
+    has_action = "action" in log_cols
+    action_select = "action" if has_action else "'update' AS action"
+    action_filter = "AND action IN ('update', 'delete')" if has_action else ""
+
+    log_sql = escape_sqlite(AUDIT_LOG_TABLE)
+    res = await db.execute(
+        f"""
+        SELECT id, {action_select}, created_at, expires_at, actor_id,
+               scope_description, columns_json, row_count, sql, undo_table
+        FROM {log_sql}
+        WHERE table_name = :table_name
+          {action_filter}
+          AND undone_at IS NULL
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        {"table_name": table_name},
+    )
+    row = res.first()
+    if row is None:
+        return None
+
+    undo_table = row["undo_table"]
+    expires_at = row["expires_at"]
+    if (
+        not undo_table
+        or not str(undo_table).startswith(UNDO_TABLE_PREFIX)
+        or not expires_at
+        or expires_at <= now_iso
+    ):
+        return None
+
+    if not await db.table_exists(undo_table):
+        return None
+
+    action = row["action"] or "update"
+    required_perm = "delete-row" if action == "delete" else "update-row"
+    if not await datasette.allowed(
+        action=required_perm,
+        resource=TableResource(database=db.name, table=table_name),
+        actor=actor,
+    ):
+        return None
+
+    return _format_undo_entry_dict(datasette, db.name, table_name, dict(row))
+
+
 def _audit_log_exists(conn) -> bool:
     row = conn.execute(
         "SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = ?",
@@ -1174,6 +1277,11 @@ class TableBulkUpdateView(BaseView):
                 )
             )
 
+        undo_entry = (
+            await latest_undoable_for_table(self.ds, db, table_name, actor=request.actor)
+            if undo_table
+            else None
+        )
         return _json_response(
             {
                 "ok": True,
@@ -1187,6 +1295,7 @@ class TableBulkUpdateView(BaseView):
                     self.ds.urls.table(db.name, undo_table) if undo_table else None
                 ),
                 "undo_expires_at": expires_iso if undo_table else None,
+                "undo_entry": undo_entry,
                 "audit_log_table": AUDIT_LOG_TABLE,
                 "audit_log_url": f"{self.ds.urls.table(db.name, AUDIT_LOG_TABLE)}?table_name={urllib.parse.quote(table_name)}",
                 "sql": update_sql,
@@ -1590,6 +1699,11 @@ class TableBulkDeleteView(BaseView):
                 )
             )
 
+        undo_entry = (
+            await latest_undoable_for_table(self.ds, db, table_name, actor=request.actor)
+            if undo_table
+            else None
+        )
         return _json_response(
             {
                 "ok": True,
@@ -1604,6 +1718,7 @@ class TableBulkDeleteView(BaseView):
                     self.ds.urls.table(db.name, undo_table) if undo_table else None
                 ),
                 "undo_expires_at": expires_iso if undo_table else None,
+                "undo_entry": undo_entry,
                 "audit_log_table": AUDIT_LOG_TABLE,
                 "audit_log_url": f"{self.ds.urls.table(db.name, AUDIT_LOG_TABLE)}?table_name={urllib.parse.quote(table_name)}",
                 "sql": delete_sql,
@@ -1867,6 +1982,28 @@ class TableBulkUpdateUndoView(BaseView):
                     f"This bulk {orig_action} has already been undone",
                     bool(swept),
                 )
+
+            # Enforce strict per-table LIFO undo order so an older backup
+            # cannot clobber a newer bulk update or delete.
+            top_row = conn.execute(
+                f"""
+                SELECT id FROM {log_sql}
+                WHERE table_name = :table_name
+                  AND action IN ('update', 'delete')
+                  AND undone_at IS NULL
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                {"table_name": table_name},
+            ).fetchone()
+            if top_row is not None and int(top_row[0]) != int(log_id):
+                return (
+                    "error",
+                    409,
+                    f"Undo newer bulk operation #{int(top_row[0])} first before undoing #{int(log_id)}",
+                    bool(swept),
+                )
+
             if not undo_table or not str(undo_table).startswith(UNDO_TABLE_PREFIX):
                 return (
                     "error",
@@ -2050,6 +2187,9 @@ class TableBulkUpdateUndoView(BaseView):
                     )
                 )
 
+        next_undo = await latest_undoable_for_table(
+            self.ds, db, table_name, actor=request.actor
+        )
         return _json_response(
             {
                 "ok": True,
@@ -2060,6 +2200,183 @@ class TableBulkUpdateUndoView(BaseView):
                 "missing": missing,
                 "columns": target_cols,
                 "undone_at": now_iso,
+                "next_undo": next_undo,
+            }
+        )
+
+
+class TableBulkUpdateUndoPreviewView(BaseView):
+    """Read-only preview of what undoing the top-of-stack bulk operation will
+    restore, plus live expiry countdown and remaining stack depth."""
+
+    name = "table-bulk-update-undo-preview"
+
+    def __init__(self, datasette):
+        self.ds = datasette
+
+    async def get(self, request):
+        resolved, error_response = await _resolve_and_authorize(
+            self.ds,
+            request,
+            require_view=True,
+            any_of_actions=("update-row", "delete-row"),
+        )
+        if error_response is not None:
+            return error_response
+
+        db = resolved.db
+        table_name = resolved.table
+        now = _utcnow()
+        now_iso = _iso_utc(now)
+
+        entry = await latest_undoable_for_table(
+            self.ds, db, table_name, actor=request.actor, now_iso=now_iso
+        )
+        if entry is None:
+            return Response.error(
+                ["No active undo backup is available for this table"], 404
+            )
+
+        requested_id = request.args.get("log_id")
+        if requested_id:
+            try:
+                req_int = int(requested_id)
+            except ValueError:
+                return Response.error(["Invalid log_id"], 400)
+            if req_int != entry["id"]:
+                return Response.error(
+                    [f"Only the most recent operation (#{entry['id']}) can be undone next"],
+                    409,
+                )
+
+        log_sql = escape_sqlite(AUDIT_LOG_TABLE)
+        detail_row = (
+            await db.execute(
+                f"""
+                SELECT pk_columns_json, backup_pk_columns_json
+                FROM {log_sql}
+                WHERE id = :id
+                """,
+                {"id": entry["id"]},
+            )
+        ).first()
+        pk_cols = json.loads(detail_row["pk_columns_json"])
+        backup_pk_cols = json.loads(detail_row["backup_pk_columns_json"])
+        target_cols = entry["columns"]
+        undo_table = entry["undo_table"]
+        undo_sql = escape_sqlite(undo_table)
+        table_sql = escape_sqlite(table_name)
+        action = entry["action"]
+
+        # Count how many unexpired non-undone operations sit on the stack
+        stack_rows = (
+            await db.execute(
+                f"""
+                SELECT id, undo_table, expires_at
+                FROM {log_sql}
+                WHERE table_name = :table_name
+                  AND action IN ('update', 'delete')
+                  AND undone_at IS NULL
+                ORDER BY id DESC
+                LIMIT 20
+                """,
+                {"table_name": table_name},
+            )
+        ).rows
+        stack_depth = 0
+        for sr in stack_rows:
+            if (
+                sr["undo_table"]
+                and sr["expires_at"]
+                and sr["expires_at"] > now_iso
+            ):
+                stack_depth += 1
+            else:
+                break
+
+        sample_limit = 15
+        preview_rows = []
+        preview_truncated = False
+
+        if action == "delete":
+            pk_set = set(pk_cols)
+            use_rowid = pk_cols == ["rowid"]
+            preview_cols = [c for c in target_cols if c not in pk_set][:5]
+            select_cols = [
+                f"{escape_sqlite(bpk)} AS _pk_{i}"
+                for i, bpk in enumerate(backup_pk_cols)
+            ] + [
+                f"{escape_sqlite(c)} AS _col_{i}"
+                for i, c in enumerate(preview_cols)
+            ]
+            raw_rows = list(
+                (
+                    await db.execute(
+                        f"SELECT {', '.join(select_cols)} FROM {undo_sql} LIMIT {sample_limit + 1}"
+                    )
+                ).rows
+            )
+            preview_truncated = len(raw_rows) > sample_limit
+            for rec in raw_rows[:sample_limit]:
+                pk_vals = [rec[f"_pk_{i}"] for i in range(len(pk_cols))]
+                pk_display = ", ".join(key_value_display(v) for v in pk_vals)
+                values = {c: rec[f"_col_{i}"] for i, c in enumerate(preview_cols)}
+                preview_rows.append({"pk_display": pk_display, "values": values})
+        else:
+            preview_cols = list(target_cols)[:6]
+            select_cols = [
+                f"{escape_sqlite(bpk)} AS _pk_{i}"
+                for i, bpk in enumerate(backup_pk_cols)
+            ] + [
+                f"{escape_sqlite(c)} AS _old_{i}"
+                for i, c in enumerate(preview_cols)
+            ]
+            raw_rows = list(
+                (
+                    await db.execute(
+                        f"SELECT {', '.join(select_cols)} FROM {undo_sql} LIMIT {sample_limit + 1}"
+                    )
+                ).rows
+            )
+            preview_truncated = len(raw_rows) > sample_limit
+            pk_where = " AND ".join(
+                f"{escape_sqlite(pk)} IS :_pk_{i}" for i, pk in enumerate(pk_cols)
+            )
+            cur_select = ", ".join(escape_sqlite(c) for c in preview_cols)
+            for rec in raw_rows[:sample_limit]:
+                pk_vals = [rec[f"_pk_{i}"] for i in range(len(pk_cols))]
+                pk_display = ", ".join(key_value_display(v) for v in pk_vals)
+                cur_row = (
+                    await db.execute(
+                        f"SELECT {cur_select} FROM {table_sql} WHERE {pk_where} LIMIT 1",
+                        {f"_pk_{i}": v for i, v in enumerate(pk_vals)},
+                    )
+                ).first()
+                cells = {}
+                for i, c in enumerate(preview_cols):
+                    restore_val = rec[f"_old_{i}"]
+                    current_val = cur_row[i] if cur_row is not None else None
+                    cells[c] = {
+                        "current": current_val,
+                        "restore": restore_val,
+                        "changed": cur_row is not None and current_val != restore_val,
+                    }
+                preview_rows.append(
+                    {
+                        "pk_display": pk_display,
+                        "row_exists": cur_row is not None,
+                        "cells": cells,
+                    }
+                )
+
+        return _json_response(
+            {
+                "ok": True,
+                "entry": entry,
+                "stack_depth": stack_depth,
+                "preview_columns": preview_cols,
+                "preview_rows": preview_rows,
+                "preview_truncated": preview_truncated,
             }
         )
 
@@ -2133,13 +2450,38 @@ class TableBulkUpdateHistoryView(BaseView):
             {"table_name": table_name, "limit": limit},
         )
 
+        # Identify top-of-stack non-undone update/delete entry for LIFO enforcement
+        top_row = (
+            await db.execute(
+                f"""
+                SELECT id FROM {log_sql}
+                WHERE table_name = :table_name
+                  AND action IN ('update', 'delete')
+                  AND undone_at IS NULL
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                {"table_name": table_name},
+            )
+        ).first()
+        top_id = int(top_row["id"]) if top_row is not None else None
+
         entries = []
         for row in res.rows:
+            row_id = int(row["id"])
+            action = row["action"] or "update"
             undo_table = row["undo_table"]
+            is_mutation = action in {"update", "delete"}
+            is_top = is_mutation and row_id == top_id
+            blocked_by_id = (
+                top_id
+                if (is_mutation and undo_table and top_id is not None and row_id != top_id)
+                else None
+            )
             entries.append(
                 {
-                    "id": int(row["id"]),
-                    "action": row["action"] or "update",
+                    "id": row_id,
+                    "action": action,
                     "created_at": row["created_at"],
                     "expires_at": row["expires_at"],
                     "actor_id": row["actor_id"],
@@ -2149,7 +2491,10 @@ class TableBulkUpdateHistoryView(BaseView):
                     "row_count": int(row["row_count"]),
                     "sql": row["sql"],
                     "undo_table": undo_table,
-                    "undo_available": bool(undo_table),
+                    "undo_available": bool(undo_table) and is_top,
+                    "has_backup": bool(undo_table),
+                    "is_top_of_stack": is_top,
+                    "blocked_by_id": blocked_by_id,
                     "undo_table_url": (
                         self.ds.urls.table(db.name, undo_table) if undo_table else None
                     ),

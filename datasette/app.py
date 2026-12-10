@@ -130,6 +130,7 @@ from .views.bulk_update import (
     TableBulkDeleteView,
     TableBulkUpdateDistinctView,
     TableBulkUpdateHistoryView,
+    TableBulkUpdateUndoPreviewView,
     TableBulkUpdateUndoView,
     TableBulkUpdateView,
 )
@@ -3317,6 +3318,10 @@ ORDER BY allowed.parent, allowed.child
         add_route(
             TableBulkUpdateUndoView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/bulk-update/undo$",
+        )
+        add_route(
+            TableBulkUpdateUndoPreviewView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/bulk-update/undo-preview$",
         )
         add_route(
             TableBulkUpdateDistinctView.as_view(self),

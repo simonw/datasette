@@ -411,6 +411,15 @@ window._setLabelColumnData = {{ set_label_column_ui|tojson }};
         <span>Select rows</span>
     </button>
     {% endif %}
+    {% if table_bulk_update_ui or table_bulk_delete_ui %}
+    <button type="button" class="quiet-button table-bulk-undo" data-table-action="bulk-undo"{% if not table_bulk_undo_ui %} hidden{% endif %}>
+        <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 14 4 9l5-5"></path>
+            <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"></path>
+        </svg>
+        <span class="table-bulk-undo-label">{% if table_bulk_undo_ui %}Undo {{ table_bulk_undo_ui.action }} ({{ "{:,}".format(table_bulk_undo_ui.row_count) }} row{{ "" if table_bulk_undo_ui.row_count == 1 else "s" }}){% else %}Undo{% endif %}</span>
+    </button>
+    {% endif %}
 </div>
 {% if table_bulk_update_ui or table_bulk_delete_ui %}
 <div class="bulk-select-bar" role="region" aria-label="Row selection actions" hidden></div>

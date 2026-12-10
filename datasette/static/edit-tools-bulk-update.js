@@ -3,10 +3,12 @@
 (function () {
   var BULK_UPDATE_DIALOG_ID = "bulk-update-dialog";
   var BULK_DELETE_DIALOG_ID = "bulk-delete-dialog";
+  var BULK_UNDO_DIALOG_ID = "bulk-undo-dialog";
   var PREVIEW_DEBOUNCE_MS = 240;
 
   var dialogState = null;
   var deleteDialogState = null;
+  var undoDialogState = null;
   var selectionState = {
     active: false,
     selected: new Set(),
@@ -21,6 +23,34 @@
 
   function bulkDeleteConfig() {
     return tablePageData().bulkDelete || null;
+  }
+
+  function bulkUndoEntry() {
+    return tablePageData().bulkUndo || null;
+  }
+
+  function syncToolbarUndoButton(undoEntry) {
+    if (window._datasetteTableData) {
+      window._datasetteTableData.bulkUndo = undoEntry || null;
+    }
+    var btn = document.querySelector('button[data-table-action="bulk-undo"]');
+    if (!btn) {
+      return;
+    }
+    if (!undoEntry) {
+      btn.hidden = true;
+      return;
+    }
+    btn.hidden = false;
+    var label = btn.querySelector(".table-bulk-undo-label");
+    if (label) {
+      label.textContent =
+        "Undo " +
+        (undoEntry.action || "update") +
+        " (" +
+        pluralize(undoEntry.row_count, "row") +
+        ")";
+    }
   }
 
   function formatNumber(n) {
@@ -1044,6 +1074,7 @@
                 await refreshTableInPlace(
                   action === "delete" ? [] : undoData.columns || entry.columns,
                 );
+                syncToolbarUndoButton(undoData.next_undo || null);
                 if (onUndone) {
                   await onUndone();
                 }
@@ -1058,6 +1089,24 @@
           },
         });
         controls.appendChild(undoBtn);
+      } else if (!isUndoEntry && entry.blocked_by_id) {
+        if (entry.undo_table_url && entry.undo_table) {
+          controls.appendChild(
+            _E("a", {
+              class: "bu-history-backup-link",
+              href: entry.undo_table_url,
+              target: "_blank",
+              rel: "noopener",
+              text: entry.undo_table,
+            }),
+          );
+        }
+        controls.appendChild(
+          _E("span", {
+            class: "bu-history-badge bu-history-badge-blocked",
+            text: "Undo #" + entry.blocked_by_id + " first",
+          }),
+        );
       } else if (!isUndoEntry && entry.undone_at) {
         controls.appendChild(
           _E("span", {
@@ -2391,6 +2440,7 @@
                 throw rowMutationRequestError(resp, undoData);
               }
               await refreshTableInPlace(undoData.columns || result.columns);
+              syncToolbarUndoButton(undoData.next_undo || null);
               msgEl.textContent =
                 "Undid bulk update — restored " +
                 pluralize(undoData.restored, "row") +
@@ -2522,6 +2572,7 @@
       state.modal.close({ restoreFocus: false });
 
       await refreshTableInPlace(result.columns || []);
+      syncToolbarUndoButton(result.undo_entry || null);
       showBulkUpdateStatusBanner(state.manager, state.config, result);
     } catch (err) {
       state.isSubmitting = false;
@@ -3104,6 +3155,7 @@
                 throw rowMutationRequestError(resp, undoData);
               }
               await refreshTableInPlace([]);
+              syncToolbarUndoButton(undoData.next_undo || null);
               msgEl.textContent =
                 "Undid bulk delete — restored " +
                 pluralize(undoData.restored, "row") +
@@ -3233,6 +3285,7 @@
       state.modal.close({ restoreFocus: false });
 
       await refreshTableInPlace([]);
+      syncToolbarUndoButton(result.undo_entry || null);
       showBulkDeleteStatusBanner(state.manager, state.config, result);
     } catch (err) {
       state.isSubmitting = false;
@@ -3275,8 +3328,486 @@
     });
   }
 
+  // =========================================================================
+  // Toolbar Bulk Undo Confirmation Dialog (LIFO + Live Expiry Countdown)
+  // =========================================================================
+
+  function formatCountdown(ms) {
+    if (isNaN(ms) || ms <= 0) {
+      return "Expired";
+    }
+    var totalSeconds = Math.ceil(ms / 1000);
+    var hours = Math.floor(totalSeconds / 3600);
+    var minutes = Math.floor((totalSeconds % 3600) / 60);
+    var seconds = totalSeconds % 60;
+    if (hours > 0) {
+      return hours + "h " + minutes + "m " + String(seconds).padStart(2, "0") + "s";
+    }
+    if (minutes > 0) {
+      return minutes + "m " + String(seconds).padStart(2, "0") + "s";
+    }
+    return seconds + "s";
+  }
+
+  function ensureUndoDialog(manager) {
+    if (undoDialogState) {
+      undoDialogState.manager = manager;
+      return undoDialogState;
+    }
+    var modal = DatasetteModal.create();
+    var dialog = modal.dialog;
+    dialog.id = BULK_UNDO_DIALOG_ID;
+    dialog.className = "bulk-update-dialog bulk-undo-dialog";
+    dialog.setAttribute("aria-labelledby", "bulk-undo-title");
+    dialog.innerHTML = `
+      <div class="modal-header bu-header">
+        <div class="bu-header-title-wrap">
+          <h2 class="modal-title" id="bulk-undo-title">Undo last bulk operation</h2>
+          <span class="modal-meta bundo-table-meta"></span>
+        </div>
+        <button type="button" class="bu-close-btn bundo-close-btn" aria-label="Close">
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div class="bundo-body">
+        <div class="bundo-summary"></div>
+        <div class="bundo-preview"></div>
+        <div class="bundo-sql-wrap"></div>
+        <p class="bu-builder-error bundo-error" role="alert" hidden></p>
+      </div>
+      <div class="modal-footer bu-footer">
+        <div class="bu-footer-left">
+          <span class="bu-undo-hint bundo-stack-hint" hidden></span>
+        </div>
+        <div class="bu-footer-actions">
+          <button type="button" class="modal-btn modal-btn-ghost bundo-cancel-btn">Cancel</button>
+          <button type="button" class="modal-btn modal-btn-primary bundo-submit-btn" disabled>Undo</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    undoDialogState = {
+      modal: modal,
+      dialog: dialog,
+      manager: manager,
+      entry: null,
+      expiresAtMs: null,
+      countdownTimer: null,
+      isSubmitting: false,
+      title: dialog.querySelector("#bulk-undo-title"),
+      tableMeta: dialog.querySelector(".bundo-table-meta"),
+      closeBtn: dialog.querySelector(".bundo-close-btn"),
+      summary: dialog.querySelector(".bundo-summary"),
+      preview: dialog.querySelector(".bundo-preview"),
+      sqlWrap: dialog.querySelector(".bundo-sql-wrap"),
+      errorEl: dialog.querySelector(".bundo-error"),
+      stackHint: dialog.querySelector(".bundo-stack-hint"),
+      cancelBtn: dialog.querySelector(".bundo-cancel-btn"),
+      submitBtn: dialog.querySelector(".bundo-submit-btn"),
+      expiryPill: null,
+    };
+
+    undoDialogState.closeBtn.addEventListener("click", function () {
+      modal.requestClose("cancel");
+    });
+    undoDialogState.cancelBtn.addEventListener("click", function () {
+      modal.requestClose("cancel");
+    });
+    undoDialogState.submitBtn.addEventListener("click", function () {
+      submitToolbarUndo(undoDialogState);
+    });
+    dialog.addEventListener("close", function () {
+      if (undoDialogState.countdownTimer) {
+        clearInterval(undoDialogState.countdownTimer);
+        undoDialogState.countdownTimer = null;
+      }
+      undoDialogState.isSubmitting = false;
+      undoDialogState.modal.busy = false;
+    });
+
+    return undoDialogState;
+  }
+
+  function updateUndoCountdown(state) {
+    if (!state.expiryPill || !state.expiresAtMs) {
+      return;
+    }
+    var remaining = state.expiresAtMs - Date.now();
+    if (remaining <= 0) {
+      state.expiryPill.textContent = "Backup expired";
+      state.expiryPill.classList.remove("is-soon");
+      state.expiryPill.classList.add("is-expired");
+      state.submitBtn.disabled = true;
+      state.submitBtn.textContent = "Backup expired";
+      if (state.countdownTimer) {
+        clearInterval(state.countdownTimer);
+        state.countdownTimer = null;
+      }
+      syncToolbarUndoButton(null);
+      return;
+    }
+    state.expiryPill.textContent = "Expires in " + formatCountdown(remaining);
+    state.expiryPill.classList.toggle("is-soon", remaining < 10 * 60 * 1000);
+    state.expiryPill.classList.remove("is-expired");
+  }
+
+  function renderUndoPreviewDialog(state, data) {
+    var entry = data.entry;
+    state.entry = entry;
+    var action = entry.action || "update";
+    state.title.textContent =
+      action === "delete"
+        ? "Undo bulk delete #" + entry.id
+        : "Undo bulk update #" + entry.id;
+
+    // Summary card
+    state.summary.textContent = "";
+    var card = _E("div", { class: "bundo-summary-card" });
+
+    var topRow = _E("div", { class: "bundo-summary-top" });
+    var headline =
+      action === "delete"
+        ? "Restore " + pluralize(entry.row_count, "deleted row") + " into " + (tablePageData().table || "")
+        : "Revert " +
+          pluralize(entry.row_count, "updated row") +
+          (entry.columns && entry.columns.length
+            ? " (" + entry.columns.join(", ") + ")"
+            : "");
+    topRow.appendChild(_E("div", { class: "bundo-headline", text: headline }));
+
+    var expiryPill = _E("span", { class: "bundo-expiry-pill" });
+    state.expiryPill = expiryPill;
+    state.expiresAtMs =
+      typeof entry.seconds_remaining === "number"
+        ? Date.now() + entry.seconds_remaining * 1000
+        : Date.parse(entry.expires_at);
+    updateUndoCountdown(state);
+    if (state.countdownTimer) {
+      clearInterval(state.countdownTimer);
+    }
+    state.countdownTimer = setInterval(function () {
+      updateUndoCountdown(state);
+    }, 1000);
+    topRow.appendChild(expiryPill);
+    card.appendChild(topRow);
+
+    var metaParts = [entry.created_at];
+    if (entry.actor_id) {
+      metaParts.push("by " + entry.actor_id);
+    }
+    if (entry.scope_description) {
+      metaParts.push(entry.scope_description);
+    }
+    card.appendChild(_E("div", { class: "bundo-meta-line", text: metaParts.join(" · ") }));
+
+    var linksRow = _E("div", { class: "bundo-links-row" });
+    if (entry.undo_table && entry.undo_table_url) {
+      linksRow.appendChild(
+        _E("a", {
+          class: "bu-history-backup-link",
+          href: entry.undo_table_url,
+          target: "_blank",
+          rel: "noopener",
+          text: "Inspect backup: " + entry.undo_table,
+        }),
+      );
+    }
+    if (entry.audit_log_url) {
+      linksRow.appendChild(
+        _E("a", {
+          class: "bu-history-table-link",
+          href: entry.audit_log_url,
+          target: "_blank",
+          rel: "noopener",
+          text: "Browse _bulk_update_log →",
+        }),
+      );
+    }
+    card.appendChild(linksRow);
+    state.summary.appendChild(card);
+
+    // Preview table
+    state.preview.textContent = "";
+    var rows = data.preview_rows || [];
+    var cols = data.preview_columns || [];
+    if (rows.length) {
+      state.preview.appendChild(
+        _E("h3", {
+          class: "bu-pane-title bundo-section-title",
+          text:
+            action === "delete"
+              ? "Rows that will be restored"
+              : "Values that will be reverted (current → restored)",
+        }),
+      );
+      var wrap = _E("div", { class: "bu-diff-table-wrap" });
+      var table = _E("table", {
+        class: "bu-diff-table" + (action === "delete" ? " bundo-restore-table" : ""),
+      });
+      var headRow = _E("tr", null, _E("th", { text: "Row" }));
+      cols.forEach(function (c) {
+        headRow.appendChild(_E("th", { text: c }));
+      });
+      table.appendChild(_E("thead", null, headRow));
+
+      var tbody = _E("tbody");
+      rows.forEach(function (r) {
+        var tr = _E("tr", { class: action === "delete" ? "bundo-row-restore" : "" });
+        var pkTd = _E("td", { class: "bu-diff-pk-cell" });
+        pkTd.appendChild(_E("code", { text: r.pk_display }));
+        if (action === "update" && r.row_exists === false) {
+          pkTd.appendChild(
+            _E("span", { class: "bu-diff-row-label", text: "(row deleted since)" }),
+          );
+        }
+        tr.appendChild(pkTd);
+
+        if (action === "delete") {
+          cols.forEach(function (c) {
+            var td = _E("td");
+            td.appendChild(renderValueBadge(r.values ? r.values[c] : null));
+            tr.appendChild(td);
+          });
+        } else {
+          cols.forEach(function (c) {
+            var cell = r.cells && r.cells[c];
+            var td = _E("td");
+            if (!cell) {
+              td.appendChild(renderValueBadge(null));
+            } else if (r.row_exists === false) {
+              td.appendChild(_E("span", { class: "bu-cell-unchanged", text: "Skipped (missing)" }));
+            } else if (!cell.changed) {
+              var same = _E("div", { class: "bu-cell-unchanged" });
+              same.appendChild(renderValueBadge(cell.restore));
+              td.appendChild(same);
+            } else {
+              var pair = _E("div", { class: "bu-diff-pair" });
+              var curEl = _E("span", { class: "bu-diff-old" });
+              curEl.appendChild(renderValueBadge(cell.current));
+              var arrow = _E("span", { class: "bu-diff-arrow", attrs: { "aria-hidden": "true" }, text: "→" });
+              var resEl = _E("span", { class: "bu-diff-new" });
+              resEl.appendChild(renderValueBadge(cell.restore));
+              pair.appendChild(curEl);
+              pair.appendChild(arrow);
+              pair.appendChild(resEl);
+              td.appendChild(pair);
+            }
+            tr.appendChild(td);
+          });
+        }
+        tbody.appendChild(tr);
+      });
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      state.preview.appendChild(wrap);
+
+      if (data.preview_truncated) {
+        state.preview.appendChild(
+          _E("p", {
+            class: "bu-diff-footnote",
+            text:
+              "Showing first " +
+              formatNumber(rows.length) +
+              " of " +
+              pluralize(entry.row_count, "row") +
+              " in " +
+              entry.undo_table +
+              ".",
+          }),
+        );
+      }
+    }
+
+    // Collapsible original SQL
+    state.sqlWrap.textContent = "";
+    if (entry.sql) {
+      state.sqlWrap.appendChild(
+        _E(
+          "details",
+          { class: "bu-history-sql-details" },
+          _E("summary", { text: "Original SQL executed" }),
+          _E("pre", { class: "bu-history-sql", text: entry.sql }),
+        ),
+      );
+    }
+
+    // Stack hint
+    var earlier = (data.stack_depth || 1) - 1;
+    if (earlier > 0) {
+      state.stackHint.hidden = false;
+      state.stackHint.textContent =
+        pluralize(earlier, "earlier bulk operation") +
+        " will become undoable after this.";
+    } else {
+      state.stackHint.hidden = false;
+      state.stackHint.textContent = "This undo action will also be recorded in _bulk_update_log.";
+    }
+
+    state.submitBtn.textContent =
+      action === "delete"
+        ? "Undo delete (restore " + pluralize(entry.row_count, "row") + ")"
+        : "Undo update (revert " + pluralize(entry.row_count, "row") + ")";
+    state.submitBtn.disabled = state.expiresAtMs - Date.now() <= 0;
+  }
+
+  async function submitToolbarUndo(state) {
+    if (state.isSubmitting || !state.entry || state.submitBtn.disabled) {
+      return;
+    }
+    var entry = state.entry;
+    state.isSubmitting = true;
+    state.modal.busy = true;
+    state.errorEl.hidden = true;
+    state.submitBtn.disabled = true;
+    state.submitBtn.textContent = "Undoing…";
+
+    try {
+      var resp = await fetch(entry.undo_path, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({ log_id: entry.id }),
+      });
+      var undoData = await resp.json().catch(function () {
+        return null;
+      });
+      if (!resp.ok || !undoData || undoData.ok === false) {
+        throw rowMutationRequestError(resp, undoData);
+      }
+
+      columnSuggestionsCache = {};
+      state.isSubmitting = false;
+      state.modal.busy = false;
+      state.modal.close({ restoreFocus: false });
+
+      await refreshTableInPlace(
+        entry.action === "delete" ? [] : undoData.columns || entry.columns || [],
+      );
+      syncToolbarUndoButton(undoData.next_undo || null);
+
+      var banner = document.querySelector(".bu-status-banner");
+      if (banner) {
+        banner.remove();
+      }
+      var nextBanner = _E("div", {
+        class: "bu-status-banner",
+        attrs: { role: "status", "aria-live": "polite", tabindex: "-1" },
+      });
+      var msg =
+        "Undid bulk " +
+        (entry.action || "update") +
+        " #" +
+        entry.id +
+        " — restored " +
+        pluralize(undoData.restored, "row") +
+        (undoData.missing
+          ? " (" + pluralize(undoData.missing, "row") + " skipped)"
+          : "") +
+        ".";
+      var row = _E("div", { class: "bu-status-banner-main" });
+      row.appendChild(_E("span", { class: "bu-status-banner-msg", text: msg }));
+      var bActions = _E("div", { class: "bu-status-banner-actions" });
+      if (entry.audit_log_url) {
+        bActions.appendChild(
+          _E("a", {
+            class: "bu-status-link",
+            href: entry.audit_log_url,
+            target: "_blank",
+            rel: "noopener",
+            text: "Audit log",
+          }),
+        );
+      }
+      bActions.appendChild(
+        _E("button", {
+          type: "button",
+          class: "bu-status-dismiss",
+          text: "×",
+          attrs: { "aria-label": "Dismiss" },
+          on: {
+            click: function () {
+              nextBanner.remove();
+            },
+          },
+        }),
+      );
+      row.appendChild(bActions);
+      nextBanner.appendChild(row);
+      var anchor =
+        document.querySelector(".bulk-select-bar") ||
+        document.querySelector(".table-wrapper");
+      if (anchor && anchor.parentNode) {
+        anchor.parentNode.insertBefore(nextBanner, anchor);
+      }
+      nextBanner.focus({ preventScroll: true });
+    } catch (err) {
+      state.isSubmitting = false;
+      state.modal.busy = false;
+      state.errorEl.hidden = false;
+      state.errorEl.textContent = err.message || "Could not undo operation";
+      state.submitBtn.disabled = false;
+      state.submitBtn.textContent = "Retry undo";
+    }
+  }
+
+  async function openBulkUndoDialog(button, manager) {
+    var cached = bulkUndoEntry();
+    var previewUrl =
+      (cached && cached.preview_path) ||
+      tableBaseUrl().pathname.replace(/\/$/, "") + "/-/bulk-update/undo-preview";
+
+    var state = ensureUndoDialog(manager);
+    state.entry = null;
+    state.expiresAtMs = null;
+    state.expiryPill = null;
+    state.tableMeta.textContent = tablePageData().table || "";
+    state.title.textContent = "Undo last bulk operation";
+    state.errorEl.hidden = true;
+    state.stackHint.hidden = true;
+    state.submitBtn.disabled = true;
+    state.submitBtn.textContent = "Loading…";
+    state.summary.textContent = "";
+    state.preview.textContent = "";
+    state.preview.appendChild(
+      _E("div", { class: "bu-empty-preview", text: "Loading backup preview…" }),
+    );
+    state.sqlWrap.textContent = "";
+
+    state.modal.show({
+      returnFocusTo: button,
+      initialFocus: state.cancelBtn,
+    });
+
+    try {
+      var resp = await fetch(previewUrl, {
+        headers: { Accept: "application/json" },
+      });
+      var data = await resp.json().catch(function () {
+        return null;
+      });
+      if (!resp.ok || !data || data.ok === false) {
+        if (resp.status === 404) {
+          syncToolbarUndoButton(null);
+        }
+        throw rowMutationRequestError(resp, data);
+      }
+      renderUndoPreviewDialog(state, data);
+    } catch (err) {
+      state.preview.textContent = "";
+      state.errorEl.hidden = false;
+      state.errorEl.textContent =
+        err.message || "No active undo backup is available.";
+      state.submitBtn.disabled = true;
+      state.submitBtn.textContent = "Unavailable";
+    }
+  }
+
   window.datasetteEditTools = window.datasetteEditTools || {};
   window.datasetteEditTools.openBulkUpdateDialog = openBulkUpdateDialog;
   window.datasetteEditTools.openBulkDeleteDialog = openBulkDeleteDialog;
+  window.datasetteEditTools.openBulkUndoDialog = openBulkUndoDialog;
   window.datasetteEditTools.toggleBulkRowSelection = toggleBulkRowSelection;
 })();

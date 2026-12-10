@@ -4245,6 +4245,22 @@ button.table-select-rows-toggle.is-active {
     color: #1a56db;
 }
 
+button.table-bulk-undo {
+    background: #ecfdf5;
+    border-color: #6ee7b7;
+    color: #065f46;
+}
+
+button.table-bulk-undo:hover {
+    background: #d1fae5;
+    border-color: #34d399;
+    color: #064e3b;
+}
+
+button.table-bulk-undo[hidden] {
+    display: none;
+}
+
 dialog.row-delete-dialog {
     width: min(440px, calc(100vw - 32px));
 }
@@ -9843,6 +9859,103 @@ table.rows-and-columns tbody tr.is-bulk-selected > td {
     color: #64748b;
 }
 
+.bu-history-badge-blocked {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+/* Toolbar Bulk Undo Confirmation Dialog */
+dialog.bulk-undo-dialog {
+    width: min(740px, calc(100vw - 32px));
+    height: auto;
+    max-height: min(640px, calc(100dvh - 32px));
+}
+
+.bundo-body {
+    padding: 16px 20px;
+    overflow-y: auto;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.bundo-summary-card {
+    background: #f8fbff;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.bundo-summary-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.bundo-headline {
+    font-size: 0.96rem;
+    font-weight: 700;
+    color: var(--ink);
+}
+
+.bundo-expiry-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    background: #ecfdf5;
+    color: #065f46;
+    border: 1px solid #a7f3d0;
+}
+
+.bundo-expiry-pill.is-soon {
+    background: #fffbeb;
+    color: #92400e;
+    border-color: #fde68a;
+}
+
+.bundo-expiry-pill.is-expired {
+    background: #fef2f2;
+    color: #991b1b;
+    border-color: #fecaca;
+}
+
+.bundo-meta-line {
+    font-size: 0.78rem;
+    color: #64748b;
+}
+
+.bundo-links-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-top: 2px;
+}
+
+.bundo-section-title {
+    margin: 0 0 8px;
+}
+
+.bundo-restore-table tbody tr.bundo-row-restore td {
+    background: #f0fdf4;
+    color: #14532d;
+}
+
+.bundo-restore-table tbody tr.bundo-row-restore td.bu-diff-pk-cell {
+    background: #dcfce7;
+}
+
 .bu-history-heading {
     display: flex;
     flex-wrap: wrap;
@@ -10200,7 +10313,7 @@ dialog.bulk-update-dialog {
     border: 1px solid #ccc;
     border-radius: 6px;
     padding: 7px 10px;
-    font-size: 0.9rem;
+    font-size: 16px;
     line-height: 1.25;
     font-family: inherit;
     color: var(--ink);
@@ -10220,7 +10333,7 @@ dialog.bulk-update-dialog {
     color: var(--ink);
     cursor: pointer;
     font-family: inherit;
-    font-size: 0.9rem;
+    font-size: 16px;
     line-height: 1.25;
     padding: 7px 32px 7px 10px;
 }
@@ -10241,7 +10354,7 @@ dialog.bulk-update-dialog {
 
 .bu-input-mono {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.8rem;
+    font-size: 16px;
 }
 
 .bu-textarea {
@@ -10450,8 +10563,8 @@ dialog.bulk-update-dialog {
 }
 
 .bu-map-input {
-    padding: 3px 6px;
-    font-size: 0.78rem;
+    padding: 4px 7px;
+    font-size: 16px;
 }
 
 .bu-map-null-btn {

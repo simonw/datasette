@@ -768,3 +768,112 @@ async def test_bulk_delete_selected_pks_and_rowid_undo():
         for row in (await db.execute("SELECT rowid, msg FROM logs ORDER BY rowid")).rows
     ] == [(1, "alpha"), (2, "beta"), (3, "gamma")]
 
+
+@pytest.mark.asyncio
+async def test_lifo_undo_stack_preview_and_toolbar_button():
+    ds, db = await _make_ds(db_name="shop_lifo")
+
+    # Initially toolbar undo button is hidden on the table page
+    html0 = await ds.client.get("/shop_lifo/products", actor={"id": "root"})
+    assert html0.status_code == 200
+    assert 'data-table-action="bulk-undo" hidden' in html0.text
+
+    # Operation #1: update status of draft rows
+    op1 = await ds.client.post(
+        "/shop_lifo/products/-/bulk-update",
+        json={
+            "dry_run": False,
+            "scope": {"mode": "filter", "query_string": "status=draft"},
+            "operations": [{"column": "status", "op": "set", "value": "review"}],
+        },
+        actor={"id": "root"},
+    )
+    assert op1.status_code == 200
+    id1 = op1.json()["log_id"]
+
+    # Operation #2: delete row 4
+    op2 = await ds.client.post(
+        "/shop_lifo/products/-/bulk-delete",
+        json={"dry_run": False, "scope": {"mode": "pks", "pks": ["4"]}},
+        actor={"id": "root"},
+    )
+    assert op2.status_code == 200
+    id2 = op2.json()["log_id"]
+
+    # Navigating back to table page shows visible toolbar Undo button for #2 (delete)
+    html1 = await ds.client.get("/shop_lifo/products", actor={"id": "root"})
+    assert html1.status_code == 200
+    assert 'data-table-action="bulk-undo"' in html1.text
+    assert 'data-table-action="bulk-undo" hidden' not in html1.text
+    assert "Undo delete (1 row)" in html1.text
+
+    # LIFO: attempting to undo #1 out of order returns 409 Conflict
+    ooo = await ds.client.post(
+        "/shop_lifo/products/-/bulk-update/undo",
+        json={"log_id": id1},
+        actor={"id": "root"},
+    )
+    assert ooo.status_code == 409
+    assert f"#{id2}" in ooo.json()["errors"][0]
+
+    # Undo preview returns #2 (delete) with stack_depth=2 and live seconds_remaining
+    prev2 = await ds.client.get(
+        "/shop_lifo/products/-/bulk-update/undo-preview", actor={"id": "root"}
+    )
+    assert prev2.status_code == 200, prev2.text
+    p2 = prev2.json()
+    assert p2["entry"]["id"] == id2
+    assert p2["entry"]["action"] == "delete"
+    assert p2["entry"]["seconds_remaining"] > 3500
+    assert p2["stack_depth"] == 2
+    assert len(p2["preview_rows"]) == 1
+
+    # History marks #2 as top of stack and #1 as blocked_by_id=id2
+    hist = await ds.client.get(
+        "/shop_lifo/products/-/bulk-update/history", actor={"id": "root"}
+    )
+    entries = {e["id"]: e for e in hist.json()["entries"]}
+    assert entries[id2]["undo_available"] is True
+    assert entries[id1]["undo_available"] is False
+    assert entries[id1]["blocked_by_id"] == id2
+
+    # Undo #2 -> returns next_undo pointing to #1!
+    u2 = await ds.client.post(
+        "/shop_lifo/products/-/bulk-update/undo",
+        json={"log_id": id2},
+        actor={"id": "root"},
+    )
+    assert u2.status_code == 200, u2.text
+    assert u2.json()["restored"] == 1
+    assert u2.json()["next_undo"]["id"] == id1
+    assert u2.json()["next_undo"]["action"] == "update"
+
+    # Undo preview now previews #1 (update) with current -> restore cells!
+    prev1 = await ds.client.get(
+        "/shop_lifo/products/-/bulk-update/undo-preview", actor={"id": "root"}
+    )
+    assert prev1.status_code == 200, prev1.text
+    p1 = prev1.json()
+    assert p1["entry"]["id"] == id1
+    assert p1["stack_depth"] == 1
+    assert p1["preview_rows"][0]["cells"]["status"] == {
+        "current": "review",
+        "restore": "draft",
+        "changed": True,
+    }
+
+    # Undo #1 -> stack is now empty (next_undo is None)
+    u1 = await ds.client.post(
+        "/shop_lifo/products/-/bulk-update/undo",
+        json={"log_id": id1},
+        actor={"id": "root"},
+    )
+    assert u1.status_code == 200, u1.text
+    assert u1.json()["restored"] == 2
+    assert u1.json()["next_undo"] is None
+
+    # Table page hides the toolbar Undo button again
+    html2 = await ds.client.get("/shop_lifo/products", actor={"id": "root"})
+    assert 'data-table-action="bulk-undo" hidden' in html2.text
+
+

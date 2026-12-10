@@ -62,10 +62,11 @@ async def test_bulk_update_permissions():
     assert html_anon.status_code == 200
     assert 'data-table-action="bulk-update"' not in html_anon.text
 
-    # Table HTML shows bulk update buttons for root
+    # Table HTML shows bulk update and bulk delete buttons for root
     html_root = await ds.client.get("/shop_perms/products", actor={"id": "root"})
     assert html_root.status_code == 200
     assert 'data-table-action="bulk-update"' in html_root.text
+    assert 'data-table-action="bulk-delete"' in html_root.text
     assert 'data-table-action="toggle-select-rows"' in html_root.text
     assert "edit-tools-bulk-update.js" in html_root.text
 
@@ -213,14 +214,40 @@ async def test_bulk_update_sqlite_undo_table_and_audit_log():
     )
     assert denied_undo.status_code == 403
 
-    # Undo restores exact values, drops __undo_X, clears undo_table, keeps audit log row!
+    # Undo restores exact values, drops __undo_X, clears undo_table, AND logs undo_update row!
     undo_resp = await ds.client.post(
         "/shop_undo/products/-/bulk-update/undo",
         json={"log_id": log_id},
         actor={"id": "root"},
     )
     assert undo_resp.status_code == 200, undo_resp.text
-    assert undo_resp.json()["restored"] == 2
+    undo_data = undo_resp.json()
+    assert undo_data["restored"] == 2
+    undo_log_id = undo_data["undo_log_id"]
+    assert undo_log_id > log_id
+
+    # Verify the undo operation itself was recorded in _bulk_update_log
+    undo_log_row = (
+        await db.execute(
+            f'SELECT action, actor_id, table_name, scope_mode, scope_description, row_count, undo_table FROM "{AUDIT_LOG_TABLE}" WHERE id = ?',
+            [undo_log_id],
+        )
+    ).first()
+    assert undo_log_row["action"] == "undo_update"
+    assert undo_log_row["actor_id"] == "root"
+    assert undo_log_row["table_name"] == "products"
+    assert undo_log_row["scope_mode"] == "undo"
+    assert undo_log_row["scope_description"] == f"undo of #{log_id}"
+    assert undo_log_row["row_count"] == 2
+    assert undo_log_row["undo_table"] is None
+
+    # Undo log rows themselves cannot be undone
+    undo_of_undo = await ds.client.post(
+        "/shop_undo/products/-/bulk-update/undo",
+        json={"log_id": undo_log_id},
+        actor={"id": "root"},
+    )
+    assert undo_of_undo.status_code == 400
 
     restored_rows = (
         await db.execute("SELECT id, status, price FROM products ORDER BY id")
@@ -586,3 +613,158 @@ async def test_bulk_update_distinct_values_and_sql_expression_security():
     )
     assert sql_ok.status_code == 200, sql_ok.text
     assert sql_ok.json()["changed_count"] == 4
+
+
+@pytest.mark.asyncio
+async def test_bulk_delete_filtered_selected_undo_and_audit_log():
+    ds, db = await _make_ds(db_name="shop_delete")
+
+    # Anonymous cannot bulk delete
+    anon = await ds.client.post(
+        "/shop_delete/products/-/bulk-delete",
+        json={"dry_run": True, "scope": {"mode": "filter", "query_string": "status=draft"}},
+    )
+    assert anon.status_code == 403
+
+    # Dry run on filtered rows (status=draft)
+    dry = await ds.client.post(
+        "/shop_delete/products/-/bulk-delete",
+        json={"dry_run": True, "scope": {"mode": "filter", "query_string": "status=draft"}},
+        actor={"id": "root"},
+    )
+    assert dry.status_code == 200, dry.text
+    dry_data = dry.json()
+    assert dry_data["action"] == "delete"
+    assert dry_data["scope_count"] == 2
+    assert dry_data["is_unfiltered"] is False
+    assert len(dry_data["preview_rows"]) == 2
+    assert "DELETE FROM products" in dry_data["sql"]
+    # Dry run did not delete any rows
+    assert (await db.execute("SELECT count(*) FROM products")).single_value() == 4
+
+    # Unfiltered bulk delete requires confirm_all_rows
+    unfiltered_err = await ds.client.post(
+        "/shop_delete/products/-/bulk-delete",
+        json={"dry_run": False, "scope": {"mode": "filter", "query_string": ""}},
+        actor={"id": "root"},
+    )
+    assert unfiltered_err.status_code == 400
+    assert "confirm_all_rows" in unfiltered_err.json()["errors"][0]
+
+    # Execute filtered bulk delete
+    exec_resp = await ds.client.post(
+        "/shop_delete/products/-/bulk-delete",
+        json={"dry_run": False, "scope": {"mode": "filter", "query_string": "status=draft"}},
+        actor={"id": "root"},
+    )
+    assert exec_resp.status_code == 200, exec_resp.text
+    exec_data = exec_resp.json()
+    assert exec_data["deleted"] == 2
+    assert exec_data["undo_available"] is True
+    log_id = exec_data["log_id"]
+    undo_table = exec_data["undo_table"]
+    assert undo_table == f"__undo_{log_id}"
+
+    # Only 2 active rows remain in target table; 2 deleted rows live in __undo_X
+    remaining_ids = [
+        r[0] for r in (await db.execute("SELECT id FROM products ORDER BY id")).rows
+    ]
+    assert remaining_ids == [3, 4]
+    assert await db.table_exists(undo_table)
+    backup_ids = [
+        r[0] for r in (await db.execute(f'SELECT id FROM "{undo_table}" ORDER BY id')).rows
+    ]
+    assert backup_ids == [1, 2]
+
+    # Audit log has action='delete'
+    log_row = (
+        await db.execute(
+            f'SELECT action, row_count, undo_table, sql FROM "{AUDIT_LOG_TABLE}" WHERE id = ?',
+            [log_id],
+        )
+    ).first()
+    assert log_row["action"] == "delete"
+    assert log_row["row_count"] == 2
+    assert log_row["undo_table"] == undo_table
+    assert "DELETE FROM products" in log_row["sql"]
+
+    # Undo delete restores both rows, drops __undo_X, and logs action='undo_delete'
+    undo_resp = await ds.client.post(
+        "/shop_delete/products/-/bulk-delete/undo",
+        json={"log_id": log_id},
+        actor={"id": "root"},
+    )
+    assert undo_resp.status_code == 200, undo_resp.text
+    undo_data = undo_resp.json()
+    assert undo_data["action"] == "delete"
+    assert undo_data["restored"] == 2
+    undo_log_id = undo_data["undo_log_id"]
+    assert not await db.table_exists(undo_table)
+
+    restored = [
+        tuple(r)
+        for r in (
+            await db.execute("SELECT id, name, status, price FROM products ORDER BY id")
+        ).rows
+    ]
+    assert restored == [
+        (1, "  Mug  ", "draft", 10.0),
+        (2, "Apron", "draft", 20.0),
+        (3, "Cap", "active", 15.0),
+        (4, "Tote", "active", 30.0),
+    ]
+
+    undo_log_row = (
+        await db.execute(
+            f'SELECT action, scope_description, row_count, undo_table FROM "{AUDIT_LOG_TABLE}" WHERE id = ?',
+            [undo_log_id],
+        )
+    ).first()
+    assert undo_log_row["action"] == "undo_delete"
+    assert undo_log_row["scope_description"] == f"undo of #{log_id}"
+    assert undo_log_row["row_count"] == 2
+    assert undo_log_row["undo_table"] is None
+
+    # History endpoint returns both the undo_delete and the delete entries
+    hist = await ds.client.get(
+        "/shop_delete/products/-/bulk-update/history", actor={"id": "root"}
+    )
+    assert hist.status_code == 200
+    actions = [e["action"] for e in hist.json()["entries"]]
+    assert actions == ["undo_delete", "delete"]
+
+
+@pytest.mark.asyncio
+async def test_bulk_delete_selected_pks_and_rowid_undo():
+    ds = Datasette()
+    ds.root_enabled = True
+    db = ds.add_memory_database("del_rowid")
+    await db.execute_write("DROP TABLE IF EXISTS logs")
+    await db.execute_write(f'DROP TABLE IF EXISTS "{AUDIT_LOG_TABLE}"')
+    await db.execute_write("CREATE TABLE logs (msg TEXT)")
+    await db.execute_write("INSERT INTO logs VALUES ('alpha'), ('beta'), ('gamma')")
+
+    r = await ds.client.post(
+        "/del_rowid/logs/-/bulk-delete",
+        json={"dry_run": False, "scope": {"mode": "pks", "pks": ["1", "3"]}},
+        actor={"id": "root"},
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["deleted"] == 2
+    assert [
+        tuple(row)
+        for row in (await db.execute("SELECT rowid, msg FROM logs ORDER BY rowid")).rows
+    ] == [(2, "beta")]
+
+    undo = await ds.client.post(
+        "/del_rowid/logs/-/bulk-delete/undo",
+        json={"log_id": r.json()["log_id"]},
+        actor={"id": "root"},
+    )
+    assert undo.status_code == 200, undo.text
+    assert undo.json()["restored"] == 2
+    assert [
+        tuple(row)
+        for row in (await db.execute("SELECT rowid, msg FROM logs ORDER BY rowid")).rows
+    ] == [(1, "alpha"), (2, "beta"), (3, "gamma")]
+

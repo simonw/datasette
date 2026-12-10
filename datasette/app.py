@@ -127,6 +127,7 @@ from .views.database import (
     database_download,
 )
 from .views.bulk_update import (
+    TableBulkDeleteView,
     TableBulkUpdateDistinctView,
     TableBulkUpdateHistoryView,
     TableBulkUpdateUndoView,
@@ -3324,6 +3325,14 @@ ORDER BY allowed.parent, allowed.child
         add_route(
             TableBulkUpdateHistoryView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/bulk-update/history$",
+        )
+        add_route(
+            TableBulkDeleteView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/bulk-delete$",
+        )
+        add_route(
+            TableBulkUpdateUndoView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/bulk-delete/undo$",
         )
         add_route(
             TableAlterView.as_view(self),

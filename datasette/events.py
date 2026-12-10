@@ -261,6 +261,27 @@ class DeleteRowEvent(Event):
     pks: list
 
 
+@dataclass
+class DeleteRowsEvent(Event):
+    """
+    Event name: ``delete-rows``
+
+    Multiple rows were deleted from a table via bulk delete.
+
+    :ivar database: The name of the database where the rows were deleted.
+    :type database: str
+    :ivar table: The name of the table where the rows were deleted.
+    :type table: str
+    :ivar num_rows: The number of rows that were deleted.
+    :type num_rows: int
+    """
+
+    name = "delete-rows"
+    database: str
+    table: str
+    num_rows: int
+
+
 def _table_definition(sql, names):
     """
     The part of a ``CREATE TABLE`` statement that an ``ALTER TABLE ... RENAME
@@ -354,4 +375,5 @@ def register_events():
         UpdateRowEvent,
         UpdateRowsEvent,
         DeleteRowEvent,
+        DeleteRowsEvent,
     ]

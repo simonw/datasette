@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from datasette.column_types import SQLiteType
 from datasette.database import QueryInterrupted
-from datasette.events import UpdateRowsEvent
+from datasette.events import DeleteRowsEvent, InsertRowsEvent, UpdateRowsEvent
 from datasette.resources import DatabaseResource, TableResource
 from datasette.utils import (
     CustomJSONEncoder,
@@ -121,6 +121,7 @@ def _ensure_audit_log_table(conn) -> None:
         f"""
         CREATE TABLE IF NOT EXISTS {escape_sqlite(AUDIT_LOG_TABLE)} (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            action TEXT NOT NULL DEFAULT 'update',
             created_at TEXT NOT NULL,
             expires_at TEXT,
             actor_id TEXT,
@@ -141,6 +142,17 @@ def _ensure_audit_log_table(conn) -> None:
         )
         """
     )
+    existing_cols = {
+        row[1]
+        for row in conn.execute(
+            f"PRAGMA table_info({escape_sqlite(AUDIT_LOG_TABLE)})"
+        ).fetchall()
+    }
+    if "action" not in existing_cols:
+        conn.execute(
+            f"ALTER TABLE {escape_sqlite(AUDIT_LOG_TABLE)} "
+            "ADD COLUMN action TEXT NOT NULL DEFAULT 'update'"
+        )
 
 
 def cleanup_expired_undo_tables(
@@ -832,7 +844,14 @@ def _combine_where(*clauses: str) -> str:
     return " AND ".join(f"({c})" for c in active)
 
 
-async def _resolve_and_authorize(datasette, request, *, require_view: bool):
+async def _resolve_and_authorize(
+    datasette,
+    request,
+    *,
+    require_view: bool,
+    required_action: str = "update-row",
+    any_of_actions: tuple[str, ...] | None = None,
+):
     from datasette.app import DatabaseNotFound, TableNotFound
 
     try:
@@ -846,10 +865,17 @@ async def _resolve_and_authorize(datasette, request, *, require_view: bool):
     table_name = resolved.table
     resource = TableResource(database=db.name, table=table_name)
 
-    if not await datasette.allowed(
-        action="update-row", resource=resource, actor=request.actor
-    ):
-        return None, Response.error(["Permission denied"], 403)
+    if any_of_actions:
+        allowed_map = await datasette.allowed_many(
+            actions=list(any_of_actions), resource=resource, actor=request.actor
+        )
+        if not any(allowed_map.values()):
+            return None, Response.error(["Permission denied"], 403)
+    elif required_action:
+        if not await datasette.allowed(
+            action=required_action, resource=resource, actor=request.actor
+        ):
+            return None, Response.error(["Permission denied"], 403)
 
     if require_view and not await datasette.allowed(
         action="view-table", resource=resource, actor=request.actor
@@ -860,11 +886,11 @@ async def _resolve_and_authorize(datasette, request, *, require_view: bool):
         return None, Response.error(["Database is immutable"], 403)
 
     if resolved.is_view:
-        return None, Response.error(["Cannot bulk update a view"], 400)
+        return None, Response.error(["Cannot bulk modify a view"], 400)
 
     if is_internal_bulk_update_table(table_name):
         return None, Response.error(
-            ["Cannot bulk update internal bulk update audit or undo tables"], 400
+            ["Cannot bulk modify internal audit or undo tables"], 400
         )
 
     return resolved, None
@@ -1066,13 +1092,13 @@ class TableBulkUpdateView(BaseView):
                 log_cursor = conn.execute(
                     f"""
                     INSERT INTO {log_sql} (
-                        created_at, expires_at, actor_id, actor_json,
+                        action, created_at, expires_at, actor_id, actor_json,
                         table_name, scope_mode, scope_description,
                         operations_json, sql, sql_params_json,
                         columns_json, pk_columns_json, backup_pk_columns_json,
                         row_count, undo_table
                     ) VALUES (
-                        :created_at, :expires_at, :actor_id, :actor_json,
+                        'update', :created_at, :expires_at, :actor_id, :actor_json,
                         :table_name, :scope_mode, :scope_description,
                         :operations_json, :sql, :sql_params_json,
                         :columns_json, :pk_columns_json, :backup_pk_columns_json,
@@ -1368,6 +1394,372 @@ class TableBulkUpdateView(BaseView):
         )
 
 
+class TableBulkDeleteView(BaseView):
+    name = "table-bulk-delete"
+
+    def __init__(self, datasette):
+        self.ds = datasette
+
+    async def post(self, request):
+        try:
+            body = await _read_json_dict(request)
+        except BulkUpdateError as e:
+            return Response.error([e.message], e.status)
+
+        dry_run = bool(body.get("dry_run", False))
+        resolved, error_response = await _resolve_and_authorize(
+            self.ds, request, require_view=True, required_action="delete-row"
+        )
+        if error_response is not None:
+            return error_response
+
+        db = resolved.db
+        table_name = resolved.table
+        table_sql = escape_sqlite(table_name)
+
+        pks = await db.primary_keys(table_name)
+        use_rowid = not pks
+        pk_cols = ["rowid"] if use_rowid else list(pks)
+
+        column_details = await db.table_column_details(table_name)
+        column_details_map = {col.name: col for col in column_details}
+        writable_cols = [
+            col.name
+            for col in column_details
+            if not (col.hidden or col.generated)
+        ]
+
+        try:
+            scope = body.get("scope") or {"mode": "filter", "query_string": ""}
+            where_sql, scope_params, is_unfiltered, scope_mode, scope_description = (
+                await _build_scope_where(
+                    self.ds, request, db, table_name, scope, pk_cols
+                )
+            )
+        except BulkUpdateError as e:
+            return Response.error([e.message], e.status)
+
+        scoped_where_clause = f" WHERE {where_sql}" if where_sql else ""
+        delete_sql = (
+            f"DELETE FROM {table_sql}\nWHERE {where_sql}"
+            if where_sql
+            else f"DELETE FROM {table_sql}"
+        )
+
+        if dry_run:
+            return await self._handle_dry_run(
+                db=db,
+                table_name=table_name,
+                table_sql=table_sql,
+                pk_cols=pk_cols,
+                use_rowid=use_rowid,
+                column_details=column_details,
+                column_details_map=column_details_map,
+                writable_cols=writable_cols,
+                scope_params=scope_params,
+                delete_sql=delete_sql,
+                scoped_where_clause=scoped_where_clause,
+                is_unfiltered=is_unfiltered,
+                scope_description=scope_description,
+                body=body,
+            )
+
+        if is_unfiltered and not body.get("confirm_all_rows"):
+            return Response.error(
+                ["Deleting all rows without filters requires confirm_all_rows: true"],
+                400,
+            )
+
+        backup_pk_cols = _backup_pk_columns(pk_cols, use_rowid, writable_cols)
+        backup_select_parts = []
+        if use_rowid:
+            backup_select_parts.append(
+                f"{escape_sqlite('rowid')} AS {escape_sqlite(backup_pk_cols[0])}"
+            )
+        backup_select_parts.extend(escape_sqlite(col) for col in writable_cols)
+        backup_select_sql = ", ".join(backup_select_parts)
+
+        now = _utcnow()
+        now_iso = _iso_utc(now)
+        expires_iso = _iso_utc(now + datetime.timedelta(seconds=UNDO_EXPIRY_SECONDS))
+        actor_id = _actor_id_from_actor(request.actor)
+        actor_json = (
+            json.dumps(request.actor, default=CustomJSONEncoder().default)
+            if request.actor is not None
+            else None
+        )
+        sql_params_json = json.dumps(scope_params, default=CustomJSONEncoder().default)
+        columns_json = json.dumps(writable_cols)
+        pk_columns_json = json.dumps(pk_cols)
+        backup_pk_columns_json = json.dumps(backup_pk_cols)
+
+        def run_bulk_delete(conn):
+            check_structured_write_table(conn, table_name)
+            swept = cleanup_expired_undo_tables(conn, now_iso)
+            scope_count = conn.execute(
+                f"SELECT count(*) FROM {table_sql}{scoped_where_clause}",
+                scope_params,
+            ).fetchone()[0]
+
+            log_id = None
+            undo_table = None
+            deleted = 0
+            if scope_count > 0:
+                _ensure_audit_log_table(conn)
+                log_sql = escape_sqlite(AUDIT_LOG_TABLE)
+                log_cursor = conn.execute(
+                    f"""
+                    INSERT INTO {log_sql} (
+                        action, created_at, expires_at, actor_id, actor_json,
+                        table_name, scope_mode, scope_description,
+                        operations_json, sql, sql_params_json,
+                        columns_json, pk_columns_json, backup_pk_columns_json,
+                        row_count, undo_table
+                    ) VALUES (
+                        'delete', :created_at, :expires_at, :actor_id, :actor_json,
+                        :table_name, :scope_mode, :scope_description,
+                        '[]', :sql, :sql_params_json,
+                        :columns_json, :pk_columns_json, :backup_pk_columns_json,
+                        :row_count, NULL
+                    )
+                    """,
+                    {
+                        "created_at": now_iso,
+                        "expires_at": expires_iso,
+                        "actor_id": actor_id,
+                        "actor_json": actor_json,
+                        "table_name": table_name,
+                        "scope_mode": scope_mode,
+                        "scope_description": scope_description,
+                        "sql": delete_sql,
+                        "sql_params_json": sql_params_json,
+                        "columns_json": columns_json,
+                        "pk_columns_json": pk_columns_json,
+                        "backup_pk_columns_json": backup_pk_columns_json,
+                        "row_count": int(scope_count),
+                    },
+                )
+                log_id = int(log_cursor.lastrowid)
+                undo_table = _choose_undo_table_name(conn, log_id)
+                conn.execute(
+                    f"CREATE TABLE {escape_sqlite(undo_table)} AS "
+                    f"SELECT {backup_select_sql} FROM {table_sql}{scoped_where_clause}",
+                    scope_params,
+                )
+                conn.execute(
+                    f"UPDATE {log_sql} SET undo_table = :undo_table WHERE id = :id",
+                    {"undo_table": undo_table, "id": log_id},
+                )
+                cursor = conn.execute(delete_sql, scope_params)
+                deleted = cursor.rowcount
+                if deleted != scope_count:
+                    conn.execute(
+                        f"UPDATE {log_sql} SET row_count = :row_count WHERE id = :id",
+                        {"row_count": int(deleted), "id": log_id},
+                    )
+            return scope_count, deleted, log_id, undo_table, bool(swept)
+
+        try:
+            scope_count, deleted, log_id, undo_table, had_swept = (
+                await db.execute_write_fn(run_bulk_delete, request=request)
+            )
+        except Exception as e:  # noqa: BLE001
+            return Response.error([str(e)], 400)
+
+        if undo_table or had_swept:
+            await self.ds.refresh_schemas()
+        if undo_table:
+            _ensure_undo_sweeper(self.ds)
+
+        if deleted > 0:
+            await self.ds.track_event(
+                DeleteRowsEvent(
+                    actor=request.actor,
+                    database=db.name,
+                    table=table_name,
+                    num_rows=deleted,
+                )
+            )
+
+        return _json_response(
+            {
+                "ok": True,
+                "action": "delete",
+                "deleted": deleted,
+                "scope_count": scope_count,
+                "columns": writable_cols,
+                "log_id": log_id,
+                "undo_available": undo_table is not None,
+                "undo_table": undo_table,
+                "undo_table_url": (
+                    self.ds.urls.table(db.name, undo_table) if undo_table else None
+                ),
+                "undo_expires_at": expires_iso if undo_table else None,
+                "audit_log_table": AUDIT_LOG_TABLE,
+                "audit_log_url": f"{self.ds.urls.table(db.name, AUDIT_LOG_TABLE)}?table_name={urllib.parse.quote(table_name)}",
+                "sql": delete_sql,
+                "sql_params": scope_params,
+            }
+        )
+
+    async def _handle_dry_run(
+        self,
+        *,
+        db,
+        table_name: str,
+        table_sql: str,
+        pk_cols: list[str],
+        use_rowid: bool,
+        column_details,
+        column_details_map: dict,
+        writable_cols: list[str],
+        scope_params: dict,
+        delete_sql: str,
+        scoped_where_clause: str,
+        is_unfiltered: bool,
+        scope_description: str,
+        body: dict,
+    ):
+        preview_limit = body.get("preview_limit", PREVIEW_DEFAULT_LIMIT)
+        if not isinstance(preview_limit, int) or preview_limit < 1:
+            preview_limit = PREVIEW_DEFAULT_LIMIT
+        preview_limit = min(preview_limit, PREVIEW_MAX_LIMIT)
+
+        time_limit_ms = db.ds.capped_time_limit_ms(PREVIEW_TIME_LIMIT_MS)
+
+        try:
+            count_res = await db.execute(
+                f"SELECT count(*) AS _scope_count FROM {table_sql}{scoped_where_clause}",
+                scope_params,
+                custom_time_limit=time_limit_ms,
+            )
+        except QueryInterrupted:
+            return Response.error(
+                ["Preview timed out on this table; try narrowing your filters"], 400
+            )
+        except (sqlite3.DatabaseError, InvalidSql) as e:
+            return Response.error([str(e)], 400)
+
+        scope_count = int(count_res.first()["_scope_count"] or 0)
+
+        # Pick up to 5 non-PK columns to preview alongside the row PK/label
+        pk_set = set(pk_cols)
+        preview_cols = [c for c in writable_cols if c not in pk_set][:5]
+
+        table_label = await db.table_label(table_name)
+        label_cols = []
+        if table_label is not None:
+            for lc in getattr(table_label, "columns", None) or (
+                [table_label.column] if getattr(table_label, "column", None) else []
+            ):
+                if lc in column_details_map and lc not in pk_cols and lc not in preview_cols:
+                    label_cols.append(lc)
+
+        select_parts = [
+            f"{escape_sqlite(pk)} AS _pk_{i}" for i, pk in enumerate(pk_cols)
+        ]
+        for i, col in enumerate(preview_cols):
+            select_parts.append(f"{escape_sqlite(col)} AS _col_{i}")
+        for i, lc in enumerate(label_cols):
+            select_parts.append(f"{escape_sqlite(lc)} AS _lbl_{i}")
+
+        order_by = ", ".join(escape_sqlite(pk) for pk in pk_cols)
+        preview_sql = (
+            f"SELECT {', '.join(select_parts)} FROM {table_sql}"
+            f"{scoped_where_clause} ORDER BY {order_by} LIMIT {preview_limit + 1}"
+        )
+        try:
+            preview_res = await db.execute(
+                preview_sql, scope_params, custom_time_limit=time_limit_ms
+            )
+        except QueryInterrupted:
+            return Response.error(
+                ["Preview query timed out; try narrowing your filters"], 400
+            )
+        except (sqlite3.DatabaseError, InvalidSql) as e:
+            return Response.error([str(e)], 400)
+
+        raw_rows = list(preview_res.rows)
+        preview_truncated = len(raw_rows) > preview_limit
+        raw_rows = raw_rows[:preview_limit]
+
+        typed_cols = untyped_columns(column_details)
+        preview_rows = []
+        for row in raw_rows:
+            pk_dict = {pk: row[f"_pk_{i}"] for i, pk in enumerate(pk_cols)}
+            pk_vals = [pk_dict[pk] for pk in pk_cols]
+            pk_path = path_from_row_pks(
+                pk_dict, pk_cols, use_rowid, typed_columns=typed_cols
+            )
+            pk_display = ", ".join(key_value_display(v) for v in pk_vals)
+
+            label_row = dict(pk_dict)
+            values = {}
+            for i, col in enumerate(preview_cols):
+                val = row[f"_col_{i}"]
+                values[col] = val
+                label_row[col] = val
+            for i, lc in enumerate(label_cols):
+                label_row[lc] = row[f"_lbl_{i}"]
+            row_label = (
+                row_label_from_table_label(label_row, table_label)
+                if table_label is not None
+                else None
+            )
+
+            preview_rows.append(
+                {
+                    "pk_path": pk_path,
+                    "pk_display": pk_display,
+                    "label": row_label if row_label != pk_display else None,
+                    "values": values,
+                }
+            )
+
+        warnings = []
+        if is_unfiltered and scope_count > 0:
+            warnings.append(
+                f"No filters are active — this will delete all {scope_count:,} row{'' if scope_count == 1 else 's'} in {table_name}."
+            )
+
+        # Check for incoming foreign keys pointing at this table
+        incoming_warnings = []
+        try:
+            _, incoming_fks = await db.get_all_foreign_keys()
+            for fk in incoming_fks.get(table_name, []):
+                other_table = fk.get("other_table")
+                other_col = fk.get("other_column")
+                if other_table and not is_internal_bulk_update_table(other_table):
+                    incoming_warnings.append(f"{other_table}.{other_col}")
+        except Exception:  # noqa: BLE001
+            pass
+        if incoming_warnings:
+            warnings.append(
+                "Other tables reference this table via foreign keys ("
+                + ", ".join(incoming_warnings[:5])
+                + "); deleting referenced rows may fail or leave dangling links."
+            )
+
+        return _json_response(
+            {
+                "ok": True,
+                "action": "delete",
+                "dry_run": True,
+                "is_unfiltered": is_unfiltered,
+                "scope_description": scope_description,
+                "scope_count": scope_count,
+                "warnings": warnings,
+                "undo_will_be_available": scope_count > 0,
+                "undo_expiry_seconds": UNDO_EXPIRY_SECONDS,
+                "sql": delete_sql,
+                "sql_params": scope_params,
+                "preview_columns": preview_cols,
+                "preview_rows": preview_rows,
+                "preview_truncated": preview_truncated,
+            }
+        )
+
+
 class TableBulkUpdateUndoView(BaseView):
     name = "table-bulk-update-undo"
 
@@ -1381,7 +1773,10 @@ class TableBulkUpdateUndoView(BaseView):
             return Response.error([e.message], e.status)
 
         resolved, error_response = await _resolve_and_authorize(
-            self.ds, request, require_view=False
+            self.ds,
+            request,
+            require_view=False,
+            any_of_actions=("update-row", "delete-row"),
         )
         if error_response is not None:
             return error_response
@@ -1392,9 +1787,24 @@ class TableBulkUpdateUndoView(BaseView):
         if isinstance(raw_log_id, bool) or not isinstance(raw_log_id, int):
             return Response.error(["Missing or invalid integer log_id"], 400)
 
+        db = resolved.db
+        table_name = resolved.table
+        resource = TableResource(database=db.name, table=table_name)
+        allowed_map = await self.ds.allowed_many(
+            actions=["update-row", "delete-row"],
+            resource=resource,
+            actor=request.actor,
+        )
+        can_update = bool(allowed_map.get("update-row"))
+        can_delete = bool(allowed_map.get("delete-row"))
+
         now_iso = _iso_utc(_utcnow())
         actor_id = _actor_id_from_actor(request.actor)
-        table_name = resolved.table
+        actor_json = (
+            json.dumps(request.actor, default=CustomJSONEncoder().default)
+            if request.actor is not None
+            else None
+        )
         table_sql = escape_sqlite(table_name)
         log_sql = escape_sqlite(AUDIT_LOG_TABLE)
 
@@ -1402,11 +1812,12 @@ class TableBulkUpdateUndoView(BaseView):
             check_structured_write_table(conn, table_name)
             swept = cleanup_expired_undo_tables(conn, now_iso)
             if not _audit_log_exists(conn):
-                return ("error", 404, "Bulk update log entry not found", bool(swept))
+                return ("error", 404, "Audit log entry not found", bool(swept))
+            _ensure_audit_log_table(conn)
 
             row = conn.execute(
                 f"""
-                SELECT id, table_name, columns_json, pk_columns_json,
+                SELECT id, action, table_name, columns_json, pk_columns_json,
                        backup_pk_columns_json, undo_table, undone_at
                 FROM {log_sql}
                 WHERE id = :id AND table_name = :table_name
@@ -1414,10 +1825,11 @@ class TableBulkUpdateUndoView(BaseView):
                 {"id": raw_log_id, "table_name": table_name},
             ).fetchone()
             if row is None:
-                return ("error", 404, "Bulk update log entry not found", bool(swept))
+                return ("error", 404, "Audit log entry not found", bool(swept))
 
             (
                 log_id,
+                orig_action,
                 _tbl,
                 columns_json,
                 pk_columns_json,
@@ -1426,11 +1838,24 @@ class TableBulkUpdateUndoView(BaseView):
                 undone_at,
             ) = row
 
+            orig_action = orig_action or "update"
+            if orig_action == "delete" and not can_delete:
+                return ("error", 403, "Permission denied", bool(swept))
+            if orig_action == "update" and not can_update:
+                return ("error", 403, "Permission denied", bool(swept))
+            if orig_action not in {"update", "delete"}:
+                return (
+                    "error",
+                    400,
+                    "Undo audit entries cannot themselves be undone",
+                    bool(swept),
+                )
+
             if undone_at is not None:
                 return (
                     "error",
                     409,
-                    "This bulk update has already been undone",
+                    f"This bulk {orig_action} has already been undone",
                     bool(swept),
                 )
             if not undo_table or not str(undo_table).startswith(UNDO_TABLE_PREFIX):
@@ -1461,38 +1886,69 @@ class TableBulkUpdateUndoView(BaseView):
             pk_cols = json.loads(pk_columns_json)
             backup_pk_cols = json.loads(backup_pk_columns_json)
 
-            select_cols = ", ".join(
-                [escape_sqlite(col) for col in backup_pk_cols]
-                + [escape_sqlite(col) for col in target_cols]
-            )
-            set_clause = ", ".join(
-                f"{escape_sqlite(col)} = :_set_{i}"
-                for i, col in enumerate(target_cols)
-            )
-            pk_where = " AND ".join(
-                f"{escape_sqlite(pk)} IS :_pk_{i}" for i, pk in enumerate(pk_cols)
-            )
-            restore_sql = f"UPDATE {table_sql} SET {set_clause} WHERE {pk_where}"
-
-            n_pks = len(pk_cols)
             restored = 0
             missing = 0
-            read_cursor = conn.execute(
-                f"SELECT {select_cols} FROM {escape_sqlite(undo_table)}"
-            )
-            while True:
-                batch = read_cursor.fetchmany(UNDO_RESTORE_BATCH_SIZE)
-                if not batch:
-                    break
-                for rec in batch:
-                    params = {f"_pk_{i}": rec[i] for i in range(n_pks)}
-                    for i in range(len(target_cols)):
-                        params[f"_set_{i}"] = rec[n_pks + i]
-                    u_cursor = conn.execute(restore_sql, params)
-                    if u_cursor.rowcount > 0:
-                        restored += u_cursor.rowcount
-                    else:
-                        missing += 1
+
+            if orig_action == "delete":
+                use_rowid = pk_cols == ["rowid"]
+                insert_target_cols = (["rowid"] if use_rowid else []) + list(target_cols)
+                select_backup_cols = (list(backup_pk_cols) if use_rowid else []) + list(
+                    target_cols
+                )
+                select_sql = ", ".join(escape_sqlite(c) for c in select_backup_cols)
+                insert_cols_sql = ", ".join(escape_sqlite(c) for c in insert_target_cols)
+                placeholders = ", ".join(
+                    f":_v_{i}" for i in range(len(insert_target_cols))
+                )
+                restore_sql = (
+                    f"INSERT OR IGNORE INTO {table_sql} ({insert_cols_sql}) "
+                    f"VALUES ({placeholders})"
+                )
+                read_cursor = conn.execute(
+                    f"SELECT {select_sql} FROM {escape_sqlite(undo_table)}"
+                )
+                while True:
+                    batch = read_cursor.fetchmany(UNDO_RESTORE_BATCH_SIZE)
+                    if not batch:
+                        break
+                    for rec in batch:
+                        params = {f"_v_{i}": rec[i] for i in range(len(insert_target_cols))}
+                        u_cursor = conn.execute(restore_sql, params)
+                        if u_cursor.rowcount > 0:
+                            restored += u_cursor.rowcount
+                        else:
+                            missing += 1
+            else:
+                select_cols = ", ".join(
+                    [escape_sqlite(col) for col in backup_pk_cols]
+                    + [escape_sqlite(col) for col in target_cols]
+                )
+                set_clause = ", ".join(
+                    f"{escape_sqlite(col)} = :_set_{i}"
+                    for i, col in enumerate(target_cols)
+                )
+                pk_where = " AND ".join(
+                    f"{escape_sqlite(pk)} IS :_pk_{i}" for i, pk in enumerate(pk_cols)
+                )
+                restore_sql = f"UPDATE {table_sql} SET {set_clause} WHERE {pk_where}"
+
+                n_pks = len(pk_cols)
+                read_cursor = conn.execute(
+                    f"SELECT {select_cols} FROM {escape_sqlite(undo_table)}"
+                )
+                while True:
+                    batch = read_cursor.fetchmany(UNDO_RESTORE_BATCH_SIZE)
+                    if not batch:
+                        break
+                    for rec in batch:
+                        params = {f"_pk_{i}": rec[i] for i in range(n_pks)}
+                        for i in range(len(target_cols)):
+                            params[f"_set_{i}"] = rec[n_pks + i]
+                        u_cursor = conn.execute(restore_sql, params)
+                        if u_cursor.rowcount > 0:
+                            restored += u_cursor.rowcount
+                        else:
+                            missing += 1
 
             conn.execute(f"DROP TABLE IF EXISTS {escape_sqlite(undo_table)}")
             conn.execute(
@@ -1503,10 +1959,54 @@ class TableBulkUpdateUndoView(BaseView):
                 """,
                 {"undone_at": now_iso, "undone_by": actor_id, "id": log_id},
             )
-            return ("ok", restored, missing, target_cols)
+
+            # Log the undo operation itself in the permanent audit log
+            undo_action = f"undo_{orig_action}"
+            undo_log_cursor = conn.execute(
+                f"""
+                INSERT INTO {log_sql} (
+                    action, created_at, expires_at, actor_id, actor_json,
+                    table_name, scope_mode, scope_description,
+                    operations_json, sql, sql_params_json,
+                    columns_json, pk_columns_json, backup_pk_columns_json,
+                    row_count, undo_table
+                ) VALUES (
+                    :action, :created_at, NULL, :actor_id, :actor_json,
+                    :table_name, 'undo', :scope_description,
+                    :operations_json, :sql, :sql_params_json,
+                    :columns_json, :pk_columns_json, :backup_pk_columns_json,
+                    :row_count, NULL
+                )
+                """,
+                {
+                    "action": undo_action,
+                    "created_at": now_iso,
+                    "actor_id": actor_id,
+                    "actor_json": actor_json,
+                    "table_name": table_name,
+                    "scope_description": f"undo of #{log_id}",
+                    "operations_json": json.dumps(
+                        [{"undo_log_id": log_id, "original_action": orig_action}]
+                    ),
+                    "sql": restore_sql,
+                    "sql_params_json": json.dumps(
+                        {
+                            "undo_log_id": log_id,
+                            "restored": restored,
+                            "missing": missing,
+                        }
+                    ),
+                    "columns_json": columns_json,
+                    "pk_columns_json": pk_columns_json,
+                    "backup_pk_columns_json": backup_pk_columns_json,
+                    "row_count": int(restored),
+                },
+            )
+            undo_log_id = int(undo_log_cursor.lastrowid)
+            return ("ok", orig_action, undo_log_id, restored, missing, target_cols)
 
         try:
-            outcome = await resolved.db.execute_write_fn(run_restore, request=request)
+            outcome = await db.execute_write_fn(run_restore, request=request)
         except Exception as e:  # noqa: BLE001
             return Response.error([str(e)], 400)
 
@@ -1516,23 +2016,37 @@ class TableBulkUpdateUndoView(BaseView):
                 await self.ds.refresh_schemas()
             return Response.error([message], status_code)
 
-        _, restored, missing, target_cols = outcome
+        _, orig_action, undo_log_id, restored, missing, target_cols = outcome
         await self.ds.refresh_schemas()
 
         if restored > 0:
-            await self.ds.track_event(
-                UpdateRowsEvent(
-                    actor=request.actor,
-                    database=resolved.db.name,
-                    table=resolved.table,
-                    num_rows=restored,
+            if orig_action == "delete":
+                await self.ds.track_event(
+                    InsertRowsEvent(
+                        actor=request.actor,
+                        database=db.name,
+                        table=table_name,
+                        num_rows=restored,
+                        ignore=True,
+                        replace=False,
+                    )
                 )
-            )
+            else:
+                await self.ds.track_event(
+                    UpdateRowsEvent(
+                        actor=request.actor,
+                        database=db.name,
+                        table=table_name,
+                        num_rows=restored,
+                    )
+                )
 
         return _json_response(
             {
                 "ok": True,
+                "action": orig_action,
                 "log_id": raw_log_id,
+                "undo_log_id": undo_log_id,
                 "restored": restored,
                 "missing": missing,
                 "columns": target_cols,
@@ -1542,8 +2056,8 @@ class TableBulkUpdateUndoView(BaseView):
 
 
 class TableBulkUpdateHistoryView(BaseView):
-    """Returns the permanent bulk-update audit log for a table, sweeping any
-    expired ``__undo_*`` backup tables first so their status is up to date."""
+    """Returns the permanent bulk-update/delete/undo audit log for a table,
+    sweeping any expired ``__undo_*`` backup tables first."""
 
     name = "table-bulk-update-history"
 
@@ -1552,7 +2066,10 @@ class TableBulkUpdateHistoryView(BaseView):
 
     async def get(self, request):
         resolved, error_response = await _resolve_and_authorize(
-            self.ds, request, require_view=True
+            self.ds,
+            request,
+            require_view=True,
+            any_of_actions=("update-row", "delete-row"),
         )
         if error_response is not None:
             return error_response
@@ -1584,8 +2101,9 @@ class TableBulkUpdateHistoryView(BaseView):
                 }
             )
 
-        # Sweep any expired backup tables so audit log reflects real state
+        # Ensure schema migration + sweep any expired backup tables
         def _sweep(conn):
+            _ensure_audit_log_table(conn)
             return cleanup_expired_undo_tables(conn, now_iso)
 
         swept = await db.execute_write_fn(_sweep)
@@ -1595,7 +2113,7 @@ class TableBulkUpdateHistoryView(BaseView):
         log_sql = escape_sqlite(AUDIT_LOG_TABLE)
         res = await db.execute(
             f"""
-            SELECT id, created_at, expires_at, actor_id, scope_mode,
+            SELECT id, action, created_at, expires_at, actor_id, scope_mode,
                    scope_description, columns_json, row_count, sql,
                    undo_table, undone_at, undone_by
             FROM {log_sql}
@@ -1612,6 +2130,7 @@ class TableBulkUpdateHistoryView(BaseView):
             entries.append(
                 {
                     "id": int(row["id"]),
+                    "action": row["action"] or "update",
                     "created_at": row["created_at"],
                     "expires_at": row["expires_at"],
                     "actor_id": row["actor_id"],

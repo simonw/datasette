@@ -16,38 +16,29 @@ The introspection endpoints documented on this page are covered by the :ref:`JSO
 /-/versions
 -----------
 
-Shows the version of Datasette, Python and SQLite. `Versions example <https://latest.datasette.io/-/versions>`_:
+Shows the versions of Datasette, Python and SQLite. `Versions example <https://latest.datasette.io/-/versions>`_.
+
+Use the endpoint on your own Datasette instance, keeping any :ref:`base_url <setting_base_url>` prefix:
+
+- For an instance at the site root, use ``https://example.com/-/versions``.
+- With ``base_url`` set to ``/my-data/``, use ``https://example.com/my-data/-/versions``.
+
+Add ``.json`` to either URL to get the JSON response: ``https://example.com/-/versions.json`` or ``https://example.com/my-data/-/versions.json``.
+
+The ``sqlite.extensions.json1`` field is a boolean. ``true`` means Datasette detected SQLite's JSON functions; ``false`` means it did not.
+
+This excerpt from the hosted Datasette 1.0a48 response shows the field:
 
 .. code-block:: json
 
     {
-        "ok": true,
         "datasette": {
-            "version": "0.60"
-        },
-        "python": {
-            "full": "3.8.12 (default, Dec 21 2021, 10:45:09) \n[GCC 10.2.1 20210110]",
-            "version": "3.8.12"
+            "version": "1.0a48"
         },
         "sqlite": {
             "extensions": {
-                "json1": null
-            },
-            "fts_versions": [
-                "FTS5",
-                "FTS4",
-                "FTS3"
-            ],
-            "compile_options": [
-                "COMPILER=gcc-6.3.0 20170516",
-                "ENABLE_FTS3",
-                "ENABLE_FTS4",
-                "ENABLE_FTS5",
-                "ENABLE_JSON1",
-                "ENABLE_RTREE",
-                "THREADSAFE=1"
-            ],
-            "version": "3.37.0"
+                "json1": true
+            }
         }
     }
 

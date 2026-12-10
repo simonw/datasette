@@ -51,6 +51,11 @@ def _child_collation(action: "Action") -> str:
     return "BINARY"
 
 
+def _sql_string(value) -> str:
+    """A SQL string literal, for a value that is written into the SQL itself."""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
 async def _ownership_sql(datasette: "Datasette", action: "Action") -> str | None:
     """SQL returning (parent, child, owner_id, is_private), or None."""
     if action.resource_class is None:
@@ -276,7 +281,7 @@ async def _build_single_action_sql(
         if permission_sql.share:
             share_sqls.append(permission_sql.sql)
         rule_sqls.append(f"""
-            SELECT parent, child COLLATE {child_collation} AS child, allow, reason, '{permission_sql.source}' AS source_plugin FROM (
+            SELECT parent, child COLLATE {child_collation} AS child, allow, reason, {_sql_string(permission_sql.source)} AS source_plugin FROM (
                 {permission_sql.sql}
             )
             """.strip())
@@ -672,7 +677,7 @@ async def build_permission_rules_sql(
             continue
 
         union_parts.append(f"""
-            SELECT parent, child COLLATE {child_collation} AS child, allow, reason, '{permission_sql.source}' AS source_plugin, {1 if permission_sql.share else 0} AS share FROM (
+            SELECT parent, child COLLATE {child_collation} AS child, allow, reason, {_sql_string(permission_sql.source)} AS source_plugin, {1 if permission_sql.share else 0} AS share FROM (
                 {permission_sql.sql}
             )
             """.strip())
@@ -787,7 +792,7 @@ async def check_permissions_for_actions(
             if permission_sql.share:
                 share_parts.append(sql)
             rule_parts.append(
-                f"SELECT parent, child COLLATE {child_collation} AS child, allow, reason, '{permission_sql.source}' AS source_plugin FROM (\n{sql}\n)"
+                f"SELECT parent, child COLLATE {child_collation} AS child, allow, reason, {_sql_string(permission_sql.source)} AS source_plugin FROM (\n{sql}\n)"
             )
 
         if not rule_parts:

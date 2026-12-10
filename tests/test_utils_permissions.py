@@ -693,3 +693,36 @@ async def test_permission_sql_source_is_the_plugin_that_returned_it(with_wrapper
     finally:
         for name in plugins:
             ds.pm.unregister(name=name)
+
+
+@pytest.mark.asyncio
+async def test_permission_sql_source_containing_a_quote():
+    # The source is written into the SQL as a string literal
+    from datasette import hookimpl
+    from datasette.resources import DatabaseResource
+    from datasette.utils.actions_sql import build_permission_rules_sql
+
+    class Quoted:
+        @hookimpl
+        def permission_resources_sql(self, datasette, actor, action):
+            if action == "view-database":
+                return PermissionSQL.deny(reason="it's denied")
+
+    ds = Datasette()
+    await ds.invoke_startup()
+    ds.add_memory_database("quoted_source")
+    await ds._refresh_schemas()
+    ds.pm.register(Quoted(), name="it's a plugin")
+    try:
+        assert not await ds.allowed(
+            action="view-database", resource=DatabaseResource("quoted_source")
+        )
+        page = await ds.allowed_resources("view-database")
+        assert page.resources == []
+        sql, params, _ = await build_permission_rules_sql(ds, None, "view-database")
+        rows = await ds.get_internal_database().execute(sql, params)
+        assert ("it's a plugin", "it's denied") in {
+            (row["source_plugin"], row["reason"]) for row in rows
+        }
+    finally:
+        ds.pm.unregister(name="it's a plugin")

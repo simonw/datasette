@@ -1164,20 +1164,15 @@ async def test_column_chooser_present(ds_client):
 @pytest.mark.parametrize(
     "path", ["/fixtures/facetable", "/fixtures/123_starts_with_digits"]
 )
-async def test_mobile_column_actions_present(ds_client, path):
+async def test_column_actions_are_in_the_columns_dialog(ds_client, path):
     response = await ds_client.get(path)
     assert response.status_code == 200
     soup = Soup(response.text, "html.parser")
-    button = soup.select_one("button.column-actions-mobile.small-screen-only")
-    assert button is not None
-    assert button.text.strip() == "Column actions"
-    assert button.find("svg") is not None
-    assert any(
-        "mobile-column-actions.js" in (script.get("src") or "")
-        for script in soup.find_all("script")
-    )
-    # mobile-column-actions.js builds its dialog from <th data-column> elements,
-    # so the thead must render even when the table has no rows.
+    # No separate button for small screens: the Columns dialog lists them
+    assert soup.select_one("button.column-actions-mobile") is None
+    assert soup.select_one("button.columns-button") is not None
+    # Its column actions are built from <th data-column> elements, so the
+    # thead must render even when the table has no rows.
     ths = soup.select("table.rows-and-columns thead th[data-column]")
     assert len(ths) >= 1
 

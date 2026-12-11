@@ -16,6 +16,7 @@ from datasette.utils import (
     escape_sqlite,
     named_parameters,
     path_from_row_pks,
+    rowid_select_expr,
     untyped_columns,
 )
 
@@ -33,6 +34,7 @@ class Target:
     # Tables and views
     columns: list[str] = field(default_factory=list)
     pks: list[str] = field(default_factory=list)
+    rowid_col: str | None = None
     # Tables: the first row, and the last part of the URL of its page
     row: dict | None = None
     row_path: str | None = None
@@ -136,22 +138,27 @@ async def table_target(datasette, database, table, is_view=False):
     if is_view:
         return target
     target.pks = list(await db.primary_keys(table))
-    use_rowid = not target.pks
-    order_by = ", ".join(escape_sqlite(pk) for pk in target.pks) or "rowid"
-    result = await db.execute(
-        "select {}* from {} order by {} limit 1".format(
-            "rowid, " if use_rowid else "", escape_sqlite(table), order_by
+    rowid_col = None if target.pks else await db.rowid_column(table)
+    target.rowid_col = rowid_col
+    use_rowid = not target.pks and rowid_col is not None
+    if target.pks or use_rowid:
+        order_by = ", ".join(escape_sqlite(pk) for pk in target.pks) or escape_sqlite(
+            rowid_col
         )
-    )
-    row = result.first()
-    if row is not None and not any(row[pk] is None for pk in target.pks):
-        target.row = {key: row[key] for key in row.keys()}  # noqa: SIM118
-        target.row_path = path_from_row_pks(
-            row,
-            target.pks,
-            use_rowid,
-            typed_columns=untyped_columns(await db.table_column_details(table)),
+        select_prefix = f"{rowid_select_expr(rowid_col)}, " if use_rowid else ""
+        result = await db.execute(
+            f"select {select_prefix}* from {escape_sqlite(table)} order by {order_by} limit 1"
         )
+        row = result.first()
+        if row is not None and not any(row[pk] is None for pk in target.pks):
+            target.row = {key: row[key] for key in row.keys()}  # noqa: SIM118
+            target.row_path = path_from_row_pks(
+                row,
+                target.pks,
+                use_rowid,
+                typed_columns=untyped_columns(await db.table_column_details(table)),
+                rowid_column=rowid_col or "rowid",
+            )
     return target
 
 
@@ -358,12 +365,14 @@ def table_endpoints(target):
     base = urls.table(database, table)
     pks = target.pks
     example_column = (target.value_columns or target.columns or ["column"])[0]
+    has_row_id = bool(pks or target.rowid_col)
+    pk_columns = pks or ([target.rowid_col] if target.rowid_col else [])
     if target.row_path is not None:
         row_base = urls.row(database, table, target.row_path)
         row_values = {
             column: value
             for column, value in target.row.items()
-            if column not in (pks or ["rowid"]) and not isinstance(value, bytes)
+            if column not in pk_columns and not isinstance(value, bytes)
         }
     else:
         row_base = f"{base}/{ROW_PLACEHOLDER}"
@@ -372,8 +381,8 @@ def table_endpoints(target):
     delete_base = f"{base}/{ROW_PLACEHOLDER}"
 
     endpoints = _rows_endpoints(target)
-    endpoints.extend(
-        [
+    if has_row_id:
+        endpoints.append(
             Endpoint(
                 "Reading rows",
                 "GET",
@@ -382,7 +391,10 @@ def table_endpoints(target):
                 "A single row, by primary key.",
                 ("view-table",),
                 "json_api.html#json-api-row",
-            ),
+            )
+        )
+    endpoints.extend(
+        [
             Endpoint(
                 "Reading rows",
                 "POST",
@@ -404,6 +416,10 @@ def table_endpoints(target):
                 ("view-table",),
                 "json_api.html#tablecolumnvaluesview",
             ),
+        ]
+    )
+    if has_row_id:
+        endpoints.append(
             Endpoint(
                 "Reading rows",
                 "GET",
@@ -412,79 +428,84 @@ def table_endpoints(target):
                 "Rows whose primary key or label matches ?q=.",
                 ("view-table",),
                 "json_api.html#tableautocompleteview",
-            ),
-            Endpoint(
-                "Reading rows",
-                "GET",
-                f"{base}/-/schema.json",
-                "Schema",
-                "The SQL that creates this table.",
-                ("view-table",),
-                "pages.html#tableschemaview",
-            ),
-        ]
+            )
+        )
+    endpoints.append(
+        Endpoint(
+            "Reading rows",
+            "GET",
+            f"{base}/-/schema.json",
+            "Schema",
+            "The SQL that creates this table.",
+            ("view-table",),
+            "pages.html#tableschemaview",
+        )
     )
     if target.is_mutable:
-        endpoints.extend(
-            [
-                Endpoint(
-                    "Writing rows",
-                    "POST",
-                    f"{base}/-/insert",
-                    "Insert",
-                    "Insert one or more rows.",
-                    ("insert-row",),
-                    "json_api.html#tableinsertview",
-                    {"rows": [dict.fromkeys(target.value_columns)]},
-                ),
-                Endpoint(
-                    "Writing rows",
-                    "POST",
-                    f"{base}/-/upsert",
-                    "Upsert",
-                    "Insert rows, or update those with the same primary key.",
-                    ("insert-row", "update-row"),
-                    "json_api.html#tableupsertview",
-                    {
-                        "rows": [
-                            {
-                                column: "<{}{}>".format(
-                                    column,
-                                    (
-                                        " (primary key)"
-                                        if column in (pks or ["rowid"])
-                                        else ""
-                                    ),
-                                )
-                                for column in (
-                                    (["rowid"] if not pks else []) + target.columns
-                                )
-                            }
-                        ]
-                    },
-                ),
-                Endpoint(
-                    "Writing rows",
-                    "POST",
-                    f"{row_base}/-/update",
-                    "Update",
-                    "Update values of a row.",
-                    ("update-row",),
-                    "json_api.html#rowupdateview",
-                    {"update": row_values},
-                ),
-                Endpoint(
-                    "Writing rows",
-                    "POST",
-                    f"{delete_base}/-/delete",
-                    "Delete",
-                    f"Delete a row. Replace {ROW_PLACEHOLDER} with its primary key.",
-                    ("delete-row",),
-                    "json_api.html#rowdeleteview",
-                    {},
-                ),
-            ]
+        endpoints.append(
+            Endpoint(
+                "Writing rows",
+                "POST",
+                f"{base}/-/insert",
+                "Insert",
+                "Insert one or more rows.",
+                ("insert-row",),
+                "json_api.html#tableinsertview",
+                {"rows": [dict.fromkeys(target.value_columns)]},
+            )
         )
+        if has_row_id:
+            endpoints.extend(
+                [
+                    Endpoint(
+                        "Writing rows",
+                        "POST",
+                        f"{base}/-/upsert",
+                        "Upsert",
+                        "Insert rows, or update those with the same primary key.",
+                        ("insert-row", "update-row"),
+                        "json_api.html#tableupsertview",
+                        {
+                            "rows": [
+                                {
+                                    column: "<{}{}>".format(
+                                        column,
+                                        (
+                                            " (primary key)"
+                                            if column in pk_columns
+                                            else ""
+                                        ),
+                                    )
+                                    for column in (
+                                        ([target.rowid_col] if not pks else [])
+                                        + target.columns
+                                    )
+                                }
+                            ]
+                        },
+                    ),
+                    Endpoint(
+                        "Writing rows",
+                        "POST",
+                        f"{row_base}/-/update",
+                        "Update",
+                        "Update values of a row.",
+                        ("update-row",),
+                        "json_api.html#rowupdateview",
+                        {"update": row_values},
+                    ),
+                    Endpoint(
+                        "Writing rows",
+                        "POST",
+                        f"{delete_base}/-/delete",
+                        "Delete",
+                        f"Delete a row. Replace {ROW_PLACEHOLDER} with its primary key.",
+                        ("delete-row",),
+                        "json_api.html#rowdeleteview",
+                        {},
+                    ),
+                ]
+            )
     change = "Changing the table"
     if target.is_mutable:
         endpoints.extend(

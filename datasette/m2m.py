@@ -2164,7 +2164,8 @@ async def m2m_data_for_rows(
         return {}
     if row_paths is None:
         typed_pks = untyped_columns(await db.table_column_details(table))
-        row_paths = row_paths_for_rows(rows, pks, typed_pks)
+        rowid_col = "rowid" if pks else await db.rowid_column(table)
+        row_paths = row_paths_for_rows(rows, pks, typed_pks, rowid_column=rowid_col)
     data = {}
     # Linking columns that the rows do not include, such as a slug hidden
     # by ?_nocol=, read by primary key: {column: [value for each row]}
@@ -2227,9 +2228,16 @@ async def m2m_data_for_rows(
     return data
 
 
-def row_paths_for_rows(rows, pks, typed_pks):
+def row_paths_for_rows(rows, pks, typed_pks, rowid_column="rowid"):
     return [
-        path_from_row_pks(row, pks, not pks, typed_columns=typed_pks) for row in rows
+        (
+            None
+            if not pks and rowid_column is None
+            else path_from_row_pks(
+                row, pks, not pks, typed_columns=typed_pks, rowid_column=rowid_column
+            )
+        )
+        for row in rows
     ]
 
 
@@ -2298,9 +2306,12 @@ async def m2m_through_for_rows(datasette, request, db, table, rows, pks):
         _row_key_value(row, relation.table_column) for row in rows
     ]
     typed_pks = untyped_columns(await db.table_column_details(table))
+    rowid_col = "rowid" if pks else await db.rowid_column(table)
     keys_by_path = {
         row_path: key
-        for row_path, key in zip(row_paths_for_rows(rows, pks, typed_pks), keys)
+        for row_path, key in zip(
+            row_paths_for_rows(rows, pks, typed_pks, rowid_column=rowid_col), keys
+        )
         if key is not None and _json_key(key)
     }
     json_keys = list(dict.fromkeys(keys_by_path.values()))

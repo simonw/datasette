@@ -69,6 +69,42 @@ class CreateTokenEvent(Event):
 
 
 @dataclass
+class AddDatabaseEvent(Event):
+    """
+    Event name: ``add-database``
+
+    A database was added to the running Datasette instance.
+
+    :ivar database: The name assigned to the database.
+    :ivar path: The database's file path, or ``None`` if it has no path.
+    :ivar is_mutable: Whether Datasette treats the database as mutable.
+    """
+
+    name = "add-database"
+    database: str
+    path: str | None
+    is_mutable: bool
+
+
+@dataclass
+class RemoveDatabaseEvent(Event):
+    """
+    Event name: ``remove-database``
+
+    A database was closed and removed from the running Datasette instance.
+
+    :ivar database: The name of the removed database.
+    :ivar path: The database's file path, or ``None`` if it had no path.
+    :ivar is_mutable: Whether Datasette treated the database as mutable.
+    """
+
+    name = "remove-database"
+    database: str
+    path: str | None
+    is_mutable: bool
+
+
+@dataclass
 class CreateTableEvent(Event):
     """
     Event name: ``create-table``
@@ -323,6 +359,8 @@ def register_events():
     return [
         LoginEvent,
         LogoutEvent,
+        AddDatabaseEvent,
+        RemoveDatabaseEvent,
         CreateTableEvent,
         CreateTokenEvent,
         AlterTableEvent,

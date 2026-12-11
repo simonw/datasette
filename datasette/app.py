@@ -8,6 +8,7 @@ if TYPE_CHECKING:
     from datasette.permissions import Resource
     from datasette.tokens import TokenRestrictions
 import collections
+import contextvars
 import dataclasses
 import datetime
 import functools
@@ -48,7 +49,7 @@ from .context_debug import build_context_debug, context_as_json
 from .cors import parse_cors_config
 from .csrf import CrossOriginProtectionMiddleware
 from .database import Database, QueryInterrupted, _schema_checks
-from .events import Event
+from .events import AddDatabaseEvent, Event, RemoveDatabaseEvent
 from .labels import LabelTemplateError, resolve_label
 from .plugins import DEFAULT_PLUGINS, get_plugins, pm
 from .renderer import json_renderer
@@ -554,6 +555,10 @@ class Datasette:
             else:
                 raise
         self._background_tasks = BackgroundTaskSupervisor(self)
+        self._databases_lock = threading.Lock()
+        self._database_event_loop: asyncio.AbstractEventLoop | None = None
+        self._database_events: collections.deque[Event] = collections.deque()
+        self._database_events_scheduled = False
         self.crossdb = crossdb
         self.nolock = nolock
         if memory or crossdb or not self.files:
@@ -1041,22 +1046,22 @@ class Datasette:
         return self.databases[name]
 
     def add_database(self, db, name=None, *, route=None):
-        new_databases = self.databases.copy()
         if name is None:
-            # Pick a unique name for this database
-            suggestion = db.suggest_name()
-            name = suggestion
-        else:
-            suggestion = name
-        i = 2
-        while name in self.databases:
-            name = f"{suggestion}_{i}"
-            i += 1
-        db.name = name
-        db.route = route or name
-        new_databases[name] = db
-        # don't mutate! that causes race conditions with live import
-        self.databases = new_databases
+            name = db.suggest_name()
+        suggestion = name
+        with self._databases_lock:
+            new_databases = self.databases.copy()
+            i = 2
+            while name in new_databases:
+                name = f"{suggestion}_{i}"
+                i += 1
+            db.name = name
+            db.route = route or name
+            new_databases[name] = db
+            # Publish a new registry for readers, then submit its event
+            # before another writer can publish a change.
+            self.databases = new_databases
+            self._queue_database_event(AddDatabaseEvent, name, db)
         return db
 
     def add_memory_database(self, memory_name, name=None, *, route=None):
@@ -1065,10 +1070,74 @@ class Datasette:
         )
 
     def remove_database(self, name):
-        self.get_database(name).close()
-        new_databases = self.databases.copy()
-        new_databases.pop(name)
-        self.databases = new_databases
+        db = self.get_database(name)
+        # Closing may wait for outstanding database work.
+        db.close()
+        with self._databases_lock:
+            new_databases = self.databases.copy()
+            if new_databases[name] is not db:
+                raise KeyError(name)
+            del new_databases[name]
+            self.databases = new_databases
+            self._queue_database_event(RemoveDatabaseEvent, name, db)
+
+    def _queue_database_event(
+        self,
+        event_class: type[AddDatabaseEvent | RemoveDatabaseEvent],
+        name: str,
+        db: Database,
+    ):
+        # Configuration-time databases are already visible to startup hooks.
+        # Runtime callers may be synchronous or run on a different thread.
+        loop = self._database_event_loop
+        if loop is None or loop.is_closed() or self._shutdown_invoked or self._closed:
+            return
+        event = event_class(
+            actor=None,
+            database=name,
+            path=str(db.path) if db.path is not None else None,
+            is_mutable=db.is_mutable,
+        )
+        try:
+            # A delivery task can serve unrelated requests. Do not inherit
+            # any caller's request-local permission or schema cache.
+            loop.call_soon_threadsafe(
+                self._enqueue_database_event, event, context=contextvars.Context()
+            )
+        except RuntimeError:
+            # The serving event loop may have closed since the check above.
+            if not loop.is_closed():
+                raise
+
+    def _enqueue_database_event(self, event: Event):
+        if self._shutdown_invoked or self._closed:
+            return
+        self._database_events.append(event)
+        if not self._database_events_scheduled:
+            self._database_events_scheduled = True
+            self.add_background_task(
+                self._deliver_database_events, name="database-events"
+            )
+
+    async def _deliver_database_events(self, _datasette):
+        try:
+            while self._database_events and not (
+                self._shutdown_invoked or self._closed
+            ):
+                event = self._database_events.popleft()
+                try:
+                    await self.track_event(event)
+                except (Exception, asyncio.CancelledError) as exc:
+                    # A listener can await a cancelled dependency without
+                    # the supervisor having cancelled this delivery task.
+                    if (
+                        isinstance(exc, asyncio.CancelledError)
+                        and asyncio.current_task().cancelling()
+                    ):
+                        raise
+                    logger.exception("Error delivering database event %s", event.name)
+        finally:
+            self._database_events_scheduled = False
 
     def close(self):
         """Release all resources held by this Datasette instance.
@@ -3464,7 +3533,7 @@ ORDER BY allowed.parent, allowed.child
         fallback in a served deployment.
         """
         await self.invoke_startup()
-        await self._background_tasks.launch_all()
+        await self._start_supervised_tasks()
 
     async def _launch_background_tasks(self):
         """Idempotently launch every registered background task. Private:
@@ -3486,6 +3555,11 @@ ORDER BY allowed.parent, allowed.child
         """
         if self._suppress_background_tasks:
             return
+        await self._start_supervised_tasks()
+
+    async def _start_supervised_tasks(self):
+        if not self._background_tasks.launched:
+            self._database_event_loop = asyncio.get_running_loop()
         await self._background_tasks.launch_all()
 
     async def invoke_shutdown(self):
@@ -3496,6 +3570,7 @@ ORDER BY allowed.parent, allowed.child
         if self._shutdown_invoked:
             return
         self._shutdown_invoked = True
+        self._database_events.clear()
         for hook in pm.hook.shutdown(datasette=self):
             try:
                 await await_me_maybe(hook)

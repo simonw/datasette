@@ -133,6 +133,7 @@ from .views.bulk_update import (
     TableBulkUpdateUndoPreviewView,
     TableBulkUpdateUndoView,
     TableBulkUpdateView,
+    TableUndoExpiryView,
 )
 from .views.execute_write import ExecuteWriteAnalyzeView, ExecuteWriteView
 from .views.index import IndexView
@@ -3350,6 +3351,10 @@ ORDER BY allowed.parent, allowed.child
         add_route(
             TableBulkUpdateUndoView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/bulk-delete/undo$",
+        )
+        add_route(
+            TableUndoExpiryView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/undo-expiry$",
         )
         add_route(
             TableAlterView.as_view(self),

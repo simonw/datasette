@@ -109,20 +109,53 @@ def _iso_utc(dt: datetime.datetime) -> str:
     return dt.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _seconds_until(iso_str: str | None, now: datetime.datetime | None = None) -> int:
+def _parse_iso_utc(iso_str: str | None) -> datetime.datetime | None:
     if not iso_str:
-        return 0
-    now = now or _utcnow()
+        return None
     try:
-        dt = datetime.datetime.strptime(iso_str, "%Y-%m-%dT%H:%M:%SZ").replace(
+        return datetime.datetime.strptime(iso_str, "%Y-%m-%dT%H:%M:%SZ").replace(
             tzinfo=datetime.timezone.utc
         )
     except ValueError:
         try:
             dt = datetime.datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
+            return dt if dt.tzinfo is not None else dt.replace(tzinfo=datetime.timezone.utc)
         except ValueError:
-            return 0
+            return None
+
+
+def _seconds_until(
+    iso_str: str | None, now: datetime.datetime | None = None
+) -> int | None:
+    if iso_str is None:
+        return None
+    dt = _parse_iso_utc(iso_str)
+    if dt is None:
+        return 0
+    now = now or _utcnow()
     return max(0, int((dt - now).total_seconds()))
+
+
+def _format_duration_seconds(seconds: int | None) -> str:
+    if seconds is None:
+        return "Never expires"
+    if seconds <= 0:
+        return "Expired"
+    days = seconds // 86400
+    hours = (seconds % 86400) // 3600
+    mins = (seconds % 3600) // 60
+    secs = seconds % 60
+    if days > 0:
+        if hours > 0:
+            return f"{days}d {hours}h {mins}m"
+        if mins > 0:
+            return f"{days}d {mins}m"
+        return f"{days}d"
+    if hours > 0:
+        return f"{hours}h {mins}m {secs:02d}s"
+    if mins > 0:
+        return f"{mins}m {secs:02d}s"
+    return f"{secs}s"
 
 
 def _format_undo_entry_dict(
@@ -131,12 +164,14 @@ def _format_undo_entry_dict(
     table_url = datasette.urls.table(db_name, table_name)
     undo_table = row_dict["undo_table"]
     action = row_dict.get("action") or "update"
+    expires_at = row_dict["expires_at"]
     return {
         "id": int(row_dict["id"]),
         "action": action,
         "created_at": row_dict["created_at"],
-        "expires_at": row_dict["expires_at"],
-        "seconds_remaining": _seconds_until(row_dict["expires_at"]),
+        "expires_at": expires_at,
+        "never_expires": expires_at is None,
+        "seconds_remaining": _seconds_until(expires_at),
         "actor_id": row_dict["actor_id"],
         "scope_description": row_dict["scope_description"],
         "columns": json.loads(row_dict["columns_json"]),
@@ -192,8 +227,7 @@ async def latest_undoable_for_table(
     if (
         not undo_table
         or not str(undo_table).startswith(UNDO_TABLE_PREFIX)
-        or not expires_at
-        or expires_at <= now_iso
+        or (expires_at is not None and expires_at <= now_iso)
     ):
         return None
 
@@ -210,6 +244,63 @@ async def latest_undoable_for_table(
         return None
 
     return _format_undo_entry_dict(datasette, db.name, table_name, dict(row))
+
+
+async def undo_backup_info_for_table(
+    datasette, db, table_name: str, actor=None
+) -> dict | None:
+    """Return expiry metadata for an active ``__undo_*`` backup table when
+    viewing it on its own table page, or None for ordinary tables."""
+    if not db.is_mutable or not table_name.startswith(UNDO_TABLE_PREFIX):
+        return None
+    if not await db.table_exists(AUDIT_LOG_TABLE):
+        return None
+
+    log_cols = set(await db.table_columns(AUDIT_LOG_TABLE))
+    action_select = "action" if "action" in log_cols else "'update' AS action"
+    log_sql = escape_sqlite(AUDIT_LOG_TABLE)
+    res = await db.execute(
+        f"""
+        SELECT id, {action_select}, table_name, created_at, expires_at,
+               row_count, undo_table, undone_at
+        FROM {log_sql}
+        WHERE undo_table = :undo_table
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        {"undo_table": table_name},
+    )
+    row = res.first()
+    if row is None:
+        return None
+
+    source_table = row["table_name"]
+    action = row["action"] or "update"
+    expires_at = row["expires_at"]
+    never_expires = expires_at is None
+    seconds_remaining = _seconds_until(expires_at)
+    expired = not never_expires and (seconds_remaining is not None and seconds_remaining <= 0)
+
+    required_perm = "delete-row" if action == "delete" else "update-row"
+    can_manage = await datasette.allowed(
+        action=required_perm,
+        resource=TableResource(database=db.name, table=source_table),
+        actor=actor,
+    )
+    return {
+        "log_id": int(row["id"]),
+        "action": action,
+        "source_table": source_table,
+        "source_table_url": str(datasette.urls.table(db.name, source_table)),
+        "created_at": row["created_at"],
+        "expires_at": expires_at,
+        "never_expires": never_expires,
+        "seconds_remaining": seconds_remaining,
+        "remaining_text": _format_duration_seconds(seconds_remaining),
+        "expired": expired,
+        "can_manage": bool(can_manage),
+        "expiry_path": f"{datasette.urls.table(db.name, table_name)}/-/undo-expiry",
+    }
 
 
 def _audit_log_exists(conn) -> bool:
@@ -2505,8 +2596,7 @@ class TableBulkUpdateUndoPreviewView(BaseView):
         for sr in stack_rows:
             if (
                 sr["undo_table"]
-                and sr["expires_at"]
-                and sr["expires_at"] > now_iso
+                and (sr["expires_at"] is None or sr["expires_at"] > now_iso)
             ):
                 stack_depth += 1
             else:
@@ -2920,3 +3010,132 @@ def bulk_delete_url(
         filters=filters,
         query_string=query_string,
     )
+
+
+class TableUndoExpiryView(BaseView):
+    """Extend an active ``__undo_*`` backup table's expiration by 24 hours or
+    mark it to never expire (``expires_at = NULL``)."""
+
+    name = "table-undo-expiry"
+
+    def __init__(self, datasette):
+        self.ds = datasette
+
+    async def post(self, request):
+        from datasette.app import DatabaseNotFound, TableNotFound
+
+        try:
+            body = await _read_json_dict(request)
+        except BulkUpdateError as e:
+            return Response.error([e.message], e.status)
+
+        action = body.get("action")
+        if action not in {"extend_24h", "never_expire"}:
+            return Response.error(
+                ["action must be 'extend_24h' or 'never_expire'"], 400
+            )
+
+        try:
+            resolved = await self.ds.resolve_table(request)
+        except DatabaseNotFound as e:
+            return Response.error([f"Database not found: {e.database_name}"], 404)
+        except TableNotFound as e:
+            return Response.error([f"Table not found: {e.table}"], 404)
+
+        db = resolved.db
+        undo_table = resolved.table
+        if not db.is_mutable:
+            return Response.error(["Database is immutable"], 403)
+        if resolved.is_view or not undo_table.startswith(UNDO_TABLE_PREFIX):
+            return Response.error(["Table is not an expiring undo backup table"], 400)
+
+        if not await self.ds.allowed(
+            action="view-table",
+            resource=TableResource(database=db.name, table=undo_table),
+            actor=request.actor,
+        ):
+            return Response.error(["Permission denied"], 403)
+
+        if not await db.table_exists(AUDIT_LOG_TABLE):
+            return Response.error(["Undo backup record not found"], 404)
+
+        log_cols = set(await db.table_columns(AUDIT_LOG_TABLE))
+        action_select = "action" if "action" in log_cols else "'update' AS action"
+        log_sql = escape_sqlite(AUDIT_LOG_TABLE)
+        lookup = (
+            await db.execute(
+                f"""
+                SELECT id, {action_select}, table_name, expires_at
+                FROM {log_sql}
+                WHERE undo_table = :undo_table
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                {"undo_table": undo_table},
+            )
+        ).first()
+        if lookup is None:
+            return Response.error(["Undo backup record not found"], 404)
+
+        source_table = lookup["table_name"]
+        orig_action = lookup["action"] or "update"
+        required_perm = "delete-row" if orig_action == "delete" else "update-row"
+        if not await self.ds.allowed(
+            action=required_perm,
+            resource=TableResource(database=db.name, table=source_table),
+            actor=request.actor,
+        ):
+            return Response.error(["Permission denied"], 403)
+
+        log_id = int(lookup["id"])
+        now = _utcnow()
+
+        def run_update_expiry(conn):
+            exists = conn.execute(
+                "SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = ?",
+                (undo_table,),
+            ).fetchone()
+            if exists is None:
+                return ("error", 410, "This undo backup table has already expired")
+
+            row = conn.execute(
+                f"SELECT expires_at, undo_table FROM {log_sql} WHERE id = :id",
+                {"id": log_id},
+            ).fetchone()
+            if row is None or row[1] != undo_table:
+                return ("error", 410, "This undo backup table is no longer active")
+
+            current_expires = _parse_iso_utc(row[0])
+            if action == "never_expire":
+                new_expires_iso = None
+            else:
+                base_dt = (
+                    current_expires
+                    if (current_expires is not None and current_expires > now)
+                    else now
+                )
+                new_expires_iso = _iso_utc(base_dt + datetime.timedelta(hours=24))
+
+            conn.execute(
+                f"UPDATE {log_sql} SET expires_at = :expires_at WHERE id = :id",
+                {"expires_at": new_expires_iso, "id": log_id},
+            )
+            return ("ok", new_expires_iso)
+
+        outcome = await db.execute_write_fn(run_update_expiry, request=request)
+        if outcome[0] == "error":
+            return Response.error([outcome[2]], outcome[1])
+
+        new_expires_iso = outcome[1]
+        seconds_remaining = _seconds_until(new_expires_iso)
+        return _json_response(
+            {
+                "ok": True,
+                "log_id": log_id,
+                "undo_table": undo_table,
+                "expires_at": new_expires_iso,
+                "never_expires": new_expires_iso is None,
+                "seconds_remaining": seconds_remaining,
+                "remaining_text": _format_duration_seconds(seconds_remaining),
+            }
+        )

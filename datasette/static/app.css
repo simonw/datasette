@@ -9698,6 +9698,88 @@ table.rows-and-columns tbody tr.is-bulk-selected > td {
 }
 
 /* Status banner after bulk update / undo */
+.undo-expiry-banner {
+    margin: 0.75rem 0 1rem;
+    padding: 0.65rem 0.9rem;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    border-left: 3px solid #d97706;
+    border-radius: 6px;
+    color: #78350f;
+    font-size: 0.9rem;
+}
+
+.undo-expiry-banner.is-permanent {
+    background: var(--paper);
+    border-color: var(--rule);
+    border-left-color: var(--accent);
+    color: var(--ink);
+}
+
+.undo-expiry-banner.is-expired {
+    background: #fef2f2;
+    border-color: #fecaca;
+    border-left-color: #b91c1c;
+    color: #991b1b;
+}
+
+.undo-expiry-banner-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem 1rem;
+}
+
+.undo-expiry-banner-text a {
+    color: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+}
+
+.undo-expiry-countdown {
+    font-variant-numeric: tabular-nums;
+}
+
+.undo-expiry-banner-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.undo-expiry-btn {
+    background: #ffffff;
+    border: 1px solid #d97706;
+    color: #78350f;
+    border-radius: 5px;
+    padding: 0.3rem 0.7rem;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: inherit;
+}
+
+.undo-expiry-btn:hover:not(:disabled) {
+    background: #fef3c7;
+}
+
+.undo-expiry-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.undo-expiry-banner-error {
+    margin: 0.45rem 0 0;
+    color: #991b1b;
+    font-size: 0.82rem;
+    font-weight: 500;
+}
+
+.undo-expiry-banner [hidden] {
+    display: none;
+}
+
 .bu-status-banner {
     margin: 0 0 0.75rem;
     padding: 0.65rem 0.9rem;

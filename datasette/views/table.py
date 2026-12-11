@@ -282,6 +282,12 @@ class TableContext(Context):
             "help": "Top-of-stack active undoable bulk operation for this table, or ``None`` if none is currently available."
         },
     )
+    table_undo_backup_info: dict = field(
+        default=None,
+        metadata={
+            "help": "Expiry details when viewing an active ``__undo_*`` backup table, or ``None`` for ordinary tables."
+        },
+    )
 
 
 LINK_WITH_LABEL = (
@@ -2781,6 +2787,7 @@ async def table_view_traced(datasette, request):
             table_bulk_update_ui=data["table_bulk_update_ui"],
             table_bulk_delete_ui=data["table_bulk_delete_ui"],
             table_bulk_undo_ui=data["table_bulk_undo_ui"],
+            table_undo_backup_info=data["table_undo_backup_info"],
             row_mutation_ui=data["row_mutation_ui"],
         )
         r = Response.html(
@@ -3620,11 +3627,19 @@ async def table_view_data(
             table_bulk_undo_ui = await latest_undoable_for_table(
                 datasette, db, table_name, actor=request.actor
             )
+        table_undo_backup_info = None
+        if not is_view and db.is_mutable and table_name.startswith("__undo_"):
+            from .bulk_update import undo_backup_info_for_table
+
+            table_undo_backup_info = await undo_backup_info_for_table(
+                datasette, db, table_name, actor=request.actor
+            )
         data["table_insert_ui"] = table_insert_ui
         data["table_alter_ui"] = table_alter_ui
         data["table_bulk_update_ui"] = table_bulk_update_ui
         data["table_bulk_delete_ui"] = table_bulk_delete_ui
         data["table_bulk_undo_ui"] = table_bulk_undo_ui
+        data["table_undo_backup_info"] = table_undo_backup_info
         row_mutation_ui = False
         if not is_view and db.is_mutable:
             row_action_permissions = await datasette.allowed_many(

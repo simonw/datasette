@@ -98,6 +98,135 @@
 
 {{ top_table() }}
 
+{% if table_undo_backup_info %}
+<div class="undo-expiry-banner{% if table_undo_backup_info.never_expires %} is-permanent{% elif table_undo_backup_info.expired %} is-expired{% endif %}"
+     role="status"
+     data-expiry-path="{{ table_undo_backup_info.expiry_path }}"
+     data-never-expires="{{ 'true' if table_undo_backup_info.never_expires else 'false' }}"
+     {% if table_undo_backup_info.seconds_remaining is not none %}data-seconds-remaining="{{ table_undo_backup_info.seconds_remaining }}"{% endif %}
+     {% if table_undo_backup_info.expires_at %}data-expires-at="{{ table_undo_backup_info.expires_at }}"{% endif %}>
+    <div class="undo-expiry-banner-main">
+        <span class="undo-expiry-banner-text">
+            Undo backup for <a href="{{ table_undo_backup_info.source_table_url }}">{{ table_undo_backup_info.source_table }}</a>
+            · <strong class="undo-expiry-countdown">{% if table_undo_backup_info.never_expires %}Never expires{% elif table_undo_backup_info.expired %}Expired{% else %}Expires in {{ table_undo_backup_info.remaining_text }}{% endif %}</strong>
+        </span>
+        {% if table_undo_backup_info.can_manage and not table_undo_backup_info.never_expires %}
+        <div class="undo-expiry-banner-actions">
+            <button type="button" class="undo-expiry-btn" data-undo-expiry-action="extend_24h">Extend 24 hours</button>
+            <button type="button" class="undo-expiry-btn" data-undo-expiry-action="never_expire">Never expire</button>
+        </div>
+        {% endif %}
+    </div>
+    <p class="undo-expiry-banner-error" role="alert" hidden></p>
+</div>
+<script>
+(function () {
+    var banner = document.querySelector(".undo-expiry-banner");
+    if (!banner) return;
+    var countdownEl = banner.querySelector(".undo-expiry-countdown");
+    var errorEl = banner.querySelector(".undo-expiry-banner-error");
+    var actionsEl = banner.querySelector(".undo-expiry-banner-actions");
+    var expiryPath = banner.getAttribute("data-expiry-path");
+    var neverExpires = banner.getAttribute("data-never-expires") === "true";
+    var secAttr = banner.getAttribute("data-seconds-remaining");
+    var expiresAtMs = (!neverExpires && secAttr !== null && secAttr !== "")
+        ? Date.now() + Number(secAttr) * 1000
+        : null;
+    var timer = null;
+
+    function formatDuration(ms) {
+        if (isNaN(ms) || ms <= 0) return "Expired";
+        var total = Math.ceil(ms / 1000);
+        var days = Math.floor(total / 86400);
+        var hours = Math.floor((total % 86400) / 3600);
+        var mins = Math.floor((total % 3600) / 60);
+        var secs = total % 60;
+        if (days > 0) {
+            if (hours > 0) return days + "d " + hours + "h " + mins + "m";
+            if (mins > 0) return days + "d " + mins + "m";
+            return days + "d";
+        }
+        if (hours > 0) return hours + "h " + mins + "m " + String(secs).padStart(2, "0") + "s";
+        if (mins > 0) return mins + "m " + String(secs).padStart(2, "0") + "s";
+        return secs + "s";
+    }
+
+    function tick() {
+        if (neverExpires || expiresAtMs === null) return;
+        var remaining = expiresAtMs - Date.now();
+        if (remaining <= 0) {
+            countdownEl.textContent = "Expired";
+            banner.classList.add("is-expired");
+            if (timer) {
+                clearInterval(timer);
+                timer = null;
+            }
+            return;
+        }
+        banner.classList.remove("is-expired");
+        countdownEl.textContent = "Expires in " + formatDuration(remaining);
+    }
+
+    if (!neverExpires && expiresAtMs !== null) {
+        tick();
+        timer = setInterval(tick, 1000);
+    }
+
+    if (actionsEl && expiryPath) {
+        actionsEl.addEventListener("click", async function (ev) {
+            var btn = ev.target.closest("button[data-undo-expiry-action]");
+            if (!btn || btn.disabled) return;
+            var action = btn.getAttribute("data-undo-expiry-action");
+            var buttons = actionsEl.querySelectorAll("button");
+            buttons.forEach(function (b) { b.disabled = true; });
+            if (errorEl) errorEl.hidden = true;
+            try {
+                var resp = await fetch(expiryPath, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        Accept: "application/json"
+                    },
+                    body: JSON.stringify({ action: action })
+                });
+                var data = await resp.json().catch(function () { return null; });
+                if (!resp.ok || !data || data.ok === false) {
+                    var msg = (data && data.errors && data.errors[0]) || "Could not update expiry.";
+                    throw new Error(msg);
+                }
+                if (data.never_expires) {
+                    neverExpires = true;
+                    expiresAtMs = null;
+                    if (timer) {
+                        clearInterval(timer);
+                        timer = null;
+                    }
+                    banner.classList.remove("is-expired");
+                    banner.classList.add("is-permanent");
+                    countdownEl.textContent = "Never expires";
+                    actionsEl.remove();
+                } else {
+                    neverExpires = false;
+                    expiresAtMs = Date.now() + Number(data.seconds_remaining || 0) * 1000;
+                    tick();
+                    if (!timer) {
+                        timer = setInterval(tick, 1000);
+                    }
+                    buttons.forEach(function (b) { b.disabled = false; });
+                }
+            } catch (err) {
+                buttons.forEach(function (b) { b.disabled = false; });
+                if (errorEl) {
+                    errorEl.textContent = err.message || "Could not update expiry.";
+                    errorEl.hidden = false;
+                }
+            }
+        });
+    }
+})();
+</script>
+{% endif %}
+
 {% block description_source_license %}{% include "_description_source_license.html" %}{% endblock %}
 
 {% if metadata.get("columns") %}

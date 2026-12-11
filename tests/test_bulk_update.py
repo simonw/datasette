@@ -1323,5 +1323,131 @@ async def test_bulk_fragment_url_helpers():
     assert bulk_delete_url(ds, "shop_urls", "products") == "/shop_urls/products#bulk-delete"
 
 
+@pytest.mark.asyncio
+async def test_expiring_undo_table_banner_extend_24h_and_never_expire():
+    ds, db = await _make_ds(
+        permissions={"view-table": True, "view-database": True},
+        root_enabled=True,
+        db_name="shop_exp_ui",
+    )
+
+    # Execute a bulk update to create an expiring __undo_* backup table
+    exec_resp = await ds.client.post(
+        "/shop_exp_ui/products/-/bulk-update",
+        json={
+            "dry_run": False,
+            "scope": {"mode": "filter", "query_string": "status=draft"},
+            "operations": [{"column": "status", "op": "set", "value": "review"}],
+        },
+        actor={"id": "root"},
+    )
+    assert exec_resp.status_code == 200, exec_resp.text
+    log_id = exec_resp.json()["log_id"]
+    undo_table = exec_resp.json()["undo_table"]
+
+    # Ordinary table has no expiry banner
+    normal_html = await ds.client.get("/shop_exp_ui/products", actor={"id": "root"})
+    assert "undo-expiry-banner" not in normal_html.text
+
+    # Viewing the __undo_* table as root shows countdown + both buttons
+    root_html = await ds.client.get(
+        f"/shop_exp_ui/{undo_table}", actor={"id": "root"}
+    )
+    assert root_html.status_code == 200
+    assert "undo-expiry-banner" in root_html.text
+    assert "Expires in " in root_html.text
+    assert "Extend 24 hours" in root_html.text
+    assert "Never expire" in root_html.text
+    assert 'href="/shop_exp_ui/products"' in root_html.text
+
+    # View-only user sees the expiry note but NOT the action buttons, and cannot POST
+    anon_html = await ds.client.get(f"/shop_exp_ui/{undo_table}")
+    assert anon_html.status_code == 200
+    assert "undo-expiry-banner" in anon_html.text
+    assert 'data-undo-expiry-action="extend_24h"' not in anon_html.text
+    assert 'data-undo-expiry-action="never_expire"' not in anon_html.text
+
+    denied = await ds.client.post(
+        f"/shop_exp_ui/{undo_table}/-/undo-expiry",
+        json={"action": "extend_24h"},
+    )
+    assert denied.status_code == 403
+
+    # Ordinary table rejects /-/undo-expiry
+    bad_tbl = await ds.client.post(
+        "/shop_exp_ui/products/-/undo-expiry",
+        json={"action": "extend_24h"},
+        actor={"id": "root"},
+    )
+    assert bad_tbl.status_code == 400
+
+    # Extend by 24 hours -> ~25 hours remaining; second click -> ~49 hours remaining
+    ext1 = await ds.client.post(
+        f"/shop_exp_ui/{undo_table}/-/undo-expiry",
+        json={"action": "extend_24h"},
+        actor={"id": "root"},
+    )
+    assert ext1.status_code == 200, ext1.text
+    e1 = ext1.json()
+    assert e1["never_expires"] is False
+    assert 24 * 3600 < e1["seconds_remaining"] <= 25 * 3600 + 60
+    assert e1["remaining_text"].startswith("1d ")
+
+    ext2 = await ds.client.post(
+        f"/shop_exp_ui/{undo_table}/-/undo-expiry",
+        json={"action": "extend_24h"},
+        actor={"id": "root"},
+    )
+    assert ext2.status_code == 200, ext2.text
+    assert ext2.json()["seconds_remaining"] > 48 * 3600
+
+    # Mark as never expire -> expires_at becomes NULL
+    perm = await ds.client.post(
+        f"/shop_exp_ui/{undo_table}/-/undo-expiry",
+        json={"action": "never_expire"},
+        actor={"id": "root"},
+    )
+    assert perm.status_code == 200, perm.text
+    pdata = perm.json()
+    assert pdata["never_expires"] is True
+    assert pdata["expires_at"] is None
+    assert pdata["seconds_remaining"] is None
+    assert pdata["remaining_text"] == "Never expires"
+
+    # Cleanup even far in the future does NOT drop the permanent backup table
+    swept = await db.execute_write_fn(
+        lambda conn: cleanup_expired_undo_tables(conn, "2099-01-01T00:00:00Z")
+    )
+    assert swept == []
+    assert await db.table_exists(undo_table)
+
+    # Viewing the table now shows "Never expires" without the action buttons
+    perm_html = await ds.client.get(
+        f"/shop_exp_ui/{undo_table}", actor={"id": "root"}
+    )
+    assert "Never expires" in perm_html.text
+    assert "is-permanent" in perm_html.text
+    assert "Extend 24 hours" not in perm_html.text
+
+    # Undo preview still sees it as active and non-expiring
+    prev = await ds.client.get(
+        "/shop_exp_ui/products/-/bulk-update/undo-preview", actor={"id": "root"}
+    )
+    assert prev.status_code == 200, prev.text
+    assert prev.json()["entry"]["never_expires"] is True
+    assert prev.json()["entry"]["expires_at"] is None
+    assert prev.json()["stack_depth"] == 1
+
+    # Undo still restores rows cleanly
+    undo = await ds.client.post(
+        "/shop_exp_ui/products/-/bulk-update/undo",
+        json={"log_id": log_id},
+        actor={"id": "root"},
+    )
+    assert undo.status_code == 200, undo.text
+    assert undo.json()["restored"] == 2
+    assert not await db.table_exists(undo_table)
+
+
 
 

@@ -1128,13 +1128,23 @@
 
   function formatRemainingTime(isoStr) {
     if (!isoStr) {
-      return "";
+      return "never expires";
     }
     var ms = Date.parse(isoStr) - Date.now();
     if (isNaN(ms) || ms <= 0) {
       return "expiring soon";
     }
     var mins = Math.max(1, Math.ceil(ms / 60000));
+    if (mins >= 60 * 24) {
+      var days = Math.floor(mins / (60 * 24));
+      var remHours = Math.floor((mins % (60 * 24)) / 60);
+      return "expires in " + days + "d" + (remHours ? " " + remHours + "h" : "");
+    }
+    if (mins >= 60) {
+      var hours = Math.floor(mins / 60);
+      var remMins = mins % 60;
+      return "expires in " + hours + "h" + (remMins ? " " + remMins + "m" : "");
+    }
     return mins === 1 ? "expires in 1 min" : "expires in " + mins + " mins";
   }
 
@@ -3872,9 +3882,19 @@
       return "Expired";
     }
     var totalSeconds = Math.ceil(ms / 1000);
-    var hours = Math.floor(totalSeconds / 3600);
+    var days = Math.floor(totalSeconds / 86400);
+    var hours = Math.floor((totalSeconds % 86400) / 3600);
     var minutes = Math.floor((totalSeconds % 3600) / 60);
     var seconds = totalSeconds % 60;
+    if (days > 0) {
+      if (hours > 0) {
+        return days + "d " + hours + "h " + minutes + "m";
+      }
+      if (minutes > 0) {
+        return days + "d " + minutes + "m";
+      }
+      return days + "d";
+    }
     if (hours > 0) {
       return hours + "h " + minutes + "m " + String(seconds).padStart(2, "0") + "s";
     }
@@ -4013,17 +4033,23 @@
 
     var expiryPill = _E("span", { class: "bundo-expiry-pill" });
     state.expiryPill = expiryPill;
-    state.expiresAtMs =
-      typeof entry.seconds_remaining === "number"
-        ? Date.now() + entry.seconds_remaining * 1000
-        : Date.parse(entry.expires_at);
-    updateUndoCountdown(state);
     if (state.countdownTimer) {
       clearInterval(state.countdownTimer);
+      state.countdownTimer = null;
     }
-    state.countdownTimer = setInterval(function () {
+    if (entry.never_expires || !entry.expires_at) {
+      state.expiresAtMs = null;
+      expiryPill.textContent = "Never expires";
+    } else {
+      state.expiresAtMs =
+        typeof entry.seconds_remaining === "number"
+          ? Date.now() + entry.seconds_remaining * 1000
+          : Date.parse(entry.expires_at);
       updateUndoCountdown(state);
-    }, 1000);
+      state.countdownTimer = setInterval(function () {
+        updateUndoCountdown(state);
+      }, 1000);
+    }
     topRow.appendChild(expiryPill);
     card.appendChild(topRow);
 
@@ -4180,7 +4206,8 @@
       action === "delete"
         ? "Undo delete (restore " + pluralize(entry.row_count, "row") + ")"
         : "Undo update (revert " + pluralize(entry.row_count, "row") + ")";
-    state.submitBtn.disabled = state.expiresAtMs - Date.now() <= 0;
+    state.submitBtn.disabled =
+      state.expiresAtMs !== null && state.expiresAtMs - Date.now() <= 0;
   }
 
   async function submitToolbarUndo(state) {

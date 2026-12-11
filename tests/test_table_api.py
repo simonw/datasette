@@ -1286,6 +1286,16 @@ async def test_infinity(ds_client, querystring, expected_values):
     ]
 
 
+@pytest.mark.parametrize("value", ["", "maybe"])
+async def test_invalid_json_infinity_returns_bad_request(ds_client, value):
+    response = await ds_client.get(f"/fixtures/infinity.json?_json_infinity={value}")
+
+    assert response.status_code == 400
+    content = response.json()
+    assert content["ok"] is False
+    assert "_json_infinity" in content["error"]
+
+
 @pytest.mark.parametrize(
     "path,shape,expected",
     (

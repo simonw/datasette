@@ -177,6 +177,7 @@ Other features
 - The :ref:`create table API <TableCreateView>`, and the ``add_foreign_key`` and ``set_foreign_keys`` operations of the :ref:`alter table API <TableAlterView>`, now create an index named ``idx_<table>_<column>`` on each new foreign key column, unless the column is the table's primary key or already starts an index. This also applies to tables and foreign keys created with the create table and alter table dialogs. (:issue:`3144`, :pr:`3152`)
 - The :ref:`insert <TableInsertView_compact>` and :ref:`upsert <TableUpsertView>` APIs accept a new compact form for larger batches of rows: a ``columns`` list of column names, with each of the ``rows`` as a list of values. This form is limited by :ref:`setting_max_post_body_bytes` rather than :ref:`setting_max_insert_rows`.
 - The create table and alter table dialogs now have a drag handle on each column for reordering them, like the column chooser, in place of their four move buttons. The handles work with touch, and from the keyboard: with a handle focused the up and down arrow keys move its column, and ``Home`` and ``End`` move it as far as it can go. The column chooser's handles can be used from the keyboard in the same way. (:pr:`3157`)
+- :ref:`setting_facet_time_limit_ms` can now exceed :ref:`setting_sql_time_limit_ms` for requested facets, without increasing the time limit for the main query. (:issue:`1780`)
 
 Bug fixes
 ~~~~~~~~~

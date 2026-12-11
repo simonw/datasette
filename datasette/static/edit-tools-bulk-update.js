@@ -832,7 +832,7 @@
           warning:
             "Skipped SQL expression on " +
             col.name +
-            " (execute-sql permission is required).",
+            " (execute-write-sql permission is required).",
         };
       }
       op.op = "sql";

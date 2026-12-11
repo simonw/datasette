@@ -697,7 +697,7 @@ async def _table_bulk_update_ui(
         return None
 
     can_sql = await datasette.allowed(
-        action="execute-sql",
+        action="execute-write-sql",
         resource=DatabaseResource(database=database_name),
         actor=request.actor,
     )

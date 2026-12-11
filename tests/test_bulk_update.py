@@ -566,7 +566,8 @@ async def test_bulk_update_distinct_values_and_sql_expression_security():
         permissions={
             "view-table": True,
             "update-row": True,
-            "execute-sql": False,
+            "execute-sql": True,
+            "execute-write-sql": False,
         },
         root_enabled=False,
         db_name="shop_sec",

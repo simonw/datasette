@@ -1003,12 +1003,12 @@ async def _validate_custom_sql(
     datasette, db, table_name: str, update_sql: str, params: dict, actor
 ):
     if not await datasette.allowed(
-        action="execute-sql",
+        action="execute-write-sql",
         resource=DatabaseResource(database=db.name),
         actor=actor,
     ):
         raise BulkUpdateError(
-            "Permission denied: custom SQL expressions require execute-sql permission",
+            "Permission denied: custom SQL expressions require execute-write-sql permission",
             status=403,
         )
     try:

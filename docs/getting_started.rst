@@ -33,6 +33,12 @@ You can pass a URL to a CSV, SQLite or raw SQL file directly to Datasette Lite t
 
 This `example link <https://lite.datasette.io/?url=https%3A%2F%2Fraw.githubusercontent.com%2FNUKnightLab%2Fsql-mysteries%2Fmaster%2Fsql-murder-mystery.db#/sql-murder-mystery>`__ opens Datasette Lite and loads the SQL Murder Mystery example database from `Northwestern University Knight Lab <https://github.com/NUKnightLab/sql-mysteries>`__. 
 
+Use the ``csv`` query parameter for a remote CSV. Its host must allow
+cross-origin requests from Datasette Lite.
+
+This `CSV example <https://lite.datasette.io/?csv=https%3A%2F%2Fdata.townofcary.org%2Fapi%2Fexplore%2Fv2.1%2Fcatalog%2Fdatasets%2Ffood-waste-recycling-participation%2Fexports%2Fcsv%3Fdelimiter%3D%252C#/data/csv?date__exact=2023-01-08>`__ loads the Town of Cary's food-waste recycling participation export and filters it to January 8, 2023.
+A `worked audit of the dataset <https://spreadsheettoapp.ai/case-studies/cary-food-waste-audit>`__ explains the source fields and how to interpret repeated dates and recorded zeros.
+
 .. _getting_started_codespaces:
 
 Try Datasette without installing anything with Codespaces

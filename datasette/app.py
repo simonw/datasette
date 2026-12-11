@@ -1248,6 +1248,50 @@ class Datasette:
             [database_name, resource_name, column_name, key, value],
         )
 
+    async def delete_instance_metadata(self, key: str | None = None):
+        await self.get_internal_database().execute_write(
+            "DELETE FROM metadata_instance WHERE (? IS NULL OR key = ?)",
+            [key, key],
+        )
+
+    async def delete_database_metadata(
+        self, database_name: str, key: str | None = None
+    ):
+        await self.get_internal_database().execute_write(
+            """
+              DELETE FROM metadata_databases
+              WHERE database_name = ? AND (? IS NULL OR key = ?)
+            """,
+            [database_name, key, key],
+        )
+
+    async def delete_resource_metadata(
+        self, database_name: str, resource_name: str, key: str | None = None
+    ):
+        await self.get_internal_database().execute_write(
+            """
+              DELETE FROM metadata_resources
+              WHERE database_name = ? AND resource_name = ? AND (? IS NULL OR key = ?)
+            """,
+            [database_name, resource_name, key, key],
+        )
+
+    async def delete_column_metadata(
+        self,
+        database_name: str,
+        resource_name: str,
+        column_name: str,
+        key: str | None = None,
+    ):
+        await self.get_internal_database().execute_write(
+            """
+              DELETE FROM metadata_columns
+              WHERE database_name = ? AND resource_name = ? AND column_name = ?
+                AND (? IS NULL OR key = ?)
+            """,
+            [database_name, resource_name, column_name, key, key],
+        )
+
     @staticmethod
     def _query_row_to_stored_query(row) -> stored_queries.StoredQuery | None:
         return stored_queries.query_row_to_stored_query(row)

@@ -10516,17 +10516,34 @@ dialog.bulk-update-dialog {
     flex-direction: column;
     gap: 6px;
     padding: 10px 20px;
-    background: var(--paper);
-    border-left: 3px solid var(--accent);
-    border-bottom: 1px solid var(--rule);
-    color: var(--ink);
-    font-size: 0.86rem;
+    background: #eef2ff;
+    border-bottom: 1px solid #c7d2fe;
+    color: #1e1b4b;
+    font-size: 0.85rem;
     line-height: 1.45;
 }
 
+.bu-proposal-note {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+}
+
+.bu-proposal-badge {
+    display: inline-block;
+    flex-shrink: 0;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: #4338ca;
+    color: #fff;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+}
+
 .bu-proposal-text {
-    margin: 0;
-    color: var(--ink);
+    color: #1e293b;
 }
 
 .bu-proposal-warning {

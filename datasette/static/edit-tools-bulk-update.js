@@ -3047,9 +3047,14 @@
     }
     bannerEl.hidden = false;
     if (hasNote) {
-      bannerEl.appendChild(
-        _E("p", { class: "bu-proposal-text", text: String(note).trim() }),
+      var noteRow = _E("div", { class: "bu-proposal-note" });
+      noteRow.appendChild(
+        _E("span", { class: "bu-proposal-badge", text: "Suggested" }),
       );
+      noteRow.appendChild(
+        _E("span", { class: "bu-proposal-text", text: String(note).trim() }),
+      );
+      bannerEl.appendChild(noteRow);
     }
     if (hasWarnings) {
       warnings.forEach(function (w) {

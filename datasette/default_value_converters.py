@@ -25,8 +25,7 @@ class NormalizeDateConverter(ValueConverter):
     name = "normalize_date"
     label = "Normalize date / datetime"
     description = (
-        "Parse dates and datetimes with dateutil.parser into YYYY-MM-DD or "
-        "YYYY-MM-DD HH:MM:SS."
+        "Normalize dates and datetimes to YYYY-MM-DD or YYYY-MM-DD HH:MM:SS."
     )
     category = "Dates & times"
     options = (
@@ -135,7 +134,7 @@ class UnixTimestampConverter(ValueConverter):
 class TrimWhitespaceConverter(ValueConverter):
     name = "trim"
     label = "Trim whitespace"
-    description = "Remove leading and/or trailing whitespace."
+    description = ""
     category = "Text"
     uses_python = False
     options = (
@@ -160,7 +159,7 @@ class TrimWhitespaceConverter(ValueConverter):
 class LowercaseConverter(ValueConverter):
     name = "lower"
     label = "Convert to lowercase"
-    description = "Convert text to lowercase."
+    description = ""
     category = "Text"
     uses_python = False
 
@@ -171,7 +170,7 @@ class LowercaseConverter(ValueConverter):
 class UppercaseConverter(ValueConverter):
     name = "upper"
     label = "Convert to UPPERCASE"
-    description = "Convert text to UPPERCASE."
+    description = ""
     category = "Text"
     uses_python = False
 
@@ -194,7 +193,7 @@ class CollapseWhitespaceConverter(ValueConverter):
 class TitleCaseConverter(ValueConverter):
     name = "title_case"
     label = "Title Case"
-    description = "Capitalize the first letter of each word."
+    description = ""
     category = "Text"
 
     def convert(self, value, options: dict):
@@ -220,7 +219,7 @@ class SlugifyConverter(ValueConverter):
 class RegexReplaceConverter(ValueConverter):
     name = "regex_replace"
     label = "Regex find & replace"
-    description = "Replace text matching a Python regular expression (supports \\1 backreferences)."
+    description = "Replace text matching a regular expression (supports \\1 backreferences)."
     category = "Text"
     options = (
         ConverterOption(
@@ -299,7 +298,7 @@ class StripHtmlConverter(ValueConverter):
 class EmptyToNullConverter(ValueConverter):
     name = "empty_to_null"
     label = "Empty / whitespace → NULL"
-    description = "Convert empty or whitespace-only strings into SQL NULL."
+    description = ""
     category = "Numbers & nulls"
     uses_python = False
 
@@ -364,7 +363,7 @@ class ParseBooleanConverter(ValueConverter):
 class SplitToJsonArrayConverter(ValueConverter):
     name = "split_to_json_array"
     label = "Split text → JSON array"
-    description = "Split delimited text into a JSON array (works great with array faceting)."
+    description = "Split delimited text into a JSON array."
     category = "JSON & web"
     options = (
         ConverterOption(
@@ -460,7 +459,7 @@ class FormatJsonConverter(ValueConverter):
 class ExtractDomainConverter(ValueConverter):
     name = "extract_domain"
     label = "Extract domain from URL"
-    description = "Extract the lowercase hostname from a URL."
+    description = ""
     category = "JSON & web"
     options = (
         ConverterOption(

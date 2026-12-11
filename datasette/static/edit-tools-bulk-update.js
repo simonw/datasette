@@ -1184,7 +1184,7 @@
     header.appendChild(
       _E("span", {
         class: "bu-sql-caption",
-        text: "Permanent audit log (" + (data.audit_log_table || "_bulk_update_log") + ") · undo backups expire after 1 hour",
+        text: "Undo backups expire after 1 hour",
       }),
     );
     if (data.audit_log_url) {
@@ -1194,7 +1194,7 @@
           href: data.audit_log_url,
           target: "_blank",
           rel: "noopener",
-          text: "Browse full log →",
+          text: "Browse audit log →",
         }),
       );
     }
@@ -1682,13 +1682,14 @@
     }
 
     if (op.op === "set_null") {
-      var note = _E("p", {
-        class: col.notnull ? "bu-op-note bu-op-note-danger" : "bu-op-note",
-        text: col.notnull
-          ? col.name + " has a NOT NULL constraint — clearing it will be blocked."
-          : "All rows in scope will have " + col.name + " set to NULL.",
-      });
-      container.appendChild(note);
+      if (col.notnull) {
+        container.appendChild(
+          _E("p", {
+            class: "bu-op-note bu-op-note-danger",
+            text: col.name + " has a NOT NULL constraint — clearing it will be blocked.",
+          }),
+        );
+      }
       return container;
     }
 
@@ -1862,15 +1863,6 @@
       });
       mathRow.appendChild(roundInput);
       container.appendChild(mathRow);
-
-      if (op.operator === "percent") {
-        container.appendChild(
-          _E("p", {
-            class: "bu-op-note",
-            text: "Tip: 10 increases values by 10%; -15 reduces them by 15%.",
-          }),
-        );
-      }
       return container;
     }
 
@@ -2482,40 +2474,34 @@
   }
 
   function renderPreviewResult(state, data) {
-    // 1. Impact summary bar
+    // 1. Impact summary line
     var impact = state.impactBar;
     impact.textContent = "";
 
-    var statsRow = _E("div", { class: "bu-stats-row" });
-    statsRow.appendChild(
-      _E(
-        "div",
-        {
-          class:
-            "bu-stat-card" +
-            (data.changed_count > 0 ? " bu-stat-card-accent" : ""),
-        },
-        _E("span", { class: "bu-stat-value", text: formatNumber(data.changed_count) }),
-        _E("span", { class: "bu-stat-label", text: "Will change" }),
-      ),
+    var summaryLine = _E("div", { class: "bu-impact-summary" });
+    summaryLine.appendChild(
+      _E("strong", {
+        class:
+          "bu-impact-primary" +
+          (data.changed_count > 0 ? " is-changed" : ""),
+        text:
+          data.changed_count > 0
+            ? pluralize(data.changed_count, "row") + " will change"
+            : "No rows will change",
+      }),
     );
-    statsRow.appendChild(
-      _E(
-        "div",
-        { class: "bu-stat-card" },
-        _E("span", { class: "bu-stat-value", text: formatNumber(data.unchanged_count) }),
-        _E("span", { class: "bu-stat-label", text: "Unchanged" }),
-      ),
+    summaryLine.appendChild(
+      _E("span", {
+        class: "bu-impact-meta",
+        text:
+          "· " +
+          formatNumber(data.unchanged_count) +
+          " unchanged · " +
+          formatNumber(data.scope_count) +
+          " in scope",
+      }),
     );
-    statsRow.appendChild(
-      _E(
-        "div",
-        { class: "bu-stat-card" },
-        _E("span", { class: "bu-stat-value", text: formatNumber(data.scope_count) }),
-        _E("span", { class: "bu-stat-label", text: "In scope" }),
-      ),
-    );
-    impact.appendChild(statsRow);
+    impact.appendChild(summaryLine);
 
     if (data.columns && data.columns.length > 1) {
       var perCol = _E("div", { class: "bu-per-col-row" });
@@ -2684,8 +2670,7 @@
       state.undoHint.hidden = true;
     } else if (data.changed_count > 0 && data.undo_will_be_available) {
       state.undoHint.hidden = false;
-      state.undoHint.textContent =
-        "Backup table saved in SQLite for 1 hour · audit log is permanent.";
+      state.undoHint.textContent = "Undo available for 1 hour.";
     } else {
       state.undoHint.hidden = true;
     }
@@ -2717,7 +2702,7 @@
       _E(
         "div",
         { class: "bu-sql-header" },
-        _E("span", { class: "bu-sql-caption", text: "Parameterized SQLite UPDATE statement" }),
+        _E("span", { class: "bu-sql-caption", text: "UPDATE statement" }),
         copyBtn,
       ),
     );
@@ -2868,7 +2853,7 @@
           target: "_blank",
           rel: "noopener",
           text: "Backup: " + result.undo_table,
-          attrs: { title: "Inspect SQLite undo backup table (expires in 1 hour)" },
+          attrs: { title: "Inspect backup table (expires in 1 hour)" },
         });
         actions.appendChild(backupLink);
       }
@@ -3052,14 +3037,9 @@
     }
     bannerEl.hidden = false;
     if (hasNote) {
-      var noteRow = _E("div", { class: "bu-proposal-note" });
-      noteRow.appendChild(
-        _E("span", { class: "bu-proposal-badge", text: "Suggested" }),
+      bannerEl.appendChild(
+        _E("p", { class: "bu-proposal-text", text: String(note).trim() }),
       );
-      noteRow.appendChild(
-        _E("span", { class: "bu-proposal-text", text: String(note).trim() }),
-      );
-      bannerEl.appendChild(noteRow);
     }
     if (hasWarnings) {
       warnings.forEach(function (w) {
@@ -3476,7 +3456,7 @@
         class: "bd-impact-sub",
         text:
           data.scope_count > 0
-            ? "A full backup table (__undo_X) will be kept in SQLite for 1 hour so you can undo this delete, and the command will be logged permanently in _bulk_update_log."
+            ? "Undo available for 1 hour."
             : "No rows match the current scope.",
       }),
     );
@@ -3548,7 +3528,7 @@
     renderSqlPanelInto(
       state.sqlPanel,
       data,
-      "Parameterized SQLite DELETE statement",
+      "DELETE statement",
     );
 
     // Footer safety
@@ -3563,8 +3543,7 @@
       state.undoHint.hidden = true;
     } else if (data.scope_count > 0) {
       state.undoHint.hidden = false;
-      state.undoHint.textContent =
-        "Backup table saved in SQLite for 1 hour · audit log is permanent.";
+      state.undoHint.textContent = "Undo available for 1 hour.";
     } else {
       state.undoHint.hidden = true;
     }
@@ -3675,7 +3654,7 @@
           target: "_blank",
           rel: "noopener",
           text: "Backup: " + result.undo_table,
-          attrs: { title: "Inspect SQLite undo backup table (expires in 1 hour)" },
+          attrs: { title: "Inspect backup table (expires in 1 hour)" },
         });
         actions.appendChild(backupLink);
       }
@@ -4076,7 +4055,7 @@
           href: entry.audit_log_url,
           target: "_blank",
           rel: "noopener",
-          text: "Browse _bulk_update_log →",
+          text: "Browse audit log →",
         }),
       );
     }
@@ -4167,8 +4146,6 @@
               formatNumber(rows.length) +
               " of " +
               pluralize(entry.row_count, "row") +
-              " in " +
-              entry.undo_table +
               ".",
           }),
         );
@@ -4196,8 +4173,7 @@
         pluralize(earlier, "earlier bulk operation") +
         " will become undoable after this.";
     } else {
-      state.stackHint.hidden = false;
-      state.stackHint.textContent = "This undo action will also be recorded in _bulk_update_log.";
+      state.stackHint.hidden = true;
     }
 
     state.submitBtn.textContent =

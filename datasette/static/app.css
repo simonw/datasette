@@ -9806,14 +9806,19 @@ table.rows-and-columns tbody tr.is-bulk-selected > td {
 .bu-history-list {
     display: flex;
     flex-direction: column;
-    gap: 8px;
 }
 
 .bu-history-item {
-    border: 1px solid var(--rule);
-    border-radius: 7px;
-    padding: 10px 12px;
-    background: #fafcff;
+    border-bottom: 1px solid var(--rule);
+    padding: 10px 0;
+}
+
+.bu-history-item:first-child {
+    padding-top: 2px;
+}
+
+.bu-history-item:last-child {
+    border-bottom: none;
 }
 
 .bu-history-item-top {
@@ -9882,13 +9887,11 @@ dialog.bulk-undo-dialog {
 }
 
 .bundo-summary-card {
-    background: #f8fbff;
-    border: 1px solid var(--rule);
-    border-radius: 8px;
-    padding: 12px 14px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--rule);
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 5px;
 }
 
 .bundo-summary-top {
@@ -9966,11 +9969,9 @@ dialog.bulk-undo-dialog {
 .bu-action-pill {
     display: inline-block;
     padding: 1px 7px;
-    border-radius: 999px;
-    font-size: 0.68rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
+    border-radius: 4px;
+    font-size: 0.72rem;
+    font-weight: 600;
 }
 
 .bu-action-pill-update {
@@ -10005,22 +10006,15 @@ dialog.bulk-delete-dialog {
     gap: 12px;
 }
 
-.bu-scope-pill-danger {
-    background: #fee2e2;
-    color: #991b1b;
-    border: 1px solid #fca5a5;
-}
-
 .bd-impact-summary {
-    padding: 12px 14px;
-    border-radius: 8px;
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
+    padding: 2px 0 12px;
+    border-bottom: 1px solid var(--rule);
 }
 
 .bd-impact-summary.is-danger {
-    background: #fef2f2;
-    border-color: #fecaca;
+    padding: 2px 0 12px 12px;
+    border-left: 3px solid #b91c1c;
+    border-bottom: 1px solid var(--rule);
 }
 
 .bd-impact-count {
@@ -10187,34 +10181,39 @@ dialog.bulk-update-dialog {
 .bu-scope-label {
     font-weight: 600;
     color: #475569;
-    font-size: 0.78rem;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
+    font-size: 0.82rem;
 }
 
 .bu-scope-pill {
     display: inline-flex;
     align-items: center;
-    padding: 3px 10px;
-    border-radius: 999px;
-    font-size: 0.78rem;
+    font-size: 0.82rem;
     font-weight: 500;
+    color: #334155;
 }
 
 .bu-scope-pill-selected {
-    background: #dbeafe;
     color: #1e40af;
 }
 
 .bu-scope-pill-filtered {
-    background: #e0f2fe;
-    color: #075985;
+    color: #334155;
 }
 
 .bu-scope-pill-all {
+    padding: 2px 8px;
+    border-radius: 4px;
     background: #fef3c7;
     color: #92400e;
     border: 1px solid #fcd34d;
+}
+
+.bu-scope-pill-danger {
+    padding: 2px 8px;
+    border-radius: 4px;
+    background: #fee2e2;
+    color: #991b1b;
+    border: 1px solid #fca5a5;
 }
 
 /* Split workbench */
@@ -10230,7 +10229,7 @@ dialog.bulk-update-dialog {
     border-right: 1px solid var(--rule);
     padding: 16px 18px;
     overflow-y: auto;
-    background: #fafcff;
+    background: #ffffff;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -10255,11 +10254,9 @@ dialog.bulk-update-dialog {
 
 .bu-pane-title {
     margin: 0;
-    font-size: 0.85rem;
+    font-size: 0.88rem;
     font-weight: 600;
-    color: #334155;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
+    color: var(--ink);
 }
 
 .bu-add-op-btn {
@@ -10286,18 +10283,20 @@ dialog.bulk-update-dialog {
 .bu-op-list {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 14px;
 }
 
 .bu-op-card {
-    background: #ffffff;
-    border: 1px solid var(--rule);
-    border-radius: 8px;
-    padding: 12px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--rule);
     display: flex;
     flex-direction: column;
     gap: 9px;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.bu-op-card:last-child {
+    padding-bottom: 0;
+    border-bottom: none;
 }
 
 .bu-op-card-top {
@@ -10435,34 +10434,17 @@ dialog.bulk-update-dialog {
     flex-direction: column;
     gap: 6px;
     padding: 10px 20px;
-    background: #eef2ff;
-    border-bottom: 1px solid #c7d2fe;
-    color: #1e1b4b;
-    font-size: 0.85rem;
+    background: var(--paper);
+    border-left: 3px solid var(--accent);
+    border-bottom: 1px solid var(--rule);
+    color: var(--ink);
+    font-size: 0.86rem;
     line-height: 1.45;
 }
 
-.bu-proposal-note {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-}
-
-.bu-proposal-badge {
-    display: inline-block;
-    flex-shrink: 0;
-    padding: 1px 7px;
-    border-radius: 999px;
-    background: #4338ca;
-    color: #fff;
-    font-size: 0.72rem;
-    font-weight: 600;
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
-}
-
 .bu-proposal-text {
-    color: #1e293b;
+    margin: 0;
+    color: var(--ink);
 }
 
 .bu-proposal-warning {
@@ -10646,50 +10628,35 @@ dialog.bulk-update-dialog {
     color: #92400e;
 }
 
-/* Impact stats bar */
+/* Impact summary line */
 .bu-impact-bar {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 6px;
 }
 
-.bu-stats-row {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-}
-
-.bu-stat-card {
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
-    border-radius: 7px;
-    padding: 8px 12px;
+.bu-impact-summary {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.92rem;
+    color: var(--ink);
 }
 
-.bu-stat-card-accent {
-    background: #eff6ff;
-    border-color: #93c5fd;
-}
-
-.bu-stat-value {
-    font-size: 1.2rem;
+.bu-impact-primary {
     font-weight: 700;
     color: var(--ink);
-    font-variant-numeric: tabular-nums;
-    line-height: 1.15;
 }
 
-.bu-stat-card-accent .bu-stat-value {
-    color: #1a56db;
+.bu-impact-primary.is-changed {
+    color: var(--accent);
 }
 
-.bu-stat-label {
-    font-size: 0.72rem;
+.bu-impact-meta {
+    font-size: 0.82rem;
     color: #64748b;
-    font-weight: 500;
 }
 
 .bu-per-col-row {

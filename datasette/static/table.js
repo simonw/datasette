@@ -364,8 +364,8 @@ function openColumnStatistics(th, returnFocusTo) {
     returnFocusTo =
       active && active !== document.body && active.isConnected
         ? active
-        : document.querySelector(".column-actions-mobile") ||
-          th.querySelector(".column-menu-trigger");
+        : th.querySelector(".column-menu-trigger") ||
+          document.querySelector(".columns-button");
   }
   window.DatasetteColumnStats.open({
     column: th.dataset.column,
@@ -438,6 +438,7 @@ function buildColumnActionItems(manager, th, options) {
     columnActions.push({
       label: "Column statistics",
       href: "#",
+      opensDialog: true,
       onClick:
         options.onColumnStatistics ||
         function (ev) {
@@ -453,6 +454,7 @@ function buildColumnActionItems(manager, th, options) {
     columnActions.push({
       label: setColumnTypeActionLabel(column),
       href: "#",
+      opensDialog: true,
       onClick:
         options.onSetColumnType ||
         function (ev) {
@@ -464,7 +466,12 @@ function buildColumnActionItems(manager, th, options) {
     });
   }
 
-  if (th.dataset.isPk !== "1" && hasMultipleVisibleColumns(manager)) {
+  // The "Choose columns" dialog has a checkbox for that instead
+  if (
+    !options.forColumnChooser &&
+    th.dataset.isPk !== "1" &&
+    hasMultipleVisibleColumns(manager)
+  ) {
     columnActions.push({
       label: "Hide this column",
       menuGroupStart: true,
@@ -526,7 +533,11 @@ function buildColumnActionState(manager, th, options) {
   };
 }
 
+// For the "Choose columns" dialog, which is opened from an onclick attribute
+var columnActionsManager = null;
+
 function initializeColumnActions(manager) {
+  columnActionsManager = manager;
   manager.columnActions = {
     buildColumnActionState: function (th, options) {
       return buildColumnActionState(manager, th, options);
@@ -1142,8 +1153,9 @@ function resetColumnLayout() {
     the table's own columns and its relationship columns. ?_col= is the
     complete list of columns to show, so there is none for the default
     columns in their default order, and a single empty one for no columns.
-    Without ?_next= unless keepPage is true. Returns {query, isDefault} */
-function columnOrderQuery(cols, keepPage) {
+    Without ?_next= unless keepPage is true. search is the query string to
+    start from, by default the address bar's. Returns {query, isDefault} */
+function columnOrderQuery(cols, keepPage, search) {
   var data = window._columnChooserData;
   var relationships = data.relationships || { choices: [], default: [] };
   var defaultOrder = data.allColumns
@@ -1151,7 +1163,9 @@ function columnOrderQuery(cols, keepPage) {
       return data.primaryKeys.indexOf(col) === -1;
     })
     .concat(relationships.default);
-  var params = new URLSearchParams(location.search);
+  var params = new URLSearchParams(
+    search === undefined ? location.search : search,
+  );
   ["_col", "_nocol"].concat(keepPage ? [] : ["_next"]).forEach(function (key) {
     params.delete(key);
   });
@@ -1582,10 +1596,36 @@ function openColumnChooser() {
     if (items.indexOf(choice.value) === -1) items.push(choice.value);
   });
 
+  // The headings of the columns on the page, which have actions: primary
+  // keys by name, the others by their ?_col= value
+  var headings = {};
+  var fixed = [];
+  document
+    .querySelectorAll("table.rows-and-columns thead th")
+    .forEach(function (th) {
+      if (!th.dataset.column || th.dataset.isLinkColumn === "1") return;
+      if (th.dataset.isPk === "1") {
+        headings[th.dataset.column] = th;
+        fixed.push({ value: th.dataset.column, note: "primary key" });
+      } else if (
+        th.dataset.colValue &&
+        !th.classList.contains("relationship-col")
+      ) {
+        headings[th.dataset.colValue] = th;
+      }
+    });
+
   chooser.open({
     columns: items,
     selected: shown,
     relationships: relationships.choices,
+    fixed: fixed,
+    actions: columnActionsManager
+      ? function (value) {
+          var th = headings[value];
+          return th ? columnChooserActions(chooser, th) : null;
+        }
+      : null,
     onApply: showColumns,
     // Only when there is something to go back from
     onReset:
@@ -1593,6 +1633,66 @@ function openColumnChooser() {
         ? resetColumnLayout
         : null,
   });
+}
+
+/* The actions for a column in the "Choose columns" dialog: the same as its
+   heading's menu, apart from hiding it, which is its checkbox. Links take
+   any columns changed in the dialog but not yet applied with them, and the
+   dialogs they open go on top of it */
+function columnChooserActions(chooser, th) {
+  var state = columnActionsManager.columnActions.buildColumnActionState(th, {
+    forColumnChooser: true,
+    onColumnStatistics: function (ev) {
+      ev.preventDefault();
+      openColumnStatistics(th, ev.currentTarget);
+    },
+    onSetColumnType: function (ev) {
+      ev.preventDefault();
+      openSetColumnTypeDialog(th);
+    },
+  });
+  var items = state.actionItems.map(function (item) {
+    if (item.opensDialog) {
+      return {
+        label: item.label,
+        onClick: item.onClick,
+        keepOpen: true,
+      };
+    }
+    if (!item.href || item.href === "#") return item;
+    return {
+      label: item.label,
+      href: item.href,
+      onClick: function (ev) {
+        if (item.onClick) item.onClick.call(this, ev);
+        if (ev.defaultPrevented) return;
+        var pending = chooser.pendingColumns();
+        if (!pending) return;
+        ev.preventDefault();
+        location.href = hrefWithColumns(this.getAttribute("href"), pending);
+      },
+    };
+  });
+  return {
+    type: state.columnTypeText,
+    description: state.columnDescription,
+    items: items,
+  };
+}
+
+/** href, showing exactly cols, which are then remembered as Apply would */
+function hrefWithColumns(href, cols) {
+  var url = new URL(href, location.href);
+  var result = columnOrderQuery(cols, false, url.search);
+  if (shouldAnnounce(columnsAreCustom(), !result.isDefault)) {
+    try {
+      sessionStorage.setItem(ANNOUNCE_KEY, "1");
+    } catch (err) {
+      // Nothing to show then
+    }
+  }
+  saveColumnLayout(result.isDefault ? null : cols);
+  return url.pathname + result.query + url.hash;
 }
 
 var tableCount = null;

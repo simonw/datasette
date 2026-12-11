@@ -3254,6 +3254,108 @@ column-chooser .drag-item-via {
     cursor: default;
 }
 
+/* Primary keys: always shown, so the checkbox is ticked and cannot change */
+column-chooser .drag-item-check input[type="checkbox"]:disabled {
+    cursor: default;
+    opacity: 0.55;
+}
+
+column-chooser .drag-item:has(input:disabled) .drag-item-content {
+    cursor: default;
+}
+
+/* A column's actions: the same as its heading's menu */
+column-chooser .drag-item {
+    flex-wrap: wrap;
+}
+
+column-chooser .drag-item-actions-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 48px;
+    flex-shrink: 0;
+    margin-right: 6px;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+column-chooser .drag-item-actions-toggle:hover,
+column-chooser .drag-item-actions-toggle[aria-expanded="true"] {
+    color: var(--accent);
+}
+
+column-chooser .drag-item-actions-toggle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -6px;
+    border-radius: 6px;
+}
+
+column-chooser .drag-item.is-expanded {
+    background: var(--paper);
+}
+
+column-chooser .drag-item-actions {
+    flex: 0 0 100%;
+    padding: 0 16px 10px 80px;
+}
+
+column-chooser .drag-item-actions[hidden] {
+    display: none;
+}
+
+column-chooser .drag-item-actions-type {
+    color: var(--muted);
+    font-family: ui-monospace, monospace;
+    font-size: 0.75rem;
+    margin-bottom: 6px;
+}
+
+column-chooser .drag-item-actions-description,
+column-chooser .drag-item-actions-none {
+    color: var(--muted);
+    font-size: 0.8125rem;
+    margin-bottom: 6px;
+}
+
+column-chooser .drag-item-actions ul {
+    list-style: none;
+}
+
+column-chooser .drag-item-actions a,
+column-chooser .drag-item-actions button {
+    display: block;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    font-size: 0.875rem;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+column-chooser .drag-item-actions a:hover,
+column-chooser .drag-item-actions button:hover {
+    background: var(--accent-light);
+}
+
+column-chooser .drag-reorder-ghost .drag-item-actions {
+    display: none;
+}
+
+@media (max-width: 576px) {
+    column-chooser .drag-item-actions {
+        padding-left: 48px;
+    }
+}
+
 column-chooser .drag-reorder-ghost .drag-item {
     border-bottom: none;
 }
@@ -3283,145 +3385,6 @@ column-chooser input,
 column-chooser textarea {
     -webkit-user-select: auto;
     user-select: auto;
-}
-
-dialog.mobile-column-actions-dialog {
-    width: min(420px, calc(100vw - 32px));
-    max-height: min(640px, calc(100vh - 32px));
-}
-
-.mobile-column-actions-dialog .modal-header {
-    padding: 20px 24px 16px;
-    justify-content: space-between;
-}
-
-.mobile-column-actions-dialog .list-wrap {
-    flex: 1 1 auto;
-    padding: 0;
-    overflow-x: hidden;
-    position: relative;
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
-}
-
-.mobile-column-actions-dialog .list-wrap::before,
-.mobile-column-actions-dialog .list-wrap::after {
-    content: "";
-    position: sticky;
-    display: block;
-    left: 0;
-    right: 0;
-    height: 20px;
-    pointer-events: none;
-    z-index: 5;
-}
-
-.mobile-column-actions-dialog .list-wrap::before {
-    top: 0;
-    background: linear-gradient(to bottom, rgba(255,255,255,0.9), transparent);
-}
-
-.mobile-column-actions-dialog .list-wrap::after {
-    bottom: 0;
-    background: linear-gradient(to top, rgba(255,255,255,0.9), transparent);
-    margin-top: -20px;
-}
-
-.mobile-column-top-actions {
-    padding: 10px 24px 0;
-}
-
-.mobile-column-top-action {
-    display: inline-block;
-    text-decoration: none;
-}
-
-.mobile-column-section {
-    border-bottom: 1px solid var(--rule);
-}
-
-.mobile-column-actions-dialog .col-header {
-    width: 100%;
-    padding: 12px 24px;
-    font: inherit;
-    font-weight: 600;
-    border: 0;
-    background: none;
-    cursor: pointer;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    text-align: left;
-}
-
-.mobile-column-header-text {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-}
-
-.mobile-column-name {
-    color: var(--ink);
-}
-
-.mobile-column-meta {
-    color: var(--muted);
-    font-size: 0.78em;
-    font-family: ui-monospace, monospace;
-    font-weight: normal;
-}
-
-.mobile-column-chevron {
-    color: var(--muted);
-    transition: transform 0.2s ease-out;
-}
-
-.mobile-column-actions-dialog .col-header[aria-expanded="true"] .mobile-column-chevron {
-    transform: rotate(180deg);
-}
-
-.mobile-column-actions-dialog .col-actions[hidden] {
-    display: none;
-}
-
-.mobile-column-actions-dialog .col-actions ul,
-.mobile-column-actions-dialog .col-actions li {
-    margin: 0;
-    padding: 0;
-    list-style-type: none;
-}
-
-.mobile-column-actions-dialog .col-actions a,
-.mobile-column-actions-dialog .col-actions button {
-    display: block;
-    width: 100%;
-    padding: 10px 24px 10px 40px;
-    color: var(--ink);
-    text-align: left;
-    font: inherit;
-    text-decoration: none;
-    background: none;
-    border: 0;
-    border-top: 1px solid #f5f5f5;
-    cursor: pointer;
-}
-
-.mobile-column-actions-dialog .col-actions a:hover,
-.mobile-column-actions-dialog .col-actions button:hover {
-    background: var(--paper);
-}
-
-.mobile-column-actions-dialog .col-actions a:active,
-.mobile-column-actions-dialog .col-actions button:active {
-    background: #eee;
-}
-
-.mobile-column-description,
-.mobile-column-no-actions {
-    margin: 0;
-    padding: 0 24px 12px 24px;
-    color: var(--muted);
-    font-size: 0.85em;
 }
 
 dialog.set-column-type-dialog {
@@ -6164,38 +6127,6 @@ dialog.table-alter-dialog {
 }
 
 @media (max-width: 640px) {
-    dialog.mobile-column-actions-dialog {
-        width: 95vw;
-        max-height: 85vh;
-        border-radius: 0.5rem;
-    }
-
-    .mobile-column-actions-dialog .modal-header {
-        padding: 16px 18px 14px;
-    }
-
-    .mobile-column-top-actions {
-        padding-left: 18px;
-        padding-right: 18px;
-    }
-
-    .mobile-column-actions-dialog .col-header {
-        padding-left: 18px;
-        padding-right: 18px;
-    }
-
-    .mobile-column-actions-dialog .col-actions a,
-    .mobile-column-actions-dialog .col-actions button {
-        padding-left: 34px;
-        padding-right: 18px;
-    }
-
-    .mobile-column-description,
-    .mobile-column-no-actions {
-        padding-left: 18px;
-        padding-right: 18px;
-    }
-
     dialog.set-column-type-dialog {
         width: 95vw;
         max-height: 85vh;

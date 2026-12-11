@@ -5,7 +5,7 @@ from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from datasette.permissions import Resource
+    from datasette.permissions import Resource, ResourceOwnership
     from datasette.tokens import TokenRestrictions
 import collections
 import dataclasses
@@ -1914,6 +1914,7 @@ class Datasette:
         actor: dict | None = None,
         parent: str | None = None,
         include_is_private: bool = False,
+        include_ownership: bool = False,
     ) -> ResourcesSQL:
         """
         Build SQL query to get all resources the actor can access for the given action.
@@ -1923,9 +1924,11 @@ class Datasette:
             actor: The actor dict (or None for unauthenticated)
             parent: Optional parent filter (e.g., database name) to limit results
             include_is_private: If True, include is_private column showing if anonymous cannot access
+            include_ownership: If True, include owner_id and owner_private columns
 
         Returns a namedtuple of (query: str, params: dict) that can be executed against the internal database.
-        The query returns rows with (parent, child, reason) columns, plus is_private if requested.
+        The query returns rows with (parent, child, reason) columns, plus is_private,
+        owner_id and owner_private if requested.
 
         Example:
             query, params = await datasette.allowed_resources_sql(
@@ -1943,7 +1946,12 @@ class Datasette:
             raise ValueError(f"Unknown action: {action}")
 
         sql, params = await build_allowed_resources_sql(
-            self, actor, action, parent=parent, include_is_private=include_is_private
+            self,
+            actor,
+            action,
+            parent=parent,
+            include_is_private=include_is_private,
+            include_ownership=include_ownership,
         )
         if action == "view-table":
             sql, params = await self._apply_derived_table_permissions_to_sql(
@@ -1952,6 +1960,7 @@ class Datasette:
                 actor=actor,
                 parent=parent,
                 include_is_private=include_is_private,
+                include_ownership=include_ownership,
             )
         return ResourcesSQL(sql, params)
 
@@ -1983,6 +1992,7 @@ class Datasette:
         actor,
         parent,
         include_is_private,
+        include_ownership=False,
     ):
         databases = (
             [(parent, self.databases[parent])]
@@ -2063,6 +2073,8 @@ class Datasette:
                 ", CASE WHEN derived.source_anonymous_allowed = 0 "
                 "THEN 1 ELSE allowed.is_private END AS is_private"
             )
+        if include_ownership:
+            select_columns += ", allowed.owner_id, allowed.owner_private"
         wrapped_sql = f"""
 WITH derived_permissions({derived_columns}) AS (
   SELECT
@@ -2092,6 +2104,7 @@ ORDER BY allowed.parent, allowed.child
         parent: str | None = None,
         include_is_private: bool = False,
         include_reasons: bool = False,
+        include_ownership: bool = False,
         limit: int = 100,
         next: str | None = None,
     ) -> PaginatedResources:
@@ -2107,6 +2120,7 @@ ORDER BY allowed.parent, allowed.child
             parent: Optional parent filter (e.g., database name) to limit results
             include_is_private: If True, adds a .private attribute to each Resource
             include_reasons: If True, adds a .reasons attribute with List[str] of permission reasons
+            include_ownership: If True, adds .owner_id and .owner_private attributes to each Resource
             limit: Maximum number of results to return (1-1000, default 100)
             next: Keyset token from previous page for pagination
 
@@ -2153,6 +2167,7 @@ ORDER BY allowed.parent, allowed.child
             actor=actor,
             parent=parent,
             include_is_private=include_is_private,
+            include_ownership=include_ownership,
         )
 
         # Add keyset pagination WHERE clause if next token provided
@@ -2191,7 +2206,8 @@ ORDER BY allowed.parent, allowed.child
         # Build Resource objects with optional attributes
         resources = []
         for row in rows:
-            # row[0]=parent, row[1]=child, row[2]=reason, row[3]=is_private (if requested)
+            # row[0]=parent, row[1]=child, row[2]=reason, then the optional
+            # is_private, owner_id and owner_private columns by name
             resource = self.resource_for_action(action, parent=row[0], child=row[1])
 
             # Add reasons if requested
@@ -2207,7 +2223,12 @@ ORDER BY allowed.parent, allowed.child
 
             # Add private flag if requested
             if include_is_private:
-                resource.private = bool(row[3])
+                resource.private = bool(row["is_private"])
+
+            # Add the owner, and whether it is private to them, if requested
+            if include_ownership:
+                resource.owner_id = row["owner_id"]
+                resource.owner_private = bool(row["owner_private"])
 
             resources.append(resource)
 
@@ -2227,8 +2248,74 @@ ORDER BY allowed.parent, allowed.child
             _parent=parent,
             _include_is_private=include_is_private,
             _include_reasons=include_reasons,
+            _include_ownership=include_ownership,
             _limit=limit,
         )
+
+    async def resource_ownership(self, resource: Resource) -> ResourceOwnership | None:
+        """
+        Return who owns a resource and whether it is private to that owner.
+
+        Returns None if the resource type does not record ownership, or has
+        no ownership row for this resource.
+
+        Example:
+            ownership = await datasette.resource_ownership(
+                QueryResource(database="data", query="my-query")
+            )
+            if ownership and ownership.is_private:
+                ...
+        """
+        from datasette.permissions import ResourceOwnership
+
+        resource_class = type(resource)
+        ownership_sql = await resource_class.ownership_sql(self)
+        if not ownership_sql:
+            return None
+        if resource.child is None:
+            child_match = "child IS NULL"
+        elif resource_class.case_insensitive_child:
+            child_match = "child = :child COLLATE NOCASE"
+        else:
+            child_match = "child = :child"
+        row = (
+            await self.get_internal_database().execute(
+                f"""
+                SELECT owner_id, COALESCE(is_private, 0) != 0 AS is_private
+                FROM ({ownership_sql})
+                WHERE parent = :parent AND {child_match}
+                LIMIT 1
+                """,
+                {"parent": resource.parent, "child": resource.child},
+            )
+        ).first()
+        if row is None:
+            return None
+        return ResourceOwnership(
+            owner_id=row["owner_id"], is_private=bool(row["is_private"])
+        )
+
+    async def can_share(self, actor: dict | None, resource: Resource) -> bool:
+        """
+        Check if actor may share this resource with other actors.
+
+        This checks the action named by the resource class's share_action.
+        Resource types without a share_action cannot be shared, so this
+        returns False for them.
+        """
+        share_action = type(resource).share_action
+        if share_action is None:
+            return False
+        return await self.allowed(action=share_action, resource=resource, actor=actor)
+
+    async def ensure_can_share(self, actor: dict | None, resource: Resource):
+        """
+        Raise Forbidden unless actor may share this resource with other actors.
+
+        Plugins that record shares should call this before creating one.
+        """
+        if not await self.can_share(actor, resource):
+            raise Forbidden(type(resource).share_action or "share")
 
     async def allowed(
         self,

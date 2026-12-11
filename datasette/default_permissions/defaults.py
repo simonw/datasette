@@ -69,45 +69,36 @@ async def default_action_permissions_sql(
 
 
 @hookimpl(specname="permission_resources_sql")
-async def default_query_permissions_sql(
+async def owner_permissions_sql(
     datasette: Datasette,
     actor: dict | None,
     action: str,
 ) -> PermissionSQL | None:
+    """
+    Allow the owner of a resource to perform actions with owner_allowed=True.
+
+    This is a child-level allow (parent-level for resource types that have no
+    children), so it wins over parent-level and global denies. Whether anyone
+    else can reach a private resource is decided by the privacy gate in
+    datasette.utils.actions_sql, not here.
+    """
     actor_id = actor.get("id") if isinstance(actor, dict) else None
-
-    if action not in {"view-query", "update-query", "delete-query"}:
+    if actor_id is None:
         return None
-
-    params = {"query_owner_id": actor_id}
-    rule_sqls = []
-    if actor_id is not None:
-        if action in {"update-query", "delete-query"}:
-            # Query owner can update/delete query
-            rule_sqls.append("""
-            SELECT database_name AS parent, name AS child, 1 AS allow,
-              'query owner' AS reason
-            FROM queries
-            WHERE source = 'user'
-              AND owner_id = :query_owner_id
-            """)
-        else:
-            # Query owner can view-query
-            rule_sqls.append("""
-            SELECT database_name AS parent, name AS child, 1 AS allow,
-              'query owner' AS reason
-            FROM queries
-            WHERE owner_id = :query_owner_id
-            """)
-
-    # restriction_sql enforces private queries ONLY visible/mutable by owner
-    return PermissionSQL(
-        sql="\nUNION ALL\n".join(rule_sqls) if rule_sqls else None,
-        restriction_sql="""
-        SELECT database_name AS parent, name AS child
-        FROM queries
-        WHERE is_private = 0
-           OR owner_id = :query_owner_id
-        """,
-        params=params,
-    )
+    action_obj = datasette.actions.get(action)
+    if (
+        action_obj is None
+        or not action_obj.owner_allowed
+        or action_obj.resource_class is None
+    ):
+        return None
+    ownership_sql = await action_obj.resource_class.ownership_sql(datasette)
+    if not ownership_sql:
+        return None
+    return PermissionSQL(sql=f"""
+        SELECT parent, child, 1 AS allow, 'owner' AS reason
+        FROM (
+            {ownership_sql}
+        )
+        WHERE owner_id = :actor_id
+        """)

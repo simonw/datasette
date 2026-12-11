@@ -54,6 +54,9 @@ class Resource(ABC):
     name: str = None  # e.g., "table", "database", "model"
     parent_class: type["Resource"] | None = None  # e.g., DatabaseResource for tables
     case_insensitive_child: bool = False
+    # Name of the action that controls who may share a resource of this type
+    # with other actors. Only meaningful for classes that define ownership_sql()
+    share_action: str | None = None
 
     @classmethod
     def normalize_child(cls, child: str | None) -> str | None:
@@ -66,6 +69,9 @@ class Resource(ABC):
     # Instance-level optional extra attributes
     reasons: list[str] | None = None
     include_reasons: bool | None = None
+    # Set by allowed_resources(..., include_ownership=True)
+    owner_id: str | None = None
+    owner_private: bool | None = None
 
     def __init__(self, parent: str | None = None, child: str | None = None):
         """
@@ -143,6 +149,26 @@ class Resource(ABC):
         Must return two columns: parent, child
         """
 
+    @classmethod
+    async def ownership_sql(cls, datasette) -> str | None:
+        """
+        Return SQL that says who owns each resource of this type and whether
+        it is private to that owner, or None if this type has no owners.
+
+        Must return four columns: parent, child, owner_id, is_private. It is
+        run against the internal database and should return one row for each
+        resource. A resource with no row is unowned and not private.
+        """
+        return None
+
+
+@dataclass(frozen=True)
+class ResourceOwnership:
+    """The owner of a resource and whether it is private to that owner."""
+
+    owner_id: str | None
+    is_private: bool
+
 
 class AllowedResource(NamedTuple):
     """A resource with the reason it was allowed (for debugging)."""
@@ -158,6 +184,9 @@ class Action:
     abbr: str | None = None
     resource_class: type[Resource] | None = None
     also_requires: str | None = None  # Optional action name that must also be allowed
+    # If True the owner of a resource is always allowed to perform this action
+    # on it. Needs a resource_class that defines ownership_sql()
+    owner_allowed: bool = False
 
     def normalize_child(self, child: str | None) -> str | None:
         if self.resource_class is None:
@@ -201,6 +230,10 @@ class PermissionSQL:
       reason TEXT
 
     For restriction-only plugins, sql can be None and only restriction_sql is provided.
+
+    Set share=True if these rules record that a resource has been shared with
+    the actor. Their allow rows then also let the actor reach a resource that
+    is private to its owner, see Resource.ownership_sql().
     """
 
     sql: str | None = (
@@ -213,6 +246,7 @@ class PermissionSQL:
     restriction_sql: str | None = (
         None  # Optional SQL that returns (parent, child) for restriction filtering
     )
+    share: bool = False  # True if allow rows open the privacy gate
 
     @classmethod
     def allow(cls, reason: str, _allow: bool = True) -> "PermissionSQL":

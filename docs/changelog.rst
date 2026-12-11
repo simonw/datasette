@@ -7,6 +7,25 @@ Changelog
 Unreleased
 ----------
 
+Owners, private resources and sharing
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- Resources that have an owner and can be private to that owner are now part of the permission system, instead of something each plugin builds by hand. A ``Resource`` subclass says where the owner and the private flag are stored with a new ``ownership_sql()`` method, and an ``Action`` created with ``owner_allowed=True`` is always allowed for the owner. See :ref:`plugin_resource_ownership`.
+- Plugins can now share a private resource with specific actors. An allow row from a ``PermissionSQL(share=True)`` lets the actor reach a resource that is private to its owner. No other rule does, including configuration and the root user. See :ref:`plugin_permission_resources_sql_share`.
+- New methods: :ref:`datasette.resource_ownership() <datasette_resource_ownership>`, and :ref:`datasette.can_share() and datasette.ensure_can_share() <datasette_can_share>` for plugins that record shares. ``datasette.allowed_resources()`` and ``datasette.allowed_resources_sql()`` accept ``include_ownership=True``.
+- Private stored queries now use this mechanism, so a plugin can share them. Who can see them is otherwise unchanged.
+- The owner of a stored query that was added by a plugin can now update and delete it, unless it is a trusted query. Previously this applied only to queries created by users.
+- A private stored query is now marked ``"private": true`` in listings on an instance that anonymous visitors can browse, since they cannot see it.
+- ``/-/check`` explains what the privacy gate decided, ``/-/rules`` marks the rules that are shares and ``/-/allowed`` marks resources that are private to their owner.
+- The ``restriction_sql`` option of ``PermissionSQL`` is now documented. See :ref:`plugin_permission_resources_sql_restriction`.
+
+Bug fixes
+~~~~~~~~~
+
+- Permission rules are now attributed to the plugin that returned them. ``/-/rules``, ``/-/check`` and the reasons from ``datasette.allowed_resources(include_reasons=True)`` previously named the wrong plugin as the source of most rules, usually ``datasette.default_permissions``.
+- Fixed an error from every permission check when a plugin that returns permission rules was registered under a name containing a single quote.
+- ``/-/check`` no longer reports a resource as allowed when it is denied because two actor restrictions each cover it with different rows.
+
 API explorer
 ~~~~~~~~~~~~
 

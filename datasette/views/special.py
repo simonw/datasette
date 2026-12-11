@@ -542,6 +542,7 @@ class AllowedResourcesView(BaseView):
                 actor=actor,
                 parent=parent_filter,
                 include_reasons=has_debug_permission,
+                include_ownership=True,
             )
             async for resource in result.all():
                 parent_val = resource.parent
@@ -564,6 +565,13 @@ class AllowedResourcesView(BaseView):
                 # Add reason if we have it (from include_reasons=True)
                 if has_debug_permission and hasattr(resource, "reasons"):
                     row["reason"] = resource.reasons
+
+                # Resources that are private to their owner got past the
+                # privacy gate: the actor owns them or they were shared
+                if resource.owner_private:
+                    row["owner_private"] = True
+                    if has_debug_permission:
+                        row["owner_id"] = resource.owner_id
 
                 allowed_rows.append(row)
         except Exception:  # noqa: BLE001
@@ -710,7 +718,7 @@ class PermissionRulesView(BaseView):
         WITH rules AS (
             {union_sql}
         )
-        SELECT parent, child, allow, reason, source_plugin
+        SELECT parent, child, allow, reason, source_plugin, share
         FROM rules
         ORDER BY allow DESC, (parent IS NOT NULL), parent, child
         LIMIT :limit OFFSET :offset
@@ -730,6 +738,7 @@ class PermissionRulesView(BaseView):
                     "allow": row["allow"],
                     "reason": row["reason"],
                     "source_plugin": row["source_plugin"],
+                    "share": bool(row["share"]),
                 }
             )
 

@@ -671,16 +671,181 @@
     return null;
   }
 
+  function stateSelectedPks(state) {
+    if (state && Array.isArray(state.pks) && state.pks.length) {
+      return state.pks.slice();
+    }
+    return Array.from(selectionState.selected);
+  }
+
   function currentScopePayload(state) {
     if (state.scopeMode === "pks") {
       return {
         mode: "pks",
-        pks: Array.from(selectionState.selected),
+        pks: stateSelectedPks(state),
       };
     }
     return {
       mode: "filter",
       query_string: currentFilterQueryString(),
+    };
+  }
+
+  function hydrateOperation(rawOp, config) {
+    if (!rawOp || typeof rawOp !== "object") {
+      return { warning: "Ignored an invalid operation item." };
+    }
+    var col = columnByName(config, rawOp.column);
+    if (!col) {
+      return {
+        warning:
+          "Skipped operation on " +
+          JSON.stringify(rawOp.column || "") +
+          " (not an editable column in " +
+          config.tableName +
+          ").",
+      };
+    }
+    var op = defaultOpForColumn(col);
+    var otherCol = (config.allColumns || []).find(function (c) {
+      return c !== col.name;
+    });
+    if (otherCol) {
+      op.source_column = otherCol;
+    }
+    var opName = rawOp.op || "set";
+    if (opName === "set" || opName === "fill_empty") {
+      op.op = opName;
+      op.value =
+        rawOp.value === null || typeof rawOp.value === "undefined"
+          ? ""
+          : String(rawOp.value);
+      return { op: op };
+    }
+    if (opName === "set_null") {
+      op.op = "set_null";
+      return { op: op };
+    }
+    if (opName === "find_replace") {
+      op.op = "find_replace";
+      op.find = rawOp.find ? String(rawOp.find) : "";
+      op.replace = rawOp.replace ? String(rawOp.replace) : "";
+      return { op: op };
+    }
+    if (opName === "prefix" || opName === "suffix") {
+      op.op = opName;
+      op.value = rawOp.value ? String(rawOp.value) : "";
+      op.apply_to_null = !!rawOp.apply_to_null;
+      return { op: op };
+    }
+    if (opName === "math") {
+      op.op = "math";
+      op.operator = rawOp.operator || "add";
+      op.mathValue =
+        rawOp.value === null || typeof rawOp.value === "undefined"
+          ? ""
+          : String(rawOp.value);
+      op.round =
+        rawOp.round === null || typeof rawOp.round === "undefined"
+          ? ""
+          : String(rawOp.round);
+      return { op: op };
+    }
+    if (opName === "copy_column") {
+      op.op = "copy_column";
+      if (
+        rawOp.source_column &&
+        (config.allColumns || []).indexOf(rawOp.source_column) !== -1
+      ) {
+        op.source_column = rawOp.source_column;
+      }
+      return { op: op };
+    }
+    if (opName === "template") {
+      op.op = "template";
+      op.template = rawOp.template ? String(rawOp.template) : "";
+      return { op: op };
+    }
+    if (opName === "map_values") {
+      op.op = "map_values";
+      op.else_mode = rawOp.else_mode || "keep";
+      op.else_value = rawOp.else_value ? String(rawOp.else_value) : "";
+      (rawOp.entries || []).forEach(function (entry) {
+        if (!entry || typeof entry !== "object") {
+          return;
+        }
+        var fromIsNull = !!entry.from_is_null || entry.from === null;
+        var toIsNull = !!entry.to_is_null || entry.to === null;
+        var key = fromIsNull ? "__NULL__" : "V:" + String(entry.from);
+        op.mapTargets[key] = {
+          to: toIsNull ? "" : String(entry.to || ""),
+          to_is_null: toIsNull,
+          modified: true,
+        };
+      });
+      return { op: op };
+    }
+    if (opName === "trim" || opName === "lower" || opName === "upper") {
+      var legacyConv = converterByName(config, opName);
+      if (legacyConv) {
+        op.op = "convert";
+        op.converter = legacyConv.name;
+        op.converterOptions = defaultConverterOptions(legacyConv);
+        if (opName === "trim" && rawOp.side) {
+          op.converterOptions.side = rawOp.side;
+        }
+        return { op: op };
+      }
+      op.op = opName;
+      if (opName === "trim" && rawOp.side) {
+        op.side = rawOp.side;
+      }
+      return { op: op };
+    }
+    if (opName === "convert") {
+      var conv = converterByName(config, rawOp.converter);
+      if (!conv) {
+        return {
+          warning:
+            "Unknown converter " +
+            JSON.stringify(rawOp.converter || "") +
+            " for column " +
+            col.name +
+            ".",
+        };
+      }
+      op.op = "convert";
+      op.converter = conv.name;
+      op.converterOptions = Object.assign(
+        defaultConverterOptions(conv),
+        rawOp.options || {},
+      );
+      op.on_error =
+        rawOp.on_error === "null" || rawOp.on_error === "fail"
+          ? rawOp.on_error
+          : "keep";
+      return { op: op };
+    }
+    if (opName === "sql") {
+      if (!config.canSql) {
+        return {
+          warning:
+            "Skipped SQL expression on " +
+            col.name +
+            " (execute-sql permission is required).",
+        };
+      }
+      op.op = "sql";
+      op.expression = rawOp.expression ? String(rawOp.expression) : "";
+      return { op: op };
+    }
+    return {
+      warning:
+        "Unsupported operation " +
+        JSON.stringify(opName) +
+        " on column " +
+        col.name +
+        ".",
     };
   }
 
@@ -823,6 +988,7 @@
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         </button>
       </div>
+      <div class="bu-proposal-banner" hidden></div>
       <div class="bu-scope-strip"></div>
       <div class="bu-workbench">
         <div class="bu-builder-pane">
@@ -876,6 +1042,7 @@
       manager: manager,
       config: null,
       scopeMode: "filter", // "filter" | "pks"
+      pks: null,
       operations: [],
       activeTab: "diff",
       changedOnly: true,
@@ -886,7 +1053,9 @@
       previewError: null,
       isSubmitting: false,
       // Elements
+      titleEl: dialog.querySelector("#bulk-update-title"),
       tableMeta: dialog.querySelector(".bu-table-meta"),
+      proposalBanner: dialog.querySelector(".bu-proposal-banner"),
       closeBtn: dialog.querySelector(".bu-close-btn"),
       scopeStrip: dialog.querySelector(".bu-scope-strip"),
       opList: dialog.querySelector(".bu-op-list"),
@@ -1208,7 +1377,8 @@
     var strip = state.scopeStrip;
     strip.textContent = "";
 
-    var selectedCount = selectionState.selected.size;
+    var explicitPks = Array.isArray(state.pks) && state.pks.length > 0;
+    var selectedCount = stateSelectedPks(state).length;
     var left = _E("div", { class: "bu-scope-left" });
     left.appendChild(_E("span", { class: "bu-scope-label", text: "Target:" }));
 
@@ -1257,7 +1427,9 @@
     var badge = _E("span", { class: "bu-scope-pill" });
     if (state.scopeMode === "pks") {
       badge.classList.add("bu-scope-pill-selected");
-      badge.textContent = "Only the " + pluralize(selectedCount, "row") + " checked on this page";
+      badge.textContent = explicitPks
+        ? "Only the " + pluralize(selectedCount, "specified row")
+        : "Only the " + pluralize(selectedCount, "row") + " checked on this page";
     } else if (config.hasFilters) {
       badge.classList.add("bu-scope-pill-filtered");
       badge.textContent = config.filterDescription || "Active table filters";
@@ -2799,8 +2971,11 @@
 
     var anchor =
       document.querySelector(".bulk-select-bar") ||
-      document.querySelector(manager && manager.selectors ? manager.selectors.tableWrapper : ".table-wrapper");
-    if (anchor && anchor.parentNode) {
+      document.querySelector(manager && manager.selectors ? manager.selectors.tableWrapper : ".table-wrapper") ||
+      document.querySelector("section.content");
+    if (anchor && anchor.classList && anchor.classList.contains("content")) {
+      anchor.insertBefore(banner, anchor.firstChild);
+    } else if (anchor && anchor.parentNode) {
       anchor.parentNode.insertBefore(banner, anchor);
     } else {
       document.body.appendChild(banner);
@@ -2867,6 +3042,34 @@
     }
   }
 
+  function renderProposalBanner(bannerEl, note, warnings) {
+    bannerEl.textContent = "";
+    var hasNote = !!(note && String(note).trim());
+    var hasWarnings = !!(warnings && warnings.length);
+    if (!hasNote && !hasWarnings) {
+      bannerEl.hidden = true;
+      return;
+    }
+    bannerEl.hidden = false;
+    if (hasNote) {
+      var noteRow = _E("div", { class: "bu-proposal-note" });
+      noteRow.appendChild(
+        _E("span", { class: "bu-proposal-badge", text: "Suggested" }),
+      );
+      noteRow.appendChild(
+        _E("span", { class: "bu-proposal-text", text: String(note).trim() }),
+      );
+      bannerEl.appendChild(noteRow);
+    }
+    if (hasWarnings) {
+      warnings.forEach(function (w) {
+        bannerEl.appendChild(
+          _E("div", { class: "bu-proposal-warning", text: w }),
+        );
+      });
+    }
+  }
+
   function openBulkUpdateDialog(button, manager, options) {
     var config = bulkConfig();
     if (!config || !config.columns || !config.columns.length) {
@@ -2878,26 +3081,80 @@
     var opts = options || {};
     var state = ensureDialog(manager);
     state.config = config;
+    var explicitPks =
+      Array.isArray(opts.pks) && opts.pks.length
+        ? opts.pks.map(String)
+        : opts.scope && Array.isArray(opts.scope.pks) && opts.scope.pks.length
+          ? opts.scope.pks.map(String)
+          : null;
+    state.pks = explicitPks;
+
+    state.titleEl.textContent = opts.title ? String(opts.title) : "Bulk update";
     state.tableMeta.textContent = config.tableName;
     state.builderError.hidden = true;
     state.confirmAllCheckbox.checked = false;
-    state.changedOnly = true;
-    state.changedOnlyCheckbox.checked = true;
+    state.changedOnly =
+      typeof opts.changedOnly === "boolean" ? opts.changedOnly : true;
+    state.changedOnlyCheckbox.checked = state.changedOnly;
     state.previewData = null;
     state.previewError = null;
     state.operations = [];
-    setActiveTab(state, "diff");
+    setActiveTab(
+      state,
+      opts.tab === "sql" || opts.tab === "history" ? opts.tab : "diff",
+    );
 
-    if (opts.forceScopeMode === "pks" && selectionState.selected.size > 0) {
+    var effectivePksCount = stateSelectedPks(state).length;
+    if (explicitPks && explicitPks.length) {
+      state.scopeMode = "pks";
+    } else if (opts.forceScopeMode === "pks" && effectivePksCount > 0) {
       state.scopeMode = "pks";
     } else if (opts.forceScopeMode === "filter") {
       state.scopeMode = "filter";
     } else {
-      state.scopeMode = selectionState.selected.size > 0 ? "pks" : "filter";
+      state.scopeMode = effectivePksCount > 0 ? "pks" : "filter";
     }
 
     renderScopeStrip(state);
-    addOperationCard(state, opts.initialColumn || null);
+
+    var rawOps = Array.isArray(opts.operations)
+      ? opts.operations
+      : opts.operation
+        ? [opts.operation]
+        : null;
+    var hydrateWarnings = [];
+    if (rawOps && rawOps.length) {
+      var seenCols = new Set();
+      rawOps.forEach(function (rawOp) {
+        var res = hydrateOperation(rawOp, config);
+        if (res.warning) {
+          hydrateWarnings.push(res.warning);
+          return;
+        }
+        if (seenCols.has(res.op.column)) {
+          hydrateWarnings.push(
+            "Skipped duplicate operation on column " + res.op.column + ".",
+          );
+          return;
+        }
+        seenCols.add(res.op.column);
+        state.operations.push(res.op);
+      });
+    }
+
+    renderProposalBanner(state.proposalBanner, opts.note, hydrateWarnings);
+
+    if (state.operations.length) {
+      renderOperations(state);
+      state.operations.forEach(function (op) {
+        if (op.op === "map_values") {
+          loadDistinctValuesForOp(state, op);
+        }
+      });
+      schedulePreview(state, true);
+    } else {
+      addOperationCard(state, opts.initialColumn || null);
+    }
 
     state.modal.show({
       returnFocusTo: opts.returnFocusTo || button,
@@ -2934,6 +3191,7 @@
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         </button>
       </div>
+      <div class="bu-proposal-banner bd-proposal-banner" hidden></div>
       <div class="bu-scope-strip bd-scope-strip"></div>
       <div class="bd-body">
         <div class="bd-impact-bar"></div>
@@ -2974,13 +3232,16 @@
       manager: manager,
       config: null,
       scopeMode: "filter",
+      pks: null,
       activeTab: "rows",
       previewSeq: 0,
       previewLoading: false,
       previewData: null,
       previewError: null,
       isSubmitting: false,
+      titleEl: dialog.querySelector("#bulk-delete-title"),
       tableMeta: dialog.querySelector(".bd-table-meta"),
+      proposalBanner: dialog.querySelector(".bd-proposal-banner"),
       closeBtn: dialog.querySelector(".bd-close-btn"),
       scopeStrip: dialog.querySelector(".bd-scope-strip"),
       impactBar: dialog.querySelector(".bd-impact-bar"),
@@ -3078,7 +3339,8 @@
     var strip = state.scopeStrip;
     strip.textContent = "";
 
-    var selectedCount = selectionState.selected.size;
+    var explicitPks = Array.isArray(state.pks) && state.pks.length > 0;
+    var selectedCount = stateSelectedPks(state).length;
     var left = _E("div", { class: "bu-scope-left" });
     left.appendChild(_E("span", { class: "bu-scope-label", text: "Target:" }));
 
@@ -3130,7 +3392,9 @@
     var badge = _E("span", { class: "bu-scope-pill" });
     if (state.scopeMode === "pks") {
       badge.classList.add("bu-scope-pill-selected");
-      badge.textContent = "Only the " + pluralize(selectedCount, "row") + " checked on this page";
+      badge.textContent = explicitPks
+        ? "Only the " + pluralize(selectedCount, "specified row")
+        : "Only the " + pluralize(selectedCount, "row") + " checked on this page";
     } else if (config.hasFilters) {
       badge.classList.add("bu-scope-pill-filtered");
       badge.textContent = config.filterDescription || "Active table filters";
@@ -3503,8 +3767,11 @@
 
     var anchor =
       document.querySelector(".bulk-select-bar") ||
-      document.querySelector(manager && manager.selectors ? manager.selectors.tableWrapper : ".table-wrapper");
-    if (anchor && anchor.parentNode) {
+      document.querySelector(manager && manager.selectors ? manager.selectors.tableWrapper : ".table-wrapper") ||
+      document.querySelector("section.content");
+    if (anchor && anchor.classList && anchor.classList.contains("content")) {
+      anchor.insertBefore(banner, anchor.firstChild);
+    } else if (anchor && anchor.parentNode) {
       anchor.parentNode.insertBefore(banner, anchor);
     } else {
       document.body.appendChild(banner);
@@ -3577,19 +3844,35 @@
     var opts = options || {};
     var state = ensureDeleteDialog(manager);
     state.config = config;
+    var explicitPks =
+      Array.isArray(opts.pks) && opts.pks.length
+        ? opts.pks.map(String)
+        : opts.scope && Array.isArray(opts.scope.pks) && opts.scope.pks.length
+          ? opts.scope.pks.map(String)
+          : null;
+    state.pks = explicitPks;
+
+    state.titleEl.textContent = opts.title ? String(opts.title) : "Bulk delete";
     state.tableMeta.textContent = config.tableName;
+    renderProposalBanner(state.proposalBanner, opts.note, null);
     state.errorEl.hidden = true;
     state.confirmAllCheckbox.checked = false;
     state.previewData = null;
     state.previewError = null;
-    setDeleteActiveTab(state, "rows");
+    setDeleteActiveTab(
+      state,
+      opts.tab === "sql" || opts.tab === "history" ? opts.tab : "rows",
+    );
 
-    if (opts.forceScopeMode === "pks" && selectionState.selected.size > 0) {
+    var effectivePksCount = stateSelectedPks(state).length;
+    if (explicitPks && explicitPks.length) {
+      state.scopeMode = "pks";
+    } else if (opts.forceScopeMode === "pks" && effectivePksCount > 0) {
       state.scopeMode = "pks";
     } else if (opts.forceScopeMode === "filter") {
       state.scopeMode = "filter";
     } else {
-      state.scopeMode = selectionState.selected.size > 0 ? "pks" : "filter";
+      state.scopeMode = effectivePksCount > 0 ? "pks" : "filter";
     }
 
     renderDeleteScopeStrip(state);

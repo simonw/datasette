@@ -2814,3 +2814,109 @@ class TableBulkUpdateDistinctView(BaseView):
                 "truncated": truncated,
             }
         )
+
+
+def _build_bulk_trigger_url(
+    datasette,
+    database: str,
+    table: str,
+    fragment_key: str,
+    *,
+    payload: dict | None = None,
+    filters=None,
+    query_string: str | None = None,
+) -> str:
+    url = str(datasette.urls.table(database, table))
+    qs_parts = []
+    if query_string:
+        cleaned = str(query_string).lstrip("?")
+        if cleaned:
+            qs_parts.append(cleaned)
+    if filters:
+        if isinstance(filters, dict):
+            pairs = []
+            for k, v in filters.items():
+                if isinstance(v, (list, tuple)):
+                    for item in v:
+                        pairs.append((k, item))
+                else:
+                    pairs.append((k, v))
+            qs_parts.append(urllib.parse.urlencode(pairs))
+        else:
+            qs_parts.append(urllib.parse.urlencode(filters))
+    if qs_parts:
+        url += "?" + "&".join(qs_parts)
+    if payload:
+        encoded = urllib.parse.quote(
+            json.dumps(payload, separators=(",", ":"), default=CustomJSONEncoder().default),
+            safe="",
+        )
+        url += f"#{fragment_key}={encoded}"
+    else:
+        url += f"#{fragment_key}"
+    return url
+
+
+def bulk_update_url(
+    datasette,
+    database: str,
+    table: str,
+    *,
+    operations: list[dict] | None = None,
+    filters=None,
+    query_string: str | None = None,
+    pks: list[str] | None = None,
+    note: str | None = None,
+    title: str | None = None,
+) -> str:
+    """Build a Datasette table URL that opens the Bulk Update Studio dialog
+    pre-populated with the given operations, scope, and optional explanation."""
+    payload = {}
+    if operations is not None:
+        payload["operations"] = operations
+    if pks:
+        payload["pks"] = list(pks)
+    if note:
+        payload["note"] = note
+    if title:
+        payload["title"] = title
+    return _build_bulk_trigger_url(
+        datasette,
+        database,
+        table,
+        "bulk-update",
+        payload=payload or None,
+        filters=filters,
+        query_string=query_string,
+    )
+
+
+def bulk_delete_url(
+    datasette,
+    database: str,
+    table: str,
+    *,
+    filters=None,
+    query_string: str | None = None,
+    pks: list[str] | None = None,
+    note: str | None = None,
+    title: str | None = None,
+) -> str:
+    """Build a Datasette table URL that opens the Bulk Delete confirmation
+    dialog for the given filtered table or selected PKs."""
+    payload = {}
+    if pks:
+        payload["pks"] = list(pks)
+    if note:
+        payload["note"] = note
+    if title:
+        payload["title"] = title
+    return _build_bulk_trigger_url(
+        datasette,
+        database,
+        table,
+        "bulk-delete",
+        payload=payload or None,
+        filters=filters,
+        query_string=query_string,
+    )

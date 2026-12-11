@@ -150,7 +150,10 @@
       var script = document.createElement("script");
       script.src = src;
       script.async = true;
-      script.onload = resolve;
+      script.onload = function () {
+        script.dataset.datasetteLoaded = "true";
+        resolve();
+      };
       script.onerror = function () {
         script.remove();
         reject(new Error("Could not load " + src));
@@ -568,6 +571,10 @@
     var bulkUpdateAction = actions.filter(function (action) {
       return action.open === "openBulkUpdateDialog";
     })[0];
+    var bulkDeleteAction = actions.filter(function (action) {
+      return action.open === "openBulkDeleteDialog";
+    })[0];
+
     if (bulkUpdateAction) {
       window.datasetteOpenBulkUpdate = function (options) {
         var opts = options || {};
@@ -576,6 +583,73 @@
         });
       };
     }
+    if (bulkDeleteAction) {
+      window.datasetteOpenBulkDelete = function (options) {
+        var opts = options || {};
+        openDialog(bulkDeleteAction, opts.returnFocusTo || null, function (tools) {
+          return tools.openBulkDeleteDialog(opts.returnFocusTo || null, manager, opts);
+        });
+      };
+    }
+
+    function parseBulkHashPayload(raw) {
+      if (!raw) {
+        return {};
+      }
+      var decoded = raw;
+      try {
+        decoded = decodeURIComponent(raw);
+      } catch (_err) {}
+      try {
+        var parsed = JSON.parse(decoded);
+        return parsed && typeof parsed === "object" ? parsed : {};
+      } catch (_err) {
+        return null;
+      }
+    }
+
+    function consumeBulkHashTrigger() {
+      var hash = window.location.hash || "";
+      var action = null;
+      var raw = "";
+      if (hash === "#bulk-update" || hash.indexOf("#bulk-update=") === 0) {
+        action = bulkUpdateAction;
+        raw = hash.indexOf("=") !== -1 ? hash.slice("#bulk-update=".length) : "";
+      } else if (hash === "#bulk-delete" || hash.indexOf("#bulk-delete=") === 0) {
+        action = bulkDeleteAction;
+        raw = hash.indexOf("=") !== -1 ? hash.slice("#bulk-delete=".length) : "";
+      } else {
+        return;
+      }
+
+      // Remove fragment so reloading the page does not re-open the dialog
+      try {
+        window.history.replaceState(
+          null,
+          "",
+          window.location.pathname + window.location.search,
+        );
+      } catch (_err) {}
+
+      if (!action) {
+        return;
+      }
+
+      var payload = parseBulkHashPayload(raw);
+      if (payload === null) {
+        window.DatasetteModal.alert({
+          message: "Could not read the bulk operation configuration from this URL.",
+        });
+        return;
+      }
+
+      openDialog(action, null, function (tools) {
+        return tools[action.open](null, manager, payload);
+      });
+    }
+
+    consumeBulkHashTrigger();
+    window.addEventListener("hashchange", consumeBulkHashTrigger);
 
     // A page has at most one dialog that a file can be dropped onto
     var dropAction = actions.filter(function (action) {

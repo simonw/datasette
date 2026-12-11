@@ -10430,6 +10430,50 @@ dialog.bulk-update-dialog {
     border-top: 1px dashed #e2e8f0;
 }
 
+.bu-proposal-banner {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 20px;
+    background: #eef2ff;
+    border-bottom: 1px solid #c7d2fe;
+    color: #1e1b4b;
+    font-size: 0.85rem;
+    line-height: 1.45;
+}
+
+.bu-proposal-note {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+}
+
+.bu-proposal-badge {
+    display: inline-block;
+    flex-shrink: 0;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: #4338ca;
+    color: #fff;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+}
+
+.bu-proposal-text {
+    color: #1e293b;
+}
+
+.bu-proposal-warning {
+    padding: 5px 9px;
+    border-radius: 5px;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    color: #92400e;
+    font-size: 0.78rem;
+}
+
 /* Segmented pills */
 .bu-segmented {
     display: inline-flex;

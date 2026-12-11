@@ -1275,4 +1275,53 @@ async def test_undo_delete_sets_flash_message_when_requested():
     assert "ds_messages" in undo_resp.cookies
 
 
+@pytest.mark.asyncio
+async def test_bulk_fragment_url_helpers():
+    import urllib.parse
+    from datasette.views.bulk_update import bulk_delete_url, bulk_update_url
+
+    ds, _ = await _make_ds(db_name="shop_urls")
+
+    ops = [
+        {
+            "column": "name",
+            "op": "convert",
+            "converter": "trim",
+            "options": {"side": "both"},
+        }
+    ]
+    url = bulk_update_url(
+        ds,
+        "shop_urls",
+        "products",
+        operations=ops,
+        filters={"status": "draft"},
+        note="Clean whitespace in draft product names",
+    )
+    assert url.startswith("/shop_urls/products?status=draft#bulk-update=")
+    fragment = url.split("#bulk-update=", 1)[1]
+    decoded = json.loads(urllib.parse.unquote(fragment))
+    assert decoded["operations"] == ops
+    assert decoded["note"] == "Clean whitespace in draft product names"
+
+    del_url = bulk_delete_url(
+        ds,
+        "shop_urls",
+        "products",
+        filters={"status": "draft"},
+        pks=["1", "2"],
+        note="Remove draft items",
+    )
+    assert del_url.startswith("/shop_urls/products?status=draft#bulk-delete=")
+    del_decoded = json.loads(
+        urllib.parse.unquote(del_url.split("#bulk-delete=", 1)[1])
+    )
+    assert del_decoded == {"pks": ["1", "2"], "note": "Remove draft items"}
+
+    # Bare fragments when no payload options are passed
+    assert bulk_update_url(ds, "shop_urls", "products") == "/shop_urls/products#bulk-update"
+    assert bulk_delete_url(ds, "shop_urls", "products") == "/shop_urls/products#bulk-delete"
+
+
+
 

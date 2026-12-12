@@ -89,6 +89,24 @@ def stored_write_immutable_client():
         yield ds.client
 
 
+@pytest.mark.parametrize(
+    "path,expected",
+    [
+        ("/fixtures/pragma_cache_size", "fixtures: pragma_cache_size"),
+        ("/fixtures/neighborhood_search", "fixtures: Search neighborhoods"),
+        (
+            "/fixtures/neighborhood_search?text=A%26B&_hide_sql=1",
+            "fixtures: Search neighborhoods, text = A&B",
+        ),
+        ("/fixtures/-/query?sql=select+1", "fixtures: select 1"),
+    ],
+)
+async def test_query_page_title(ds_client, path, expected):
+    response = await ds_client.get(path)
+    assert response.status_code == 200
+    assert Soup(response.text, "html.parser").title.text == expected
+
+
 async def test_stored_query_with_named_parameter(ds_client):
     response = await ds_client.get(
         "/fixtures/neighborhood_search.json?text=town&_shape=arrays"

@@ -160,7 +160,7 @@ Here is an example of an `nginx <https://nginx.org/>`__ configuration file that 
       server {
         listen 80;
         location /my-datasette {
-          proxy_pass http://127.0.0.1:8009/my-datasette;
+          proxy_pass http://127.0.0.1:8009;
           proxy_set_header Host $host;
         }
       }
@@ -176,7 +176,7 @@ You can also use the ``--uds`` option to Datasette to listen on a Unix domain so
       server {
         listen 80;
         location /my-datasette {
-          proxy_pass http://datasette/my-datasette;
+          proxy_pass http://datasette;
           proxy_set_header Host $host;
         }
       }
@@ -186,6 +186,12 @@ You can also use the ``--uds`` option to Datasette to listen on a Unix domain so
     }
 
 Then run Datasette with ``datasette --uds /tmp/datasette.sock path/to/database.db --setting base_url /my-datasette/``.
+
+In both examples, end the ``proxy_pass`` URL at the upstream host or port. This
+forwards the original request URI, including the ``/my-datasette/`` prefix and
+any percent escapes in row URLs. Adding a path or a trailing slash to the
+upstream URL can cause nginx to decode an escaped slash in a row key, leading
+to a 404.
 
 Apache proxy configuration
 --------------------------

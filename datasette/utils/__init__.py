@@ -1404,7 +1404,11 @@ def escape_fts(query: str) -> str:
         query += '"'
     bits = _escape_fts_re.split(query)
     bits = [b for b in bits if b and b != '""']
-    return " ".join(f'"{bit}"' if not bit.startswith('"') else bit for bit in bits)
+    # An empty query (whitespace or quotes only) must still be valid FTS5
+    # syntax - use an empty quoted phrase, which matches nothing
+    return (
+        " ".join(f'"{bit}"' if not bit.startswith('"') else bit for bit in bits) or '""'
+    )
 
 
 @documented(label="internals_multiparams")

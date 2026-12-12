@@ -3712,24 +3712,6 @@ class DatasetteRouter:
         await response.asgi_send(send)
 
     async def handle_404(self, request, send, exception=None):
-        # If path contains % encoding, redirect to tilde encoding
-        if "%" in request.path:
-            # Try the same path but with "%" replaced by "~"
-            # and "~" replaced with "~7E"
-            # and "." replaced with "~2E"
-            new_path = (
-                request.path.replace("~", "~7E").replace("%", "~").replace(".", "~2E")
-            )
-            # Some clients percent-encode the ":" and "$" that mark a typed
-            # value in a row path, such as i:345 or $empty. Those must stay as
-            # markers and not turn into the tilde-encoded text ~3A and ~24.
-            new_path = re.sub("~3A", ":", new_path, flags=re.IGNORECASE).replace(
-                "~24", "$"
-            )
-            if request.query_string:
-                new_path += f"?{request.query_string}"
-            await asgi_send_redirect(send, new_path)
-            return
         # If URL has a trailing slash, redirect to URL without it
         path = request.scope.get(
             "raw_path", request.scope["path"].encode("utf8")
@@ -3740,6 +3722,7 @@ class DatasetteRouter:
             if request.scope["query_string"]:
                 path += b"?" + request.scope["query_string"]
             await asgi_send_redirect(send, path.decode("latin1"))
+            return
         else:
             # Is there a pages/* template matching this path?
             route_path = request.scope.get("route_path", request.scope["path"])
@@ -3761,11 +3744,22 @@ class DatasetteRouter:
             except TemplateNotFound:
                 template = None
             if template is None:
-                # Try for a pages/blah/{name}.html template match
+                # Match before decoding so an encoded slash stays in its segment.
+                has_raw_path = bool(request.scope.get("raw_path"))
+                raw_route_path = (
+                    request.scope.get("route_path", path.decode("ascii"))
+                    if has_raw_path
+                    else route_path
+                )
                 for regex, wildcard_template in page_routes:
-                    match = regex.match(route_path)
+                    match = regex.match(raw_route_path)
                     if match is not None:
-                        context.update(match.groupdict())
+                        for name, value in match.groupdict().items():
+                            context[name] = (
+                                urllib.parse.unquote(value)
+                                if has_raw_path
+                                else value
+                            )
                         template = wildcard_template
                         break
 
@@ -3819,8 +3813,27 @@ class DatasetteRouter:
                     headers=headers,
                     content_type=content_type,
                 )
-            else:
-                await self.handle_exception(request, send, exception or NotFound("404"))
+                return
+
+        # If path contains % encoding, redirect to tilde encoding
+        if "%" in request.path:
+            # Try the same path but with "%" replaced by "~"
+            # and "~" replaced with "~7E"
+            # and "." replaced with "~2E"
+            new_path = (
+                request.path.replace("~", "~7E").replace("%", "~").replace(".", "~2E")
+            )
+            # Some clients percent-encode the ":" and "$" that mark a typed
+            # value in a row path, such as i:345 or $empty. Those must stay as
+            # markers and not turn into the tilde-encoded text ~3A and ~24.
+            new_path = re.sub("~3A", ":", new_path, flags=re.IGNORECASE).replace(
+                "~24", "$"
+            )
+            if request.query_string:
+                new_path += f"?{request.query_string}"
+            await asgi_send_redirect(send, new_path)
+            return
+        await self.handle_exception(request, send, exception or NotFound("404"))
 
     async def handle_exception(self, request, send, exception):
         responses = []

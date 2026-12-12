@@ -31,6 +31,7 @@ from datasette.rows import label_rows
 from datasette.utils import (
     CustomJSONEncoder,
     InvalidSql,
+    ValueAsBooleanError,
     WriteJsonValueError,
     await_me_maybe,
     compound_keys_after_sql,
@@ -2034,13 +2035,10 @@ class TableAutocompleteView(BaseView):
             [escape_sqlite(pk) for pk in pks] + ([label_sql] if label_sql else [])
         )
         q = request.args.get("q") or ""
-        initial_arg = request.args.get("_initial")
-        initial = (
-            not q
-            and initial_arg is not None
-            and initial_arg != ""
-            and value_as_boolean(initial_arg)
-        )
+        try:
+            initial = not q and value_as_boolean(request.args.get("_initial") or "0")
+        except ValueAsBooleanError:
+            return Response.error("_initial must be on, off, true, false, 1 or 0", 400)
         if not q and not initial:
             return Response.json({"ok": True, "rows": []})
         params = {

@@ -51,11 +51,11 @@ async def perms_ds():
 
 
 @pytest.mark.parametrize(
-    "allow,expected_anon,expected_auth",
+    "allow,expected_anon,expected_auth,expected_padlock",
     [
-        (None, 200, 200),
-        ({}, 403, 403),
-        ({"id": "root"}, 403, 200),
+        (None, 200, 200, False),
+        ({}, 403, 403, False),
+        ({"id": "root"}, 403, 200, True),
     ],
 )
 @pytest.mark.parametrize(
@@ -74,60 +74,57 @@ async def perms_ds():
         ),  # Query
     ),
 )
-async def test_view_padlock(allow, expected_anon, expected_auth, path, padlock_client):
+async def test_view_padlock(
+    allow, expected_anon, expected_auth, expected_padlock, path, padlock_client
+):
     padlock_client.ds.config["allow"] = allow
     fragment = "🔒</h1>"
     anon_response = await padlock_client.get(path)
     assert anon_response.status_code == expected_anon
-    if allow and anon_response.status_code == 200:
-        # Should be no padlock
-        assert fragment not in anon_response.text
+    assert fragment not in anon_response.text
     auth_response = await padlock_client.get(
         path,
         cookies={"ds_actor": padlock_client.actor_cookie({"id": "root"})},
     )
     assert auth_response.status_code == expected_auth
-    # Check for the padlock
-    if allow and expected_anon == 403 and expected_auth == 200:
-        assert fragment in auth_response.text
+    assert (fragment in auth_response.text) == expected_padlock
     del padlock_client.ds.config["allow"]
 
 
 @pytest.mark.parametrize(
-    "allow,expected_anon,expected_auth",
+    "allow,expected_anon,expected_auth,expected_padlock",
     [
-        (None, 200, 200),
-        ({}, 403, 403),
-        ({"id": "root"}, 403, 200),
+        (None, 200, 200, False),
+        ({}, 403, 403, False),
+        ({"id": "root"}, 403, 200, True),
     ],
 )
 @pytest.mark.parametrize("use_metadata", (True, False))
-async def test_view_database(allow, expected_anon, expected_auth, use_metadata):
-    key = "metadata" if use_metadata else "config"
-    kwargs = {key: {"databases": {"fixtures": {"allow": allow}}}}
-    ds = await make_ds(**kwargs)
-    for path in (
+@pytest.mark.parametrize(
+    "path",
+    (
         "/fixtures",
         "/fixtures/compound_three_primary_keys",
         "/fixtures/compound_three_primary_keys/a,a,a",
-    ):
-        anon_response = await ds.client.get(path)
-        assert anon_response.status_code == expected_anon, path
-        if allow and path == "/fixtures" and anon_response.status_code == 200:
-            # Should be no padlock
-            assert ">fixtures 🔒</h1>" not in anon_response.text
-        auth_response = await ds.client.get(
-            path,
-            cookies={"ds_actor": ds.client.actor_cookie({"id": "root"})},
-        )
-        assert auth_response.status_code == expected_auth
-        if (
-            allow
-            and path == "/fixtures"
-            and expected_anon == 403
-            and expected_auth == 200
-        ):
-            assert ">fixtures 🔒</h1>" in auth_response.text
+    ),
+)
+async def test_view_database(
+    allow, expected_anon, expected_auth, expected_padlock, use_metadata, path
+):
+    key = "metadata" if use_metadata else "config"
+    kwargs = {key: {"databases": {"fixtures": {"allow": allow}}}}
+    ds = await make_ds(**kwargs)
+    anon_response = await ds.client.get(path)
+    assert anon_response.status_code == expected_anon, path
+    assert ">fixtures 🔒</h1>" not in anon_response.text
+    auth_response = await ds.client.get(
+        path,
+        cookies={"ds_actor": ds.client.actor_cookie({"id": "root"})},
+    )
+    assert auth_response.status_code == expected_auth
+    assert (">fixtures 🔒</h1>" in auth_response.text) == (
+        expected_padlock and path == "/fixtures"
+    )
 
 
 async def test_database_list_respects_view_database():
@@ -174,38 +171,33 @@ async def test_database_list_respects_view_table():
             "data": "create table names (name text); create view v as select * from names"
         },
     )
-    html_fragments = [
-        ">names</a> 🔒",
-        ">v</a> 🔒",
-    ]
     # ?database=data keeps this to one page of the homepage catalog, however
     # many tables and views the fixtures database has
     anon_response_text = (await ds.client.get("/?database=data")).text
     assert "/data/names" not in homepage_item_links(anon_response_text)
     assert "/data/v" not in homepage_item_links(anon_response_text)
-    for html_fragment in html_fragments:
-        assert html_fragment not in anon_response_text
+    assert ">names</a> 🔒" not in anon_response_text
+    assert ">v</a> 🔒" not in anon_response_text
     auth_response_text = (
         await ds.client.get(
             "/?database=data",
             cookies={"ds_actor": ds.client.actor_cookie({"id": "root"})},
         )
     ).text
-    for html_fragment in html_fragments:
-        assert html_fragment in auth_response_text
+    assert ">names</a> 🔒" in auth_response_text
+    assert ">v</a> 🔒" in auth_response_text
 
 
 @pytest.mark.parametrize(
-    "allow,expected_anon,expected_auth",
+    "allow,expected_anon,expected_auth,expected_padlock",
     [
-        (None, 200, 200),
-        ({}, 403, 403),
-        ({"id": "root"}, 403, 200),
+        (None, 200, 200, False),
+        ({}, 403, 403, False),
+        ({"id": "root"}, 403, 200, True),
     ],
 )
-@pytest.mark.parametrize("use_metadata", (True, False))
-async def test_view_table(allow, expected_anon, expected_auth, use_metadata):
-    key = "metadata" if use_metadata else "config"
+@pytest.mark.parametrize("key", ("metadata", "config"))
+async def test_view_table(allow, expected_anon, expected_auth, expected_padlock, key):
     kwargs = {
         key: {
             "databases": {
@@ -218,16 +210,15 @@ async def test_view_table(allow, expected_anon, expected_auth, use_metadata):
     ds = await make_ds(**kwargs)
     anon_response = await ds.client.get("/fixtures/compound_three_primary_keys")
     assert anon_response.status_code == expected_anon
-    if allow and anon_response.status_code == 200:
-        # Should be no padlock
-        assert ">compound_three_primary_keys 🔒</h1>" not in anon_response.text
+    assert ">compound_three_primary_keys 🔒</h1>" not in anon_response.text
     auth_response = await ds.client.get(
         "/fixtures/compound_three_primary_keys",
         cookies={"ds_actor": ds.client.actor_cookie({"id": "root"})},
     )
     assert auth_response.status_code == expected_auth
-    if allow and expected_anon == 403 and expected_auth == 200:
-        assert ">compound_three_primary_keys 🔒</h1>" in auth_response.text
+    assert (
+        ">compound_three_primary_keys 🔒</h1>" in auth_response.text
+    ) == expected_padlock
 
 
 async def test_table_list_respects_view_table():
@@ -244,29 +235,25 @@ async def test_table_list_respects_view_table():
             }
         }
     )
-    html_fragments = [
-        ">compound_three_primary_keys</a> 🔒",
-        ">paginated_view</a> 🔒",
-    ]
     anon_response = await ds.client.get("/fixtures")
-    for html_fragment in html_fragments:
-        assert html_fragment not in anon_response.text
+    assert ">compound_three_primary_keys</a> 🔒" not in anon_response.text
+    assert ">paginated_view</a> 🔒" not in anon_response.text
     auth_response = await ds.client.get(
         "/fixtures", cookies={"ds_actor": ds.client.actor_cookie({"id": "root"})}
     )
-    for html_fragment in html_fragments:
-        assert html_fragment in auth_response.text
+    assert ">compound_three_primary_keys</a> 🔒" in auth_response.text
+    assert ">paginated_view</a> 🔒" in auth_response.text
 
 
 @pytest.mark.parametrize(
-    "allow,expected_anon,expected_auth",
+    "allow,expected_anon,expected_auth,expected_padlock",
     [
-        (None, 200, 200),
-        ({}, 403, 403),
-        ({"id": "root"}, 403, 200),
+        (None, 200, 200, False),
+        ({}, 403, 403, False),
+        ({"id": "root"}, 403, 200, True),
     ],
 )
-async def test_view_query(allow, expected_anon, expected_auth):
+async def test_view_query(allow, expected_anon, expected_auth, expected_padlock):
     ds = await make_ds(
         config={
             "databases": {
@@ -276,15 +263,12 @@ async def test_view_query(allow, expected_anon, expected_auth):
     )
     anon_response = await ds.client.get("/fixtures/q")
     assert anon_response.status_code == expected_anon
-    if allow and anon_response.status_code == 200:
-        # Should be no padlock
-        assert "🔒</h1>" not in anon_response.text
+    assert "🔒</h1>" not in anon_response.text
     auth_response = await ds.client.get(
         "/fixtures/q", cookies={"ds_actor": ds.client.actor_cookie({"id": "root"})}
     )
     assert auth_response.status_code == expected_auth
-    if allow and expected_anon == 403 and expected_auth == 200:
-        assert ">fixtures: q 🔒</h1>" in auth_response.text
+    assert (">fixtures: q 🔒</h1>" in auth_response.text) == expected_padlock
 
 
 @pytest.mark.parametrize(
@@ -532,15 +516,25 @@ async def view_instance_client():
     "path",
     [
         "/",
+        "/.json",
         "/fixtures",
+        "/fixtures.json",
         "/fixtures/facetable",
+        "/fixtures/facetable.json",
         "/-/versions",
+        "/-/versions.json",
         "/-/plugins",
+        "/-/plugins.json",
         "/-/settings",
+        "/-/settings.json",
         "/-/config",
+        "/-/config.json",
         "/-/threads",
+        "/-/threads.json",
         "/-/tasks",
+        "/-/tasks.json",
         "/-/databases",
+        "/-/databases.json",
         "/-/permissions",
         "/-/messages",
         "/-/patterns",
@@ -549,13 +543,6 @@ async def view_instance_client():
 )
 async def test_view_instance(path, view_instance_client):
     assert (await view_instance_client.get(path)).status_code == 403
-    if path not in (
-        "/-/permissions",
-        "/-/messages",
-        "/-/patterns",
-        "/-/patterns/menus",
-    ):
-        assert (await view_instance_client.get(path + ".json")).status_code == 403
 
 
 @pytest.fixture(scope="session")
@@ -608,9 +595,7 @@ async def test_permissions_cascade(cascade_client, path, permissions, expected_s
     deny = {}
     previous_config = cascade_client.ds.config
     updated_config = copy.deepcopy(previous_config)
-    actor = {"id": "test"}
-    if "download" in permissions:
-        actor["can_download"] = 1
+    actor = {"id": "test", **({"can_download": 1} if "download" in permissions else {})}
     try:
         # Set up the different allow blocks
         updated_config["allow"] = allow if "instance" in permissions else deny

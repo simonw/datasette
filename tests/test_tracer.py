@@ -11,25 +11,14 @@ async def trace_ds():
     ds.close()
 
 
-@pytest.mark.parametrize("trace_debug", (True, False))
-async def test_trace(trace_debug):
-    ds = await make_ds(settings={"trace_debug": trace_debug})
+async def test_trace_disabled():
+    ds = await make_ds(settings={"trace_debug": False})
     response = await ds.client.get("/fixtures/simple_primary_key.json?_trace=1")
     assert response.status_code == 200
+    assert "_trace" not in response.json()
 
-    data = response.json()
-    if not trace_debug:
-        assert "_trace" not in data
-        return
 
-    assert "_trace" in data
-    trace_info = data["_trace"]
-    assert isinstance(trace_info["request_duration_ms"], float)
-    assert isinstance(trace_info["sum_trace_duration_ms"], float)
-    assert isinstance(trace_info["num_traces"], int)
-    assert isinstance(trace_info["traces"], list)
-    traces = trace_info["traces"]
-    assert len(traces) == trace_info["num_traces"]
+def assert_valid_trace_entries(traces):
     for trace in traces:
         assert isinstance(trace["type"], str)
         assert isinstance(trace["start"], float)
@@ -39,6 +28,23 @@ async def test_trace(trace_debug):
         assert isinstance(trace["database"], str)
         assert isinstance(trace["sql"], str)
         assert isinstance(trace.get("params"), (list, dict, None.__class__))
+
+
+async def test_trace_enabled():
+    ds = await make_ds(settings={"trace_debug": True})
+    response = await ds.client.get("/fixtures/simple_primary_key.json?_trace=1")
+    assert response.status_code == 200
+
+    data = response.json()
+    assert "_trace" in data
+    trace_info = data["_trace"]
+    assert isinstance(trace_info["request_duration_ms"], float)
+    assert isinstance(trace_info["sum_trace_duration_ms"], float)
+    assert isinstance(trace_info["num_traces"], int)
+    assert isinstance(trace_info["traces"], list)
+    traces = trace_info["traces"]
+    assert len(traces) == trace_info["num_traces"]
+    assert_valid_trace_entries(traces)
 
     sqls = [trace["sql"] for trace in traces if "sql" in trace]
     # There should be SQL statements from request handling in the trace.

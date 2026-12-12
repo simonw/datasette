@@ -324,6 +324,8 @@ Should Datasette calculate suggested facets? Turn this off like so::
 
     datasette mydatabase.db --setting suggest_facets off
 
+In a :ref:`datasette.json configuration file <configuration_reference_settings>`, use ``{"settings": {"suggest_facets": false}}`` instead.
+
 .. _setting_default_allow_download:
 
 default_allow_download

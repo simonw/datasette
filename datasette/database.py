@@ -1394,8 +1394,28 @@ class Database:
 
 def _schema_version(conn):
     # SQLite increments this whenever the schema of the main database
-    # changes, whichever connection or process changed it
-    return conn.execute("PRAGMA schema_version").fetchone()[0]
+    # changes, whichever connection or process changed it.
+    # Fall back to hashing sqlite_master if PRAGMA schema_version raises
+    # a readonly OperationalError (see issue #2058).
+    try:
+        return conn.execute("PRAGMA schema_version").fetchone()[0]
+    except sqlite3.OperationalError as ex:
+        if "readonly" not in str(ex).lower():
+            raise
+        rows = conn.execute(
+            "select type, name, tbl_name, sql from sqlite_master "
+            "order by type, name, tbl_name"
+        ).fetchall()
+        hasher = hashlib.md5()
+        for row in rows:
+            for value in row:
+                if value is None:
+                    hasher.update(b"\x00")
+                else:
+                    hasher.update(b"\x01")
+                    hasher.update(str(value).encode("utf-8"))
+                hasher.update(b"\x00")
+        return f"md5:{hasher.hexdigest()}"
 
 
 def _table_and_view_types(conn):

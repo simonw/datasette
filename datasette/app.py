@@ -47,7 +47,7 @@ from .column_types import SQLiteType
 from .context_debug import build_context_debug, context_as_json
 from .cors import parse_cors_config
 from .csrf import CrossOriginProtectionMiddleware
-from .database import Database, QueryInterrupted, _schema_checks
+from .database import Database, QueryInterrupted, _schema_checks, _schema_version
 from .events import Event
 from .labels import LabelTemplateError, resolve_label
 from .plugins import DEFAULT_PLUGINS, get_plugins, pm
@@ -864,7 +864,7 @@ class Datasette:
 
             await internal_db.execute_write_fn(delete_stale_database_catalog)
         for database_name, db in self.databases.items():
-            schema_version = (await db.execute("PRAGMA schema_version")).first()[0]
+            schema_version = await db.execute_fn(_schema_version)
             # Compare schema versions to see if we should skip it. Always
             # repopulate on the first refresh, since a persistent internal
             # database may hold catalog rows calculated using older config.

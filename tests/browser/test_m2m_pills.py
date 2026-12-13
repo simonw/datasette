@@ -172,6 +172,29 @@ def _pill_widths(pill):
 
 @pytest.mark.playwright
 @pytest.mark.parametrize("width", (1280, 390))
+def test_foreign_key_pills_match_plain_m2m_pills(page, m2m_pill_server, width):
+    page.set_viewport_size({"width": width, "height": 900})
+
+    def pill_style(link):
+        return link.evaluate("""el => {
+            const style = getComputedStyle(el);
+            return [style.backgroundColor, style.color, style.borderRadius,
+                    style.textDecorationLine, el.getBoundingClientRect().height];
+        }""")
+
+    # The same person appears as a related row and as a foreign key on
+    # both the table and row pages of the junction table.
+    page.goto(f"{m2m_pill_server}pills/movies")
+    expected = pill_style(page.locator('a.m2m-item[href="/pills/people/2"]'))
+    for path in ("movie_actors", "movie_actors/1,2"):
+        page.goto(f"{m2m_pill_server}pills/{path}")
+        link = page.locator('a.fk-item[href="/pills/people/2"]')
+        assert link.inner_text() == "Grace Hopper"
+        assert pill_style(link) == expected
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("width", (1280, 390))
 def test_m2m_pills_show_extra_column_values(page, m2m_pill_server, width):
     page.set_viewport_size({"width": width, "height": 900})
     page.goto(f"{m2m_pill_server}pills/movies")

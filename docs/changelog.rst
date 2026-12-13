@@ -4,6 +4,8 @@
 Changelog
 =========
 
+.. _unreleased:
+
 Unreleased
 ----------
 
@@ -21,6 +23,11 @@ Range requests
 - Static files now support HTTP ``Range`` requests, so a browser can seek within a video or audio file served from a ``--static`` directory, and Safari and iOS will play MP4 files from one. This applies to Datasette's own static files and those bundled with plugins as well. A request for a single byte range gets a ``206 Partial Content`` response, and a range that starts beyond the end of the file gets a ``416``. Requests for several ranges at once are answered with the whole file. (:pr:`3200`)
 - Database downloads support ``Range`` requests too, so an interrupted download of a large database can be resumed.
 - An ``If-Range`` header is checked against the ``ETag`` of the file or database, and the whole file is returned if it no longer matches.
+
+Other changes
+~~~~~~~~~~~~~
+
+- Table and row pages now show foreign key links as pills, matching the links for many-to-many relationships. (:pr:`3217`)
 
 .. _v1_0_a48:
 

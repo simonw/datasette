@@ -249,6 +249,66 @@ Settings
 
 The full list of settings is available in the :ref:`settings documentation <settings>`. Settings can also be passed to Datasette using one or more ``--setting name value`` command line options.`
 
+.. _configuration_reference_cors:
+
+CORS
+~~~~
+
+The ``--cors`` option lets JavaScript on any website read Datasette's JSON API, as described in :ref:`json_api_cors`. To allow only specific websites, list their origins with the ``cors`` key:
+
+.. [[[cog
+    from metadata_doc import config_example
+    import textwrap
+    config_example(cog, textwrap.dedent(
+      """
+        # inside datasette.yaml
+        cors:
+          origins:
+          - https://simonwillison.net
+          - https://*.simonwillison.net
+          - http://localhost:*
+        """).strip()
+      )
+.. ]]]
+
+.. tab:: datasette.yaml
+
+    .. code-block:: yaml
+
+        # inside datasette.yaml
+        cors:
+          origins:
+          - https://simonwillison.net
+          - https://*.simonwillison.net
+          - http://localhost:*
+
+.. tab:: datasette.json
+
+    .. code-block:: json
+
+        {
+          "cors": {
+            "origins": [
+              "https://simonwillison.net",
+              "https://*.simonwillison.net",
+              "http://localhost:*"
+            ]
+          }
+        }
+.. [[[end]]]
+
+Datasette compares the ``Origin`` header of each request with this list. If it matches, the response gets the :ref:`CORS headers <json_api_cors>` with ``Access-Control-Allow-Origin`` set to that origin. Requests from other origins get no CORS headers, so browsers will not let JavaScript on those sites read the response. Responses also get a ``Vary: Origin`` header, so that caches do not serve a response meant for one origin to another.
+
+An origin is a scheme, a host and an optional port, with no path. Browsers send them exactly, so ``https://simonwillison.net`` does not allow ``http://simonwillison.net``, ``https://www.simonwillison.net`` or ``https://simonwillison.net:8443``. Each item in the list can be:
+
+- An origin, such as ``https://simonwillison.net`` or ``http://localhost:8001``.
+- A host with no scheme, such as ``simonwillison.net``, which means ``https://simonwillison.net``.
+- An origin starting ``*.``, such as ``https://*.simonwillison.net``, which allows every subdomain at any depth: ``https://www.simonwillison.net`` and ``https://a.b.simonwillison.net``, but not ``https://simonwillison.net`` itself.
+- An origin with ``*`` as its port, such as ``http://localhost:*``, which allows any port, including none.
+- ``*``, which allows every origin, like ``--cors``.
+
+A list of origins takes precedence over ``--cors``.
+
 .. _configuration_reference_plugins:
 
 Plugin configuration
@@ -889,13 +949,23 @@ You can use ``sortable_columns`` to enable specific sort orders for a view calle
 ``label_column``
 ^^^^^^^^^^^^^^^^
 
-Datasette's HTML interface attempts to display foreign key references as labelled hyperlinks. By default, it automatically detects a label column using the following rules (in order):
+A table's label column holds the text that names each of its rows. Datasette uses it to show the rows of that table wherever they appear:
 
-1. If there is exactly one unique text column, use that.
-2. If there is a column called ``name`` or ``title`` (case-insensitive), use that.
-3. If the table has only two columns - a primary key and one other - use the non-primary-key column.
+- Foreign keys that point at the table are shown as links labelled with the other row's label, on table and row pages, in :ref:`?_labels=on <expand_foreign_keys>` JSON and CSV, and in facets.
+- Rows are named by their label in row action buttons, on the row page and in messages such as "Updated row 1 (Ada)".
+- :ref:`Autocomplete <TableAutocompleteView>` searches the label column as well as the primary key, and returns each row's label.
+- Pills for :ref:`related rows <many_to_many_row_page>` and :ref:`many-to-many relationships <many_to_many>` show the label, and a new related row can be created from just a label.
 
-You can override this automatic detection by specifying which column should be used for the link label with the ``label_column`` property:
+By default, Datasette detects a label column using the following rules, in order:
+
+1. If there is a column called ``name`` or ``title`` (case-insensitive), use that.
+2. If there is exactly one unique text column, other than the primary key, use that.
+3. If the table has only two columns - a primary key and one other - use the non-primary-key column. For a table without a primary key, a column called ``id`` or ``pk`` counts as one.
+4. If the table has a single column text primary key, use that.
+
+If none of these apply, the table has no label column and its rows are shown using their primary key.
+
+You can override this automatic detection by specifying which column should be used as the label with the ``label_column`` property. A ``label_column`` that does not name a column of the table is ignored, with a warning in the server log, and the label column is detected instead:
 
 .. [[[cog
     config_example(cog, textwrap.dedent(
@@ -935,6 +1005,65 @@ You can override this automatic detection by specifying which column should be u
           }
         }
 .. [[[end]]]
+
+.. _table_configuration_label_template:
+
+Label templates
+"""""""""""""""
+
+A label can combine several columns. Set ``label_column`` to a template, where ``{column}`` is replaced by the value of that column. For a Django ``django_content_type`` table, with ``app_label`` and ``model`` columns:
+
+.. [[[cog
+    config_example(cog, textwrap.dedent(
+      """
+        databases:
+          mydatabase:
+            tables:
+              django_content_type:
+                label_column: "{app_label}: {model}"
+      """).strip()
+    )
+.. ]]]
+
+.. tab:: datasette.yaml
+
+    .. code-block:: yaml
+
+        databases:
+          mydatabase:
+            tables:
+              django_content_type:
+                label_column: "{app_label}: {model}"
+
+.. tab:: datasette.json
+
+    .. code-block:: json
+
+        {
+          "databases": {
+            "mydatabase": {
+              "tables": {
+                "django_content_type": {
+                  "label_column": "{app_label}: {model}"
+                }
+              }
+            }
+          }
+        }
+.. [[[end]]]
+
+A row with ``auth`` and ``user`` in those columns is then labelled ``auth: user``. Replacing columns is all a template can do. Use ``{{`` and ``}}`` for a literal ``{`` or ``}``. A ``null`` value is replaced by an empty string, and a row whose columns in the template are all ``null`` or empty has no label, so its primary key is shown instead.
+
+A label template cannot be used to create a new related row from just a label in the :ref:`many-to-many <many_to_many>` editor, since that needs a single column for the label. The editor's filter for linked rows searches their primary key instead of their label.
+
+.. _table_configuration_label_column_saved:
+
+Setting the label column in Datasette
+"""""""""""""""""""""""""""""""""""""
+
+An actor with the :ref:`actions_set_label_column` permission can set a table's label column, or a label template, using the "Set label column" item in the table actions menu. The same can be done with the :ref:`set label column API <TableSetLabelColumnView>`.
+
+A label set this way takes priority over the ``label_column`` configuration. It is stored in Datasette's internal database, so it lasts across restarts only if Datasette is started with ``--internal`` pointing at a file, see :ref:`internals_internal`. Choosing "Default" in the dialog removes it, and the table uses its configured or detected label column again.
 
 .. _table_configuration_hidden:
 
@@ -1035,13 +1164,123 @@ You can turn on facets by default for specific tables. ``facet_size`` controls h
         }
 .. [[[end]]]
 
-You can also specify :ref:`array <facet_by_json_array>` or :ref:`date <facet_by_date>` facets using JSON objects with a single key of ``array`` or ``date``:
+You can also specify :ref:`array <facet_by_json_array>`, :ref:`date <facet_by_date>` or :ref:`many-to-many <facet_by_m2m>` facets using JSON objects with a single key of ``array``, ``date`` or ``m2m``:
 
 .. code-block:: yaml
 
     facets:
     - array: tags
     - date: created
+    - m2m: movie_tags
+
+.. _table_configuration_m2m:
+
+``m2m``
+^^^^^^^
+
+Datasette automatically shows :ref:`many-to-many relationships <many_to_many>` on the table and row pages for any junction tables it detects, as described in :ref:`many_to_many_detection`, up to 10 of them for each table: see :ref:`at most 10 relationships for each table <many_to_many_detection_limit>`. The ``m2m`` key controls which relationships are shown for a table.
+
+Set it to ``false`` to show no relationships for that table:
+
+.. [[[cog
+    config_example(cog, textwrap.dedent(
+      """
+        databases:
+          mydatabase:
+            tables:
+              people:
+                m2m: false
+      """).strip()
+    )
+.. ]]]
+
+.. tab:: datasette.yaml
+
+    .. code-block:: yaml
+
+        databases:
+          mydatabase:
+            tables:
+              people:
+                m2m: false
+
+.. tab:: datasette.json
+
+    .. code-block:: json
+
+        {
+          "databases": {
+            "mydatabase": {
+              "tables": {
+                "people": {
+                  "m2m": false
+                }
+              }
+            }
+          }
+        }
+.. [[[end]]]
+
+Or set it to a list to show exactly those relationships, in that order, however many there are: this is the way to show more than 10, or to choose which ones a table with more than 10 shows. Each item is either a :ref:`relationship name <many_to_many_names>` or an object with a ``name`` key and an optional ``label`` key. The label is shown in place of the name of the related table, in the column heading on the table page and the section heading on the row page:
+
+.. [[[cog
+    config_example(cog, textwrap.dedent(
+      """
+        databases:
+          mydatabase:
+            tables:
+              movies:
+                m2m:
+                - movie_actors
+                - name: reviews.user_id
+                  label: Reviewers
+      """).strip()
+    )
+.. ]]]
+
+.. tab:: datasette.yaml
+
+    .. code-block:: yaml
+
+        databases:
+          mydatabase:
+            tables:
+              movies:
+                m2m:
+                - movie_actors
+                - name: reviews.user_id
+                  label: Reviewers
+
+.. tab:: datasette.json
+
+    .. code-block:: json
+
+        {
+          "databases": {
+            "mydatabase": {
+              "tables": {
+                "movies": {
+                  "m2m": [
+                    "movie_actors",
+                    {
+                      "name": "reviews.user_id",
+                      "label": "Reviewers"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+.. [[[end]]]
+
+A list can include relationships through tables that are not detected as junction tables, such as a table with three foreign keys: use ``junction.column`` to name the foreign key column that points at the related table.
+
+Mistakes in this configuration are logged as warnings, once for each mistake, and are otherwise ignored: an ``m2m`` value that is neither ``false`` nor a list (relationships are then detected as if there were no ``m2m`` key), a list item that is not a name or an object with a ``name``, and a name whose junction table does not exist or that is not a relationship of the table. The same goes for a configured ``m2m`` :ref:`facet <facet_by_m2m>` that names no relationship of the table. A relationship whose junction table the actor cannot view is left out for that actor, without a warning.
+
+Listing a relationship through a :ref:`repeatable junction table <many_to_many_repeatable>`, such as ``reviews``, also lets its links be added and removed from the rows they link, and shows it whether or not its foreign key is indexed.
+
+An object item can also have a ``pill_columns`` key: a list of up to three of the junction table's :ref:`extra columns <many_to_many_extra_columns>` to show in each related row's pill, or ``false`` to show none. See :ref:`many_to_many_pill_columns` for an example.
 
 .. _table_configuration_fts:
 

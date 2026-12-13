@@ -5,7 +5,7 @@ into the ASGI lifespan protocol.
 These exercise Datasette._startup_sequence() via three different callers:
 - AsgiLifespan, by hand-driving lifespan.startup messages (no HTTP request)
 - AsgiRunOnFirstRequest, the fallback for hosts that never send lifespan
-  events (this is what DatasetteClient / plain httpx.ASGITransport uses)
+  events (this is what DatasetteClient / plain httpx2.ASGITransport uses)
 - Both at once, to prove startup hooks run at most once
 """
 
@@ -13,8 +13,7 @@ import asyncio
 import contextlib
 import sqlite3
 
-import httpx
-import pytest
+import httpx2
 
 from datasette import hookimpl
 from datasette.app import Datasette
@@ -57,7 +56,6 @@ async def _drive_lifespan_startup(app):
     return messages_sent
 
 
-@pytest.mark.asyncio
 async def test_lifespan_startup_runs_before_any_request():
     ds = Datasette(memory=True)
     assert ds._startup_invoked is False
@@ -74,7 +72,6 @@ async def test_lifespan_startup_runs_before_any_request():
     assert len(databases.rows) >= 1
 
 
-@pytest.mark.asyncio
 async def test_lifespan_startup_failure_reports_lifespan_startup_failed():
     class RaisingStartupPlugin:
         __name__ = "RaisingStartupPlugin"
@@ -102,7 +99,6 @@ async def test_lifespan_startup_failure_reports_lifespan_startup_failed():
     assert ds._startup_invoked is False
 
 
-@pytest.mark.asyncio
 async def test_startup_runs_exactly_once_across_lifespan_and_first_request():
     call_count = {"n": 0}
 
@@ -131,8 +127,8 @@ async def test_startup_runs_exactly_once_across_lifespan_and_first_request():
 
         # A first HTTP request (as if the host never sent lifespan events,
         # or lifespan already ran) should not run the hook again.
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(
+        transport = httpx2.ASGITransport(app=app)
+        async with httpx2.AsyncClient(
             transport=transport, base_url="http://localhost"
         ) as client:
             response1 = await client.get("/-/versions.json")
@@ -146,16 +142,15 @@ async def test_startup_runs_exactly_once_across_lifespan_and_first_request():
     assert call_count["n"] == 1
 
 
-@pytest.mark.asyncio
 async def test_no_lifespan_first_request_still_triggers_startup():
     # Pin today's behavior: a client that never drives ASGI lifespan events
-    # at all (like httpx.ASGITransport, which DatasetteClient uses) still
+    # at all (like httpx2.ASGITransport, which DatasetteClient uses) still
     # gets startup armed by the AsgiRunOnFirstRequest fallback.
     ds = Datasette(memory=True)
     assert ds._startup_invoked is False
     app = ds.app()
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(
+    transport = httpx2.ASGITransport(app=app)
+    async with httpx2.AsyncClient(
         transport=transport, base_url="http://localhost"
     ) as client:
         response = await client.get("/-/versions.json")
@@ -167,7 +162,6 @@ async def test_no_lifespan_first_request_still_triggers_startup():
     assert len(databases.rows) >= 1
 
 
-@pytest.mark.asyncio
 async def test_datasette_client_first_request_triggers_startup():
     # Same as above, but through the real DatasetteClient (ds.client) that
     # plugins and tests actually use, to confirm nothing regressed there.
@@ -178,7 +172,6 @@ async def test_datasette_client_first_request_triggers_startup():
     assert ds._startup_invoked is True
 
 
-@pytest.mark.asyncio
 async def test_concurrent_first_requests_all_wait_for_slow_startup():
     call_count = {"n": 0}
 
@@ -197,8 +190,8 @@ async def test_concurrent_first_requests_all_wait_for_slow_startup():
     pm.register(SlowStartupPlugin(), name="slow_startup_plugin")
     try:
         app = ds.app()
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(
+        transport = httpx2.ASGITransport(app=app)
+        async with httpx2.AsyncClient(
             transport=transport, base_url="http://localhost"
         ) as client:
             responses = await asyncio.gather(
@@ -214,7 +207,6 @@ async def test_concurrent_first_requests_all_wait_for_slow_startup():
     assert ds._startup_invoked is True
 
 
-@pytest.mark.asyncio
 async def test_setup_db_still_runs_when_invoke_startup_ran_first(tmp_path, monkeypatch):
     # Regression test: `datasette serve` (cli.py _serve_async) calls
     # ds.invoke_startup() directly, before uvicorn ever sends a
@@ -257,3 +249,86 @@ async def test_setup_db_still_runs_when_invoke_startup_ran_first(tmp_path, monke
     # Idempotency: a second call must not recompute.
     await ds._startup_sequence()
     assert call_count["n"] == 1
+
+
+async def test_asgi_wrapper_runs_after_startup_fallback_path():
+    class AssertStartupPlugin:
+        __name__ = "AssertStartupPlugin"
+
+        @hookimpl
+        def asgi_wrapper(self, datasette):
+            def wrap(app):
+                async def check_startup(scope, receive, send):
+                    if scope["type"] == "http":
+                        assert (
+                            datasette._startup_invoked is True
+                        ), "asgi_wrapper saw an http scope before startup completed"
+                    await app(scope, receive, send)
+
+                return check_startup
+
+            return wrap
+
+    ds = Datasette(memory=True)
+    pm.register(AssertStartupPlugin(), name="assert_startup_plugin")
+    try:
+        assert ds._startup_invoked is False
+        app = ds.app()
+        transport = httpx2.ASGITransport(app=app)
+        async with httpx2.AsyncClient(
+            transport=transport, base_url="http://localhost"
+        ) as client:
+            response = await client.get("/-/versions.json")
+            assert response.status_code == 200
+    finally:
+        pm.unregister(name="assert_startup_plugin")
+
+    assert ds._startup_invoked is True
+
+
+async def test_short_circuit_wrapper_no_longer_defers_startup():
+    # Middleware that returns a response before getting to the rest of
+    # Datasette should still cause _startup_invoked=True
+    class ShortCircuitPlugin:
+        __name__ = "ShortCircuitPlugin"
+
+        @hookimpl
+        def asgi_wrapper(self, datasette):
+            def wrap(app):
+                async def forbidden(scope, receive, send):
+                    if scope["type"] != "http":
+                        await app(scope, receive, send)
+                        return
+                    await send(
+                        {
+                            "type": "http.response.start",
+                            "status": 403,
+                            "headers": [[b"content-type", b"text/plain"]],
+                        }
+                    )
+                    await send(
+                        {
+                            "type": "http.response.body",
+                            "body": b"Forbidden",
+                        }
+                    )
+
+                return forbidden
+
+            return wrap
+
+    ds = Datasette(memory=True)
+    pm.register(ShortCircuitPlugin(), name="short_circuit_plugin")
+    try:
+        assert ds._startup_invoked is False
+        app = ds.app()
+        transport = httpx2.ASGITransport(app=app)
+        async with httpx2.AsyncClient(
+            transport=transport, base_url="http://localhost"
+        ) as client:
+            response = await client.get("/-/versions.json")
+            assert response.status_code == 403
+    finally:
+        pm.unregister(name="short_circuit_plugin")
+
+    assert ds._startup_invoked is True

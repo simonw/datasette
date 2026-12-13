@@ -27,14 +27,20 @@ def get_labels(filename):
 
 
 @pytest.fixture(scope="session")
-def settings_headings():
-    return get_headings((docs_path / "settings.rst").read_text(), "~")
+def settings_sections():
+    content = (docs_path / "settings.rst").read_text()
+    sections = re.split(r"^(\w+)\n~+\n", content, flags=re.MULTILINE)
+    return dict(zip(sections[1::2], sections[2::2]))
 
 
-def test_settings_are_documented(settings_headings, subtests):
+def test_settings_are_documented(settings_sections, subtests):
     for setting in app.SETTINGS:
         with subtests.test(setting=setting.name):
-            assert setting.name in settings_headings
+            assert setting.name in settings_sections
+            assert (
+                f'setting_default(cog, "{setting.name}")'
+                in settings_sections[setting.name]
+            )
 
 
 @pytest.fixture(scope="session")
@@ -126,7 +132,9 @@ def test_table_extra_examples_are_documented():
 
 def test_render_cell_extra_example_explains_row_and_column_mapping():
     content = (docs_path / "json_api.rst").read_text()
-    section = content.split("``render_cell``")[-1].split("``query``")[0]
+    section = content.split(".. json-extra:: table.render_cell\n")[-1].split(
+        ".. json-extra:: table.query\n"
+    )[0]
     assert "same order as the ``rows`` array" in section
     assert '"rows": [' in section
     assert '"render_cell": [' in section
@@ -136,11 +144,15 @@ def test_debug_and_request_extra_examples_are_documented():
     content = (docs_path / "json_api.rst").read_text()
     section = content.split("Table JSON responses")[-1].split("Row JSON responses")[0]
 
-    debug_section = section.split("``debug``")[-1].split("``request``")[0]
+    debug_section = section.split(".. json-extra:: table.debug\n")[-1].split(
+        ".. json-extra:: table.request\n"
+    )[0]
     assert "GET /fixtures/facetable.json?_extra=debug" in debug_section
     assert '"url_vars": {' in debug_section
 
-    request_section = section.split("``request``")[-1].split("``query``")[0]
+    request_section = section.split(".. json-extra:: table.request\n")[-1].split(
+        ".. json-extra:: table.query\n"
+    )[0]
     assert "GET /fixtures/facetable.json?_extra=request" in request_section
     assert '"full_path":' in request_section
 
@@ -236,7 +248,6 @@ def test_rst_heading_underlines_match_title_length():
 
 # fmt: off
 # -- start test_homepage --
-@pytest.mark.asyncio
 async def test_homepage():
     ds = Datasette(memory=True)
     response = await ds.client.get("/")
@@ -246,7 +257,6 @@ async def test_homepage():
 
 
 # -- start test_actor_is_null --
-@pytest.mark.asyncio
 async def test_actor_is_null():
     ds = Datasette(memory=True)
     response = await ds.client.get("/-/actor.json")
@@ -255,7 +265,6 @@ async def test_actor_is_null():
 
 
 # -- start test_signed_cookie_actor --
-@pytest.mark.asyncio
 async def test_signed_cookie_actor():
     ds = Datasette(memory=True)
     cookies = {"ds_actor": ds.client.actor_cookie({"id": "root"})}

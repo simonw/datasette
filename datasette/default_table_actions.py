@@ -6,24 +6,38 @@ from datasette.resources import TableResource
 def table_actions(datasette, actor, database, table, request):
     async def inner():
         db = datasette.get_database(database)
-        if not db.is_mutable:
-            return []
-        if not await datasette.allowed(
-            action="alter-table",
-            resource=TableResource(database=database, table=table),
-            actor=actor,
+        resource = TableResource(database=database, table=table)
+        actions = []
+        if db.is_mutable and await datasette.allowed(
+            action="alter-table", resource=resource, actor=actor
         ):
-            return []
-        return [
-            {
-                "type": "button",
-                "label": "Alter table",
-                "description": "Change columns and primary key for this table.",
-                "attrs": {
-                    "aria-label": f"Alter table {table}",
-                    "data-table-action": "alter-table",
-                },
-            }
-        ]
+            actions.append(
+                {
+                    "type": "button",
+                    "label": "Alter table",
+                    "description": "Change columns and primary key for this table.",
+                    "attrs": {
+                        "aria-label": f"Alter table {table}",
+                        "data-table-action": "alter-table",
+                    },
+                }
+            )
+        # The label is saved in the internal database, so it can be set for
+        # an immutable database too
+        if await datasette.allowed(
+            action="set-label-column", resource=resource, actor=actor
+        ) and not await db.view_exists(table):
+            actions.append(
+                {
+                    "type": "button",
+                    "label": "Set label column",
+                    "description": "Choose the text that names each row.",
+                    "attrs": {
+                        "aria-label": f"Set label column for {table}",
+                        "data-table-action": "set-label-column",
+                    },
+                }
+            )
+        return actions
 
     return inner

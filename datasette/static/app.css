@@ -286,8 +286,7 @@ em {
     --modal-animation-duration: 0.2s;
 }
 
-/* Many-to-many pills, and the many-to-many UI that matches them: text,
-   background and border */
+/* Relationship pills and the many-to-many UI that matches them */
 :root {
     --m2m-ink: #1e4f8f;
     --m2m-paper: #eef5fd;
@@ -8037,7 +8036,7 @@ table.rows-and-columns td.relationship-col {
         margin-top: 0.2rem;
     }
 }
-a.m2m-item:is(:link, :visited),
+a:is(.m2m-item, .fk-item):is(:link, :visited),
 .m2m-schema-pill {
     display: inline-block;
     padding: 0 0.45rem;
@@ -8053,14 +8052,19 @@ a.m2m-item:is(:link, :visited),
     overflow: hidden;
     text-overflow: ellipsis;
 }
-a.m2m-item:is(:link, :visited) {
+a:is(.m2m-item, .fk-item):is(:link, :visited) {
     text-decoration: none;
     vertical-align: top;
 }
+/* A foreign key pill sits inline beside its id, outside a flex list.
+   Keep its padding and border inside the available width. */
+a.fk-item {
+    box-sizing: border-box;
+}
 /* Pills look the same whether or not the linked row has been visited: these
    out-rank the visited link colours for table cells and row fields */
-table.rows-and-columns td a.m2m-item:is(:link, :visited),
-.row-field-value a.m2m-item:is(:link, :visited),
+table.rows-and-columns td a:is(.m2m-item, .fk-item):is(:link, :visited),
+.row-field-value a:is(.m2m-item, .fk-item):is(:link, :visited),
 .row-m2m a.m2m-item:is(:link, :visited),
 .m2m-item-split > a.m2m-item-label:is(:link, :visited),
 table.rows-and-columns td .m2m-item-split > a.m2m-item-label:is(:link, :visited),
@@ -8068,7 +8072,7 @@ table.rows-and-columns td .m2m-item-split > a.m2m-item-label:is(:link, :visited)
     color: var(--m2m-ink);
     text-decoration: none;
 }
-a.m2m-item:hover {
+a:is(.m2m-item, .fk-item):hover {
     border-color: #7fa8dc;
     text-decoration: none;
 }
@@ -8179,7 +8183,7 @@ table.rows-and-columns td .m2m-item-split > a:is(.m2m-item-label, .m2m-item-extr
        relationship: a little taller, so each half of a split pill is an
        easier tap target. A plain pill's border is its own and a split
        pill's is around both halves, so they come out the same height */
-    .m2m-items a.m2m-item:is(:link, :visited),
+    a:is(.m2m-item, .fk-item):is(:link, :visited),
     .m2m-items .m2m-item-split > .m2m-item-label,
     .m2m-items .m2m-item-split > .m2m-item-extra {
         padding-top: 0.2rem;

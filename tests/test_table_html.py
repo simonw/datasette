@@ -967,9 +967,9 @@ async def test_table_html_foreign_key_links(ds_client):
     assert actual == [
         [
             '<td class="col-pk type-pk"><a href="/fixtures/foreign_key_references/1">1</a></td>',
-            '<td class="col-foreign_key_with_label type-int"><a href="/fixtures/simple_primary_key/1">hello</a>\xa0<em>1</em></td>',
-            '<td class="col-foreign_key_with_blank_label type-int"><a href="/fixtures/simple_primary_key/3">-</a>\xa0<em>3</em></td>',
-            '<td class="col-foreign_key_with_no_label type-str"><a href="/fixtures/primary_key_multiple_columns/1">1</a></td>',
+            '<td class="col-foreign_key_with_label type-int"><a class="fk-item" href="/fixtures/simple_primary_key/1" title="hello">hello</a>\xa0<em>1</em></td>',
+            '<td class="col-foreign_key_with_blank_label type-int"><a class="fk-item" href="/fixtures/simple_primary_key/3" title="-">-</a>\xa0<em>3</em></td>',
+            '<td class="col-foreign_key_with_no_label type-str"><a class="fk-item" href="/fixtures/primary_key_multiple_columns/1" title="1">1</a></td>',
             '<td class="col-foreign_key_compound_pk1 type-str">a</td>',
             '<td class="col-foreign_key_compound_pk2 type-str">b</td>',
         ],
@@ -1007,7 +1007,7 @@ async def test_table_html_foreign_key_to_missing_table_is_not_linked(referenced_
     cells = {td["class"][0]: str(td) for td in table.select("tbody tr")[0].select("td")}
     assert cells["col-author_id"] == (
         '<td class="col-author_id type-int">'
-        f'<a href="/data/{referenced_table}/1">Ada</a> <em>1</em></td>'
+        f'<a class="fk-item" href="/data/{referenced_table}/1" title="Ada">Ada</a> <em>1</em></td>'
     )
     assert cells["col-missing_id"] == '<td class="col-missing_id type-int">7</td>'
     # The JSON labels are left alone as well
@@ -1088,7 +1088,7 @@ async def test_table_html_foreign_key_custom_label_column(ds_client):
     expected = [
         [
             '<td class="col-pk type-pk"><a href="/fixtures/custom_foreign_key_label/1">1</a></td>',
-            '<td class="col-foreign_key_with_custom_label type-str"><a href="/fixtures/primary_key_multiple_columns_explicit_label/1">world2</a>\xa0<em>1</em></td>',
+            '<td class="col-foreign_key_with_custom_label type-str"><a class="fk-item" href="/fixtures/primary_key_multiple_columns_explicit_label/1" title="world2">world2</a>\xa0<em>1</em></td>',
         ]
     ]
     assert [
@@ -2113,7 +2113,7 @@ async def test_table_fragment_custom_table_include():
         Soup(response.text, "html.parser").select_one("div.custom-table-row")
     ) == (
         '<div class="custom-table-row">'
-        '1 - 2 - <a href="/fixtures/simple_primary_key/1">hello</a> <em>1</em>'
+        '1 - 2 - <a class="fk-item" href="/fixtures/simple_primary_key/1" title="hello">hello</a> <em>1</em>'
         "</div>"
     )
 
@@ -2210,13 +2210,13 @@ async def test_compound_primary_key_with_foreign_key_references(ds_client):
     expected = [
         [
             '<td class="col-Link type-pk"><a href="/fixtures/searchable_tags/1,feline">1,feline</a></td>',
-            '<td class="col-searchable_id type-int"><a href="/fixtures/searchable/1">1</a></td>',
-            '<td class="col-tag type-str"><a href="/fixtures/tags/feline">feline</a></td>',
+            '<td class="col-searchable_id type-int"><a class="fk-item" href="/fixtures/searchable/1" title="1">1</a></td>',
+            '<td class="col-tag type-str"><a class="fk-item" href="/fixtures/tags/feline" title="feline">feline</a></td>',
         ],
         [
             '<td class="col-Link type-pk"><a href="/fixtures/searchable_tags/2,canine">2,canine</a></td>',
-            '<td class="col-searchable_id type-int"><a href="/fixtures/searchable/2">2</a></td>',
-            '<td class="col-tag type-str"><a href="/fixtures/tags/canine">canine</a></td>',
+            '<td class="col-searchable_id type-int"><a class="fk-item" href="/fixtures/searchable/2" title="2">2</a></td>',
+            '<td class="col-tag type-str"><a class="fk-item" href="/fixtures/tags/canine" title="canine">canine</a></td>',
         ],
     ]
     assert [
@@ -2726,7 +2726,7 @@ async def test_custom_table_include():
         Soup(response.text, "html.parser").select_one("div.custom-table-row")
     ) == (
         '<div class="custom-table-row">'
-        '1 - 2 - <a href="/fixtures/simple_primary_key/1">hello</a> <em>1</em>'
+        '1 - 2 - <a class="fk-item" href="/fixtures/simple_primary_key/1" title="hello">hello</a> <em>1</em>'
         "</div>"
     )
 
@@ -3111,7 +3111,10 @@ async def test_foreign_keys_special_character_in_database_name(ds_on_disk_with_d
     # https://github.com/simonw/datasette/pull/2476
     client = ds_on_disk_with_dot.client
     response = await client.get("/fixtures~2Edot/complex_foreign_keys")
-    assert '<a href="/fixtures~2Edot/simple_primary_key/2">world</a>' in response.text
+    assert (
+        '<a class="fk-item" href="/fixtures~2Edot/simple_primary_key/2" title="world">world</a>'
+        in response.text
+    )
 
 
 async def test_search_box_shows_current_search(ds_client):

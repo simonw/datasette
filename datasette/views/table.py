@@ -267,9 +267,13 @@ class TableContext(Context):
 
 
 LINK_WITH_LABEL = (
-    '<a href="{base_url}{database}/{table}/{link_id}">{label}</a>&nbsp;<em>{id}</em>'
+    '<a class="fk-item" href="{base_url}{database}/{table}/{link_id}" '
+    'title="{label}">{label}</a>&nbsp;<em>{id}</em>'
 )
-LINK_WITH_VALUE = '<a href="{base_url}{database}/{table}/{link_id}">{id}</a>'
+LINK_WITH_VALUE = (
+    '<a class="fk-item" href="{base_url}{database}/{table}/{link_id}" '
+    'title="{id_text}">{id}</a>'
+)
 
 
 class Row:
@@ -968,16 +972,17 @@ async def display_columns_and_rows(
                     foreign_key_links.get(column) or column_to_foreign_key_table[column]
                 )
                 link_template = LINK_WITH_LABEL if (label != value) else LINK_WITH_VALUE
+                id_text = str(markupsafe.escape(key_value_display(value)))
                 display_value = markupsafe.Markup(
                     link_template.format(
                         database=tilde_encode(database_name),
                         base_url=base_url,
                         table=tilde_encode(other_table),
                         link_id=encode_key_value(value, column in typed_foreign_keys),
+                        id_text=id_text,
                         # A reference to an empty string primary key still
                         # needs something to click on
-                        id=str(markupsafe.escape(key_value_display(value)))
-                        or '<em class="row-link-empty">empty</em>',
+                        id=id_text or '<em class="row-link-empty">empty</em>',
                         label=str(markupsafe.escape(label)) or "-",
                     )
                 )

@@ -584,20 +584,20 @@ async def test_row_page_displays_primary_keys_first_but_keeps_row_order(
         (
             "/row_types/dogs",
             [
-                '<a href="/row_types/owners/1">Natalie</a>\xa0<em>1</em>',
+                '<a class="fk-item" href="/row_types/owners/1" title="Natalie">Natalie</a>\xa0<em>1</em>',
                 # No label column on breeds, so the link shows the value
-                '<a href="/row_types/breeds/3">3</a>',
+                '<a class="fk-item" href="/row_types/breeds/3" title="3">3</a>',
                 # 99 is not a row in owners
                 "99",
-                '<a href="/row_types/breeds/3">3</a>',
+                '<a class="fk-item" href="/row_types/breeds/3" title="3">3</a>',
             ],
         ),
         ("/row_types/dogs?_labels=off", ["1", "3", "99", "3"]),
         (
             "/row_types/dogs/1",
             [
-                '<a href="/row_types/owners/1">Natalie</a>\xa0<em>1</em>',
-                '<a href="/row_types/breeds/3">3</a>',
+                '<a class="fk-item" href="/row_types/owners/1" title="Natalie">Natalie</a>\xa0<em>1</em>',
+                '<a class="fk-item" href="/row_types/breeds/3" title="3">3</a>',
             ],
         ),
     ),

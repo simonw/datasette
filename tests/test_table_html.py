@@ -281,6 +281,20 @@ async def test_empty_search_parameter_gets_removed(ds_client):
     assert response.headers["Location"].endswith("?name__exact=chidi")
 
 
+async def test_empty_column_search_parameter_gets_removed(ds_client):
+    path = "/fixtures/searchable?" + urllib.parse.urlencode(
+        {
+            "_search_text1": "",
+            "_filter_column": "",
+            "_filter_op": "exact",
+            "_filter_value": "",
+        }
+    )
+    response = await ds_client.get(path)
+    assert response.status_code == 302
+    assert response.headers["Location"].endswith("/fixtures/searchable")
+
+
 async def test_searchable_view_persists_fts_table(ds_client):
     # The search form should persist ?_fts_table as a hidden field
     response = await ds_client.get(
@@ -2676,6 +2690,12 @@ async def test_other_hidden_form_fields(ds_client, path, expected_hidden):
     "path,expected_hidden",
     [
         ("/fixtures/searchable?_search=terry", []),
+        ("/fixtures/searchable?_search_text1=barry", []),
+        ("/fixtures/searchable?_search_text1=barry&_where=1", [("_where", "1")]),
+        (
+            "/fixtures/searchable?_search_text1=barry&_searchmode=raw",
+            [("_searchmode", "raw")],
+        ),
         ("/fixtures/searchable?_sort=text2", []),
         ("/fixtures/searchable?_sort_desc=text2", []),
         ("/fixtures/searchable?_sort=text2&_where=1", [("_where", "1")]),
@@ -3125,6 +3145,54 @@ async def test_search_box_shows_current_search(ds_client):
     response = await ds_client.get("/fixtures/searchable")
     search_input = Soup(response.text, "html.parser").select_one("input#_search")
     assert search_input["value"] == ""
+
+
+async def test_search_column_box_shows_column_and_value(ds_client):
+    response = await ds_client.get("/fixtures/searchable?_search_text1=barry")
+    assert response.status_code == 200
+    soup = Soup(response.text, "html.parser")
+    form = soup.find("form", class_="filters")
+    assert form.select_one("input#_search") is None
+    search_rows = form.select(".search-row")
+    assert len(search_rows) == 1
+    assert search_rows[0].find("label").text == "Search text1:"
+    search_input = search_rows[0].find("input", {"type": "search"})
+    assert search_input["name"] == "_search_text1"
+    assert search_input["value"] == "barry"
+    assert search_rows[0].find("label")["for"] == search_input["id"]
+
+    # Multiple column searches and column names with spaces and dots
+    response = await ds_client.get(
+        "/fixtures/searchable?_search_text1=barry&_search_name%20with%20.%20and%20spaces=panther"
+    )
+    assert response.status_code == 200
+    form = Soup(response.text, "html.parser").find("form", class_="filters")
+    search_rows = form.select(".search-row")
+    assert len(search_rows) == 2
+    assert [row.find("label").text for row in search_rows] == [
+        "Search text1:",
+        "Search name with . and spaces:",
+    ]
+    assert [
+        (
+            row.find("input", {"type": "search"})["name"],
+            row.find("input", {"type": "search"})["value"],
+        )
+        for row in search_rows
+    ] == [
+        ("_search_text1", "barry"),
+        ("_search_name with . and spaces", "panther"),
+    ]
+
+    # When both _search and _search_col are present, _search takes precedence
+    response = await ds_client.get(
+        "/fixtures/searchable?_search=dog&_search_text1=barry"
+    )
+    assert response.status_code == 200
+    form = Soup(response.text, "html.parser").find("form", class_="filters")
+    assert form.select_one("input#_search")["value"] == "dog"
+    hidden_names = [i["name"] for i in form.select("input[type=hidden]")]
+    assert "_search_text1" in hidden_names
 
 
 @pytest.mark.asyncio

@@ -150,6 +150,32 @@ async def test_search_filters_from_request(ds_client):
     assert filter_args.extra_context == {"supports_search": True, "search": "bobcat"}
 
 
+async def test_search_column_filters_from_request(ds_client):
+    request = Request.fake("/?_search_text1=barry&_search_text2=dog")
+    filter_args = await search_filters(
+        request=request,
+        datasette=ds_client.ds,
+        database="fixtures",
+        table="searchable",
+    )()
+    assert filter_args.where_clauses == [
+        "rowid in (select rowid from searchable_fts where text1 match escape_fts(:search_0))",
+        "rowid in (select rowid from searchable_fts where text2 match escape_fts(:search_1))",
+    ]
+    assert filter_args.params == {"search_0": "barry", "search_1": "dog"}
+    assert filter_args.human_descriptions == [
+        'search column "text1" matches "barry"',
+        'search column "text2" matches "dog"',
+    ]
+    assert filter_args.extra_context == {
+        "supports_search": True,
+        "search_columns": [
+            {"column": "text1", "value": "barry", "name": "_search_text1"},
+            {"column": "text2", "value": "dog", "name": "_search_text2"},
+        ],
+    }
+
+
 @pytest.mark.parametrize("lookup", ("in", "notin"))
 @pytest.mark.parametrize(
     "value",

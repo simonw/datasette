@@ -570,6 +570,10 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 
     The current full-text search from ``?_search=``, or an empty string
 
+.. template-var:: table.search_columns list
+
+    List of active column-specific full-text searches from ``?_search_<column>=``, each a dictionary with ``column``, ``value`` and ``name`` keys.
+
 .. template-var:: table.select_templates list
 
     List of template names that were considered for this page, with the selected template prefixed by ``*``.

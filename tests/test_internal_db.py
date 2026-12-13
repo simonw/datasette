@@ -1,10 +1,9 @@
 import asyncio
-import sqlite3
 
 import pytest
 
 from datasette.app import Datasette
-from datasette.utils import escape_sqlite
+from datasette.utils import escape_sqlite, sqlite3
 from datasette.utils.internal_db import INTERNAL_DB_SCHEMA_SQL
 
 

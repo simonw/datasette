@@ -1406,7 +1406,7 @@ def _schema_version(conn):
             "select type, name, tbl_name, sql from sqlite_master "
             "order by type, name, tbl_name"
         ).fetchall()
-        hasher = hashlib.md5()
+        hasher = hashlib.md5(usedforsecurity=False)
         for row in rows:
             for value in row:
                 if value is None:

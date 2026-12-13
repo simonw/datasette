@@ -107,6 +107,87 @@ def test_cancel_related_insert_while_loading_then_open_another(page, datasette_s
 
 
 @pytest.mark.playwright
+@pytest.mark.parametrize("next_column", ("project_id", "large_project_id"))
+@pytest.mark.parametrize("old_response_first", (True, False))
+def test_reopen_related_insert_before_close_event(
+    page, datasette_server, next_column, old_response_first
+):
+    page.goto(f"{datasette_server}data/projects/1")
+    original = page.locator('[data-referenced-by-column="project_id"] button')
+    next_selector = f'[data-referenced-by-column="{next_column}"] button'
+    dialog = page.locator("#row-edit-dialog")
+    pending = []
+
+    original.focus()
+    page.wait_for_function("""() => {
+        const open = window.datasetteEditTools?.openRelatedRowInsertDialog;
+        return typeof open === "function" && !open.loadsFirst;
+    }""")
+    page.evaluate("""() => {
+        const tools = window.datasetteEditTools;
+        const open = tools.openRelatedRowInsertDialog;
+        let started = 0;
+        window.finishedOpens = [];
+        tools.openRelatedRowInsertDialog = async (...args) => {
+            const index = started++;
+            try {
+                return await open(...args);
+            } finally {
+                window.finishedOpens[index] = true;
+            }
+        };
+    }""")
+
+    page.route("**/-/insert.json", lambda route: pending.append(route))
+    with page.expect_request("**/related_notes/-/insert.json"):
+        original.press("Enter")
+    loading = dialog.get_by_text("Loading insert form...")
+    expect(loading).to_be_visible()
+
+    # Native close restores focus immediately and dispatches "close" later.
+    # Reopen from that focus event and hold both responses until after "close".
+    original.evaluate(
+        """(button, nextSelector) => {
+            const dialog = document.getElementById("row-edit-dialog");
+            dialog.addEventListener("close", () => { window.firstClose = true; },
+                                    {once: true});
+            button.addEventListener("focus", () => {
+                document.querySelector(nextSelector).click();
+            }, {once: true});
+        }""",
+        next_selector,
+    )
+    table = "related_notes" if next_column == "project_id" else "related_large_keys"
+    with page.expect_request(f"**/{table}/-/insert.json"):
+        page.keyboard.press("Escape")
+    page.wait_for_function("window.firstClose")
+    expect(dialog).to_be_visible()
+
+    def finish_open(index):
+        pending[index].continue_()
+        page.wait_for_function("(index) => window.finishedOpens[index]", arg=index)
+
+    if old_response_first:
+        finish_open(0)
+        assert dialog.locator(".row-edit-fields input").count() == 0
+
+    finish_open(1)
+    field = dialog.get_by_label(next_column, exact=True)
+    expect(field).to_have_value("1")
+    expect(dialog.locator(":focus")).to_be_visible()
+
+    if not old_response_first:
+        field.fill("42")
+        finish_open(0)
+        expect(field).to_have_value("42")
+        expect(field).to_be_focused()
+
+    dialog.get_by_role("button", name="Cancel").click()
+    expect(dialog).to_be_hidden()
+    expect(page.locator(next_selector)).to_be_focused()
+
+
+@pytest.mark.playwright
 def test_insert_related_row_form_load_error(page, datasette_server):
     page.route(
         "**/related_notes/-/insert.json",
@@ -335,6 +416,50 @@ def test_insert_dialog_saved_callback_can_open_another_dialog(page, datasette_se
     assert dialog.get_by_role("button", name="Insert row").is_enabled()
     assert page.evaluate("window.insertResult.rows[0].title") == "First form"
     assert page.url == f"{datasette_server}data/projects"
+
+
+@pytest.mark.playwright
+def test_insert_dialog_rapid_reopen_keeps_saved_callback_with_original_form(
+    page, datasette_server
+):
+    page.goto(f"{datasette_server}data/projects")
+    page.evaluate("""async () => {
+        const button = document.querySelector('button[data-table-action="insert-row"]');
+        const open = options => window.datasetteEditTools.openRowInsertDialog(
+            button, window.__DATASETTE__, options
+        );
+        window.savedForms = [];
+        button.focus();
+        await open({
+            formUrl: "/data/bulk_defaults/-/insert.json",
+            onSaved: result => window.savedForms.push(["first", result.rows[0].title])
+        });
+        const dialog = document.getElementById("row-edit-dialog");
+        dialog.addEventListener("close", () => { window.firstClose = true; }, {once: true});
+        button.addEventListener("focus", () => {
+            open({
+                initialValues: {title: "Unsaved second form"},
+                onSaved: result => window.savedForms.push(["second", result.rows[0].title])
+            });
+        }, {once: true});
+    }""")
+    dialog = page.locator("#row-edit-dialog")
+    title = dialog.get_by_label("title", exact=True)
+    title.fill("Saved first form")
+    dialog.get_by_role("button", name="Insert row").click()
+
+    page.wait_for_function("window.firstClose && window.savedForms.length")
+    assert page.evaluate("window.savedForms") == [["first", "Saved first form"]]
+    expect(title).to_have_value("Unsaved second form")
+    page.evaluate("""() => {
+        document.getElementById("row-edit-dialog").addEventListener(
+            "close", () => { window.secondClose = true; }, {once: true}
+        );
+    }""")
+    dialog.get_by_role("button", name="Cancel").click()
+    page.wait_for_function("window.secondClose")
+    expect(dialog).to_be_hidden()
+    assert page.evaluate("window.savedForms") == [["first", "Saved first form"]]
 
 
 @pytest.mark.playwright

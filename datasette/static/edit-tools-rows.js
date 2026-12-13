@@ -3536,6 +3536,7 @@ function createRowEditDialogState(modal, dialog, manager) {
     copyTemplateResetTimer: null,
     m2mEditors: [],
     loadId: 0,
+    closeCleanupPending: false,
     // Set when the dialog opens, see rowDialogContextFromPage()
     context: null,
     manager: manager,
@@ -3746,37 +3747,47 @@ function bindRowEditDialogCloseEvents(modal, dialog) {
   };
 
   dialog.addEventListener("close", function () {
-    var state = rowEditDialogState;
-    var shouldReloadOnClose = state.shouldReloadOnClose;
-    var redirectOnCloseUrl = state.redirectOnCloseUrl;
-    var onSaved = state.insertOptions.onSaved;
-    var savedResult = state.insertSavedResult;
-    state.insertSavedResult = null;
-    state.loadId += 1;
-    state.bulkInsertLiveValidationError = null;
-    state.shouldReloadOnClose = false;
-    state.redirectOnCloseUrl = null;
-    clearTimeout(state.copyTemplateResetTimer);
-    state.copyTemplateResetTimer = null;
-    setBulkInsertCopyButtonReady(state);
-    resetBulkInsertPreview(state);
-    clearRowEditDialogError(state);
-    state.hasLoaded = false;
-    destroyRowEditFields(state);
-    setRowEditDialogLoading(state, false);
-    setRowEditDialogSaving(state, false);
-    if (savedResult && onSaved) {
-      // Wait for close cleanup before calling a plugin that could reopen
-      // the same dialog. Treat a callback failure separately from a write.
-      Promise.resolve()
-        .then(function () {
-          return onSaved(savedResult);
-        })
-        .catch(console.error);
-    } else if (shouldReloadOnClose) {
-      state.context.reloadAfterClose(redirectOnCloseUrl);
-    }
+    finishRowEditDialogClose(rowEditDialogState);
   });
+}
+
+function finishRowEditDialogClose(state) {
+  // Native close events are queued. If the dialog is reopened first, finish
+  // closing its previous form before replacing its state.
+  if (state.dialog.open || !state.closeCleanupPending) {
+    return;
+  }
+  state.closeCleanupPending = false;
+  var context = state.context;
+  var shouldReloadOnClose = state.shouldReloadOnClose;
+  var redirectOnCloseUrl = state.redirectOnCloseUrl;
+  var onSaved = state.insertOptions.onSaved;
+  var savedResult = state.insertSavedResult;
+  state.insertSavedResult = null;
+  state.loadId += 1;
+  state.bulkInsertLiveValidationError = null;
+  state.shouldReloadOnClose = false;
+  state.redirectOnCloseUrl = null;
+  clearTimeout(state.copyTemplateResetTimer);
+  state.copyTemplateResetTimer = null;
+  setBulkInsertCopyButtonReady(state);
+  resetBulkInsertPreview(state);
+  clearRowEditDialogError(state);
+  state.hasLoaded = false;
+  destroyRowEditFields(state);
+  setRowEditDialogLoading(state, false);
+  setRowEditDialogSaving(state, false);
+  if (savedResult && onSaved) {
+    // Wait for close cleanup before calling a plugin that could reopen
+    // the same dialog. Treat a callback failure separately from a write.
+    Promise.resolve()
+      .then(function () {
+        return onSaved(savedResult);
+      })
+      .catch(console.error);
+  } else if (shouldReloadOnClose) {
+    context.reloadAfterClose(redirectOnCloseUrl);
+  }
 }
 
 async function openRowEditDialog(button, manager) {
@@ -3790,6 +3801,7 @@ async function openRowEditDialog(button, manager) {
     return;
   }
 
+  finishRowEditDialogClose(state);
   state.context = context;
   state.manager = context.manager;
   state.mode = "edit";
@@ -3828,6 +3840,7 @@ async function openRowEditDialog(button, manager) {
   state.insertedAnother = false;
   syncRowEditInsertModeUi(state);
 
+  state.closeCleanupPending = true;
   state.modal.show({ returnFocusTo: context.returnFocusTo });
   state.cancelButton.focus();
 
@@ -3868,6 +3881,7 @@ async function openRowInsertDialog(button, manager, options) {
     return;
   }
 
+  finishRowEditDialogClose(state);
   state.context = context;
   state.manager = context.manager;
   state.mode = "insert";
@@ -3908,6 +3922,7 @@ async function openRowInsertDialog(button, manager, options) {
   state.insertedAnother = false;
   syncRowEditInsertModeUi(state);
 
+  state.closeCleanupPending = true;
   state.modal.show({ returnFocusTo: context.returnFocusTo });
   if (options.formUrl) {
     state.cancelButton.focus();

@@ -13,6 +13,8 @@ IMPORTANT: These hooks return PermissionSQL objects that are combined using SQL
 UNION/INTERSECT operations. The order of evaluation is:
   - restriction_sql fields are INTERSECTed (all must match)
   - Regular sql fields are UNIONed and evaluated with cascading priority
+  - Resources that are private to their owner are then removed, unless the
+    actor owns them or a share=True rule allows them (the privacy gate)
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ from .defaults import (
     default_allow_sql_check as default_allow_sql_check,
 )
 from .defaults import (
-    default_query_permissions_sql as default_query_permissions_sql,
+    owner_permissions_sql as owner_permissions_sql,
 )
 from .restrictions import (
     ActorRestrictions as ActorRestrictions,

@@ -1189,6 +1189,28 @@ rules by returning :class:`~datasette.permissions.PermissionSQL` objects from th
 configuration ``allow`` blocks and actor restrictions to determine the final
 result for each check.
 
+.. _authentication_ownership:
+
+Owners and private resources
+============================
+
+Some kinds of resource have an **owner**, and can be made **private to their owner**. :ref:`Stored queries <stored_queries>` are the example in Datasette itself, and plugins can define others.
+
+Two rules apply to these resources, on top of everything described above:
+
+- The owner of a resource is always allowed to perform the actions that the resource type reserves for owners. The owner of a stored query can always view, update and delete it.
+- A resource that is private to its owner can only be reached by that owner, or by an actor it has been **shared** with. No other permission reaches it: not an ``allow`` block or ``permissions`` block in the configuration, not the default permissions and not the :ref:`root user <authentication_root>`.
+
+Sharing is provided by plugins. A plugin can record that a private resource has been shared with a person, a group or a project, and Datasette will then let those actors through for the actions that were shared. Without such a plugin a private resource is visible to its owner alone.
+
+A resource that is not private follows the ordinary rules. To open a stored query to everyone who can view queries, its owner makes it not private.
+
+:ref:`API token restrictions <authentication_cli_create_token_restrict>` apply after all of this, so a restricted token can never use a share to reach something outside its restrictions.
+
+This "private to its owner" is a different thing from the padlock shown next to databases, tables and queries, which marks anything an anonymous visitor would not be able to see. A resource that is private to its owner always gets the padlock, unless it has been shared with anonymous visitors.
+
+Plugin authors should read :ref:`plugin_resource_ownership`.
+
 .. _authentication_actor_matches_allow:
 
 actor_matches_allow()
@@ -1217,7 +1239,7 @@ The debug tool at ``/-/permissions`` is available to any actor with the ``permis
 The permission debug tools answer four different questions:
 
 Why was this decision allowed or denied?
-    Use :ref:`PermissionCheckView`. It shows every matching rule, identifies the winning specificity level, applies actor restrictions and evaluates any required actions.
+    Use :ref:`PermissionCheckView`. It shows every matching rule, identifies the winning specificity level, applies the :ref:`privacy gate <authentication_ownership>` and actor restrictions and evaluates any required actions.
 
 Which resources can the current actor access?
     Use :ref:`AllowedResourcesView` to view an access map for a selected action.
@@ -1245,6 +1267,8 @@ Pass ``?action=view-table`` (or another action) to select the action. Optional `
 
 This endpoint is publicly accessible to help users understand their own permissions. The potentially sensitive ``reason`` field is only shown to users with the ``permissions-debug`` permission - it shows the plugins and explanatory reasons that were responsible for each decision.
 
+A listed resource that is :ref:`private to its owner <authentication_ownership>` has ``"owner_private": true``. The actor can see it because they own it or it was shared with them. Users with ``permissions-debug`` also get its ``owner_id``.
+
 .. _PermissionRulesView:
 
 Permission rules view
@@ -1255,6 +1279,8 @@ The ``/-/rules`` endpoint displays all permission rules (both allow and deny) fo
 This endpoint provides an interactive HTML form interface. Add ``.json`` to the URL path (e.g. ``/-/rules.json?action=view-table``) to get the raw JSON response instead.
 
 Pass ``?action=`` as a query parameter to specify which action to check. The ``?_size=`` and ``?_page=`` pagination parameters work the same as on ``/-/allowed``.
+
+Each rule has a ``share`` value, which is true for a rule that also lets the actor reach a resource that is :ref:`private to its owner <authentication_ownership>`. The rule that allows owners to act on their own resources is listed with the reason ``owner``.
 
 This endpoint requires the ``permissions-debug`` permission.
 
@@ -1268,6 +1294,7 @@ The ``/-/check`` endpoint evaluates and explains a single actor, action and reso
 * Every matching allow and deny rule, with its source and reason.
 * The winning resource, parent or global scope.
 * Rules ignored because a more specific rule matched, or because a deny won at the same scope.
+* The :ref:`privacy gate <authentication_ownership>`, for a resource that has an owner: whether it is private, whether the actor owns it, and the reason given by any share that let the actor through. A denial here reads "Private, not owner, no share".
 * Actor restriction allowlists that included or excluded the resource.
 * Additional actions required by the requested action.
 * An explicit default-deny explanation when no rule matched.

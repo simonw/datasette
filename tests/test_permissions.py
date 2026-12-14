@@ -2091,3 +2091,61 @@ async def test_databases_json_respects_view_database(tmp_path_factory):
         assert root_names == {"public", "private"}
     finally:
         ds.close()
+
+
+@pytest.mark.asyncio
+async def test_explain_agrees_when_restrictions_have_no_row_in_common():
+    # Restrictions are combined with INTERSECT, so a parent row from one and
+    # a child row from another deny the resource even though each covers it
+    from datasette import hookimpl
+    from datasette.permissions import PermissionSQL
+    from datasette.resources import TableResource
+    from datasette.utils.actions_sql import explain_permission_for_resource
+
+    class TwoRestrictions:
+        @hookimpl
+        def permission_resources_sql(self, datasette, actor, action):
+            if action == "view-table" and actor and actor.get("id") == "narrow":
+                return [
+                    PermissionSQL(
+                        restriction_sql="SELECT 'two_restrictions' AS parent, NULL AS child"
+                    ),
+                    PermissionSQL(
+                        restriction_sql="SELECT 'two_restrictions' AS parent, 'T' AS child"
+                    ),
+                ]
+
+    ds = Datasette()
+    await ds.invoke_startup()
+    db = ds.add_memory_database("two_restrictions")
+    await db.execute_write("create table t (id integer primary key)")
+    await ds._refresh_schemas()
+    ds.pm.register(TwoRestrictions(), name="two_restrictions")
+    try:
+        for actor, expected in (({"id": "narrow"}, False), ({"id": "other"}, True)):
+            assert (
+                await ds.allowed(
+                    action="view-table",
+                    resource=TableResource("two_restrictions", "t"),
+                    actor=actor,
+                )
+                is expected
+            )
+            explanation = await explain_permission_for_resource(
+                datasette=ds,
+                actor=actor,
+                action="view-table",
+                parent="two_restrictions",
+                child="t",
+            )
+            assert explanation["allowed"] is expected
+            assert explanation["restriction_allowed"] is expected
+            if actor["id"] == "narrow":
+                # Each restriction covers the table on its own
+                assert [r["allowed"] for r in explanation["restrictions"]] == [
+                    True,
+                    True,
+                ]
+                assert "no row in common" in explanation["summary"]
+    finally:
+        ds.pm.unregister(name="two_restrictions")

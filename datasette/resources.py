@@ -46,6 +46,7 @@ class QueryResource(Resource):
 
     name = "query"
     parent_class = DatabaseResource
+    share_action = "update-query"
 
     def __init__(self, database: str, query: str):
         super().__init__(parent=database, child=query)
@@ -56,4 +57,11 @@ class QueryResource(Resource):
             SELECT q.database_name AS parent, q.name AS child
             FROM queries q
             JOIN catalog_databases cd ON cd.database_name = q.database_name
+        """
+
+    @classmethod
+    async def ownership_sql(cls, datasette) -> str:
+        return """
+            SELECT database_name AS parent, name AS child, owner_id, is_private
+            FROM queries
         """

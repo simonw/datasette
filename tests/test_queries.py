@@ -1519,7 +1519,7 @@ async def test_create_query_ui_and_arbitrary_sql_save_link():
     )
     assert "disabled> Writable</label>" not in create_response.text
     assert (
-        "Queries marked private can only be seen by you, their creator."
+        "Private queries can only be seen by you and by anyone you share them with."
         in create_response.text
     )
     assert create_response.text.index(

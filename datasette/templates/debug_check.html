@@ -110,7 +110,7 @@
 {% set current_tab = "check" %}
 {% include "_permissions_debug_tabs.html" %}
 
-<p>Test an actor, action and resource. The result explains which rules matched, which specificity level won, and whether actor restrictions or required actions changed the verdict.</p>
+<p>Test an actor, action and resource. The result explains which rules matched, which specificity level won, and whether the privacy gate, actor restrictions or required actions changed the verdict.</p>
 
 <div class="permission-form">
     <form id="check-form" method="get" action="{{ urls.path('-/check') }}">
@@ -165,6 +165,11 @@
     <section class="explanation-section">
         <h3>Matching rules</h3>
         <div id="matching-rules"></div>
+    </section>
+
+    <section class="explanation-section" id="privacy-section">
+        <h3>Privacy gate</h3>
+        <div id="privacy-results"></div>
     </section>
 
     <section class="explanation-section" id="restrictions-section">
@@ -235,6 +240,7 @@ function displayResult(data) {
     document.getElementById('result-action').textContent = data.action;
     document.getElementById('result-resource').textContent = data.resource.path;
     displayRules(data.explanation);
+    displayPrivacy(data.explanation.privacy);
     displayRestrictions(data.explanation.restrictions);
     displayRequirements(data.explanation.required_actions);
     document.getElementById('raw-json').textContent = JSON.stringify(data, null, 2);
@@ -255,11 +261,25 @@ function displayRules(explanation) {
         html += `<td data-label="Effect"><span class="effect-badge effect-${rule.effect}">${rule.effect.toUpperCase()}</span></td>`;
         html += `<td data-label="Scope">${escapeHtml(rule.scope)}</td>`;
         html += `<td data-label="Source"><code>${escapeHtml(rule.source || 'unknown')}</code></td>`;
-        html += `<td data-label="Reason">${escapeHtml(rule.reason || 'No reason supplied')}</td>`;
+        html += `<td data-label="Reason">${escapeHtml(rule.reason || 'No reason supplied')}${rule.share ? ' <span class="rule-status">Share</span>' : ''}</td>`;
         html += `<td data-label="Role in decision">${status}</td>`;
         html += '</tr>';
     }
     container.innerHTML = html + '</tbody></table>';
+}
+
+function displayPrivacy(privacy) {
+    const section = document.getElementById('privacy-section');
+    const container = document.getElementById('privacy-results');
+    section.style.display = privacy ? 'block' : 'none';
+    if (!privacy) {
+        container.innerHTML = '';
+        return;
+    }
+    const className = privacy.allowed ? 'requirement-allowed' : 'requirement-denied';
+    const verdict = privacy.allowed ? 'OPEN ✓' : 'CLOSED ✗';
+    const owner = privacy.owner_id === null ? 'No owner' : `Owner: <code>${escapeHtml(String(privacy.owner_id))}</code>`;
+    container.innerHTML = `<p class="${className}"><strong>${verdict}</strong> ${escapeHtml(privacy.reason)}</p><p>${owner}</p>`;
 }
 
 function displayRestrictions(restrictions) {
@@ -295,6 +315,7 @@ function displayError(data) {
     document.getElementById('result-action').textContent = '—';
     document.getElementById('result-resource').textContent = '—';
     document.getElementById('matching-rules').innerHTML = '';
+    document.getElementById('privacy-section').style.display = 'none';
     document.getElementById('restrictions-section').style.display = 'none';
     document.getElementById('requirements-section').style.display = 'none';
     document.getElementById('raw-json').textContent = JSON.stringify(data, null, 2);

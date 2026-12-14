@@ -142,17 +142,20 @@ def register_actions():
             abbr="vq",
             description="View named query results",
             resource_class=QueryResource,
+            owner_allowed=True,
         ),
         Action(
             name="update-query",
             abbr="uq",
             description="Update stored queries",
             resource_class=QueryResource,
+            owner_allowed=True,
         ),
         Action(
             name="delete-query",
             abbr="dq",
             description="Delete stored queries",
             resource_class=QueryResource,
+            owner_allowed=True,
         ),
     )

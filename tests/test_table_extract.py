@@ -764,10 +764,25 @@ async def test_extract_rolls_back_unmatched_values(ds_extract, schema, existing)
     assert list(db.conn.iterdump()) == before
     assert await ds_extract.get_label_column("data", "people") is None
     assert not getattr(ds_extract, "_tracked_events", [])
-    assert not await ds_extract.get_database("data").execute_write_fn(
-        lambda conn: conn.execute(
-            "select name from sqlite_temp_master where name like 'extract_%'"
-        ).fetchall()
+
+
+@pytest.mark.parametrize("pk", [None, "common_name"])
+async def test_extract_without_copying_source_to_temp(ds_extract, pk):
+    db = ds_extract.get_database("data")
+    statements = []
+    await db.execute_write_fn(lambda conn: conn.set_trace_callback(statements.append))
+    try:
+        response = await _extract(
+            ds_extract,
+            {"columns": ["common_name", "latin_name"], "table": "species", "pk": pk},
+        )
+    finally:
+        await db.execute_write_fn(lambda conn: conn.set_trace_callback(None))
+    assert response.status_code == 200, response.text
+    creates = [sql.lower() for sql in statements if sql.lower().startswith("create")]
+    assert any("species" in sql for sql in creates)
+    assert not any(
+        "create temp" in sql or "create table temp." in sql for sql in creates
     )
 
 
@@ -851,6 +866,8 @@ async def test_extract_keeps_sparse_rowids_and_mixed_values(ds_extract):
 async def test_extract_needs_accessible_rowid(ds_extract, schema, reason):
     db = _db(ds_extract)
     db.conn.executescript(f"drop table trees; create table trees {schema};")
+    if reason == "WITHOUT ROWID":
+        db.conn.executescript("insert into trees values ('t1', 'Oak');")
     before = list(db.conn.iterdump())
     response = await _extract(ds_extract, {"columns": ["name"]})
     assert response.status_code == 400
@@ -885,6 +902,34 @@ async def test_extract_destination_changed_after_preview(ds_extract, existing):
     assert list(db.conn.iterdump()) == before
     assert await ds_extract.get_label_column("data", "people") is None
     assert not getattr(ds_extract, "_tracked_events", [])
+
+
+@pytest.mark.parametrize("abort", [False, True])
+async def test_extract_destination_insert_trigger(ds_extract, abort):
+    db = _db(ds_extract)
+    db.execute("create table audit (name text)")
+    reject = "select raise(abort, 'keeper rejected');" if abort else ""
+    db.execute(
+        "create trigger log_keeper after insert on keepers begin "
+        f"insert into audit values (new.name); {reject} end"
+    )
+    before = list(db.conn.iterdump())
+    body = {
+        "columns": ["caretaker"],
+        "table": "keepers",
+        "rename": {"caretaker": "name"},
+    }
+    preview = await _extract(ds_extract, body, confirm=False)
+    assert preview.json()["can_extract"]
+    assert list(db.conn.iterdump()) == before
+    response = await _extract(ds_extract, body)
+    if abort:
+        assert response.status_code == 400
+        assert "keeper rejected" in response.text
+        assert list(db.conn.iterdump()) == before
+    else:
+        assert response.status_code == 200, response.text
+        assert list(db["audit"].rows) == [{"name": "Private"}]
 
 
 async def test_extract_into_existing_table(ds_extract):

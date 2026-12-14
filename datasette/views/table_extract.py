@@ -13,8 +13,6 @@ GET lists the existing tables that columns could be extracted into.
 
 import json
 import logging
-import secrets
-from contextlib import contextmanager
 
 import sqlite_utils
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
@@ -413,10 +411,8 @@ def _working_views(conn):
     return views
 
 
-@contextmanager
-def _preserve_source_rows(conn, table_name, plan):
-    """Check that joining the two tables reconstructs every original row."""
-    table = _q(table_name)
+def _extraction_verifier(conn, table_name, plan):
+    """Prepare a before_swap callback while we can still check the source rowid."""
     fk = plan["fk_column"]
     pk = plan.get("extracted_pk", LOOKUP_PK)
     extracted = {c["name"]: c["new_name"] for c in plan["columns"]}
@@ -432,62 +428,61 @@ def _preserve_source_rows(conn, table_name, plan):
             "Cannot verify extraction because all rowid aliases are in use"
         )
     try:
-        conn.execute(f"select src.{rowid} from {table} as src limit 0")
+        conn.execute(f"select src.{rowid} from {_q(table_name)} as src limit 0")
     except sqlite3.OperationalError as e:
         if "no such column" not in str(e):
             raise
         raise ValueError("Cannot extract columns from a WITHOUT ROWID table") from e
 
-    # Keep the copy inside SQLite so it can spill to disk. Unary + removes
-    # affinity, preventing the copy itself from converting the values.
-    snapshot = "temp.extract_" + secrets.token_hex(8)
-    saved = {name: f"c{i}" for i, name in enumerate(names)}
-    fields = ", ".join(f"+src.{_q(name)} as {col}" for name, col in saved.items())
-    conn.execute(
-        f"create table {snapshot} as select src.{rowid} as r, {fields} from {table} as src"
-    )
-    yield
-
     # INSERT OR IGNORE can silently discard values. Even if every foreign
     # key resolves, a collation or a change of affinity can lose information.
-    # IS handles NULLs, BINARY checks exact text and typeof distinguishes
-    # integers from equal-valued reals. Compare retained columns too.
-    original = [f"old.{col}" for col in saved.values()]
+    # Compare retained columns too, since they go through the same rebuild.
+    original = [f"old.{_q(name)}" for name in names]
     actual = [f"dest.{_q(name)}" for name in extracted.values()]
     actual.extend(f"src.{_q(name)}" for name in retained)
     if "extracted_pk" in plan:
         key = next(name for name, new_name in extracted.items() if new_name == pk)
-        original.append(f"old.{saved[key]}")
+        original.append(f"old.{_q(key)}")
         actual.append(f"src.{_q(fk)}")
-    all_null = " and ".join(f"old.{saved[name]} is null" for name in extracted)
-    values = ", ".join(f"+{column} collate binary" for column in actual)
-    old_types = ", ".join(f"typeof({column})" for column in original)
-    new_types = ", ".join(f"typeof({column})" for column in actual)
-    mismatch = conn.execute(
-        f"select 1 from {snapshot} as old "
-        f"left join {table} as src on src.{rowid} = old.r "
-        f"left join {_q(plan['table'])} as dest on dest.{_q(pk)} = +src.{_q(fk)} "
-        f"where src.{rowid} is null "
-        f"or (src.{_q(fk)} is null) != ({all_null}) "
-        f"or ({', '.join(original)}) is not ({values}) "
-        f"or ({old_types}) is not ({new_types}) limit 1"
-    ).fetchone()
-    if (
-        mismatch
-        or conn.execute(
-            f"select (select count(*) from {snapshot}) != (select count(*) from {table})"
-        ).fetchone()[0]
-    ):
-        raise ValueError(
-            f"Extraction would lose or change values in {table_name}. "
-            "Check the column types, collations and destination constraints. "
-            "No changes were made."
-        )
-    # On error the surrounding transaction rolls back the CREATE as well.
-    conn.execute(f"drop table {snapshot}")
+    all_null = " and ".join(f"old.{_q(name)} is null" for name in extracted)
+
+    def values(columns):
+        # Unary + removes affinity and BINARY compares text exactly.
+        return ", ".join(f"+{column} collate binary" for column in columns)
+
+    def types(columns):
+        # SQLite considers an integer and an equal-valued real identical.
+        return ", ".join(f"typeof({column})" for column in columns)
+
+    def before_swap(source, replacement):
+        # Both tables still exist. Join the replacement to the lookup
+        # table and compare the result directly with the original rows.
+        mismatch = conn.execute(
+            f"select 1 from {_q(source)} as old "
+            f"left join {_q(replacement)} as src on src.{rowid} = old.{rowid} "
+            f"left join {_q(plan['table'])} as dest on dest.{_q(pk)} = +src.{_q(fk)} "
+            f"where src.{rowid} is null "
+            f"or (src.{_q(fk)} is null) != ({all_null}) "
+            f"or ({values(original)}) is not ({values(actual)}) "
+            f"or ({types(original)}) is not ({types(actual)}) limit 1"
+        ).fetchone()
+        if (
+            mismatch
+            or conn.execute(
+                f"select (select count(*) from {_q(source)}) != "
+                f"(select count(*) from {_q(replacement)})"
+            ).fetchone()[0]
+        ):
+            raise ValueError(
+                f"Extraction would lose or change values in {source}. "
+                "Check the column types, collations and destination constraints. "
+                "No changes were made."
+            )
+
+    return before_swap
 
 
-def _extract_with_pk(conn, table_name, plan, pk):
+def _extract_with_pk(conn, table_name, plan, pk, before_swap):
     """Keep the original key values. Runs inside execute_write_fn's transaction."""
     db = sqlite_utils.Database(conn)
     source = db[table_name]
@@ -534,6 +529,7 @@ def _extract_with_pk(conn, table_name, plan, pk):
         drop=set(names) - {pk},
         rename={pk: fk} if fk != pk else None,
         add_foreign_keys=[(pk, table, destination_pk)],
+        before_swap=before_swap,
     )
     _index_foreign_key_columns(conn, table_name, [fk])
 
@@ -775,20 +771,23 @@ class TableExtractView(BaseView):
                 if plan["table_exists"]
                 else None
             )
-            with _preserve_source_rows(conn, table_name, plan):
-                if extract_request.pk is not None:
-                    _extract_with_pk(conn, table_name, plan, extract_request.pk)
-                else:
-                    sqlite_utils.Database(conn)[table_name].extract(
-                        [column["name"] for column in plan["columns"]],
-                        table=plan["table"],
-                        fk_column=plan["fk_column"],
-                        rename={
-                            column["name"]: column["new_name"]
-                            for column in plan["columns"]
-                            if column["new_name"] != column["name"]
-                        },
-                    )
+            before_swap = _extraction_verifier(conn, table_name, plan)
+            if extract_request.pk is not None:
+                _extract_with_pk(
+                    conn, table_name, plan, extract_request.pk, before_swap
+                )
+            else:
+                sqlite_utils.Database(conn)[table_name].extract(
+                    [column["name"] for column in plan["columns"]],
+                    table=plan["table"],
+                    fk_column=plan["fk_column"],
+                    rename={
+                        column["name"]: column["new_name"]
+                        for column in plan["columns"]
+                        if column["new_name"] != column["name"]
+                    },
+                    before_swap=before_swap,
+                )
             if indexes_before is not None:
                 # sqlite-utils adds a unique index named for the columns,
                 # unless one of that name is there. The table already has

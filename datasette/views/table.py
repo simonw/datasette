@@ -32,7 +32,6 @@ from datasette.utils import (
     CustomJSONEncoder,
     InvalidSql,
     WriteJsonValueError,
-    add_cors_headers,
     await_me_maybe,
     compound_keys_after_sql,
     compound_keys_at_or_before_sql,
@@ -268,9 +267,13 @@ class TableContext(Context):
 
 
 LINK_WITH_LABEL = (
-    '<a href="{base_url}{database}/{table}/{link_id}">{label}</a>&nbsp;<em>{id}</em>'
+    '<a class="fk-item" href="{base_url}{database}/{table}/{link_id}" '
+    'title="{label}">{label}</a>&nbsp;<em>{id}</em>'
 )
-LINK_WITH_VALUE = '<a href="{base_url}{database}/{table}/{link_id}">{id}</a>'
+LINK_WITH_VALUE = (
+    '<a class="fk-item" href="{base_url}{database}/{table}/{link_id}" '
+    'title="{id_text}">{id}</a>'
+)
 
 
 class Row:
@@ -404,8 +407,7 @@ def _redirect(datasette, request, path, forward_querystring=True):
         path = f"{path}?{request.query_string}"
     r = Response.redirect(path)
     r.headers["Link"] = f"<{path}>; rel=preload"
-    if datasette.cors:
-        add_cors_headers(r.headers)
+    datasette.add_cors_headers(request, r.headers)
     return r
 
 
@@ -990,16 +992,17 @@ async def display_columns_and_rows(
                     foreign_key_links.get(column) or column_to_foreign_key_table[column]
                 )
                 link_template = LINK_WITH_LABEL if (label != value) else LINK_WITH_VALUE
+                id_text = str(markupsafe.escape(key_value_display(value)))
                 display_value = markupsafe.Markup(
                     link_template.format(
                         database=tilde_encode(database_name),
                         base_url=base_url,
                         table=tilde_encode(other_table),
                         link_id=encode_key_value(value, column in typed_foreign_keys),
+                        id_text=id_text,
                         # A reference to an empty string primary key still
                         # needs something to click on
-                        id=str(markupsafe.escape(key_value_display(value)))
-                        or '<em class="row-link-empty">empty</em>',
+                        id=id_text or '<em class="row-link-empty">empty</em>',
                         label=str(markupsafe.escape(label)) or "-",
                     )
                 )
@@ -2393,8 +2396,7 @@ async def table_view(datasette, request):
         response = await table_view_traced(datasette, request)
 
     # CORS
-    if datasette.cors:
-        add_cors_headers(response.headers)
+    datasette.add_cors_headers(request, response.headers)
 
     # Cache TTL header
     ttl = request.args.get("_ttl", None)
@@ -2419,7 +2421,7 @@ async def table_view(datasette, request):
             response.headers["Cache-Control"] = ttl_header
 
     # Referrer policy
-    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Referrer-Policy"] = "same-origin"
 
     return response
 

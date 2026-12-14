@@ -76,11 +76,10 @@ def test_insert_row_flow_uses_custom_column_field(page, datasette_server):
     assert dialog.locator(".row-edit-fields").is_hidden()
     assert dialog.locator(".row-edit-bulk").is_visible()
     assert dialog.locator(".row-edit-save").inner_text() == "Preview rows"
-    assert (
-        dialog.locator(".row-edit-bulk-note").inner_text()
-        == "Paste TSV, CSV, or JSON. You can also open a file or drop it onto this textarea"
+    assert dialog.locator(".row-edit-bulk-note").inner_text() == (
+        "Paste TSV, CSV, or JSON"
     )
-    assert dialog.locator(".row-edit-bulk-open-file").inner_text() == "open a file"
+    assert dialog.locator(".row-edit-bulk-open-file").inner_text() == "Open a file"
     assert (
         dialog.locator(".row-edit-bulk-editor").evaluate(
             """node => Array.from(node.children)
@@ -90,8 +89,13 @@ def test_insert_row_flow_uses_custom_column_field(page, datasette_server):
         )
         == (
             "row-edit-bulk-note row-edit-input row-edit-bulk-textarea "
-            "row-edit-bulk-actions"
+            "data-drop-zone row-edit-bulk-drop-zone row-edit-bulk-actions"
         )
+    )
+    assert dialog.locator(".row-edit-bulk-drop-zone").inner_text() == (
+        "Drop a CSV, TSV or JSON file here\nOpen a file\n\n"
+        "Tip: you can also drop a file anywhere on the table page to open "
+        "this dialog with it already loaded."
     )
     copy_template = dialog.locator(".row-edit-copy-template")
     assert copy_template.inner_text() == "Copy spreadsheet template"
@@ -199,6 +203,88 @@ def test_insert_row_flow_uses_custom_column_field(page, datasette_server):
 
 
 @pytest.mark.playwright
+def test_insert_and_add_another(page, datasette_server):
+    page.goto(f"{datasette_server}data/projects")
+    page.locator('button[data-table-action="insert-row"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    dialog.wait_for()
+    add_another = dialog.locator(".row-edit-save-add-another")
+    add_another.wait_for()
+    assert add_another.inner_text() == "Insert and add another"
+    assert dialog.locator(".row-edit-cancel").inner_text() == "Cancel"
+
+    # Not offered when inserting multiple rows
+    dialog.locator(".row-edit-bulk-insert").click()
+    assert add_another.is_hidden()
+    dialog.locator(".row-edit-single-insert").click()
+    assert add_another.is_visible()
+
+    title = dialog.locator('input[name="title"]')
+    title.fill("First of several")
+    add_another.click()
+
+    # The dialog stays open, says what was inserted and clears the fields
+    summary = dialog.locator(".row-edit-summary")
+    summary.wait_for()
+    assert summary.inner_text() == "Inserted row 2 (First of several)."
+    assert dialog.evaluate("node => node.open")
+    assert title.input_value() == ""
+    assert title.evaluate("node => node === document.activeElement")
+    assert dialog.locator(".row-edit-cancel").inner_text() == "Close"
+    assert add_another.inner_text() == "Insert and add another"
+    # The new row is already in the table behind the dialog
+    assert "First of several" in page.locator('tr[data-row="2"]').inner_text()
+
+    # Enter in a field still means "Insert row", which closes the dialog
+    title.fill("Second of several")
+    title.press("Enter")
+    page.locator(".row-mutation-status", has_text="Inserted row 3").wait_for()
+    assert not dialog.evaluate("node => node.open")
+    assert "Second of several" in page.locator('tr[data-row="3"]').inner_text()
+
+    assert project_row(datasette_server, 2)["title"] == "First of several"
+    assert project_row(datasette_server, 3)["title"] == "Second of several"
+
+    # Opening the dialog again starts afresh
+    page.locator('button[data-table-action="insert-row"]').click()
+    dialog.locator('input[name="title"]').wait_for()
+    assert dialog.locator(".row-edit-summary").is_hidden()
+    assert dialog.locator(".row-edit-cancel").inner_text() == "Cancel"
+
+
+@pytest.mark.playwright
+def test_insert_and_add_another_mobile_footer(page, datasette_server):
+    page.set_viewport_size({"width": 390, "height": 844})
+    # Measure the buttons after the dialog stops moving, not during its
+    # slide-in animation, where each measurement catches a different frame
+    page.emulate_media(reduced_motion="reduce")
+    page.goto(f"{datasette_server}data/projects")
+    page.locator('button[data-table-action="insert-row"]').click()
+    dialog = page.locator("#row-edit-dialog")
+    dialog.locator('input[name="title"]').wait_for()
+    # The dialog scales up as it opens, which moves its buttons
+    dialog.evaluate("""node => Promise.all(
+            node.getAnimations({ subtree: true }).map(animation => animation.finished)
+        )""")
+
+    def box(selector):
+        return dialog.locator(selector).bounding_box()
+
+    add_another = box(".row-edit-save-add-another")
+    save = box(".row-edit-save")
+    cancel = box(".row-edit-cancel")
+    link = box(".row-edit-bulk-insert")
+    # Both insert buttons on one line, each on a single line of text
+    assert add_another["y"] == pytest.approx(save["y"], abs=2)
+    assert add_another["x"] < save["x"]
+    assert add_another["height"] < 50
+    # The mode link and Cancel on the line below
+    assert cancel["y"] > save["y"] + save["height"]
+    assert link["y"] > save["y"] + save["height"]
+    assert link["x"] < cancel["x"]
+
+
+@pytest.mark.playwright
 def test_edit_row_flow_validates_json_and_saves_changes(page, datasette_server):
     page.goto(f"{datasette_server}data/projects")
     page.locator('tr[data-row="1"] button[data-row-action="edit"]').click()
@@ -207,6 +293,7 @@ def test_edit_row_flow_validates_json_and_saves_changes(page, datasette_server):
     dialog.wait_for()
     assert dialog.locator(".row-edit-bulk-insert").is_hidden()
     assert dialog.locator(".row-edit-single-insert").is_hidden()
+    assert dialog.locator(".row-edit-save-add-another").is_hidden()
     assert dialog.locator(".row-edit-bulk").is_hidden()
     title = dialog.locator('input[name="title"]')
     title.wait_for()

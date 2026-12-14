@@ -16,7 +16,6 @@ from datasette.resources import DatabaseResource, QueryResource
 from datasette.stored_queries import StoredQuery, stored_query_to_dict
 from datasette.utils import (
     InvalidSql,
-    add_cors_headers,
     await_me_maybe,
     call_with_supported_arguments,
     error_body,
@@ -37,6 +36,7 @@ from datasette.utils.asgi import (
     NotFound,
     Response,
     etag_matches,
+    if_range_matches,
 )
 from datasette.write_sql import QueryWriteRejected
 
@@ -107,8 +107,7 @@ class DatabaseView(View):
                 redirect_url += "." + request.url_vars["format"]
             redirect_url += "?" + request.query_string
             response = Response.redirect(redirect_url)
-            if datasette.cors:
-                add_cors_headers(response.headers)
+            datasette.add_cors_headers(request, response.headers)
             return response
 
         if format_ not in ("html", "json"):
@@ -220,8 +219,7 @@ class DatabaseView(View):
 
         if format_ == "json":
             response = Response.json(json_data)
-            if datasette.cors:
-                add_cors_headers(response.headers)
+            datasette.add_cors_headers(request, response.headers)
             return response
 
         assert format_ == "html"
@@ -581,19 +579,26 @@ async def database_download(request, datasette):
         raise DatasetteError("Cannot download database", status=404)
     filepath = db.path
     headers = {}
-    if datasette.cors:
-        add_cors_headers(headers)
+    datasette.add_cors_headers(request, headers)
+    etag = None
     if db.hash:
         etag = f'"{db.hash}"'
         headers["Etag"] = etag
         # Has user seen this already?
         if etag_matches(request.headers.get("if-none-match"), etag):
             return Response("", status=304, headers=headers)
+    # Only immutable databases can be downloaded, so a client can safely
+    # resume an interrupted download with a Range request
+    headers["Accept-Ranges"] = "bytes"
+    range_header = request.headers.get("range")
+    if not if_range_matches(request.headers.get("if-range"), etag):
+        range_header = None
     return AsgiFileDownload(
         filepath,
         filename=os.path.basename(filepath),
         content_type="application/octet-stream",
         headers=headers,
+        range_header=range_header,
     )
 
 
@@ -624,6 +629,12 @@ class QueryView(View):
             actor=request.actor,
         ):
             raise Forbidden("You do not have permission to view this query")
+
+        # Only stored queries marked as write queries can be executed with POST
+        if not stored_query.is_write:
+            raise Forbidden(
+                "This query is not a write query and cannot be run with POST"
+            )
 
         try:
             await _ensure_stored_query_execution_permissions(
@@ -1158,8 +1169,7 @@ class QueryView(View):
             )
         else:
             raise NotFound(f"Invalid format: {format_}")
-        if datasette.cors:
-            add_cors_headers(r.headers)
+        datasette.add_cors_headers(request, r.headers)
         if stored_query_write and format_ == "html":
             _block_framing(r)
         return r

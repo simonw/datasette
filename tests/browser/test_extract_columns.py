@@ -343,3 +343,20 @@ def test_extract_this_column_from_column_menu(page, datasette_server):
     page.locator('th[data-column="id"] .column-menu-trigger').click()
     expect(page.get_by_role("menuitem", name="Sort descending")).to_be_visible()
     expect(page.get_by_role("menuitem", name="Extract this column")).to_have_count(0)
+
+
+@pytest.mark.playwright
+def test_extract_from_column_chooser(page, datasette_server):
+    from playwright.sync_api import expect
+
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(f"{datasette_server}data/projects")
+    page.locator(".columns-button").click()
+    chooser = page.locator("column-chooser dialog")
+    chooser.get_by_role("button", name="Actions for column score").click()
+    action = chooser.get_by_role("button", name="Extract this column")
+    action.click()
+    dialog = page.locator("#extract-columns-dialog")
+    expect(dialog.locator(".extract-table-name")).to_have_value("score")
+    dialog.locator(".extract-cancel").click()
+    expect(action).to_be_focused()

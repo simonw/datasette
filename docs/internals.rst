@@ -945,8 +945,8 @@ Returns a database object for reading and writing to the private :ref:`internal 
 
 .. _datasette_get_set_metadata:
 
-Getting and setting metadata
-----------------------------
+Getting, setting and deleting metadata
+--------------------------------------
 
 Metadata about the instance, databases, tables and columns is stored in tables in :ref:`internals_internal`. The following methods are the supported API for plugins to read and update that stored metadata.
 
@@ -1066,6 +1066,20 @@ await .set_column_metadata(self, database_name, resource_name, column_name, key,
 Adds a new metadata entry for the specified column.
 Any previous column-level metadata entry with the same ``key`` will be overwritten.
 Internally upserts the value into the  the ``metadata_columns`` table inside the :ref:`internal database <internals_internal>`.
+
+.. _datasette_delete_metadata:
+
+Deleting metadata
+~~~~~~~~~~~~~~~~~
+
+Plugins can use these methods to delete stored metadata.
+
+- ``await datasette.delete_instance_metadata(key=None)``
+- ``await datasette.delete_database_metadata(database_name, key=None)``
+- ``await datasette.delete_resource_metadata(database_name, resource_name, key=None)``
+- ``await datasette.delete_column_metadata(database_name, resource_name, column_name, key=None)``
+
+Pass a ``key`` to delete that entry. Omit ``key`` or pass ``None`` to clear the entries at the specified level. Deleting a missing entry succeeds.
 
 .. _datasette_stored_queries:
 
@@ -1612,6 +1626,31 @@ For example:
         "default_allow_download"
     )
 
+.. _datasette_add_cors_headers:
+
+.add_cors_headers(request, headers)
+-----------------------------------
+
+``request`` - Request
+    The current Request object
+
+``headers`` - dictionary
+    The headers of the response, which this method modifies in place
+
+Adds the :ref:`CORS headers <json_api_cors>` to ``headers`` if Datasette is configured to send them in response to this request. Plugins that return their own JSON responses can use this:
+
+.. code-block:: python
+
+    from datasette import Response
+
+
+    async def my_view(datasette, request):
+        headers = {}
+        datasette.add_cors_headers(request, headers)
+        return Response.json({"ok": True}, headers=headers)
+
+If Datasette was started with ``--cors`` this adds ``Access-Control-Allow-Origin: *`` and the other headers listed in :ref:`json_api_cors`. If the :ref:`cors block <configuration_reference_cors>` of the configuration lists origins, the headers are only added if the request's ``Origin`` header matches one of them, and ``Access-Control-Allow-Origin`` is set to that origin. Otherwise ``headers`` is left unchanged.
+
 .. _datasette_capped_time_limit_ms:
 
 .capped_time_limit_ms(time_limit_ms)
@@ -2013,6 +2052,8 @@ Datasette supervises each registered task:
 - Keeps the task alive.
 - Logs exceptions other than ``asyncio.CancelledError``, with their tracebacks, to the ``datasette.background_tasks`` logger. The exception is recorded on the handle's ``.exception``, and its ``.state`` becomes ``crashed``.
 - Cancels running tasks during shutdown and gives them five seconds to stop. See :ref:`datasette_lifecycle`.
+
+Datasette remembers the 100 most recently finished tasks - those that completed, crashed or were cancelled - so they can be listed by ``/-/tasks``. Older finished tasks are forgotten, so it is safe to register a task for each job in a long-running process. A ``BackgroundTask`` handle that your plugin has kept continues to work after Datasette has forgotten the task, and the name of a forgotten task can be used again.
 
 .. _internals_background_tasks_launch:
 
@@ -3091,7 +3132,7 @@ You can also set the ``DATASETTE_INTERNAL`` environment variable to specify this
 
 Datasette maintains tables called ``catalog_databases``, ``catalog_tables``, ``catalog_views``, ``catalog_columns``, ``catalog_indexes``, ``catalog_foreign_keys`` with details of the attached databases and their schemas. The ``hidden`` column on ``catalog_tables`` is ``1`` for :ref:`hidden tables <DatabaseView_hidden>`. These tables should not be considered a stable API - they may change between Datasette releases.
 
-Metadata is stored in tables ``metadata_instance``, ``metadata_databases``, ``metadata_resources`` and ``metadata_columns``. Plugins can interact with these tables via the :ref:`get_*_metadata() and set_*_metadata() methods <datasette_get_set_metadata>`.
+Metadata is stored in tables ``metadata_instance``, ``metadata_databases``, ``metadata_resources`` and ``metadata_columns``. Plugins can interact with these tables via the :ref:`get_*_metadata(), set_*_metadata() and delete_*_metadata() methods <datasette_get_set_metadata>`.
 
 The internal database is not exposed in the Datasette application by default, which means private data can safely be stored without worry of accidentally leaking information through the default Datasette interface and API. However, other plugins do have full read and write access to the internal database.
 
@@ -3429,7 +3470,7 @@ Checks an actor against an ``"allow"`` block. See :ref:`authentication_actor_mat
 add_cors_headers(headers)
 -------------------------
 
-Plugins that return their own JSON responses can use this to send the same headers as Datasette's ``--cors`` option, listed in :ref:`json_api_cors`.
+This adds the headers that Datasette's ``--cors`` option sends, listed in :ref:`json_api_cors`, including ``Access-Control-Allow-Origin: *``. It does not check whether CORS is enabled, or which origins the :ref:`configuration <configuration_reference_cors>` allows. Plugins that return their own JSON responses should usually call :ref:`datasette.add_cors_headers(request, headers) <datasette_add_cors_headers>` instead, which does both.
 
 .. code-block:: python
 

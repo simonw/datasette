@@ -27,12 +27,17 @@ consumer, a scheduled job runner) register it with
 from __future__ import annotations
 
 import asyncio
+import collections
 import datetime
 import functools
 import logging
 from collections.abc import Awaitable, Callable
 
 logger = logging.getLogger("datasette.background_tasks")
+
+# How many finished (completed, crashed or cancelled) tasks a supervisor
+# remembers, for /-/tasks. Older ones are forgotten.
+FINISHED_TASK_LIMIT = 100
 
 
 def _utcnow_iso() -> str:
@@ -102,22 +107,26 @@ class BackgroundTaskSupervisor:
     :meth:`launch_all` runs, or - if :meth:`launch_all` has already run -
     starts immediately.
 
-    Strong references to every :class:`BackgroundTask` (and its
-    ``asyncio.Task``) are kept for the life of the instance, by design -
-    that's what makes the enrichments-style "fire-and-forget task gets
-    garbage collected mid-flight" bug impossible here. There is currently
-    no pruning of completed/crashed/cancelled tasks, so a plugin that
-    dynamically registers many short-lived tasks over a long process
-    lifetime (a per-job registration pattern, e.g. one task per queued
-    job) will grow this list without bound. That's an accepted v1
-    trade-off in favour of full introspection (``/-/tasks``); revisit
-    with a pruning or capping policy if unbounded growth is reported in
-    practice.
+    Strong references to every :class:`BackgroundTask` that has not
+    finished (and its ``asyncio.Task``) are kept until it does, by design
+    - that's what makes the enrichments-style "fire-and-forget task gets
+    garbage collected mid-flight" bug impossible here.
+
+    A task that has finished - completed, crashed or cancelled - moves to
+    a history of the most recent :data:`FINISHED_TASK_LIMIT` finished
+    tasks, which ``/-/tasks`` still lists. Older ones are forgotten, so a
+    plugin that registers a task per job (one per queued job, say) does
+    not grow this without bound over a long process lifetime. A handle
+    the plugin kept for itself is unaffected. The name of a forgotten
+    task becomes available again.
     """
 
     def __init__(self, datasette):
         self._datasette = datasette
+        # Registered or running, in registration order
         self._tasks: list[BackgroundTask] = []
+        # The most recently finished, oldest first
+        self._finished: collections.deque[BackgroundTask] = collections.deque()
         self._names = set()
         self._launched = False
         self._lock = asyncio.Lock()
@@ -147,6 +156,19 @@ class BackgroundTaskSupervisor:
         except ValueError:
             pass
         self._names.discard(handle.name)
+
+    def _retire(self, handle: BackgroundTask) -> None:
+        """Move a task that has finished from the live list to the history,
+        forgetting the oldest finished task if the history is full.
+        """
+        try:
+            self._tasks.remove(handle)
+        except ValueError:
+            return
+        self._finished.append(handle)
+        while len(self._finished) > FINISHED_TASK_LIMIT:
+            forgotten = self._finished.popleft()
+            self._names.discard(forgotten.name)
 
     def _launch_one(self, handle: BackgroundTask) -> None:
         handle.state = "running"
@@ -198,11 +220,12 @@ class BackgroundTaskSupervisor:
             )
 
     def tasks(self) -> list[BackgroundTask]:
-        """Return every registered :class:`BackgroundTask`, launched or
-        not, in registration order. Used by the ``/-/tasks`` debug
-        endpoint.
+        """Return the most recently finished tasks (at most
+        :data:`FINISHED_TASK_LIMIT`, oldest first) followed by every
+        :class:`BackgroundTask` that has not finished, launched or not, in
+        registration order. Used by the ``/-/tasks`` debug endpoint.
         """
-        return list(self._tasks)
+        return list(self._finished) + list(self._tasks)
 
     @property
     def launched(self) -> bool:
@@ -217,11 +240,11 @@ class BackgroundTaskSupervisor:
 def _on_task_done(handle: BackgroundTask, task: asyncio.Task) -> None:
     if task.cancelled():
         handle.state = "cancelled"
-        return
-    exc = task.exception()
-    if exc is not None:
+    elif (exc := task.exception()) is not None:
         handle.state = "crashed"
         handle.exception = exc
         logger.error("Background task %r crashed", handle.name, exc_info=exc)
-        return
-    handle.state = "completed"
+    else:
+        handle.state = "completed"
+    if handle._supervisor is not None:
+        handle._supervisor._retire(handle)

@@ -1,3 +1,4 @@
+import json
 import time
 
 import pytest
@@ -369,18 +370,42 @@ async def test_base64_write_api_insert_upsert_update_decode_blobs(ds_write):
     ]
 
 
-async def test_api_explorer_upsert_example_json(ds_write):
-    response = await ds_write.client.get("/-/api", actor={"id": "root"})
-    assert response.status_code == 200
-    import urllib.parse
+def _explorer_endpoints(data):
+    "{title: endpoint} for the JSON from /-/api.json"
+    return {
+        endpoint["title"]: endpoint
+        for group in data["groups"]
+        for endpoint in group["endpoints"]
+    }
 
-    text = urllib.parse.unquote_plus(response.text)
-    upsert_idx = text.index("/data/docs/-/upsert")
-    upsert_chunk = text[upsert_idx : upsert_idx + 500]
-    assert '"id": "<id (primary key)>"' in upsert_chunk
-    assert '"title": "<title>"' in upsert_chunk
-    assert '"score": "<score>"' in upsert_chunk
-    assert '"age": "<age>"' in upsert_chunk
+
+async def test_api_explorer_upsert_example_json(ds_write):
+    response = await ds_write.client.get(
+        "/-/api.json?database=data&table=docs", actor={"id": "root"}
+    )
+    assert response.status_code == 200
+    upsert = _explorer_endpoints(response.json())["Upsert"]
+    assert upsert["path"] == "/data/docs/-/upsert"
+    assert upsert["json"] == {
+        "rows": [
+            {
+                "id": "<id (primary key)>",
+                "title": "<title>",
+                "score": "<score>",
+                "age": "<age>",
+            }
+        ]
+    }
+    # The page links to the explorer with the form filled in
+    html = (
+        await ds_write.client.get(
+            "/-/api?database=data&table=docs", actor={"id": "root"}
+        )
+    ).text
+    assert (
+        'href="/-/api?database=data&amp;table=docs#path=%2Fdata%2Fdocs%2F-%2Fupsert&amp;method=POST&amp;json='
+        in html
+    )
 
 
 async def test_api_explorer_upsert_example_json_rowid_table(tmp_path_factory):
@@ -389,17 +414,383 @@ async def test_api_explorer_upsert_example_json_rowid_table(tmp_path_factory):
     conn.execute("create table things (title text, score float)")
     conn.close()
     ds = Datasette([db_path])
-    ds.root_enabled = True
-    response = await ds.client.get("/-/api", actor={"id": "root"})
-    assert response.status_code == 200
-    import urllib.parse
+    data = (await ds.client.get("/-/api.json?database=data&table=things")).json()
+    assert _explorer_endpoints(data)["Upsert"]["json"] == {
+        "rows": [
+            {
+                "rowid": "<rowid (primary key)>",
+                "title": "<title>",
+                "score": "<score>",
+            }
+        ]
+    }
 
-    text = urllib.parse.unquote_plus(response.text)
-    upsert_idx = text.index("/data/things/-/upsert")
-    upsert_chunk = text[upsert_idx : upsert_idx + 500]
-    assert '"rowid": "<rowid (primary key)>"' in upsert_chunk
-    assert '"title": "<title>"' in upsert_chunk
-    assert '"score": "<score>"' in upsert_chunk
+
+@pytest.fixture
+def ds_explorer(tmp_path_factory):
+    db_path = str(tmp_path_factory.mktemp("dbs") / "data.db")
+    conn = sqlite3.connect(db_path)
+    conn.execute("create table docs (id integer primary key, title text, body blob)")
+    conn.execute("insert into docs values (5, 'Five', x'00ff'), (2, 'Two', null)")
+    conn.execute(
+        "create table compound (a text, b text, n integer, primary key (a, b))"
+    )
+    conn.execute("insert into compound values ('x/y', 'z', 3)")
+    conn.execute("create table no_pk (title text)")
+    conn.execute("insert into no_pk values ('first')")
+    conn.execute("create table empty (id integer primary key, name text)")
+    conn.execute("create table secret (id integer primary key)")
+    conn.execute("create view titles as select title from docs")
+    conn.commit()
+    conn.close()
+    frozen_path = str(tmp_path_factory.mktemp("dbs") / "frozen.db")
+    conn = sqlite3.connect(frozen_path)
+    conn.execute("create table t (id integer primary key, name text)")
+    conn.close()
+    ds = Datasette(
+        [db_path],
+        immutables=[frozen_path],
+        config={
+            "databases": {
+                "data": {
+                    "tables": {"secret": {"allow": {"id": "root"}}},
+                    "queries": {
+                        "by_title": {"sql": "select * from docs where title = :title"},
+                        "add_doc": {
+                            "sql": "insert into docs (title) values (:title)",
+                            "write": True,
+                        },
+                        "hidden": {"sql": "select 1", "allow": {"id": "root"}},
+                    },
+                }
+            }
+        },
+    )
+    ds.root_enabled = True
+    return ds
+
+
+async def test_api_explorer_instance(ds_explorer):
+    response = await ds_explorer.client.get("/-/api")
+    assert response.status_code == 200
+    html = response.text
+    assert "<h3>This instance</h3>" in html
+    # No table is described until one is chosen
+    assert "/data/docs" not in html
+    # ... but the databases are listed
+    assert '<a class="target-link" href="/-/api?database=data">data</a>' in html
+    assert '<a class="target-link" href="/-/api?database=frozen">frozen</a>' in html
+
+    data = (await ds_explorer.client.get("/-/api.json")).json()
+    assert data["ok"] is True
+    assert data["target"] == {
+        "kind": "instance",
+        "database": None,
+        "name": None,
+        "label": None,
+        "url": "/",
+    }
+    endpoints = _explorer_endpoints(data)
+    assert endpoints["Versions"]["path"] == "/-/versions.json"
+    assert endpoints["Actor"]["actions"] == []
+    assert endpoints["Versions"]["allowed"] is True
+    # Anonymous users cannot see the configuration, but it is still listed
+    assert endpoints["Configuration"]["allowed"] is False
+    assert "which is not allowed anonymously" in html
+    root = (await ds_explorer.client.get("/-/api.json", actor={"id": "root"})).json()
+    assert _explorer_endpoints(root)["Configuration"]["allowed"] is True
+    # Every example can be requested
+    for endpoint in endpoints.values():
+        assert endpoint["method"] == "GET"
+        response = await ds_explorer.client.get(endpoint["path"], actor={"id": "root"})
+        assert response.status_code == 200, endpoint["path"]
+
+
+async def test_api_explorer_database(ds_explorer):
+    client = ds_explorer.client
+    data = (await client.get("/-/api.json?database=data")).json()
+    assert data["target"]["kind"] == "database"
+    assert data["target"]["url"] == "/data"
+    assert [group["title"] for group in data["groups"]] == ["Reading", "Writing"]
+    endpoints = _explorer_endpoints(data)
+    assert [(e["method"], e["path"]) for e in endpoints.values()] == [
+        ("GET", "/data.json"),
+        ("GET", "/data/-/query.json?sql=select+sqlite_version%28%29"),
+        ("GET", "/data/-/schema.json"),
+        ("POST", "/data/-/create"),
+        ("POST", "/data/-/execute-write"),
+        ("GET", "/data/-/foreign-key-targets"),
+    ]
+    # Listed for anonymous users, who are not allowed to use them
+    assert endpoints["Create table"]["allowed"] is False
+    assert endpoints["Create table"]["actions"] == ["create-table"]
+    assert endpoints["SQL query"]["allowed"] is True
+    for endpoint in endpoints.values():
+        if endpoint["method"] == "GET":
+            response = await client.get(endpoint["path"], actor={"id": "root"})
+            assert response.status_code == 200, endpoint["path"]
+
+    # An immutable database has no write APIs
+    frozen = (await client.get("/-/api.json?database=frozen")).json()
+    assert [group["title"] for group in frozen["groups"]] == ["Reading"]
+
+    html = (await client.get("/-/api?database=data")).text
+    assert '<h3>data <span class="kind">database</span></h3>' in html
+    assert '<a href="/data">Open this database</a>' in html
+
+
+async def test_api_explorer_table(ds_explorer):
+    client = ds_explorer.client
+    data = (
+        await client.get("/-/api.json?database=data&table=docs", actor={"id": "root"})
+    ).json()
+    assert data["target"] == {
+        "kind": "table",
+        "database": "data",
+        "name": "docs",
+        "label": "data / docs",
+        "url": "/data/docs",
+    }
+    assert [group["title"] for group in data["groups"]] == [
+        "Reading rows",
+        "Writing rows",
+        "Changing the table",
+    ]
+    endpoints = _explorer_endpoints(data)
+    assert {title: (e["method"], e["path"]) for title, e in endpoints.items()} == {
+        "Rows": ("GET", "/data/docs.json"),
+        "Rows as an array": ("GET", "/data/docs.json?_size=5&_shape=array"),
+        "Extras": ("GET", "/data/docs.json?_size=0&_extra=count&_extra=columns"),
+        "One row": ("GET", "/data/docs/2.json"),
+        "Count": ("POST", "/data/docs/-/count"),
+        "Column values": ("GET", "/data/docs/-/column-values?column=title"),
+        "Autocomplete": ("GET", "/data/docs/-/autocomplete?q="),
+        "Schema": ("GET", "/data/docs/-/schema.json"),
+        "Insert": ("POST", "/data/docs/-/insert"),
+        "Upsert": ("POST", "/data/docs/-/upsert"),
+        "Update": ("POST", "/data/docs/2/-/update"),
+        "Delete": ("POST", "/data/docs/<row-pks>/-/delete"),
+        "Alter": ("POST", "/data/docs/-/alter"),
+        "Foreign key suggestions": ("GET", "/data/docs/-/foreign-key-suggestions"),
+        "Set column type": ("POST", "/data/docs/-/set-column-type"),
+        "Set label column": ("POST", "/data/docs/-/set-label-column"),
+        "Drop": ("POST", "/data/docs/-/drop"),
+    }
+    assert all(endpoint["allowed"] for endpoint in endpoints.values())
+    assert endpoints["Insert"]["json"] == {"rows": [{"title": None, "body": None}]}
+    assert endpoints["Upsert"]["actions"] == ["insert-row", "update-row"]
+    # The values the first row already has
+    assert endpoints["Update"]["json"] == {"update": {"title": "Two", "body": None}}
+    assert endpoints["Drop"]["json"] == {"confirm": False}
+    assert endpoints["Insert"]["docs"] == "json_api.html#tableinsertview"
+
+    # Every GET example works, and so do the POST examples that change nothing
+    for endpoint in endpoints.values():
+        if endpoint["method"] == "GET":
+            response = await client.get(endpoint["path"], actor={"id": "root"})
+            assert response.status_code == 200, endpoint["path"]
+    for title in ("Count", "Update"):
+        response = await client.post(
+            endpoints[title]["path"],
+            json=endpoints[title]["json"],
+            actor={"id": "root"},
+        )
+        assert response.status_code == 200, title
+    # Drop needs confirm to be true, and Delete needs a real row
+    response = await client.post(
+        endpoints["Drop"]["path"], json=endpoints["Drop"]["json"], actor={"id": "root"}
+    )
+    assert response.json()["ok"] is True
+    assert await ds_explorer.get_database("data").table_exists("docs")
+    response = await client.post(
+        endpoints["Delete"]["path"], json={}, actor={"id": "root"}
+    )
+    assert response.status_code == 404
+
+    # Anonymous users see every endpoint, marked as not allowed
+    anonymous = _explorer_endpoints(
+        (await client.get("/-/api.json?database=data&table=docs")).json()
+    )
+    assert list(anonymous) == list(endpoints)
+    assert anonymous["Rows"]["allowed"] is True
+    assert anonymous["Insert"]["allowed"] is False
+    html = (await client.get("/-/api?database=data&table=docs")).text
+    assert "<code>insert-row</code>" in html
+    # The note about reading rows links to the table page
+    assert 'The <a href="/data/docs">table page</a> builds these addresses' in html
+    assert '<span class="denied">, which is not allowed anonymously</span>' in html
+    assert '<li data-actions="insert-row update-row">' in html
+    html = (await client.get("/-/api?database=data&table=docs", actor={"id": "x"})).text
+    assert "which is not allowed as x" in html
+    # Marked as allowed, but ready to be marked for whoever requests are sent as
+    html = (
+        await client.get("/-/api?database=data&table=docs", actor={"id": "root"})
+    ).text
+    assert '<span class="denied" hidden>, which is not allowed as root</span>' in html
+    assert '<span class="denied">' not in html
+
+
+@pytest.mark.parametrize(
+    "table,row_path,update",
+    (
+        ("compound", "x~2Fy,z", {"n": 3}),
+        ("no_pk", "1", {"title": "first"}),
+        # No rows, so a placeholder
+        ("empty", "<row-pks>", {"name": None}),
+    ),
+)
+async def test_api_explorer_row_examples(ds_explorer, table, row_path, update):
+    data = (
+        await ds_explorer.client.get(f"/-/api.json?database=data&table={table}")
+    ).json()
+    endpoints = _explorer_endpoints(data)
+    assert endpoints["One row"]["path"] == f"/data/{table}/{row_path}.json"
+    assert endpoints["Update"]["path"] == f"/data/{table}/{row_path}/-/update"
+    assert endpoints["Update"]["json"] == {"update": update}
+
+
+async def test_api_explorer_update_example_leaves_out_binary(ds_explorer):
+    await ds_explorer.get_database("data").execute_write(
+        "delete from docs where id = 2"
+    )
+    data = (await ds_explorer.client.get("/-/api.json?database=data&table=docs")).json()
+    assert _explorer_endpoints(data)["Update"]["json"] == {"update": {"title": "Five"}}
+
+
+async def test_api_explorer_immutable_table(ds_explorer):
+    data = (await ds_explorer.client.get("/-/api.json?database=frozen&table=t")).json()
+    # Only the APIs that do not write to the database file
+    assert [group["title"] for group in data["groups"]] == [
+        "Reading rows",
+        "Changing the table",
+    ]
+    assert [e["title"] for e in data["groups"][1]["endpoints"]] == [
+        "Set column type",
+        "Set label column",
+    ]
+
+
+async def test_api_explorer_view(ds_explorer):
+    data = (
+        await ds_explorer.client.get("/-/api.json?database=data&table=titles")
+    ).json()
+    assert data["target"]["kind"] == "view"
+    endpoints = _explorer_endpoints(data)
+    assert [(e["method"], e["path"]) for e in endpoints.values()] == [
+        ("GET", "/data/titles.json"),
+        ("GET", "/data/titles.json?_size=5&_shape=array"),
+        ("GET", "/data/titles.json?_size=0&_extra=count&_extra=columns"),
+        ("GET", "/data/titles/-/column-values?column=title"),
+    ]
+    for endpoint in endpoints.values():
+        response = await ds_explorer.client.get(endpoint["path"])
+        assert response.status_code == 200, endpoint["path"]
+
+
+async def test_api_explorer_stored_queries(ds_explorer):
+    client = ds_explorer.client
+    data = (await client.get("/-/api.json?database=data&query=by_title")).json()
+    assert data["target"]["kind"] == "query"
+    assert data["target"]["url"] == "/data/by_title"
+    (run,) = _explorer_endpoints(data).values()
+    assert (run["method"], run["path"]) == ("GET", "/data/by_title.json?title=")
+    assert (await client.get(run["path"])).status_code == 200
+
+    data = (await client.get("/-/api.json?database=data&query=add_doc")).json()
+    (run,) = _explorer_endpoints(data).values()
+    assert (run["method"], run["path"]) == ("POST", "/data/add_doc")
+    assert run["json"] == {"title": "", "_json": 1}
+    html = (await client.get("/-/api?database=data&query=add_doc")).text
+    assert '<span class="kind">stored query</span>' in html
+
+
+@pytest.mark.parametrize(
+    "path,error",
+    (
+        ("database=nope", "Database not found"),
+        ("database=nope&table=docs", "Database not found"),
+        ("database=data&table=nope", "Table not found"),
+        ("database=data&query=nope", "Query not found"),
+        # These exist, but anonymous users cannot see them
+        ("database=data&table=secret", "Table not found"),
+        ("database=data&query=hidden", "Query not found"),
+    ),
+)
+async def test_api_explorer_not_found(ds_explorer, path, error):
+    response = await ds_explorer.client.get(f"/-/api.json?{path}")
+    assert response.status_code == 404
+    assert response.json() == {"ok": False, "error": error}
+    response = await ds_explorer.client.get(f"/-/api?{path}")
+    assert response.status_code == 404
+    assert f'<p class="problem">{error}.' in response.text
+    assert 'class="endpoint-request"' not in response.text
+    if "nope" not in path:
+        response = await ds_explorer.client.get(
+            f"/-/api.json?{path}", actor={"id": "root"}
+        )
+        assert response.status_code == 200
+
+
+async def test_api_explorer_endpoint_builders(ds_explorer):
+    from datasette.api_explorer import ENDPOINT_BUILDERS, Endpoint
+
+    def extra(target):
+        return [
+            Endpoint(
+                "From a plugin",
+                "GET",
+                f"/{target.database}/{target.name}/-/extra",
+                "Extra",
+                "An endpoint that was added.",
+                ("drop-table",),
+            )
+        ]
+
+    ENDPOINT_BUILDERS["table"].append(extra)
+    try:
+        data = (
+            await ds_explorer.client.get("/-/api.json?database=data&table=docs")
+        ).json()
+    finally:
+        ENDPOINT_BUILDERS["table"].remove(extra)
+    assert data["groups"][-1] == {
+        "title": "From a plugin",
+        "endpoints": [
+            {
+                "group": "From a plugin",
+                "method": "GET",
+                "path": "/data/docs/-/extra",
+                "title": "Extra",
+                "description": "An endpoint that was added.",
+                "actions": ["drop-table"],
+                "allowed": False,
+                "docs": None,
+            }
+        ],
+    }
+
+
+async def test_api_explorer_send_as_options(ds_explorer):
+    anonymous = (await ds_explorer.client.get("/-/api")).text
+    # All three are always listed, but the first needs someone to be signed in
+    assert 'name="send_as" value="you" disabled' in anonymous
+    assert "you are not signed in" in anonymous
+    assert 'name="send_as" value="nobody" checked' in anonymous
+    assert 'name="send_as" value="token"' in anonymous
+    signed_in = (await ds_explorer.client.get("/-/api", actor={"id": "root"})).text
+    assert 'name="send_as" value="you" checked' in signed_in
+    assert 'name="send_as" value="nobody">' in signed_in
+
+
+async def test_api_explorer_actions_for_describing_tokens(ds_explorer):
+    html = (await ds_explorer.client.get("/-/api")).text
+    actions = json.loads(
+        html.split('id="api-explorer-actions">')[1].split("</script>")[0]
+    )
+    by_name = {action["name"]: action for action in actions}
+    assert by_name["view-table"]["abbr"] == "vt"
+    assert by_name["insert-row"]["description"]
+    assert set(by_name["view-table"]) == {"name", "abbr", "description"}
 
 
 @pytest.mark.parametrize(
@@ -4464,3 +4855,70 @@ async def test_insert_ignore_counts_inserted_and_ignored(
     assert [
         tuple(row) for row in await db.execute("select id, title from docs order by id")
     ] == [(1, "One"), (2, "Two"), (3, "3"), (4, "Four")]
+
+
+async def test_api_explorer_allowed_actions(ds_explorer):
+    client = ds_explorer.client
+    path = (
+        "/-/api.json?database=data&table=docs&action=view-table&action=insert-row"
+        "&action=view-instance&action=create-table&action=view-query&action=nope"
+    )
+    assert (await client.get(path)).json() == {
+        "ok": True,
+        "allowed": {
+            "view-table": True,
+            "insert-row": False,
+            "view-instance": True,
+            "create-table": False,
+            # No query was named, and there is no action called nope
+            "view-query": False,
+            "nope": False,
+        },
+    }
+    root = (await client.get(path, actor={"id": "root"})).json()["allowed"]
+    assert root["insert-row"] is True and root["create-table"] is True
+    assert (
+        await client.get("/-/api.json?database=data&query=hidden&action=view-query")
+    ).json()["allowed"] == {"view-query": False}
+
+
+async def test_api_explorer_allowed_actions_for_restricted_token(ds_explorer):
+    # A token that cannot view the instance cannot load /-/api, but the page
+    # can still ask what that token is allowed to do
+    from datasette.tokens import TokenRestrictions
+
+    token = await ds_explorer.create_token(
+        "root",
+        restrictions=TokenRestrictions().allow_resource("data", "docs", "insert-row"),
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    assert (await ds_explorer.client.get("/-/api", headers=headers)).status_code == 403
+    assert (
+        await ds_explorer.client.get(
+            "/-/api.json?database=data&table=docs", headers=headers
+        )
+    ).status_code == 403
+    response = await ds_explorer.client.get(
+        "/-/api.json?database=data&table=docs&action=insert-row&action=update-row"
+        "&action=view-instance",
+        headers=headers,
+    )
+    assert response.status_code == 200
+    assert response.json()["allowed"] == {
+        "insert-row": True,
+        "update-row": False,
+        "view-instance": False,
+    }
+    other = await ds_explorer.client.get(
+        "/-/api.json?database=data&table=compound&action=insert-row", headers=headers
+    )
+    assert other.json()["allowed"] == {"insert-row": False}
+
+
+async def test_api_explorer_only_sends_to_this_instance(ds_explorer):
+    # The path is resolved and checked before anything is sent, so an API
+    # token cannot be sent to another site
+    html = (await ds_explorer.client.get("/-/api")).text
+    assert "url.origin !== window.location.origin" in html
+    assert "fetch(target, options)" in html
+    assert "fetch(path" not in html

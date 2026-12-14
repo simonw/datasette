@@ -210,6 +210,84 @@ def test_hiding_a_column_does_not_load_the_page(page, datasette_server):
 
 
 @pytest.mark.playwright
+def test_column_actions_in_the_columns_dialog(page, datasette_server):
+    # On a small screen, where the headings and their menus are not shown,
+    # each column's actions are listed under it in the "Choose columns" dialog
+    from playwright.sync_api import expect
+
+    page_errors = []
+    page.on("pageerror", lambda error: page_errors.append(str(error)))
+    page.set_viewport_size({"width": 390, "height": 844})
+    table_url = datasette_server + "data/projects"
+    page.goto(table_url)
+    expect(page.locator(".column-actions-mobile")).to_have_count(0)
+    page.locator(".columns-button").click()
+    dialog = page.locator("column-chooser dialog")
+    expect(dialog).to_be_visible()
+    # The primary key is listed first and cannot be unticked, but has actions
+    first = dialog.locator(".drag-item").first
+    expect(first.locator(".drag-item-label")).to_have_text("id")
+    expect(first.locator("input")).to_be_checked()
+    expect(first.locator("input")).to_be_disabled()
+    expect(first.get_by_role("button", name="Actions for column id")).to_be_visible()
+    # Select all and deselect all leave it alone
+    dialog.get_by_role("button", name="Deselect all", exact=True).click()
+    expect(first.locator("input")).to_be_checked()
+    dialog.get_by_role("button", name="Select all", exact=True).click()
+
+    title = dialog.locator(".drag-item", has_text="title")
+    toggle = title.get_by_role("button", name="Actions for column title")
+    toggle.click()
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    actions = title.locator(".drag-item-actions")
+    expect(actions.get_by_role("link", name="Sort descending")).to_be_visible()
+    # Hiding a column is its checkbox
+    expect(actions.get_by_text("Hide this column")).to_have_count(0)
+
+    # Column statistics opens on top, and closing it leaves the dialog as it was
+    dialog.locator(".drag-item", has_text="notes").locator("input").uncheck()
+    actions.get_by_role("button", name="Column statistics").click()
+    stats = page.get_by_role("dialog", name="Column statistics")
+    expect(stats).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(stats).not_to_be_visible()
+    expect(dialog).to_be_visible()
+    expect(actions.get_by_role("button", name="Column statistics")).to_be_focused()
+    expect(
+        dialog.locator(".drag-item", has_text="notes").locator("input")
+    ).not_to_be_checked()
+
+    # A link applies the columns that have not been applied yet as well
+    actions.get_by_role("link", name="Sort descending").click()
+    expect(page).to_have_url(
+        table_url + "?_sort_desc=title&_col=title&_col=metadata&_col=logo&_col=score"
+    )
+    assert page.evaluate(f"localStorage.getItem({LAYOUT_KEY!r})") == (
+        '["title","metadata","logo","score"]'
+    )
+    assert page_errors == []
+
+
+@pytest.mark.playwright
+def test_reorder_columns_below_the_primary_key(page, datasette_server):
+    # The primary key's row is not one of the rows that can be moved, so
+    # moving the others puts the right columns in the right places
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.goto(table_url)
+    page.locator(".columns-button").click()
+    dialog = page.locator("column-chooser dialog")
+    handle = dialog.get_by_role("button", name="Reorder title")
+    handle.focus()
+    page.keyboard.press("ArrowDown")
+    dialog.get_by_role("button", name="Apply").click()
+    expect(page).to_have_url(
+        table_url + "?_col=metadata&_col=title&_col=logo&_col=notes&_col=score"
+    )
+
+
+@pytest.mark.playwright
 def test_show_all_columns_after_hiding_one_in_place(page, datasette_server):
     # Starting from the default columns, the "Show all columns" link has no
     # columns in it, the same as the page as it loaded: it must not be given

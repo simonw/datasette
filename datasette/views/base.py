@@ -4,7 +4,6 @@ import dataclasses
 from datasette.extras import extra_names_from_request
 from datasette.renderer import RowStream
 from datasette.utils import (
-    add_cors_headers,
     call_with_supported_arguments,
     request_wants_json,
 )
@@ -85,6 +84,9 @@ class View:
             for method in ("head", "get", "post", "put", "patch", "delete")
             if hasattr(self, method)
         )
+        # Browsers send this preflight request before a cross-origin request
+        # with an Authorization header, so it needs the CORS headers too
+        datasette.add_cors_headers(request, response.headers)
         return response
 
     async def __call__(self, request, datasette):
@@ -137,8 +139,7 @@ class BaseView:
             await self.ds.refresh_schemas()
         handler = getattr(self, request.method.lower(), None)
         response = await handler(request)
-        if self.ds.cors:
-            add_cors_headers(response.headers)
+        self.ds.add_cors_headers(request, response.headers)
         return response
 
     async def render(self, templates, request, context=None):

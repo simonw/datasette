@@ -286,8 +286,7 @@ em {
     --modal-animation-duration: 0.2s;
 }
 
-/* Many-to-many pills, and the many-to-many UI that matches them: text,
-   background and border */
+/* Relationship pills and the many-to-many UI that matches them */
 :root {
     --m2m-ink: #1e4f8f;
     --m2m-paper: #eef5fd;
@@ -1367,7 +1366,7 @@ table.rows-and-columns .long-value-toggle:focus-visible {
         pointer-events: none;
     }
 
-    :where(div).table-wrapper.is-scrolled-y > table.rows-and-columns[data-freeze] thead th::after {
+    :where(div).table-wrapper.is-scrolled-y > table.rows-and-columns[data-freeze] thead th:not(.column-drag-cell)::after {
         content: "";
         position: absolute;
         top: 100%;
@@ -3254,6 +3253,108 @@ column-chooser .drag-item-via {
     cursor: default;
 }
 
+/* Primary keys: always shown, so the checkbox is ticked and cannot change */
+column-chooser .drag-item-check input[type="checkbox"]:disabled {
+    cursor: default;
+    opacity: 0.55;
+}
+
+column-chooser .drag-item:has(input:disabled) .drag-item-content {
+    cursor: default;
+}
+
+/* A column's actions: the same as its heading's menu */
+column-chooser .drag-item {
+    flex-wrap: wrap;
+}
+
+column-chooser .drag-item-actions-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 48px;
+    flex-shrink: 0;
+    margin-right: 6px;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+column-chooser .drag-item-actions-toggle:hover,
+column-chooser .drag-item-actions-toggle[aria-expanded="true"] {
+    color: var(--accent);
+}
+
+column-chooser .drag-item-actions-toggle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -6px;
+    border-radius: 6px;
+}
+
+column-chooser .drag-item.is-expanded {
+    background: var(--paper);
+}
+
+column-chooser .drag-item-actions {
+    flex: 0 0 100%;
+    padding: 0 16px 10px 80px;
+}
+
+column-chooser .drag-item-actions[hidden] {
+    display: none;
+}
+
+column-chooser .drag-item-actions-type {
+    color: var(--muted);
+    font-family: ui-monospace, monospace;
+    font-size: 0.75rem;
+    margin-bottom: 6px;
+}
+
+column-chooser .drag-item-actions-description,
+column-chooser .drag-item-actions-none {
+    color: var(--muted);
+    font-size: 0.8125rem;
+    margin-bottom: 6px;
+}
+
+column-chooser .drag-item-actions ul {
+    list-style: none;
+}
+
+column-chooser .drag-item-actions a,
+column-chooser .drag-item-actions button {
+    display: block;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    font-size: 0.875rem;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+column-chooser .drag-item-actions a:hover,
+column-chooser .drag-item-actions button:hover {
+    background: var(--accent-light);
+}
+
+column-chooser .drag-reorder-ghost .drag-item-actions {
+    display: none;
+}
+
+@media (max-width: 576px) {
+    column-chooser .drag-item-actions {
+        padding-left: 48px;
+    }
+}
+
 column-chooser .drag-reorder-ghost .drag-item {
     border-bottom: none;
 }
@@ -3283,145 +3384,6 @@ column-chooser input,
 column-chooser textarea {
     -webkit-user-select: auto;
     user-select: auto;
-}
-
-dialog.mobile-column-actions-dialog {
-    width: min(420px, calc(100vw - 32px));
-    max-height: min(640px, calc(100vh - 32px));
-}
-
-.mobile-column-actions-dialog .modal-header {
-    padding: 20px 24px 16px;
-    justify-content: space-between;
-}
-
-.mobile-column-actions-dialog .list-wrap {
-    flex: 1 1 auto;
-    padding: 0;
-    overflow-x: hidden;
-    position: relative;
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
-}
-
-.mobile-column-actions-dialog .list-wrap::before,
-.mobile-column-actions-dialog .list-wrap::after {
-    content: "";
-    position: sticky;
-    display: block;
-    left: 0;
-    right: 0;
-    height: 20px;
-    pointer-events: none;
-    z-index: 5;
-}
-
-.mobile-column-actions-dialog .list-wrap::before {
-    top: 0;
-    background: linear-gradient(to bottom, rgba(255,255,255,0.9), transparent);
-}
-
-.mobile-column-actions-dialog .list-wrap::after {
-    bottom: 0;
-    background: linear-gradient(to top, rgba(255,255,255,0.9), transparent);
-    margin-top: -20px;
-}
-
-.mobile-column-top-actions {
-    padding: 10px 24px 0;
-}
-
-.mobile-column-top-action {
-    display: inline-block;
-    text-decoration: none;
-}
-
-.mobile-column-section {
-    border-bottom: 1px solid var(--rule);
-}
-
-.mobile-column-actions-dialog .col-header {
-    width: 100%;
-    padding: 12px 24px;
-    font: inherit;
-    font-weight: 600;
-    border: 0;
-    background: none;
-    cursor: pointer;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    text-align: left;
-}
-
-.mobile-column-header-text {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-}
-
-.mobile-column-name {
-    color: var(--ink);
-}
-
-.mobile-column-meta {
-    color: var(--muted);
-    font-size: 0.78em;
-    font-family: ui-monospace, monospace;
-    font-weight: normal;
-}
-
-.mobile-column-chevron {
-    color: var(--muted);
-    transition: transform 0.2s ease-out;
-}
-
-.mobile-column-actions-dialog .col-header[aria-expanded="true"] .mobile-column-chevron {
-    transform: rotate(180deg);
-}
-
-.mobile-column-actions-dialog .col-actions[hidden] {
-    display: none;
-}
-
-.mobile-column-actions-dialog .col-actions ul,
-.mobile-column-actions-dialog .col-actions li {
-    margin: 0;
-    padding: 0;
-    list-style-type: none;
-}
-
-.mobile-column-actions-dialog .col-actions a,
-.mobile-column-actions-dialog .col-actions button {
-    display: block;
-    width: 100%;
-    padding: 10px 24px 10px 40px;
-    color: var(--ink);
-    text-align: left;
-    font: inherit;
-    text-decoration: none;
-    background: none;
-    border: 0;
-    border-top: 1px solid #f5f5f5;
-    cursor: pointer;
-}
-
-.mobile-column-actions-dialog .col-actions a:hover,
-.mobile-column-actions-dialog .col-actions button:hover {
-    background: var(--paper);
-}
-
-.mobile-column-actions-dialog .col-actions a:active,
-.mobile-column-actions-dialog .col-actions button:active {
-    background: #eee;
-}
-
-.mobile-column-description,
-.mobile-column-no-actions {
-    margin: 0;
-    padding: 0 24px 12px 24px;
-    color: var(--muted);
-    font-size: 0.85em;
 }
 
 dialog.set-column-type-dialog {
@@ -4897,17 +4859,73 @@ textarea.row-edit-input {
 }
 
 .row-edit-bulk-textarea {
-    min-height: 16rem;
+    /* About two thirds of the editor, the drop zone below has the rest */
+    min-height: 10.5rem;
     resize: vertical;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.82rem;
     line-height: 1.45;
 }
 
-.row-edit-bulk-textarea.row-edit-bulk-drop-target {
+/* Under the textarea of the create table from data and insert multiple
+   rows dialogs, see dataDropZoneHtml() in edit-tools.js */
+.data-drop-zone {
+    box-sizing: border-box;
+    min-height: 5.5rem;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 8px;
+    padding: 14px 16px;
+    border: 2px dashed #a9c3ea;
+    border-radius: 8px;
+    background: var(--paper);
+    text-align: center;
+    transition: border-color 0.12s, background-color 0.12s;
+}
+.data-drop-zone.is-drop-target {
     border-color: var(--accent);
-    background: #f8fbff;
+    background: #dcebff;
     outline: 3px solid rgba(26, 86, 219, 0.12);
+}
+.data-drop-zone-main {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    margin: 0;
+    color: var(--ink);
+    font-size: 0.95rem;
+}
+.data-drop-zone-icon {
+    flex: none;
+    color: var(--accent);
+}
+.data-drop-zone .data-drop-zone-open {
+    padding: 6px 12px;
+    background: var(--card);
+}
+/* Only where a file can be dropped onto the page, see bindPageFileDrop()
+   in edit-tools-loader.js */
+.data-drop-zone-tip {
+    display: none;
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.78rem;
+}
+.datasette-page-file-drop .data-drop-zone-tip {
+    display: block;
+}
+.data-drop-zone-tip svg {
+    vertical-align: -2px;
+    margin-right: 4px;
+}
+/* Too narrow to drag a file onto the page */
+@media (max-width: 576px) {
+    .datasette-page-file-drop .data-drop-zone-tip {
+        display: none;
+    }
 }
 
 .row-edit-bulk-note {
@@ -5268,17 +5286,12 @@ dialog.table-create-dialog {
 }
 
 :where(dialog.table-create-dialog) .table-create-data-textarea {
-    min-height: 16rem;
+    /* About two thirds of the editor, the drop zone below has the rest */
+    min-height: 10.5rem;
     resize: vertical;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.82rem;
     line-height: 1.45;
-}
-
-:where(dialog.table-create-dialog) .table-create-data-textarea.table-create-data-drop-target {
-    border-color: var(--accent);
-    background: #f8fbff;
-    outline: 3px solid rgba(26, 86, 219, 0.12);
 }
 
 :where(dialog.table-create-dialog) .table-create-data-note {
@@ -6113,38 +6126,6 @@ dialog.table-alter-dialog {
 }
 
 @media (max-width: 640px) {
-    dialog.mobile-column-actions-dialog {
-        width: 95vw;
-        max-height: 85vh;
-        border-radius: 0.5rem;
-    }
-
-    .mobile-column-actions-dialog .modal-header {
-        padding: 16px 18px 14px;
-    }
-
-    .mobile-column-top-actions {
-        padding-left: 18px;
-        padding-right: 18px;
-    }
-
-    .mobile-column-actions-dialog .col-header {
-        padding-left: 18px;
-        padding-right: 18px;
-    }
-
-    .mobile-column-actions-dialog .col-actions a,
-    .mobile-column-actions-dialog .col-actions button {
-        padding-left: 34px;
-        padding-right: 18px;
-    }
-
-    .mobile-column-description,
-    .mobile-column-no-actions {
-        padding-left: 18px;
-        padding-right: 18px;
-    }
-
     dialog.set-column-type-dialog {
         width: 95vw;
         max-height: 85vh;
@@ -6228,6 +6209,31 @@ dialog.table-alter-dialog {
     .row-edit-dialog .modal-footer {
         padding-left: 18px;
         padding-right: 18px;
+        flex-wrap: wrap;
+        row-gap: 14px;
+    }
+
+    /* Two rows: the insert buttons, then the mode link and Cancel */
+    .row-edit-dialog .modal-footer .modal-btn {
+        white-space: nowrap;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-save-add-another {
+        order: 1;
+        flex: 1 1 0;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-save {
+        order: 2;
+        flex: 1 1 0;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-mode-link {
+        order: 3;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-cancel {
+        order: 4;
     }
 
     dialog.table-create-dialog {
@@ -7298,9 +7304,29 @@ button.column-menu-trigger[aria-expanded="true"] {
     border-radius: 2px;
     background: var(--db-color, #999);
 }
-.homepage-database-open {
-    margin-left: 0.25rem;
-    font-weight: 600;
+.homepage-database-about {
+    margin: 0 0 1.5rem;
+    padding: 0.1rem 0 0.1rem 0.9rem;
+    border-left: 3px solid var(--db-color, var(--rule));
+    max-width: 44rem;
+}
+.homepage-database-about h2 {
+    margin: 0 0 0.25rem;
+    font-size: 1.125rem;
+}
+.homepage-database-about-name {
+    margin-left: 0.35rem;
+    color: var(--muted);
+    font-size: 0.875rem;
+    font-weight: 400;
+}
+.homepage-database-about .metadata-description {
+    margin: 0 0 0.35rem;
+}
+.homepage-database-about p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.875rem;
 }
 
 /* Section headings */
@@ -7649,8 +7675,34 @@ button.catalog-column-more:focus-visible {
 .homepage-section-header h2 {
     margin: 0;
 }
-.homepage-section-link {
-    font-size: 0.875rem;
+/* Chip links: "Open database", "3 queries", "Schema" */
+.homepage a.homepage-section-link,
+.homepage a.homepage-database-open {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-height: 1.75rem;
+    padding: 0.1rem 0.6rem;
+    border: 1px solid var(--rule);
+    border-radius: 0.4rem;
+    background: var(--card);
+    color: var(--ink);
+    font-size: 0.8125rem;
+    text-decoration: none;
+    white-space: nowrap;
+}
+/* Sits in the row of database chips, so matches their size */
+.homepage a.homepage-database-open {
+    min-height: 1.875rem;
+    padding: 0.15rem 0.65rem;
+    font-size: inherit;
+}
+.homepage a.homepage-section-link:hover,
+.homepage a.homepage-section-link:focus-visible,
+.homepage a.homepage-database-open:hover,
+.homepage a.homepage-database-open:focus-visible {
+    border-color: var(--accent);
+    background: var(--accent-light);
 }
 
 /* Queries: compact rows */
@@ -7984,7 +8036,7 @@ table.rows-and-columns td.relationship-col {
         margin-top: 0.2rem;
     }
 }
-a.m2m-item:is(:link, :visited),
+a:is(.m2m-item, .fk-item):is(:link, :visited),
 .m2m-schema-pill {
     display: inline-block;
     padding: 0 0.45rem;
@@ -8000,14 +8052,19 @@ a.m2m-item:is(:link, :visited),
     overflow: hidden;
     text-overflow: ellipsis;
 }
-a.m2m-item:is(:link, :visited) {
+a:is(.m2m-item, .fk-item):is(:link, :visited) {
     text-decoration: none;
     vertical-align: top;
 }
+/* A foreign key pill sits inline beside its id, outside a flex list.
+   Keep its padding and border inside the available width. */
+a.fk-item {
+    box-sizing: border-box;
+}
 /* Pills look the same whether or not the linked row has been visited: these
    out-rank the visited link colours for table cells and row fields */
-table.rows-and-columns td a.m2m-item:is(:link, :visited),
-.row-field-value a.m2m-item:is(:link, :visited),
+table.rows-and-columns td a:is(.m2m-item, .fk-item):is(:link, :visited),
+.row-field-value a:is(.m2m-item, .fk-item):is(:link, :visited),
 .row-m2m a.m2m-item:is(:link, :visited),
 .m2m-item-split > a.m2m-item-label:is(:link, :visited),
 table.rows-and-columns td .m2m-item-split > a.m2m-item-label:is(:link, :visited),
@@ -8015,7 +8072,7 @@ table.rows-and-columns td .m2m-item-split > a.m2m-item-label:is(:link, :visited)
     color: var(--m2m-ink);
     text-decoration: none;
 }
-a.m2m-item:hover {
+a:is(.m2m-item, .fk-item):hover {
     border-color: #7fa8dc;
     text-decoration: none;
 }
@@ -8126,7 +8183,7 @@ table.rows-and-columns td .m2m-item-split > a:is(.m2m-item-label, .m2m-item-extr
        relationship: a little taller, so each half of a split pill is an
        easier tap target. A plain pill's border is its own and a split
        pill's is around both halves, so they come out the same height */
-    .m2m-items a.m2m-item:is(:link, :visited),
+    a:is(.m2m-item, .fk-item):is(:link, :visited),
     .m2m-items .m2m-item-split > .m2m-item-label,
     .m2m-items .m2m-item-split > .m2m-item-extra {
         padding-top: 0.2rem;
@@ -8926,6 +8983,102 @@ select.m2m-schema-input {
     padding-left: 1.2em;
 }
 
+/* Several files at once: which file the preview is of, see
+   loadTableCreateDataFiles() in edit-tools-table.js */
+:where(dialog.table-create-dialog) .table-create-batch-step {
+    display: grid;
+    gap: 6px;
+    font-size: 0.9rem;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-step[hidden],
+:where(dialog.table-create-dialog) .table-create-batch-left-out[hidden],
+:where(dialog.table-create-dialog) .table-create-table-name-field[hidden],
+:where(dialog.table-create-dialog) .table-create-cancel[hidden] {
+    display: none;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-file {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    margin: 0;
+    color: var(--ink);
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-count {
+    flex: none;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: #dcebff;
+    color: var(--accent);
+    font-size: 0.8rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-file-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-skip {
+    margin-left: auto;
+    font-size: inherit;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-left-out {
+    padding: 8px 12px;
+    border: 1px solid var(--rule);
+    border-left: 4px solid #b45309;
+    border-radius: 5px;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-left-out p {
+    margin: 0 0 4px;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-left-out ul {
+    margin: 0;
+    padding-left: 1.2em;
+}
+
+/* And then the progress of every import */
+:where(dialog.table-create-dialog) .table-create-batch-imports {
+    display: grid;
+    gap: 10px;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import {
+    display: grid;
+    gap: 6px;
+    padding: 10px 12px;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import-title {
+    margin: 0;
+    font-size: 0.95rem;
+    overflow-wrap: anywhere;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import-file {
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import .table-create-data-import-summary:empty {
+    display: none;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import-error {
+    color: #b91c1c;
+}
+
 /* The progress of an import of CSV or TSV, see edit-tools-import.js */
 .import-progress {
     display: grid;
@@ -9047,8 +9200,25 @@ table.rows-and-columns.is-column-dragging > * > tr > .column-drag-cell {
     transition: opacity 0.12s;
     box-shadow:
         -1px 0 0 #7fa8dc,
-        1px 0 0 #7fa8dc,
-        0 0 18px rgba(20, 40, 80, 0.22);
+        1px 0 0 #7fa8dc;
+}
+/* Soft shadows down both sides. They are gradients on a pseudo-element,
+   not a blurred box-shadow, so they run unbroken across cell boundaries
+   instead of fading at every row. */
+table.rows-and-columns.is-column-dragging > * > tr > .column-drag-cell::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -14px;
+    right: -14px;
+    background:
+        linear-gradient(to left, rgba(20, 40, 80, 0.16), rgba(20, 40, 80, 0)) left / 14px 100% no-repeat,
+        linear-gradient(to right, rgba(20, 40, 80, 0.16), rgba(20, 40, 80, 0)) right / 14px 100% no-repeat;
+    pointer-events: none;
+}
+table.rows-and-columns.is-column-removing > * > tr > .column-drag-cell::after {
+    display: none;
 }
 table.rows-and-columns.is-column-dragging > tbody > tr > td.column-drag-cell {
     background: #fff;
@@ -9223,6 +9393,65 @@ table.rows-and-columns.is-column-removing > thead > tr > th.column-drag-cell {
         animation: none;
         outline: 2px solid #1a56db;
         outline-offset: 2px;
+    }
+}
+/* Shown while a file is dragged over a database page where tables can
+   be created, or a table page where rows can be inserted. Dropping the
+   file opens that dialog with it, see edit-tools-loader.js */
+.page-file-drop {
+    position: fixed;
+    inset: 0;
+    z-index: 20001;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    background: rgba(238, 246, 255, 0.92);
+    animation: page-file-drop-fade-in 0.12s ease-out;
+}
+.page-file-drop[hidden] {
+    display: none;
+}
+/* The overlay is the only drop target, so moving over its contents
+   does not count as leaving it */
+.page-file-drop * {
+    pointer-events: none;
+}
+.page-file-drop-panel {
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 2rem;
+    border: 3px dashed #1a56db;
+    border-radius: 1rem;
+    text-align: center;
+    color: #0f0f0f;
+}
+.page-file-drop-title {
+    margin: 0;
+    font-size: 1.6rem;
+    font-weight: 700;
+    color: #1a56db;
+}
+.page-file-drop-text {
+    margin: 0;
+    max-width: 32rem;
+    font-size: 1.05rem;
+    line-height: 1.5;
+}
+@keyframes page-file-drop-fade-in {
+    from {
+        opacity: 0;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .page-file-drop {
+        animation: none;
     }
 }
 

@@ -4,29 +4,107 @@
 Changelog
 =========
 
+.. _unreleased:
+
 Unreleased
 ----------
-
-Table filter form
-~~~~~~~~~~~~~~~~~
-
-- The value box of a filter on the table page now suggests the column's values, for the ``=``, ``!=``, ``in`` and ``not in`` operators. Focusing the empty box lists every value with its row count, most common first, if the column has no more values than :ref:`setting_default_facet_size`. Typing searches the values of any column.
-- A filter on a foreign key column searches the rows of the table it points at instead. The row that is chosen is shown as a pill split into its key and its label, such as "25 | West Portal", and the filter uses its key. Each suggestion says how many rows of the table being filtered point at it.
-- For ``in`` and ``not in`` the suggestions complete the last item of the comma-separated list, and leave out values that are already in it. On a foreign key column they take any number of pills instead, as do "has any of" and "has none of" for a :ref:`related table <many_to_many_filter_form>`, which previously took a list of keys.
-- The sentence that describes the filters on a table page, such as "773 rows where neighborhood_id = West Portal", now shows the rows that foreign key and related table filters refer to as the same split pills, in ``<span class="filter-pill">`` elements. The values of other ``in`` and ``not in`` lists are plain pills, in place of ``["Closed", "Open"]``. ``human_description_en`` is unchanged, and the HTML is the new ``human_description_html`` :ref:`template variable <template_context>`.
-- The counts beside suggestions are of the rows that the form's other filters leave, including filters that have not been applied yet.
-- New ``/<database>/<table>/-/column-values?column=`` JSON endpoint, which the suggestions use. See :ref:`TableColumnValuesView`.
-- Tables can be filtered by whether other tables have rows that point at them. ``?_ref.TABLE.COLUMN=1`` returns the rows that have at least one, and ``?_ref.TABLE.COLUMN=0`` the rows that have none, such as ``/db/agencies?_ref.requests.agency_id=0`` for the agencies with no requests. These are in the filter form under "Tables that link here", with "has any" and "has none". See :ref:`json_api_table_ref`.
-- The ``date`` operator takes a ``yyyy-mm-dd`` date with a button that opens the browser's date picker. Operators that take no value, such as ``is null``, have no value box, and "has any" and "has none" say what they mean in its place, such as "neighborhoods with at least one row in requests".
-- The "Apply filters" button is now pale until the form differs from the filters and sort order on the page, when it fades to its usual blue. A new filter counts once it has a value. The button then says how many rows the form would return, such as "Apply filters · 78 rows", using the :ref:`count endpoint <TableCountView>`.
 
 Extracting columns into another table
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 - New "Extract columns" table action, and an "Extract this column" item in each column's menu, for moving one or more columns into another table and leaving a foreign key column in their place. The dialog previews the change before it is made, and the columns can go into a new table or an existing one, with suitable existing tables suggested for the selected columns - extracting two columns into the same table turns both into foreign keys to a shared lookup table. Uses the new ``/<database>/<table>/-/extract-columns`` :ref:`JSON API <TableExtractView>`, built on the sqlite-utils `extract mechanism <https://sqlite-utils.datasette.io/en/stable/python-api.html#extracting-columns-into-a-separate-table>`__.
-
 - When extracting columns into a new table, you can choose one of them as its primary key. For example, extract ``user_id``, ``user_login`` and ``user_name`` into ``users`` with ``user_id`` as the primary key. If any ID has conflicting values, the extraction fails without changing the database.
 - Users with :ref:`actions_set_label_column` on the destination can choose its :ref:`label column <table_configuration_label_column>` in the Extract columns dialog. For new tables with multiple extracted columns, the dialog suggests the first column that does not look like an ID, such as ``user_login``.
+
+API explorer
+~~~~~~~~~~~~
+
+- The ``/-/api`` API explorer has been rebuilt. Instead of listing example API calls for every table, which was slow on instances with hundreds of tables, it now has a search box that finds a database, table, view or stored query and shows every API endpoint for it. ``?database=``, ``?table=`` and ``?query=`` link directly to those. (:pr:`3199`)
+- Many more endpoints are covered, each with a description, the permissions it needs, a link to its documentation and an example built from the table's real columns. Endpoints the actor is not allowed to use are now listed and marked, where previously they were hidden.
+- Requests can be sent as the signed-in user, anonymously, or with a pasted API token. The page shows who a token acts as, when it expires and what it is restricted to.
+- New ``/-/api.json`` endpoint returning the same endpoints as JSON. Adding ``?action=`` arguments returns whether the actor is allowed each of those actions instead.
+
+Range requests
+~~~~~~~~~~~~~~
+
+- Static files now support HTTP ``Range`` requests, so a browser can seek within a video or audio file served from a ``--static`` directory, and Safari and iOS will play MP4 files from one. This applies to Datasette's own static files and those bundled with plugins as well. A request for a single byte range gets a ``206 Partial Content`` response, and a range that starts beyond the end of the file gets a ``416``. Requests for several ranges at once are answered with the whole file. (:pr:`3200`)
+- Database downloads support ``Range`` requests too, so an interrupted download of a large database can be resumed.
+- An ``If-Range`` header is checked against the ``ETag`` of the file or database, and the whole file is returned if it no longer matches.
+
+Other changes
+~~~~~~~~~~~~~
+
+- Table and row pages now show foreign key links as pills, matching the links for many-to-many relationships. (:pr:`3217`)
+
+.. _v1_0_a48:
+
+1.0a48 (2026-12-08)
+-------------------
+
+Big improvements to the table filter form, a new page design for creating API tokens, users with ``trust-query`` can now create trusted SQL queries (which run even if the caller does not have the necessary permissions), and tables can now be created by dragging and dropping CSV, TSV and JSON files directly onto the database page.
+
+Table filter form
+~~~~~~~~~~~~~~~~~
+
+- Filter value boxes on the table page now suggest the column's values with their row counts, for the ``=``, ``!=``, ``in`` and ``not in`` operators. The counts take the form's other filters into account. (:pr:`3174`)
+- Filters on a foreign key column search the rows of the table it points at. The chosen row is shown as a pill with its key and label, such as "25 | West Portal". ``in``, ``not in`` and the "has any of" and "has none of" filters for a :ref:`related table <many_to_many_filter_form>` take any number of pills.
+- Tables can be filtered by whether other tables have rows that point at them, using ``?_ref.TABLE.COLUMN=1`` for rows that have at least one and ``=0`` for rows that have none. The filter form offers these under "Tables that link here". See :ref:`json_api_table_ref`.
+- The sentence that describes the filters on a table page now shows related rows and the values of ``in`` and ``not in`` lists as pills. The HTML is the new ``human_description_html`` :ref:`template variable <template_context>`, and ``human_description_en`` is unchanged.
+- The ``date`` operator has a button that opens the browser's date picker, and operators that take no value, such as ``is null``, no longer show a value box.
+- The "Apply filters" button is pale until the form has changes, then says how many rows it would return, such as "Apply filters · 78 rows".
+- New ``/<database>/<table>/-/column-values?column=`` JSON endpoint, which the suggestions use. See :ref:`TableColumnValuesView`.
+
+Create token page
+~~~~~~~~~~~~~~~~~
+
+- The :ref:`/-/create-token <CreateTokenView>` page has been redesigned. Expiry is a choice between "Never" and a number of minutes, hours or days. To restrict a token, search for databases, tables, views or stored queries, then choose actions for each. A sentence below the form says what the token will be able to do. Actions that need another action, such as ``execute-sql`` needing ``view-database``, add it automatically. (:pr:`3198`)
+- Choosing "Only what I choose" without picking anything is now an error instead of creating an unrestricted token.
+- The new token is shown with a copy button, its expiry date, a summary of what it can do and an example ``curl`` command.
+
+Trusted stored queries created by users
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- New :ref:`trust-query <actions_trust_query>` permission. Actors who have it can save a stored query as trusted, using a "Trusted" checkbox on the create and edit query forms or ``"is_trusted": true`` in the JSON API. Previously :ref:`trusted stored queries <trusted_stored_queries>` could only be defined in configuration. See :ref:`trusted_stored_queries_permission`. (:issue:`2735`, :pr:`3196`)
+- Trusted queries created by users can be edited by actors with both ``update-query`` and ``trust-query``, and deleted by actors with ``delete-query``.
+
+Dropping and pasting files
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- A CSV, TSV or JSON file can now be dropped or pasted onto a database page to create a table from it, or onto a table page to insert its rows. This opens the "Create table from data" or "Insert multiple rows" dialog at a preview of the rows, for actors with the :ref:`create-table <actions_create_table>` or :ref:`insert-row <actions_insert_row>` permission. (:pr:`3184`)
+- Both dialogs now have a visible drop zone and an "Open a file" button.
+- Several files dropped, pasted or opened at once on a database page create a table each. The dialog previews each file in turn, and nothing is created until the last one has been confirmed. Files that cannot be used are left out and listed above the preview. (:pr:`3187`)
+
+CORS for specific origins
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- The new ``cors`` block in ``datasette.yaml`` lists the origins that may make cross-origin requests to Datasette, such as ``https://example.com``, ``https://*.example.com`` or ``http://localhost:*``. Only requests from those origins get the CORS headers. A list of origins takes precedence over ``--cors``. See :ref:`configuration_reference_cors`. (:pr:`3195`)
+- New :ref:`datasette.add_cors_headers(request, headers) <datasette_add_cors_headers>` method, for plugins that return their own JSON responses.
+
+Other changes
+~~~~~~~~~~~~~
+
+- The application menu now has a "Create API token" link to the :ref:`/-/create-token <CreateTokenView>` page, for signed-in users who can use that page.
+- Datasette now remembers only the 100 most recently finished :ref:`background tasks <internals_background_tasks>`. Previously every task was kept for the life of the process, so a plugin that registered a task for each job used more and more memory. (:pr:`3189`)
+- New ``?_pretty=1`` argument for JSON responses, which indents the JSON with two spaces. The "View JSON" link in the export dialog now uses it. See :ref:`json_api_special`.
+- The insert row dialog has a new "Insert and add another" button, which inserts the row and keeps the dialog open with blank fields.
+- Link hover and focus colours have changed from low-contrast light green to near-black. Visited links are now deep purple instead of green, including the ``--link-visited`` CSS variable. (:issue:`3145`, :pr:`3176`)
+- The Playwright browser tests have moved from ``tests/test_playwright.py`` to a ``tests/browser/`` package, run with ``pytest tests/browser --playwright``. See :ref:`contributing_running_tests`. (:issue:`3175`, :pr:`3177`)
+- Each database in the ``databases`` list on the homepage and in ``/.json`` now includes ``title``, ``description`` and a ``metadata`` dictionary of its database-level :ref:`metadata <metadata>`, for use in custom ``index.html`` templates. The default homepage shows a database's title in place of its name, and the description, license and source of the selected database. (:issue:`646`, :pr:`3190`)
+- Table and row pages now send ``Referrer-Policy: same-origin`` instead of ``no-referrer``, which caused form submissions to fail Datasette's CSRF check on ``http://`` addresses other than ``localhost``. (:issue:`3197`)
+- :ref:`datasette.track_event() <datasette_track_event>` now raises a ``TypeError`` for an event that is not an instance of a registered event class. This was previously an ``assert``, which ``python -O`` removes. Thanks, `gztong666 <https://github.com/gztong666>`__. (:pr:`3185`)
+
+Security fix
+~~~~~~~~~~~~
+
+- Fixed a security issue where a POST to a :ref:`stored query <stored_queries>` that is not a :ref:`writable query <queries_writable>` ran its SQL against the database's write connection. A stored query from configuration with ``"write": false``, or no ``write`` key, and SQL such as ``insert`` would write to the database when sent a POST. This now returns a 403 error. This was introduced in :ref:`1.0a3 <v1_0_a3>`. Thanks, `Orion Wills <https://github.com/brevitywithorion>`__, and thanks for the report, `Nicolás Bellino <https://github.com/Nikok97>`__. (:issue:`3172`, :pr:`3173`)
+
+Bug fixes
+~~~~~~~~~
+
+- Editing a static file no longer needs a restart for its ``?_hash=`` URL and ``ETag`` to change. Both are now calculated again when the file changes. ``ETag`` values are now the file's SHA-256 instead of its MD5. See :ref:`customization_static_files`. (:pr:`3188`)
+- Fixed a bug where ``datasette.refresh_schemas(force=True)`` returned without doing anything if another refresh was already running, which could leave a newly created table missing from the database page.
+- With ``--cors``, the ``OPTIONS`` preflight request for the database and query pages, such as ``/db.json`` and ``/db/-/query.json``, now gets the CORS headers. Browsers send this before a cross-origin request with an ``Authorization`` header, such as a query with an :ref:`API token <CreateTokenView>`.
+- The built-in homepage at ``/-/`` is now served when :ref:`setting_base_url` is set and a custom ``index.html`` template is in use. Thanks, `biefan <https://github.com/biefan>`__. (:pr:`3182`)
 
 .. _v1_0_a47:
 

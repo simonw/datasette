@@ -27,6 +27,7 @@ from .query_helpers import (
     _query_create_form_error_message,
     _query_edit_form_context,
     _query_list_limit,
+    _trusted_query_change_error,
 )
 
 
@@ -117,6 +118,14 @@ class QueryCreateContext(Context):
     is_private: bool = field(
         metadata={"help": "True if the private checkbox should be checked"}
     )
+    is_trusted: bool = field(
+        metadata={"help": "True if the trusted checkbox should be checked"}
+    )
+    can_trust: bool = field(
+        metadata={
+            "help": "True if the actor has the ``trust-query`` permission, so the trusted checkbox should be shown"
+        }
+    )
     analysis_error: str | None = field(
         metadata={
             "help": "Error message if the SQL could not be analyzed, for example because it is not valid, otherwise None"
@@ -155,6 +164,14 @@ class QueryEditContext(Context):
     )
     is_private: bool = field(
         metadata={"help": "True if the private checkbox should be checked"}
+    )
+    is_trusted: bool = field(
+        metadata={"help": "True if the trusted checkbox should be checked"}
+    )
+    can_trust: bool = field(
+        metadata={
+            "help": "True if the actor has the ``trust-query`` permission, so the trusted checkbox should be shown"
+        }
     )
     query_url: str = field(metadata={"help": "URL of the page for the query"})
     analysis_error: str | None = field(
@@ -495,6 +512,7 @@ class QueryCreateView(BaseView):
         title="",
         description="",
         is_private=True,
+        is_trusted=False,
         status=200,
     ):
         response = await self.render(
@@ -510,6 +528,7 @@ class QueryCreateView(BaseView):
                     title=title,
                     description=description,
                     is_private=is_private,
+                    is_trusted=is_trusted,
                 )
             ),
         )
@@ -583,6 +602,7 @@ class QueryStoreView(QueryCreateView):
             title=query_data.get("title") or "",
             description=query_data.get("description") or "",
             is_private=_as_bool(query_data.get("is_private", True)),
+            is_trusted=_as_bool(query_data.get("is_trusted")),
             status=status,
         )
 
@@ -681,7 +701,7 @@ class QueryUpdateView(BaseView):
             actor=request.actor,
         ):
             return Response.error(["Permission denied: need update-query"], 403)
-        if existing.is_trusted:
+        if existing.is_trusted and existing.source != "user":
             return Response.error(
                 ["Trusted queries cannot be updated using the API"], 403
             )
@@ -745,6 +765,7 @@ class QueryEditView(BaseView):
         title=None,
         description=None,
         is_private=None,
+        is_trusted=None,
         status=200,
     ):
         response = await self.render(
@@ -760,6 +781,7 @@ class QueryEditView(BaseView):
                     title=title,
                     description=description,
                     is_private=is_private,
+                    is_trusted=is_trusted,
                 )
             ),
         )
@@ -775,8 +797,9 @@ class QueryEditView(BaseView):
             resource=QueryResource(db.name, query_name),
             actor=request.actor,
         )
-        if existing.is_trusted:
-            return Response.error(["Trusted queries cannot be edited"], 403)
+        error = await _trusted_query_change_error(self.ds, db, existing, request.actor)
+        if error:
+            return Response.error([error], 403)
         return await self._render_form(request, db, existing)
 
     async def post(self, request):
@@ -789,8 +812,9 @@ class QueryEditView(BaseView):
             actor=request.actor,
         ):
             return Response.error(["Permission denied: need update-query"], 403)
-        if existing.is_trusted:
-            return Response.error(["Trusted queries cannot be edited"], 403)
+        error = await _trusted_query_change_error(self.ds, db, existing, request.actor)
+        if error:
+            return Response.error([error], 403)
 
         data, _ = await _json_or_form_payload(request)
         if not isinstance(data, dict):
@@ -800,12 +824,20 @@ class QueryEditView(BaseView):
         title = data.get("title") or ""
         description = data.get("description") or ""
         is_private = _as_bool(data.get("is_private"))
+        # The checkbox is only in the form for actors with trust-query
+        is_trusted = (
+            _as_bool(data.get("is_trusted"))
+            if "is_trusted" in data
+            else existing.is_trusted
+        )
 
         update = {
             "title": title,
             "description": description,
             "is_private": is_private,
         }
+        if is_trusted != existing.is_trusted:
+            update["is_trusted"] = is_trusted
         if sql != existing.sql:
             if not await self.ds.allowed(
                 action="execute-sql",
@@ -825,6 +857,7 @@ class QueryEditView(BaseView):
                     title=title,
                     description=description,
                     is_private=is_private,
+                    is_trusted=is_trusted,
                     status=403,
                 )
             update["sql"] = sql
@@ -843,6 +876,7 @@ class QueryEditView(BaseView):
                 title=title,
                 description=description,
                 is_private=is_private,
+                is_trusted=is_trusted,
                 status=ex.status,
             )
 
@@ -872,7 +906,7 @@ class QueryDeleteView(BaseView):
             resource=QueryResource(db.name, query_name),
             actor=request.actor,
         )
-        if existing.is_trusted:
+        if existing.is_trusted and existing.source != "user":
             return Response.error(
                 ["Trusted queries cannot be deleted using the API"], 403
             )
@@ -899,7 +933,7 @@ class QueryDeleteView(BaseView):
             actor=request.actor,
         ):
             return Response.error(["Permission denied: need delete-query"], 403)
-        if existing.is_trusted:
+        if existing.is_trusted and existing.source != "user":
             return Response.error(
                 ["Trusted queries cannot be deleted using the API"], 403
             )

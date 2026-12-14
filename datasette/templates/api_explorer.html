@@ -1,218 +1,733 @@
 {% extends "base.html" %}
 
-{% block title %}API Explorer{% endblock %}
+{% block title %}API explorer{% endblock %}
 
 {% block extra_head %}
+<script src="{{ static('autocomplete.js') }}" defer></script>
 <style>
-#apiJson {
-    font-size: 0.8em;
-}
+.api-explorer { max-width: 60rem; }
+.api-explorer [hidden] { display: none !important; }
+.api-explorer .page-intro { margin-bottom: 1.2rem; }
+.api-explorer .hint { font-size: 0.85rem; color: #555; margin: 0.4rem 0 0; }
+.api-explorer .problem { font-size: 0.85rem; color: #a33; margin: 0.4rem 0 0; }
+.api-explorer code, .api-explorer .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+/* The request: method, path and send button on one line */
+.api-explorer .request-line { display: flex; gap: 0.5rem; align-items: stretch; }
+.api-explorer .method-toggle { display: flex; flex-shrink: 0; border: 1px solid #bfccd9; border-radius: 5px; overflow: hidden; background: #fff; }
+.api-explorer .method-toggle label { display: flex; margin: 0; font-weight: normal; cursor: pointer; }
+.api-explorer .method-toggle input { position: absolute; opacity: 0; pointer-events: none; }
+.api-explorer .method-toggle span { display: flex; align-items: center; padding: 0 0.8rem; font-size: 0.85rem; color: #456; }
+.api-explorer .method-toggle label + label span { border-left: 1px solid #bfccd9; }
+.api-explorer .method-toggle input:checked + span { background: var(--accent, #1a56db); color: #fff; }
+.api-explorer .method-toggle input:focus-visible + span { outline: 2px solid var(--accent, #1a56db); outline-offset: -4px; }
+.api-explorer .method-toggle input:checked:focus-visible + span { outline-color: #fff; }
+.api-explorer input.api-path { flex: 1; min-width: 0; width: auto; box-sizing: border-box; height: 2.375rem; border: 1px solid #bfccd9; border-radius: 5px; padding: 0 0.6rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.875rem; }
+.api-explorer input.api-path:focus, .api-explorer textarea:focus { border-color: var(--accent, #1a56db); box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14); outline: none; }
+.api-explorer .request-line input[type=submit] { flex-shrink: 0; min-width: 5rem; }
+.api-explorer .send-as { display: flex; flex-wrap: wrap; gap: 0.4rem 1.3rem; align-items: center; min-height: 2.125rem; margin-top: 0.7rem; font-size: 0.9rem; }
+.api-explorer .send-as-label { color: #555; }
+.api-explorer .send-as label { font-weight: normal; margin: 0; }
+.api-explorer .send-as label.unavailable { color: #767676; }
+.api-explorer .send-as input[type=radio] { accent-color: var(--accent, #1a56db); }
+.api-explorer .send-as-token { display: flex; flex: 1 1 auto; flex-wrap: wrap; gap: 0.4rem 0.6rem; align-items: center; }
+.api-explorer input.api-token { flex: 1 1 14rem; min-width: 0; width: auto; box-sizing: border-box; height: 2.125rem; border: 1px solid #bfccd9; border-radius: 5px; padding: 0 0.6rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem; }
+.api-explorer input.api-token:focus { border-color: var(--accent, #1a56db); box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14); outline: none; }
+.api-explorer .token-info { margin-top: 0.5rem; padding: 0.6rem 0.8rem; background: #f6f9fc; border: 1px solid #dde6ef; border-radius: 5px; font-size: 0.9rem; color: #333; }
+.api-explorer .token-info p { margin: 0; }
+.api-explorer .token-info ul { margin: 0.3rem 0 0; padding-left: 1.2rem; list-style: disc; }
+.api-explorer .token-info li { margin: 0 0 0.15rem; }
+.api-explorer .request-body { margin-top: 0.8rem; }
+.api-explorer .request-body-head { display: flex; align-items: baseline; gap: 1rem; margin-bottom: 0.3rem; }
+.api-explorer .request-body-head label { font-size: 0.9rem; font-weight: normal; color: #333; }
+.api-explorer button.text-button { border: 0; background: none; padding: 0; color: var(--link, #276890); font-family: inherit; font-size: 0.85rem; cursor: pointer; text-decoration: underline; }
+.api-explorer textarea { display: block; box-sizing: border-box; width: 100%; height: 13rem; border: 1px solid #bfccd9; border-radius: 5px; padding: 0.5rem 0.6rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem; line-height: 1.4; resize: vertical; }
+
+/* The response */
+.api-explorer .response { margin-top: 1.5rem; }
+.api-explorer .response-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.9rem; margin-bottom: 0.4rem; }
+.api-explorer .response-head h2 { margin: 0; font-size: 1.2rem; }
+.api-explorer .response-status { font-weight: bold; color: #1a7f37; }
+.api-explorer .response-status.is-error { color: #b42318; }
+.api-explorer .response-meta { font-size: 0.85rem; color: #555; }
+.api-explorer .response-head datasette-copy-button { margin-left: auto; align-self: center; }
+.api-explorer ul.errors { margin: 0 0 0.6rem; padding: 0.6rem 0.8rem 0.6rem 2rem; list-style: disc; }
+.api-explorer pre.response-body { margin: 0; padding: 0.7rem 0.8rem; max-height: 32rem; overflow: auto; border: 1px solid #bfccd9; border-radius: 5px; background: #f6f9fc; font-size: 0.8rem; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.api-explorer.is-sending pre.response-body { opacity: 0.5; }
+::highlight(api-json-key) { color: #1f4e8c; }
+::highlight(api-json-string) { color: #0a6b3d; }
+::highlight(api-json-number) { color: #9a4a00; }
+::highlight(api-json-literal) { color: #7a3e9d; }
+::highlight(api-json-punct) { color: #777; }
+
+/* The endpoints of one database, table, view or query, found with a search */
+.api-explorer .endpoint-section { margin-top: 2.2rem; }
+.api-explorer .endpoint-section h2 { margin: 0 0 0.6rem; font-size: 1.2rem; }
+.api-explorer datasette-autocomplete.table-search { display: block; position: relative; max-width: 26rem; }
+.api-explorer .table-search input { box-sizing: border-box; width: 100%; height: 2.375rem; border: 1px solid #bfccd9; border-radius: 5px; padding: 0 0.6rem; font-family: inherit; font-size: 0.9rem; background: #fff; }
+.api-explorer .table-search input:focus { border-color: var(--accent, #1a56db); box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14); outline: none; }
+.api-explorer #allowed-note { margin-top: 0.8rem; }
+.api-explorer .endpoint-docs { margin-top: 1.2rem; }
+.api-explorer .endpoint-docs.is-loading { opacity: 0.5; }
+.api-explorer .target-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.2rem 1rem; margin: 0 0 0.2rem; }
+.api-explorer .target-head h3 { margin: 0; font-size: 1.1rem; overflow-wrap: anywhere; }
+.api-explorer .target-head .kind { font-weight: normal; font-size: 0.85rem; color: #555; margin-left: 0.3rem; }
+.api-explorer .target-head a { font-size: 0.85rem; }
+.api-explorer .endpoint-docs h4 { margin: 1.3rem 0 0; font-weight: bold; text-decoration: none; padding-bottom: 0.3rem; border-bottom: 1px solid #ddd; font-size: 0.95rem; }
+.api-explorer .group-note { margin: 0.5rem 0 0.2rem; }
+.api-explorer ul.endpoints { list-style: none; margin: 0; padding: 0; }
+.api-explorer ul.endpoints > li { padding: 0.55rem 0.2rem 0.6rem; border-bottom: 1px solid #e6e6e6; }
+.api-explorer a.endpoint-request { display: flex; gap: 0.8rem; align-items: baseline; text-decoration: none; }
+.api-explorer .endpoint-method { flex: 0 0 2.6rem; font-size: 0.8rem; color: #555; }
+.api-explorer .endpoint-path { font-size: 0.85rem; color: var(--link, #276890); overflow-wrap: anywhere; min-width: 0; }
+.api-explorer a.endpoint-request:hover .endpoint-path, .api-explorer a.endpoint-request:focus-visible .endpoint-path { text-decoration: underline; }
+.api-explorer .endpoint-about { margin: 0.2rem 0 0 3.4rem; font-size: 0.85rem; color: #444; line-height: 1.45; }
+.api-explorer .endpoint-about code { font-size: 0.8rem; background: none; padding: 0; }
+.api-explorer .endpoint-about .denied { color: #a33; }
+.api-explorer ul.target-links { list-style: none; margin: 0; padding: 0; }
+.api-explorer ul.target-links li { padding: 0.4rem 0.2rem; border-bottom: 1px solid #e6e6e6; font-size: 0.9rem; overflow-wrap: anywhere; }
+
 @media (pointer: coarse) {
-    /* Avoid Mobile Safari zooming in on focus */
-    #apiJson {
-        font-size: 16px;
-    }
+  /* Avoid Mobile Safari zooming in on focus */
+  .api-explorer input.api-path, .api-explorer input.api-token, .api-explorer textarea, .api-explorer .table-search input { font-size: 16px; }
+}
+@media (max-width: 600px) {
+  .api-explorer .request-line { flex-wrap: wrap; }
+  .api-explorer .method-toggle { height: 2.375rem; }
+  .api-explorer input.api-path { flex-basis: 100%; order: 3; }
+  .api-explorer .request-line input[type=submit] { margin-left: auto; }
+  .api-explorer .endpoint-about { margin-left: 0; }
 }
 </style>
 {% endblock %}
 
 {% block content %}
+<div class="api-explorer" id="api-explorer">
+<h1>API explorer{% if private %} 🔒{% endif %}</h1>
 
-<h1>API Explorer{% if private %} 🔒{% endif %}</h1>
+<form class="core" method="get" action="{{ urls.path('-/api') }}" id="api-explorer-form">
+  <div class="request-line">
+    <div class="method-toggle" role="radiogroup" aria-label="Request method">
+      <label><input type="radio" name="method" value="GET" checked><span>GET</span></label>
+      <label><input type="radio" name="method" value="POST"><span>POST</span></label>
+    </div>
+    <input type="text" class="api-path" id="path" name="path" aria-label="API path" placeholder="/database/table.json" spellcheck="false" autocapitalize="off" autocomplete="off">
+    <input type="submit" value="Send">
+  </div>
+  <p class="problem" id="path-problem" role="alert" hidden></p>
+  {% set signed_in = request.actor and request.actor.id %}
+  <div class="send-as" role="radiogroup" aria-labelledby="send-as-label">
+    <span class="send-as-label" id="send-as-label">Send as</span>
+    {% if signed_in %}<label><input type="radio" name="send_as" value="you" checked> You, <strong>{{ request.actor.id }}</strong>, with your cookies</label>
+    {% else %}<label class="unavailable"><input type="radio" name="send_as" value="you" disabled> You, with your cookies (you are not signed in)</label>{% endif %}
+    <label><input type="radio" name="send_as" value="nobody"{% if not signed_in %} checked{% endif %}> Anonymous</label>
+    <span class="send-as-token">
+      <label><input type="radio" name="send_as" value="token"> An API token</label>
+      <input type="text" class="api-token" id="api-token" aria-label="API token" placeholder="Paste a token" spellcheck="false" autocapitalize="off" autocomplete="off" hidden>
+    </span>
+  </div>
+  <p class="problem" id="token-problem" role="alert" hidden></p>
+  <div class="token-info" id="token-info" data-src="{{ urls.path('-/actor.json') }}" aria-live="polite" hidden></div>
+  <script type="application/json" id="api-explorer-actions">{{ actions|tojson }}</script>
+  <div class="request-body" id="request-body" hidden>
+    <div class="request-body-head">
+      <label for="apiJson">JSON to send</label>
+      <button type="button" class="text-button" id="json-format">Format JSON</button>
+    </div>
+    <textarea id="apiJson" name="json" spellcheck="false" autocapitalize="off" aria-describedby="json-problem"></textarea>
+    <p class="problem" id="json-problem" role="alert" hidden></p>
+  </div>
+</form>
 
-<p>Use this tool to try out the
-  {% if datasette_version %}
-    <a href="https://docs.datasette.io/en/{{ datasette_version }}/json_api.html">Datasette API</a>.
-  {% else %}
-    Datasette API.
-  {% endif %}
-</p>
-<details open style="border: 2px solid #ccc; border-bottom: none; padding: 0.5em">
-  <summary style="cursor: pointer;">GET</summary>
-  <form class="core" method="get" action="{{ urls.path('-/api') }}" id="api-explorer-get" style="margin-top: 0.7em">
-    <div>
-      <label for="path">API path:</label>
-      <input type="text" id="path" name="path" style="width: 60%">
-      <input type="submit" value="GET">
-    </div>
-  </form>
-</details>
-<details style="border: 2px solid #ccc; padding: 0.5em">
-  <summary style="cursor: pointer">POST</summary>
-  <form class="core" method="post" action="{{ urls.path('-/api') }}" id="api-explorer-post" style="margin-top: 0.7em">
-    <div>
-      <label for="path">API path:</label>
-      <input type="text" id="path" name="path" style="width: 60%">
-    </div>
-    <div style="margin: 0.5em 0">
-      <label for="apiJson" style="vertical-align: top">JSON:</label>
-      <textarea id="apiJson" name="json" style="width: 60%; height: 200px; font-family: monospace;"></textarea>
-    </div>
-    <p><button id="json-format" type="button">Format JSON</button> <input type="submit" value="POST"></p>
-  </form>
-</details>
+<section class="response" id="output" aria-labelledby="response-title" hidden>
+  <div class="response-head">
+    <h2 id="response-title">Response</h2>
+    <span class="response-status" id="response-status"></span>
+    <span class="response-meta" id="response-meta"></span>
+    <datasette-copy-button for="response-body" name="response"></datasette-copy-button>
+  </div>
+  <ul class="errors message-error" hidden></ul>
+  <pre class="response-body" id="response-body" tabindex="0"></pre>
+</section>
 
-<div id="output" style="display: none">
-  <h2>API response: HTTP <span id="response-status"></span></h2>
-  </h2>
-  <ul class="errors message-error"></ul>
-  <pre></pre>
+<section class="endpoint-section" aria-labelledby="endpoints-title">
+  <h2 id="endpoints-title">API endpoints</h2>
+  <datasette-autocomplete class="table-search" id="table-search" src="{{ urls.path('-/jump.json') }}?type=database&amp;type=table&amp;type=view&amp;type=query" empty-message="No databases, tables, views or queries match" suggest-on-focus hidden>
+    <input type="search" placeholder="Find a database, table, view or query…" aria-label="Find a database, table, view or query" spellcheck="false">
+  </datasette-autocomplete>
+
+  <p class="hint" id="allowed-note" hidden></p>
+  <div class="endpoint-docs" id="endpoint-docs" data-explorer="{{ urls.path('-/api') }}" aria-live="polite">
+    {% set who = "as " ~ request.actor.id if request.actor and request.actor.id else "anonymously" %}
+    {% if target_error %}
+    <p class="problem">{{ target_error }}. It may not exist, or it may not be visible {{ who }}. <a class="target-link" href="{{ urls.path('-/api') }}">Show the endpoints for this instance</a></p>
+    {% else %}
+    <div class="target-head">
+      {% if target.kind == "instance" %}
+      <h3>This instance</h3>
+      {% else %}
+      <h3>{{ target.label }} <span class="kind">{{ "stored query" if target.kind == "query" else target.kind }}</span></h3>
+      <a href="{{ target.url }}">Open this {{ "query" if target.kind == "query" else target.kind }}</a>
+      {% if target.kind != "database" %}<a class="target-link" href="{{ urls.path('-/api') }}?{{ {"database": target.database}|urlencode }}">Endpoints for {{ target.database }}</a>{% endif %}
+      <a class="target-link" href="{{ urls.path('-/api') }}">Endpoints for this instance</a>
+      {% endif %}
+    </div>
+    {% for group in groups %}
+    <h4>{{ group.title }}</h4>
+    {% if loop.first and target.kind in ("table", "view") %}
+    <p class="hint group-note">The <a href="{{ target.url }}">{{ target.kind }} page</a> builds these addresses for you: use its filters, then Export data to see the same rows as JSON.</p>
+    {% endif %}
+    <ul class="endpoints">
+      {% for endpoint in group.endpoints %}
+      <li data-actions="{{ endpoint.actions|join(" ") }}">
+        <a class="endpoint-request" href="{{ api_path(endpoint) }}"><span class="endpoint-method mono">{{ endpoint.method }}</span> <span class="endpoint-path mono">{{ endpoint.path }}</span></a>
+        <p class="endpoint-about"><strong>{{ endpoint.title }}.</strong> {{ endpoint.description }}
+          {% if endpoint.actions %}Needs {% for action in endpoint.actions %}{% if not loop.first %} and {% endif %}<code>{{ action }}</code>{% endfor %}<span class="denied"{% if endpoint.allowed %} hidden{% endif %}>, which is not allowed {{ who }}</span>.{% endif %}
+          {% if endpoint.docs and datasette_version %}<a href="https://docs.datasette.io/en/{{ datasette_version }}/{{ endpoint.docs }}">Documentation</a>{% endif %}
+        </p>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endfor %}
+    {% if target.kind == "instance" and databases %}
+    <h4>Databases</h4>
+    <ul class="target-links">
+      {% for database in databases %}
+      <li><a class="target-link" href="{{ urls.path('-/api') }}?{{ {"database": database}|urlencode }}">{{ database }}</a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% endif %}
+  </div>
+</section>
 </div>
 
 <script>
-document.querySelector('#json-format').addEventListener('click', (ev) => {
-  ev.preventDefault();
-  let json = document.querySelector('textarea[name="json"]').value.trim();
-  if (!json) {
-    return;
-  }
-  try {
-    const parsed = JSON.parse(json);
-    document.querySelector('textarea[name="json"]').value = JSON.stringify(parsed, null, 2);
-  } catch (e) {
-    DatasetteModal.alert({message: "Error parsing JSON: " + e});
-  }
-});
-var postForm = document.getElementById('api-explorer-post');
-var getForm = document.getElementById('api-explorer-get');
-var output = document.getElementById('output');
-var errorList = output.querySelector('.errors');
+(function () {
+  var root = document.getElementById("api-explorer");
+  var form = document.getElementById("api-explorer-form");
+  var pathInput = document.getElementById("path");
+  var pathProblem = document.getElementById("path-problem");
+  var jsonInput = document.getElementById("apiJson");
+  var jsonProblem = document.getElementById("json-problem");
+  var requestBody = document.getElementById("request-body");
+  var sendButton = form.querySelector("input[type=submit]");
+  var output = document.getElementById("output");
+  var statusEl = document.getElementById("response-status");
+  var metaEl = document.getElementById("response-meta");
+  var bodyEl = document.getElementById("response-body");
+  var errorList = output.querySelector(".errors");
 
-// On first load or fragment change populate forms from # in URL, if present
-if (window.location.hash) {
-  onFragmentChange();
-}
-function onFragmentChange() {
-  var hash = window.location.hash.slice(1);
-  // Treat hash as a foo=bar string and parse it:
-  var params = new URLSearchParams(hash);
-  var method = params.get('method');
-  if (method == 'GET') {
-    getForm.closest('details').open = true;
-    postForm.closest('details').open = false;
-    getForm.querySelector('input[name="path"]').value = params.get('path');
-  } else if (method == 'POST') {
-    postForm.closest('details').open = true;
-    getForm.closest('details').open = false;
-    postForm.querySelector('input[name="path"]').value = params.get('path');
-    postForm.querySelector('textarea[name="json"]').value = params.get('json');
+  function getMethod() {
+    return form.querySelector("input[name=method]:checked").value;
   }
-}
-window.addEventListener('hashchange', () => {
-  onFragmentChange();
-  // Animate scroll to top of page
-  window.scrollTo({top: 0, behavior: 'smooth'});
-});
-
-// Cause GET and POST regions to toggle each other
-var getDetails = getForm.closest('details');
-var postDetails = postForm.closest('details');
-getDetails.addEventListener('toggle', (ev) => {
-  if (getDetails.open) {
-    postDetails.open = false;
+  function setMethod(method) {
+    var radio = form.querySelector('input[name=method][value="' + method + '"]');
+    if (radio) radio.checked = true;
+    requestBody.hidden = getMethod() !== "POST";
   }
-});
-postDetails.addEventListener('toggle', (ev) => {
-  if (postDetails.open) {
-    getDetails.open = false;
+  function showProblem(el, message) {
+    el.textContent = message || "";
+    el.hidden = !message;
   }
-});
-
-getForm.addEventListener("submit", (ev) => {
-  ev.preventDefault();
-  var formData = new FormData(getForm);
-  // Update URL fragment hash
-  var serialized = new URLSearchParams(formData).toString() + '&method=GET';
-  window.history.pushState({}, "", location.pathname + '#' + serialized);
-  // Send the request
-  var path = formData.get('path');
-  fetch(path, {
-    method: 'GET',
-    headers: {
-      'Accept': 'application/json',
-    }
-  }).then((response) => {
-    output.style.display = 'block';
-    document.getElementById('response-status').textContent = response.status;
-    return response.json();
-  }).then((data) => {
-    output.querySelector('pre').textContent = JSON.stringify(data, null, 2);
-    errorList.style.display = 'none';
-  }).catch((error) => {
-    DatasetteModal.alert({message: error});
+  form.querySelectorAll("input[name=method]").forEach(function (radio) {
+    radio.addEventListener("change", function () { setMethod(getMethod()); });
   });
-});
+  jsonInput.addEventListener("input", function () { showProblem(jsonProblem); });
 
-postForm.addEventListener("submit", (ev) => {
-  ev.preventDefault();
-  var formData = new FormData(postForm);
-  // Update URL fragment hash
-  var serialized = new URLSearchParams(formData).toString() + '&method=POST';
-  window.history.pushState({}, "", location.pathname + '#' + serialized);
-  // Send the request
-  var json = formData.get('json');
-  var path = formData.get('path');
-  // Validate JSON
-  if (!json.length) {
-    json = '{}';
+  // Who the request is sent as: the signed-in user, nobody, or a token's owner
+  var tokenInput = document.getElementById("api-token");
+  var tokenProblem = document.getElementById("token-problem");
+  function getSendAs() {
+    return form.querySelector("input[name=send_as]:checked").value;
   }
-  try {
-    var data = JSON.parse(json);
-  } catch (err) {
-    DatasetteModal.alert({message: "Invalid JSON: " + err});
-    return;
+  form.querySelectorAll("input[name=send_as]").forEach(function (radio) {
+    radio.addEventListener("change", function () {
+      tokenInput.hidden = getSendAs() !== "token";
+      showProblem(tokenProblem);
+      tokenInfo.hidden = true;
+      if (!tokenInput.hidden) {
+        tokenInput.focus();
+        checkToken();
+      }
+      // The response on show was sent as someone else
+      output.hidden = true;
+      // What is allowed depends on who is asking
+      if (tokenInput.hidden || !tokenInput.value.trim()) reloadDocs();
+    });
+  });
+  tokenInput.hidden = getSendAs() !== "token";
+
+  // A token that is pasted in is looked up straight away, to show who it
+  // acts as and what it is restricted to
+  var tokenInfo = document.getElementById("token-info");
+  var actionDescriptions = {};
+  JSON.parse(document.getElementById("api-explorer-actions").textContent).forEach(function (action) {
+    var description = action.description || action.name;
+    actionDescriptions[action.name] = description;
+    if (action.abbr) actionDescriptions[action.abbr] = description;
+  });
+  function describeActions(names) {
+    var items = names.map(function (name, index) {
+      var text = actionDescriptions[name] || name;
+      return index ? text.charAt(0).toLowerCase() + text.slice(1) : text;
+    });
+    if (items.length < 2) return items.join("");
+    return items.slice(0, -1).join(", ") + " and " + items[items.length - 1];
   }
-  // POST JSON to path with content-type application/json
-  fetch(path, {
-    method: 'POST',
-    body: json,
-    headers: {
-      'Content-Type': 'application/json',
-    }
-  }).then(r => {
-    document.getElementById('response-status').textContent = r.status;
-    return r.json();
-  }).then(data => {
-    if (data.errors) {
-      errorList.style.display = 'block';
-      errorList.innerHTML = '';
-      data.errors.forEach(error => {
-        var li = document.createElement('li');
-        li.textContent = error;
-        errorList.appendChild(li);
-      });
+  function node(tag, text) {
+    var el = document.createElement(tag);
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+  function showTokenInfo(actor) {
+    tokenInfo.textContent = "";
+    var intro = node("p", "This token acts as ");
+    intro.appendChild(node("strong", actor.id === undefined ? JSON.stringify(actor) : String(actor.id)));
+    if (actor.token_expires) {
+      var expires = new Date(actor.token_expires * 1000);
+      // yyyy-mm-dd, in the time zone of the browser
+      var day = [
+        expires.getFullYear(),
+        String(expires.getMonth() + 1).padStart(2, "0"),
+        String(expires.getDate()).padStart(2, "0"),
+      ].join("-");
+      intro.appendChild(document.createTextNode(" and expires " + day + "."));
     } else {
-      errorList.style.display = 'none';
+      intro.appendChild(document.createTextNode(" and never expires."));
     }
-    output.querySelector('pre').textContent = JSON.stringify(data, null, 2);
-    output.style.display = 'block';
-  }).catch(err => {
-    DatasetteModal.alert({message: "Error: " + err});
+    tokenInfo.appendChild(intro);
+    var restrictions = actor._r;
+    if (!restrictions) {
+      tokenInfo.appendChild(node("p", "It has no restrictions, so it can do everything its owner can."));
+    } else {
+      // [where, actions], with where left out for the whole instance
+      var rows = [];
+      if ((restrictions.a || []).length) rows.push([null, restrictions.a]);
+      Object.keys(restrictions.d || {}).forEach(function (database) {
+        rows.push([database, restrictions.d[database]]);
+      });
+      Object.keys(restrictions.r || {}).forEach(function (database) {
+        Object.keys(restrictions.r[database]).forEach(function (resource) {
+          rows.push([database + " / " + resource, restrictions.r[database][resource]]);
+        });
+      });
+      if (!rows.length) {
+        tokenInfo.appendChild(node("p", "It is restricted to nothing, so it cannot do anything."));
+      } else {
+        tokenInfo.appendChild(node("p", "It can only do the following, and only where its owner is allowed to:"));
+        var list = node("ul");
+        rows.forEach(function (row) {
+          var item = node("li", describeActions(row[1]) + (row[0] ? " in " : " anywhere"));
+          if (row[0]) item.appendChild(node("strong", row[0]));
+          list.appendChild(item);
+        });
+        tokenInfo.appendChild(list);
+      }
+    }
+    tokenInfo.hidden = false;
+  }
+  // Makes a fetch() be sent as whoever is chosen
+  function applyIdentity(options) {
+    var sendAs = getSendAs();
+    if (sendAs !== "you") {
+      // Leave out the cookie that says who is signed in
+      options.credentials = "omit";
+    }
+    var token = tokenInput.value.trim();
+    if (sendAs === "token" && token) {
+      options.headers = options.headers || {};
+      options.headers.Authorization = "Bearer " + token;
+    }
+    return options;
+  }
+  var tokenTimer = null;
+  var tokenRequest = 0;
+  function checkToken() {
+    output.hidden = true;
+    var token = tokenInput.value.trim();
+    var requestId = ++tokenRequest;
+    tokenInfo.hidden = true;
+    showProblem(tokenProblem);
+    if (!token) return;
+    fetch(tokenInfo.dataset.src, {
+      credentials: "omit",
+      headers: { Accept: "application/json", Authorization: "Bearer " + token },
+    })
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (requestId !== tokenRequest) return;
+        if (data && data.actor) showTokenInfo(data.actor);
+        else showProblem(tokenProblem, "This token is not valid here, or it has expired.");
+        reloadDocs();
+      })
+      .catch(function () {
+        if (requestId === tokenRequest) showProblem(tokenProblem, "The token could not be checked.");
+      });
+  }
+  tokenInput.addEventListener("input", function (event) {
+    clearTimeout(tokenTimer);
+    // A paste is checked at once, typing once it pauses
+    if (event.inputType === "insertFromPaste") checkToken();
+    else tokenTimer = setTimeout(checkToken, 400);
   });
-});
-</script>
+  pathInput.addEventListener("input", function () { showProblem(pathProblem); });
 
-{% if example_links %}
-<h2>API endpoints</h2>
-<ul class="bullets">
-  {% for database in example_links %}
-    <li>Database: <strong>{{ database.name }}</strong></li>
-    <ul class="bullets">
-      {% for link in database.links %}
-        <li><a href="{{ api_path(link) }}">{{ link.path }}</a> - {{ link.label }} </li>
-      {% endfor %}
-      {% for table in database.tables %}
-        <li><strong>{{ table.name }}</strong>
-          <ul class="bullets">
-            {% for link in table.links %}
-              <li><a href="{{ api_path(link) }}">{{ link.path }}</a> - {{ link.label }} </li>
-            {% endfor %}
-          </ul>
-        </li>
-      {% endfor %}
-    </ul>
-  {% endfor %}
-</ul>
-{% endif %}
+  function parseJson() {
+    var text = jsonInput.value.trim() || "{}";
+    try {
+      return { text: text, value: JSON.parse(text) };
+    } catch (err) {
+      showProblem(jsonProblem, "This is not valid JSON: " + err.message);
+      jsonInput.focus();
+      return null;
+    }
+  }
+  document.getElementById("json-format").addEventListener("click", function () {
+    if (!jsonInput.value.trim()) return;
+    var parsed = parseJson();
+    if (parsed) {
+      jsonInput.value = JSON.stringify(parsed.value, null, 2);
+      showProblem(jsonProblem);
+    }
+  });
+  jsonInput.addEventListener("keydown", function (event) {
+    // Ctrl+Enter or Cmd+Enter sends the request
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      form.requestSubmit();
+    }
+  });
+
+  // Requests only ever go to this Datasette instance. A path that names
+  // another site, such as https://example.com/ or //example.com/, would send
+  // it the API token. Returns the path to fetch, or null
+  var OTHER_SITE = "The path must be on this Datasette instance, starting with /";
+  function localPath(path) {
+    var url;
+    try {
+      url = new URL(path, window.location.href);
+    } catch (e) {
+      return null;
+    }
+    if (url.origin !== window.location.origin) return null;
+    return url.pathname + url.search;
+  }
+
+  // The form is filled in from the #path=...&method=...&json=... fragment,
+  // which is what the example links point to
+  function fillFromFragment(fragment) {
+    if (typeof fragment !== "string") fragment = window.location.hash;
+    var params = new URLSearchParams(fragment.replace(/^#/, ""));
+    var method = params.get("method");
+    if (method !== "GET" && method !== "POST") return false;
+    setMethod(method);
+    var path = params.get("path") || "";
+    // A link to this page cannot fill in the address of another site
+    var elsewhere = path && localPath(path) === null;
+    pathInput.value = elsewhere ? "" : path;
+    if (method === "POST") jsonInput.value = params.get("json") || "";
+    showProblem(pathProblem, elsewhere ? OTHER_SITE : "");
+    showProblem(jsonProblem);
+    return true;
+  }
+  fillFromFragment();
+  setMethod(getMethod());
+  function showForm() {
+    // Focusing the path scrolls the form into view
+    pathInput.focus();
+    root.scrollIntoView({ block: "nearest" });
+  }
+  window.addEventListener("hashchange", function () {
+    if (fillFromFragment()) showForm();
+  });
+  // Choosing an example fills in the form. A GET is sent straight away, but
+  // a POST can change things so it waits for the Send button
+  root.addEventListener("click", function (event) {
+    var link = event.target.closest("a.endpoint-request");
+    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    var fragment = link.getAttribute("href").slice(link.getAttribute("href").indexOf("#"));
+    if (!fillFromFragment(fragment)) return;
+    event.preventDefault();
+    if (getMethod() === "GET") {
+      form.requestSubmit();
+    } else {
+      window.history.pushState({}, "", location.pathname + location.search + fragment);
+      // The response on show is to an earlier request
+      output.hidden = true;
+      showForm();
+    }
+  });
+
+  // Syntax highlighting for JSON: keys, strings, numbers, literals, punctuation
+  var JSON_TOKEN = /("(?:[^"\\]|\\.)*")(?=\s*:)|("(?:[^"\\]|\\.)*")|(-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)|(true|false|null)|([{}\[\],:])/g;
+  // Larger responses are left plain, to keep the page quick
+  var HIGHLIGHT_LIMIT = 500000;
+  var JSON_CLASSES = ["key", "string", "number", "literal", "punct"];
+  function tokenClass(key, str, num, lit) {
+    return key ? "key" : str ? "string" : num ? "number" : lit ? "literal" : "punct";
+  }
+  // The CSS Custom Highlight API colours ranges of the text without adding
+  // any elements to it. Browsers without it show the JSON in one colour
+  var hasHighlights = !!(window.CSS && CSS.highlights && window.Highlight);
+  function showBody(text, highlight) {
+    if (hasHighlights) {
+      JSON_CLASSES.forEach(function (cls) { CSS.highlights.delete("api-json-" + cls); });
+    }
+    bodyEl.textContent = text;
+    var node = bodyEl.firstChild;
+    if (!highlight || !hasHighlights || !node) return;
+    var highlights = {};
+    JSON_CLASSES.forEach(function (cls) { highlights[cls] = new Highlight(); });
+    JSON_TOKEN.lastIndex = 0;
+    var match;
+    while ((match = JSON_TOKEN.exec(text))) {
+      var range = new StaticRange({
+        startContainer: node,
+        startOffset: match.index,
+        endContainer: node,
+        endOffset: match.index + match[0].length,
+      });
+      highlights[tokenClass(match[1], match[2], match[3], match[4])].add(range);
+    }
+    JSON_CLASSES.forEach(function (cls) { CSS.highlights.set("api-json-" + cls, highlights[cls]); });
+  }
+
+  function showResponse(response, text, elapsed, sentAs) {
+    var data;
+    var isJson = true;
+    try {
+      data = JSON.parse(text);
+    } catch (err) {
+      isJson = false;
+    }
+    statusEl.textContent = "HTTP " + response.status + (response.statusText ? " " + response.statusText : "");
+    statusEl.classList.toggle("is-error", !response.ok);
+    var meta = [Math.round(elapsed) + " ms", sentAs];
+    if (!isJson) {
+      var type = (response.headers.get("content-type") || "").split(";")[0];
+      meta.push(type ? "Not JSON: " + type : "Not JSON");
+    }
+    metaEl.textContent = meta.join(" · ");
+    var errors = [];
+    if (isJson && data && Array.isArray(data.errors)) errors = data.errors;
+    else if (isJson && data && data.ok === false && data.error) errors = [data.error];
+    errorList.textContent = "";
+    errors.forEach(function (error) {
+      var li = document.createElement("li");
+      li.textContent = typeof error === "string" ? error : JSON.stringify(error);
+      errorList.appendChild(li);
+    });
+    errorList.hidden = !errors.length;
+    var pretty = isJson ? JSON.stringify(data, null, 2) : text;
+    showBody(pretty, isJson && pretty.length <= HIGHLIGHT_LIMIT);
+    bodyEl.scrollTop = 0;
+    reveal();
+  }
+  function reveal() {
+    output.hidden = false;
+    output.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  function showFailure(message) {
+    statusEl.textContent = "No response";
+    statusEl.classList.add("is-error");
+    metaEl.textContent = "";
+    errorList.textContent = "";
+    var li = document.createElement("li");
+    li.textContent = message;
+    errorList.appendChild(li);
+    errorList.hidden = false;
+    showBody("", false);
+    reveal();
+  }
+
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    var method = getMethod();
+    var path = pathInput.value.trim();
+    if (!path) {
+      showProblem(pathProblem, "Enter the path to send the request to, such as /-/versions.json");
+      pathInput.focus();
+      return;
+    }
+    var target = localPath(path);
+    if (target === null) {
+      showProblem(pathProblem, OTHER_SITE);
+      pathInput.focus();
+      return;
+    }
+    var options = { method: method, headers: { Accept: "application/json" } };
+    var sendAs = getSendAs();
+    if (sendAs === "token" && !tokenInput.value.trim()) {
+      showProblem(tokenProblem, "Paste the API token to send the request with");
+      tokenInput.focus();
+      return;
+    }
+    applyIdentity(options);
+    var fragment = new URLSearchParams({ path: path });
+    if (method === "POST") {
+      var parsed = parseJson();
+      if (!parsed) return;
+      options.body = parsed.text;
+      options.headers["Content-Type"] = "application/json";
+      fragment.set("json", jsonInput.value);
+    }
+    fragment.set("method", method);
+    // So the address of the page can be shared, and Back restores the form
+    window.history.pushState({}, "", location.pathname + location.search + "#" + fragment.toString());
+
+    var sentAs = {
+      you: "sent as you",
+      nobody: "sent anonymously",
+      token: "sent with the API token",
+    }[sendAs];
+    var started = performance.now();
+    sendButton.disabled = true;
+    root.classList.add("is-sending");
+    fetch(target, options)
+      .then(function (response) {
+        return response.text().then(function (text) {
+          showResponse(response, text, performance.now() - started, sentAs);
+        });
+      })
+      .catch(function (err) {
+        showFailure("The request could not be sent: " + err.message);
+      })
+      .finally(function () {
+        sendButton.disabled = false;
+        root.classList.remove("is-sending");
+      });
+  });
+  window.addEventListener("popstate", function () {
+    fillFromFragment();
+    if (location.pathname + location.search !== docsUrl) loadDocs(location.pathname + location.search);
+  });
+
+  // The endpoints of the instance, or of the database, table, view or query
+  // that was searched for. They are fetched as whoever is looking at the
+  // page. What is allowed is then checked for whoever requests are sent as,
+  // who may not be able to view this page at all
+  var docs = document.getElementById("endpoint-docs");
+  var docsUrl = location.pathname + location.search;
+  var docsRequest = 0;
+  function loadDocs(url, push) {
+    var requestId = ++docsRequest;
+    docs.classList.add("is-loading");
+    return fetch(url, { headers: { Accept: "text/html" } })
+      .then(function (response) { return response.text(); })
+      .then(function (html) {
+        if (requestId !== docsRequest) return;
+        var fresh = new DOMParser().parseFromString(html, "text/html").getElementById("endpoint-docs");
+        if (fresh) {
+          docs.innerHTML = fresh.innerHTML;
+        } else {
+          docs.textContent = "";
+          var problem = document.createElement("p");
+          problem.className = "problem";
+          problem.textContent = "The endpoints could not be loaded.";
+          docs.appendChild(problem);
+        }
+        docsUrl = url;
+        if (push) window.history.pushState({}, "", url);
+        markAllowed();
+      })
+      .catch(function () {
+        if (requestId !== docsRequest) return;
+        docs.textContent = "";
+        var problem = document.createElement("p");
+        problem.className = "problem";
+        problem.textContent = "The endpoints could not be loaded.";
+        docs.appendChild(problem);
+      })
+      .finally(function () {
+        if (requestId === docsRequest) docs.classList.remove("is-loading");
+      });
+  }
+  // Marks the endpoints that whoever requests are sent as is not allowed to
+  // use. The page arrives marked for whoever is looking at it
+  var allowedNote = document.getElementById("allowed-note");
+  var allowedRequest = 0;
+  function markAllowed() {
+    var requestId = ++allowedRequest;
+    var sendAs = getSendAs();
+    allowedNote.hidden = true;
+    if (sendAs === "you") return;
+    var items = Array.prototype.slice.call(docs.querySelectorAll("li[data-actions]"));
+    var names = {};
+    items.forEach(function (item) {
+      item.dataset.actions.split(" ").forEach(function (name) {
+        if (name) names[name] = true;
+      });
+    });
+    if (!Object.keys(names).length) return;
+    var params = new URLSearchParams(docsUrl.split("?")[1] || "");
+    Object.keys(names).forEach(function (name) { params.append("action", name); });
+    var who = sendAs === "token" && tokenInput.value.trim() ? "with this token" : "anonymously";
+    fetch(docs.dataset.explorer + ".json?" + params.toString(), applyIdentity({ headers: { Accept: "application/json" } }))
+      .then(function (response) { return response.json(); })
+      .then(function (data) {
+        if (requestId !== allowedRequest) return;
+        if (!data || !data.allowed) throw new Error("No answer");
+        items.forEach(function (item) {
+          var denied = item.querySelector(".denied");
+          if (!denied) return;
+          var allowed = item.dataset.actions.split(" ").every(function (name) {
+            return !name || data.allowed[name];
+          });
+          denied.textContent = ", which is not allowed " + who;
+          denied.hidden = allowed;
+        });
+      })
+      .catch(function () {
+        if (requestId !== allowedRequest) return;
+        allowedNote.textContent = "What is allowed " + who + " could not be checked, so the endpoints below are marked for you instead.";
+        allowedNote.hidden = false;
+      });
+  }
+  function reloadDocs() {
+    // The fresh copy is marked for whoever is looking at the page
+    if (getSendAs() === "you") loadDocs(docsUrl);
+    else markAllowed();
+  }
+  root.addEventListener("click", function (event) {
+    var link = event.target.closest("a.target-link");
+    if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    loadDocs(link.getAttribute("href"), true);
+  });
+
+  var search = document.getElementById("table-search");
+  var searchInput = search.querySelector("input");
+  search.hidden = false;
+  search.rowsFromResponse = function (data) {
+    var rows = [];
+    ((data && data.matches) || []).forEach(function (match) {
+      if (typeof match.database !== "string") return;
+      var params = { database: match.database };
+      var label = match.database;
+      if (match.type === "query") {
+        if (typeof match.query !== "string") return;
+        params.query = match.query;
+        label += " / " + match.query;
+      } else if (match.type !== "database") {
+        if (typeof match.table !== "string") return;
+        params.table = match.table;
+        label += " / " + match.table;
+      }
+      rows.push({ pks: { name: label }, _note: match.type, _params: params });
+    });
+    return rows;
+  };
+  searchInput.addEventListener("keydown", function (event) {
+    if (event.key === "Enter") event.preventDefault();
+  });
+  search.addEventListener("datasette-autocomplete-select", function (event) {
+    searchInput.value = "";
+    var url = docs.dataset.explorer + "?" + new URLSearchParams(event.detail.row._params).toString();
+    loadDocs(url, true);
+  });
+})();
+</script>
 
 {% endblock %}

@@ -369,6 +369,11 @@ function rowDialogContextFromPage(button, manager) {
     rowInserted: function (state, insertedRowId) {
       return showInsertedRowOnPage(state, insertedRowId);
     },
+    // After "Insert and add another": like rowInserted(), but the dialog
+    // stays open with blank fields
+    rowInsertedAddAnother: function (state, insertedRowId) {
+      return showInsertedRowOnPageAndAddAnother(state, insertedRowId);
+    },
     rowUpdated: function (state, linkSummary) {
       return showUpdatedRowOnPage(state, linkSummary);
     },
@@ -712,22 +717,6 @@ function rowEditBinaryValueFromText(text) {
   };
 }
 
-function rowEditBinaryFirstClipboardFile(clipboardData) {
-  if (!clipboardData) {
-    return null;
-  }
-  if (clipboardData.files && clipboardData.files.length) {
-    return clipboardData.files[0];
-  }
-  var items = clipboardData.items || [];
-  for (var i = 0; i < items.length; i += 1) {
-    if (items[i].kind === "file") {
-      return items[i].getAsFile();
-    }
-  }
-  return null;
-}
-
 function handleRowEditBinaryFile(control, file) {
   if (!file) {
     return;
@@ -831,7 +820,7 @@ function bindRowEditBinaryDropAndPaste(control, wrapper) {
     handleRowEditBinaryFile(control, file);
   });
   wrapper.addEventListener("paste", function (ev) {
-    var file = rowEditBinaryFirstClipboardFile(ev.clipboardData);
+    var file = firstClipboardFile(ev.clipboardData);
     if (file) {
       ev.preventDefault();
       handleRowEditBinaryFile(control, file);
@@ -1453,6 +1442,13 @@ function updateRowEditDialogButtons(state) {
     (rowEditIsMultipleInsert(state) &&
       !state.bulkInsertPreviewReady &&
       !!state.bulkInsertLiveValidationError);
+  state.saveAndAddAnotherButton.hidden =
+    state.mode !== "insert" || rowEditIsMultipleInsert(state);
+  state.saveAndAddAnotherButton.disabled = state.saveButton.disabled;
+  state.saveAndAddAnotherButton.textContent =
+    state.isSaving && state.isSavingAddAnother
+      ? "Inserting..."
+      : "Insert and add another";
   var running = state.bulkInsertRunning;
   // A running import can be stopped, unless it is waiting for an answer
   // to a question, which has its own button for that
@@ -1470,7 +1466,9 @@ function updateRowEditDialogButtons(state) {
       ? "Back"
       : state.bulkInsertInserted
         ? "Close and view table"
-        : "Cancel";
+        : state.insertedAnother
+          ? "Close"
+          : "Cancel";
   var saveLabel = rowEditIsMultipleInsert(state)
     ? state.bulkInsertInserted
       ? "Inserted"
@@ -1480,13 +1478,14 @@ function updateRowEditDialogButtons(state) {
     : state.mode === "insert"
       ? "Insert row"
       : "Save";
-  state.saveButton.textContent = state.isSaving
-    ? rowEditIsMultipleInsert(state)
-      ? bulkInsertConflictMode(state) === "upsert"
-        ? "Updating..."
-        : "Inserting..."
-      : "Saving..."
-    : saveLabel;
+  state.saveButton.textContent =
+    state.isSaving && !state.isSavingAddAnother
+      ? rowEditIsMultipleInsert(state)
+        ? bulkInsertConflictMode(state) === "upsert"
+          ? "Updating..."
+          : "Inserting..."
+        : "Saving..."
+      : saveLabel;
   state.form.setAttribute(
     "aria-busy",
     state.isLoading || state.isSaving ? "true" : "false",
@@ -2683,10 +2682,13 @@ function addInsertedRowToPage(rowElement) {
   return importedRow;
 }
 
-async function saveRowEditDialog(state) {
+// options.addAnother: after inserting a row, keep the dialog open with
+// blank fields for the next one
+async function saveRowEditDialog(state, options) {
   if (state.isLoading || state.isSaving || !state.hasLoaded) {
     return;
   }
+  var addAnother = !!(options && options.addAnother) && state.mode === "insert";
   if (rowEditIsMultipleInsert(state)) {
     if (!state.bulkInsertPreviewReady) {
       await previewBulkInsertRows(state);
@@ -2714,6 +2716,7 @@ async function saveRowEditDialog(state) {
   if (leftover) {
     return;
   }
+  state.isSavingAddAnother = addAnother;
   setRowEditDialogSaving(state, true);
 
   try {
@@ -2742,7 +2745,7 @@ async function saveRowEditDialog(state) {
     var linkResults = rowEditM2MResults(m2mChanges, data);
 
     if (state.mode === "insert") {
-      await handleRowInsertSaved(state, data);
+      await handleRowInsertSaved(state, data, addAnother);
       return;
     }
 
@@ -2831,12 +2834,52 @@ async function sendRowEditSaveRequest(url, payload, m2mChanges) {
   return data;
 }
 
-// After a row was inserted: the context shows it, and closes the dialog
-async function handleRowInsertSaved(state, data) {
+// After a row was inserted: the context shows it, and closes the dialog,
+// or with addAnother clears the fields for the next row
+async function handleRowInsertSaved(state, data, addAnother) {
   // The insert API returns the path of each row it returns
   var insertedRowId =
     data && data.row_paths && data.row_paths.length ? data.row_paths[0] : null;
+  if (addAnother) {
+    await state.context.rowInsertedAddAnother(state, insertedRowId);
+    return;
+  }
   await state.context.rowInserted(state, insertedRowId);
+}
+
+// rowInsertedAddAnother() for a table page: show the new row in the table
+// behind the dialog, then clear the dialog's fields for the next row
+async function showInsertedRowOnPageAndAddAnother(state, insertedRowId) {
+  var message = "Inserted row.";
+  if (insertedRowId) {
+    state.currentRowId = insertedRowId;
+    state.currentFragmentUrl = rowFragmentUrlById(insertedRowId);
+    message = insertedRowStatusMessage(insertedRowId);
+    try {
+      var insertedRow = await fetchUpdatedRowElement(state);
+      if (insertedRow) {
+        message = insertedRowStatusMessage(
+          rowDisplayLabel(insertedRow),
+          rowTitleLabel(insertedRow),
+        );
+        addInsertedRowToPage(insertedRow);
+      }
+    } catch (_error) {
+      // The row was saved; the table shows it once the page is refreshed
+    }
+    state.currentRowId = null;
+    state.currentFragmentUrl = null;
+  }
+  // Also said on the page, for after the dialog closes
+  state.context.showStatus(message, false);
+  state.insertedAnother = true;
+  state.isSavingAddAnother = false;
+  setRowEditDialogSaving(state, false);
+  renderRowInsertFields(state, state.context.insertData());
+  state.summary.textContent = message;
+  state.summary.hidden = false;
+  // Ready to type the next row
+  focusFirstRowEditControl(state, { skipReadonly: true });
 }
 
 // rowInserted() for a table page: show the new row in the table, or say
@@ -3100,16 +3143,17 @@ function rowEditDialogHtml() {
       <span class="modal-title" id="row-edit-title">Edit row</span>
     </div>
     <form class="row-edit-form" method="post">
-      <p class="row-edit-summary" id="row-edit-summary" hidden></p>
+      <p class="row-edit-summary" id="row-edit-summary" role="status" hidden></p>
       <p class="row-edit-loading" role="status" aria-live="polite">Loading row...</p>
       <p class="row-edit-error" role="alert" tabindex="-1" hidden></p>
       <div class="modal-body row-edit-fields"></div>
       <div class="modal-body row-edit-bulk" hidden>
         <div class="row-edit-bulk-editor">
-          <p class="row-edit-bulk-note"><label for="row-edit-bulk-textarea">Paste TSV, CSV, or JSON</label>. You can also <button type="button" class="button-as-link row-edit-bulk-open-file">open a file</button> or drop it onto this textarea</p>
+          <p class="row-edit-bulk-note"><label for="row-edit-bulk-textarea">Paste TSV, CSV, or JSON</label></p>
           <input class="row-edit-bulk-file-input" type="file" accept=".csv,.tsv,.json,.txt,text/csv,text/tab-separated-values,application/json,text/plain" hidden>
-          <textarea class="row-edit-input row-edit-bulk-textarea" id="row-edit-bulk-textarea" name="_bulk_rows" rows="12" spellcheck="false"></textarea>
+          <textarea class="row-edit-input row-edit-bulk-textarea" id="row-edit-bulk-textarea" name="_bulk_rows" rows="7" spellcheck="false"></textarea>
           <p class="row-edit-bulk-file" hidden><span class="row-edit-bulk-file-name"></span> <button type="button" class="button-as-link row-edit-bulk-file-remove">Remove</button></p>
+          ${dataDropZoneHtml("row-edit-bulk", "table")}
           <div class="row-edit-bulk-conflict" hidden>
             <label class="row-edit-bulk-conflict-label" for="row-edit-bulk-conflict-mode">If the row exists already</label>
             <div class="row-edit-bulk-conflict-control">
@@ -3134,6 +3178,7 @@ function rowEditDialogHtml() {
         <a href="#" class="row-edit-mode-link row-edit-bulk-insert" hidden>Insert multiple rows</a>
         <a href="#" class="row-edit-mode-link row-edit-single-insert" hidden>Insert single row</a>
         <button type="button" class="modal-btn modal-btn-ghost row-edit-cancel">Cancel</button>
+        <button type="button" class="modal-btn modal-btn-ghost row-edit-save-add-another" hidden disabled>Insert and add another</button>
         <button type="submit" class="modal-btn modal-btn-primary row-edit-save" disabled>Save</button>
       </div>
     </form>
@@ -3153,6 +3198,7 @@ function createRowEditDialogState(modal, dialog, manager) {
     fields: dialog.querySelector(".row-edit-fields"),
     bulkInsertPanel: dialog.querySelector(".row-edit-bulk"),
     bulkInsertEditor: dialog.querySelector(".row-edit-bulk-editor"),
+    bulkInsertDropZone: dialog.querySelector(".row-edit-bulk-drop-zone"),
     bulkInsertTextarea: dialog.querySelector(".row-edit-bulk-textarea"),
     bulkInsertPreview: dialog.querySelector(".row-edit-bulk-preview"),
     bulkInsertProgress: dialog.querySelector(".row-edit-bulk-progress"),
@@ -3187,6 +3233,7 @@ function createRowEditDialogState(modal, dialog, manager) {
     singleInsertLink: dialog.querySelector(".row-edit-single-insert"),
     cancelButton: dialog.querySelector(".row-edit-cancel"),
     saveButton: dialog.querySelector(".row-edit-save"),
+    saveAndAddAnotherButton: dialog.querySelector(".row-edit-save-add-another"),
     currentRow: null,
     currentRowId: null,
     currentPkPath: null,
@@ -3214,6 +3261,10 @@ function createRowEditDialogState(modal, dialog, manager) {
     manager: manager,
     isLoading: false,
     isSaving: false,
+    // Set while "Insert and add another" is saving
+    isSavingAddAnother: false,
+    // Set once "Insert and add another" has inserted a row
+    insertedAnother: false,
     hasLoaded: false,
   };
 }
@@ -3225,6 +3276,13 @@ function bindRowEditDialogFormEvents(modal) {
     ev.preventDefault();
     saveRowEditDialog(rowEditDialogState);
   });
+
+  rowEditDialogState.saveAndAddAnotherButton.addEventListener(
+    "click",
+    function () {
+      saveRowEditDialog(rowEditDialogState, { addAnother: true });
+    },
+  );
 
   rowEditDialogState.cancelButton.addEventListener("click", function () {
     if (rowEditDialogState.bulkInsertRunning) {
@@ -3321,7 +3379,7 @@ function bindRowEditBulkInsertFileEvents() {
   );
 }
 
-// Bulk insert: dropping a file onto the textarea, editing it, and the
+// Bulk insert: dropping or pasting a file, editing the textarea, and the
 // conflict mode select
 function bindRowEditBulkInsertInputEvents() {
   // On the editor, so that a file can also be dropped onto the file that
@@ -3330,9 +3388,7 @@ function bindRowEditBulkInsertInputEvents() {
     "dragenter",
     function (ev) {
       ev.preventDefault();
-      rowEditDialogState.bulkInsertTextarea.classList.add(
-        "row-edit-bulk-drop-target",
-      );
+      rowEditDialogState.bulkInsertDropZone.classList.add("is-drop-target");
     },
   );
 
@@ -3340,18 +3396,14 @@ function bindRowEditBulkInsertInputEvents() {
     "dragover",
     function (ev) {
       ev.preventDefault();
-      rowEditDialogState.bulkInsertTextarea.classList.add(
-        "row-edit-bulk-drop-target",
-      );
+      rowEditDialogState.bulkInsertDropZone.classList.add("is-drop-target");
     },
   );
 
   rowEditDialogState.bulkInsertEditor.addEventListener(
     "dragleave",
     function () {
-      rowEditDialogState.bulkInsertTextarea.classList.remove(
-        "row-edit-bulk-drop-target",
-      );
+      rowEditDialogState.bulkInsertDropZone.classList.remove("is-drop-target");
     },
   );
 
@@ -3359,9 +3411,7 @@ function bindRowEditBulkInsertInputEvents() {
     "drop",
     async function (ev) {
       ev.preventDefault();
-      rowEditDialogState.bulkInsertTextarea.classList.remove(
-        "row-edit-bulk-drop-target",
-      );
+      rowEditDialogState.bulkInsertDropZone.classList.remove("is-drop-target");
       var files = ev.dataTransfer && ev.dataTransfer.files;
       if (!files || !files.length) {
         return;
@@ -3370,10 +3420,21 @@ function bindRowEditBulkInsertInputEvents() {
     },
   );
 
+  // Pasting a CSV, TSV or JSON file, rather than its text
+  rowEditDialogState.bulkInsertEditor.addEventListener(
+    "paste",
+    async function (ev) {
+      var file = importableClipboardFile(ev.clipboardData);
+      if (!file) {
+        return;
+      }
+      ev.preventDefault();
+      await loadBulkInsertTextFile(rowEditDialogState, file);
+    },
+  );
+
   rowEditDialogState.bulkInsertEditor.addEventListener("dragend", function () {
-    rowEditDialogState.bulkInsertTextarea.classList.remove(
-      "row-edit-bulk-drop-target",
-    );
+    rowEditDialogState.bulkInsertDropZone.classList.remove("is-drop-target");
   });
 
   rowEditDialogState.bulkInsertTextarea.addEventListener("input", function () {
@@ -3471,6 +3532,7 @@ async function openRowEditDialog(button, manager) {
   );
   state.summary.hidden = true;
   state.summary.textContent = "";
+  state.insertedAnother = false;
   syncRowEditInsertModeUi(state);
 
   state.modal.show({ returnFocusTo: context.returnFocusTo });
@@ -3547,10 +3609,33 @@ function openRowInsertDialog(button, manager) {
   setRowInsertDialogTitle(state);
   state.summary.hidden = true;
   state.summary.textContent = "";
+  state.insertedAnother = false;
   syncRowEditInsertModeUi(state);
 
   state.modal.show({ returnFocusTo: context.returnFocusTo });
   renderRowInsertFields(state, insertData);
+  return state;
+}
+
+// Opens the dialog in "Insert multiple rows" mode with file in it, and
+// previews its rows. Used when a file is dropped or pasted onto the table
+// page, see edit-tools-loader.js. button is the "Insert row" button,
+// which focus returns to.
+async function openRowInsertDialogWithFile(button, manager, file) {
+  var state = openRowInsertDialog(button, manager);
+  if (!state) {
+    return;
+  }
+  showMultipleRowInsert(state);
+  await loadBulkInsertTextFile(state, file);
+  // A file that could not be read has left nothing to preview
+  if (!state.bulkInsertFile && !state.bulkInsertTextarea.value) {
+    return;
+  }
+  await previewBulkInsertRows(state);
+  if (state.bulkInsertPreviewReady) {
+    state.saveButton.focus();
+  }
 }
 
 // After the row itself has been saved, treat its current values as the
@@ -3569,5 +3654,6 @@ function markRowEditFieldsSaved(state) {
 // Called by edit-tools-loader.js when the corresponding buttons are clicked
 window.datasetteEditTools = Object.assign(window.datasetteEditTools || {}, {
   openRowInsertDialog: openRowInsertDialog,
+  openRowInsertDialogWithFile: openRowInsertDialogWithFile,
   openRowEditDialog: openRowEditDialog,
 });

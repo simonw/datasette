@@ -395,7 +395,9 @@ async def test_extract_label_column_permission_on_destination(
         .allow_resource("data", "keepers", "insert-row")
         .allow_resource("data", table if allowed else "trees", "set-label-column")
     )
-    token = await ds_extract.create_token("root", restrictions=restrictions)
+    token = await ds_extract.create_token(
+        "root", restrictions=restrictions, handler="signed"
+    )
     body = {
         "columns": ["caretaker"],
         "table": table,

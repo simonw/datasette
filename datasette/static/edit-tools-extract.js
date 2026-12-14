@@ -5,7 +5,7 @@
 // the dialog suggests the existing tables that suit the selected columns.
 //
 // Loaded on demand by edit-tools-loader.js, after edit-tools.js. Uses
-// /<database>/<table>/-/extract: a GET lists the existing tables that can
+// /<database>/<table>/-/extract-columns: a GET lists the existing tables that can
 // be extracted into, and a POST describes what extracting would do each
 // time the form changes. Posting with "confirm": true makes the change.
 

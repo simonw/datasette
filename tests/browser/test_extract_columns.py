@@ -221,7 +221,7 @@ def test_extract_primary_key_conflict_after_preview(page, datasette_server, tmp_
             "values ('Other', 'New notes', 5)"
         )
         conn.commit()
-        with page.expect_response("**/data/projects/-/extract") as response:
+        with page.expect_response("**/data/projects/-/extract-columns") as response:
             dialog.locator(".extract-save").click()
         assert response.value.status == 400
         expect(dialog.locator(".extract-error")).to_be_visible()

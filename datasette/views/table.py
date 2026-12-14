@@ -518,9 +518,8 @@ async def _table_page_data(
         data["alterTable"] = table_alter_ui
         # Extracting columns alters this table, and creates another table or
         # adds rows to one: the dialog asks which tables it can add to
-        extract_path = f"{datasette.urls.table(database_name, table_name)}/-/extract"
         data["extractColumns"] = {
-            "path": extract_path,
+            "path": f"{data['tableUrl']}/-/extract-columns",
             "tableName": table_name,
             "canCreateTable": await datasette.allowed(
                 action="create-table",

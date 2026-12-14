@@ -3873,13 +3873,13 @@ The request records a ``create-table`` :ref:`event <events>` for each table crea
 Extracting columns into another table
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-To move one or more columns of a table into another table, make a ``POST`` to ``/<database>/<table>/-/extract``. This requires the :ref:`actions_view_table` and :ref:`actions_alter_table` permissions for the table. It also requires the :ref:`actions_create_table` permission for the database, or if the other table already exists the :ref:`actions_view_table` and :ref:`actions_insert_row` permissions for that table.
+To move one or more columns of a table into another table, make a ``POST`` to ``/<database>/<table>/-/extract-columns``. This requires the :ref:`actions_view_table` and :ref:`actions_alter_table` permissions for the table. It also requires the :ref:`actions_create_table` permission for the database, or if the other table already exists the :ref:`actions_view_table` and :ref:`actions_insert_row` permissions for that table.
 
 Each distinct combination of values in those columns becomes one row of the other table. The columns are then removed from the original table and replaced by a single foreign key column which references the other table. Rows where every extracted column is ``null`` get a ``null`` foreign key.
 
 ::
 
-    POST /<database>/<table>/-/extract
+    POST /<database>/<table>/-/extract-columns
     Content-Type: application/json
     Authorization: Bearer dstok_<rest-of-token>
 

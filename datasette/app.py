@@ -3289,7 +3289,7 @@ ORDER BY allowed.parent, allowed.child
         )
         add_route(
             TableExtractView.as_view(self),
-            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/extract$",
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/extract-columns$",
         )
         add_route(
             TableForeignKeySuggestionsView.as_view(self),

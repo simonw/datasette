@@ -1,5 +1,5 @@
 """
-Extract columns into a separate table: /<database>/<table>/-/extract
+Extract columns into a separate table: /<database>/<table>/-/extract-columns
 
 POST with "confirm": true moves one or more columns of a table into a lookup
 table, one row for each distinct combination of their values, and replaces
@@ -479,7 +479,7 @@ def _preview_value(value):
 
 
 class TableExtractView(BaseView):
-    name = "table-extract"
+    name = "table-extract-columns"
 
     def __init__(self, datasette):
         self.ds = datasette

@@ -1,5 +1,5 @@
 """
-Tests for POST /<database>/<table>/-/extract
+Tests for POST /<database>/<table>/-/extract-columns
 """
 
 import sqlite3
@@ -64,7 +64,7 @@ async def _extract(
     if confirm:
         body = dict(body, confirm=True)
     return await ds.client.post(
-        f"/{database}/trees/-/extract",
+        f"/{database}/trees/-/extract-columns",
         json=body,
         headers=_headers(write_token(ds, permissions=list(permissions))),
     )
@@ -404,7 +404,9 @@ async def test_extract_label_column_permission_on_destination(
 
     async def post(**options):
         return await ds_extract.client.post(
-            "/data/trees/-/extract", headers=_headers(token), json={**body, **options}
+            "/data/trees/-/extract-columns",
+            headers=_headers(token),
+            json={**body, **options},
         )
 
     before = list(_db(ds_extract).conn.iterdump())
@@ -869,7 +871,7 @@ async def test_extract_into_existing_table_needs_insert_row(ds_extract):
 
 
 async def test_extract_lists_tables_to_extract_into(ds_extract):
-    path = "/data/trees/-/extract"
+    path = "/data/trees/-/extract-columns"
     response = await ds_extract.client.get(
         path, headers=_headers(write_token(ds_extract))
     )
@@ -930,6 +932,7 @@ async def test_extract_table_action_and_page_data(ds_extract):
     assert response.status_code == 200
     assert 'data-table-action="extract-columns"' in response.text
     assert '"extractColumns"' in response.text
+    assert '"/data/trees/-/extract-columns"' in response.text
     assert "edit-tools-extract.js" in response.text
 
     anonymous = await ds_extract.client.get("/data/trees")

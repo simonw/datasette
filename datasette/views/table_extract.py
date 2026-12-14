@@ -13,6 +13,7 @@ GET lists the existing tables that columns could be extracted into.
 
 import json
 import logging
+import sqlite3
 
 import sqlite_utils
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -27,6 +28,7 @@ from datasette.utils.sqlite import check_structured_write_table
 from .base import BaseView
 from .table_create_alter import (
     TABLE_NAME_RE,
+    _index_foreign_key_columns,
     _pydantic_errors,
     _table_schema_from_conn,
 )
@@ -51,6 +53,7 @@ class ExtractRequest(BaseModel):
     columns: list[str] = Field(min_length=1)
     table: str | None = None
     fk_column: str | None = None
+    pk: str | None = None
     label_column: str | None = None
     rename: dict[str, str] = Field(default_factory=dict)
     confirm: bool = False
@@ -230,14 +233,23 @@ def extract_plan(conn, table_name, extract_request):
     if existing:
         table = existing
 
+    pk = extract_request.pk
+    if pk is not None:
+        if existing:
+            problem("pk", "A primary key can only be chosen for a new table")
+            pk = None
+        elif pk not in columns:
+            problem("pk", "Choose a primary key from the columns being extracted")
+            pk = None
+
     new_names = {}
-    seen = {LOOKUP_PK: None}
+    seen = {}
     for name in columns:
         new_name = extract_request.rename.get(name, name).strip()
         new_names[name] = new_name
         if not new_name:
             problem("rename", f"The new name for {name} cannot be blank")
-        elif new_name.lower() == LOOKUP_PK:
+        elif pk is None and new_name.lower() == LOOKUP_PK:
             problem(
                 "rename",
                 (
@@ -267,10 +279,12 @@ def extract_plan(conn, table_name, extract_request):
             is not None
         ):
             problem("table", f"{table} already exists and is not a table")
-        target_columns = [{"name": LOOKUP_PK, "is_pk": True, "source": None}] + [
-            {"name": new_names[name], "is_pk": False, "source": name}
+        target_columns = [
+            {"name": new_names[name], "is_pk": name == pk, "source": name}
             for name in columns
         ]
+        if pk is None:
+            target_columns.insert(0, {"name": LOOKUP_PK, "is_pk": True, "source": None})
 
     # Check the final column names after renaming. Braces are reserved for
     # templates by set_label_column(), so only offer plain column names here.
@@ -287,7 +301,7 @@ def extract_plan(conn, table_name, extract_request):
 
     fk_column = extract_request.fk_column
     if fk_column is None:
-        fk_column = f"{table}_id" if table else ""
+        fk_column = pk if pk is not None else (f"{table}_id" if table else "")
     fk_column = fk_column.strip()
     remaining = {name.lower() for name in by_name if name not in columns}
     if not fk_column:
@@ -298,17 +312,17 @@ def extract_plan(conn, table_name, extract_request):
             f"This table already has a column called {fk_column}",
         )
 
-    # sqlite-utils puts the foreign key where the first extracted column was
+    # Keep a chosen key in place. A generated key replaces the first column.
     source_columns = []
     placed = False
     for column in details:
         if column.name in columns:
-            if not placed:
+            if not placed and (pk is None or column.name == pk):
                 placed = True
                 source_columns.append(
                     {
                         "name": fk_column,
-                        "type": "INTEGER",
+                        "type": "INTEGER" if pk is None else (column.type or ""),
                         "is_pk": False,
                         "is_fk": True,
                     }
@@ -327,6 +341,7 @@ def extract_plan(conn, table_name, extract_request):
         "table": table,
         "table_exists": bool(existing),
         "fk_column": fk_column,
+        **({"extracted_pk": new_names[pk]} if pk is not None else {}),
         "columns": [
             {
                 "name": name,
@@ -339,6 +354,57 @@ def extract_plan(conn, table_name, extract_request):
         "target_columns": target_columns,
         "problems": problems,
     }
+
+
+def _extract_with_pk(conn, table_name, plan, pk):
+    """Keep the original key values. Runs inside execute_write_fn's transaction."""
+    db = sqlite_utils.Database(conn)
+    source = db[table_name]
+    table = plan["table"]
+    destination_pk = plan["extracted_pk"]
+    names = {c["name"]: c["new_name"] for c in plan["columns"]}
+    # A completely empty tuple stays NULL in the source. Never insert a NULL
+    # key for a populated tuple: INTEGER PRIMARY KEY would allocate a new ID.
+    populated = " or ".join(f"{_q(c)} is not null" for c in names)
+    if conn.execute(
+        f"select 1 from {_q(table_name)} where {_q(pk)} is null and ({populated}) limit 1"
+    ).fetchone():
+        raise ValueError(
+            f"Cannot use {pk} as the primary key. A row has a null {pk} and "
+            "other values to extract. No changes were made."
+        )
+
+    types = source.columns_dict
+    db[table].create(
+        {new_name: types[name] for name, new_name in names.items()},
+        pk=destination_pk,
+        not_null={destination_pk},
+        strict=source.strict,
+    )
+    # Only identical tuples may collapse. A repeated key with conflicting
+    # values must fail the INSERT, rolling back the new table as well.
+    values = ", ".join(f"{_q(c)} collate binary" for c in names)
+    targets = ", ".join(_q(c) for c in names.values())
+    try:
+        conn.execute(
+            f"insert into {_q(table)} ({targets}) "
+            f"select distinct {values} from {_q(table_name)} where {_q(pk)} is not null"
+        )
+    except sqlite3.IntegrityError as e:
+        if "UNIQUE constraint failed" not in str(e):
+            raise
+        raise ValueError(
+            f"Cannot use {pk} as the primary key. Rows with the same {pk} "
+            "have conflicting values in the other selected columns. No changes were made."
+        ) from e
+
+    fk = plan["fk_column"]
+    source.transform(
+        drop=set(names) - {pk},
+        rename={pk: fk} if fk != pk else None,
+        add_foreign_keys=[(pk, table, destination_pk)],
+    )
+    _index_foreign_key_columns(conn, table_name, [fk])
 
 
 def _existing_target_columns(conn, table_name, target, columns, new_names, problem):
@@ -576,16 +642,19 @@ class TableExtractView(BaseView):
                 if plan["table_exists"]
                 else None
             )
-            sqlite_utils.Database(conn)[table_name].extract(
-                [column["name"] for column in plan["columns"]],
-                table=plan["table"],
-                fk_column=plan["fk_column"],
-                rename={
-                    column["name"]: column["new_name"]
-                    for column in plan["columns"]
-                    if column["new_name"] != column["name"]
-                },
-            )
+            if extract_request.pk is not None:
+                _extract_with_pk(conn, table_name, plan, extract_request.pk)
+            else:
+                sqlite_utils.Database(conn)[table_name].extract(
+                    [column["name"] for column in plan["columns"]],
+                    table=plan["table"],
+                    fk_column=plan["fk_column"],
+                    rename={
+                        column["name"]: column["new_name"]
+                        for column in plan["columns"]
+                        if column["new_name"] != column["name"]
+                    },
+                )
             if indexes_before is not None:
                 # sqlite-utils adds a unique index named for the columns,
                 # unless one of that name is there. The table already has
@@ -684,6 +753,11 @@ class TableExtractView(BaseView):
                 "schema": after_schema,
                 "before_schema": before_schema,
                 "fk_column": plan["fk_column"],
+                **(
+                    {"extracted_pk": plan["extracted_pk"]}
+                    if "extracted_pk" in plan
+                    else {}
+                ),
                 "extracted_table": lookup_table,
                 "extracted_table_created": not plan["table_exists"],
                 "extracted_table_url": absolute(
@@ -729,7 +803,12 @@ class TableExtractView(BaseView):
                 return None
 
         table = _q(table_name)
-        column_list = ", ".join(_q(column) for column in columns)
+        # Use the same comparison as the INSERT for a chosen primary key,
+        # even if the source has a NOCASE or custom collation.
+        column_list = ", ".join(
+            _q(column) + (" collate binary" if "extracted_pk" in plan else "")
+            for column in columns
+        )
         # sqlite-utils leaves rows where every extracted column is null
         # alone: they get a null foreign key and no row in the lookup table
         all_null = " and ".join(f"{_q(column)} is null" for column in columns)

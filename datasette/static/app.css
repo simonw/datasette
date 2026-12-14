@@ -9317,6 +9317,16 @@ dialog.extract-dialog {
     overflow-y: auto;
 }
 
+/* Let a long list shrink to make room for the key and label controls,
+   keeping at least three rows visible in the two-pane dialog. */
+@media (min-width: 721px) {
+    .extract-dialog .extract-columns:has(.extract-column-row:nth-child(4)) {
+        display: flex;
+        flex-direction: column;
+        min-height: 140px;
+    }
+}
+
 .extract-dialog .extract-column-row {
     display: flex;
     align-items: center;
@@ -9420,6 +9430,17 @@ dialog.extract-dialog {
 .extract-dialog .extract-column-rename {
     padding: 5px 8px;
     font-size: 0.8rem;
+}
+
+.extract-dialog .extract-keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.extract-dialog .extract-keys .extract-field {
+    flex: 1 1 145px;
+    min-width: 0;
 }
 
 .extract-dialog .extract-input:focus {

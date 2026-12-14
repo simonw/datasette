@@ -3899,11 +3899,26 @@ Each distinct combination of values in those columns becomes one row of the othe
 ``columns`` is required. The other keys are optional:
 
 - ``table`` is the name of the table to extract the columns into. It defaults to the names of the columns joined by underscores. The table is created if it does not exist.
-- ``fk_column`` is the name of the foreign key column that replaces the extracted columns. It defaults to the name of the other table followed by ``_id``.
+- ``fk_column`` names the foreign key column on the original table. It defaults to the name of the other table followed by ``_id``, or the original name of the chosen primary key column if you specify ``pk``.
+- ``pk`` picks one of the extracted columns as the primary key of a new table. Use its original name, before any renaming. Omit this option to generate an integer primary key called ``id``.
 - ``rename`` maps the names of extracted columns to the names they should have in the other table.
 - ``label_column`` chooses the :ref:`label column <table_configuration_label_column>` for the destination table. Use the column name after any renaming. In the example above, links from the original table display the value of ``name``. The actor needs :ref:`actions_set_label_column` on the destination, even when creating it. Omit this option or pass ``null`` to leave the label unchanged. The picker offers individual columns other than the primary key. To set a template, use the :ref:`label column API <TableSetLabelColumnView>` after extraction.
 
-A new table has an integer primary key called ``id``. Primary key columns cannot be extracted.
+The original table's own primary key columns cannot be extracted.
+
+For example, this keeps the existing ``user_id`` values in the original table and turns them into foreign keys to ``users.user_id``. Links to users display their logins.
+
+.. code-block:: json
+
+    {
+        "columns": ["user_id", "user_login", "user_name"],
+        "table": "users",
+        "pk": "user_id",
+        "label_column": "user_login",
+        "confirm": true
+    }
+
+Repeated identical combinations produce one user. If the same ``user_id`` has different logins or names, or a row has a login or name but a null ``user_id``, the confirmed extraction returns a ``400`` error and leaves both the data and schema unchanged. This check runs at confirmation even if the preview succeeded. Rows with all three values null keep a null foreign key. When you specify ``pk``, the preview and successful response include ``extracted_pk``, the name of the primary key in the new table after any renaming.
 
 If ``table`` already exists the values are matched against its rows, and a row is added for each combination of values it does not have yet. That table must have a single primary key called ``id``, and columns with the same names and types as the extracted columns - use ``rename`` if they are called something different.
 
@@ -3979,7 +3994,7 @@ Nothing is changed unless the request includes ``"confirm": true``. Without it t
 
 That response includes the ``table`` and ``fk_column`` names that would be used, whether that table exists already as ``table_exists``, the ``columns`` being extracted, the ``target_columns`` of the other table and ``source_columns`` of the original table as they would end up, a ``row_count`` for the original table, the ``distinct_count`` of different values, the ``new_row_count`` of rows that would be added to the other table, the ``null_row_count`` of rows that would get a ``null`` foreign key and ``sample_rows`` showing the most common values and whether each one ``exists`` in the other table already. Any of those counts can be ``null`` if the table is too large to count quickly.
 
-The preview includes ``can_set_label_column`` for the requested destination. It also has a ``can_extract`` boolean and a list of ``problems`` that would stop the extract from working, each with a ``field`` (``columns``, ``table``, ``fk_column``, ``label_column`` or ``rename``) and a ``message``. The same problems are returned as a ``400`` error if the request is confirmed.
+The preview includes ``can_set_label_column`` for the requested destination. It also has a ``can_extract`` boolean and a list of ``problems`` that would stop the extract from working, each with a ``field`` (``columns``, ``table``, ``pk``, ``fk_column``, ``label_column`` or ``rename``) and a ``message``. The same problems are returned as a ``400`` error if the request is confirmed.
 
 ``confirm`` must be the JSON boolean ``true``. ``"confirm": false`` is the same as leaving it out. Any other value, such as ``"true"`` or ``1``, is a ``400`` error, ``confirm must be true or false``, and nothing is changed.
 

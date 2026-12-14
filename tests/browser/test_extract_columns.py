@@ -1,4 +1,8 @@
+from contextlib import closing
+
 import pytest
+
+from datasette.utils.sqlite import sqlite3
 
 from .helpers import start_datasette_server
 
@@ -122,6 +126,80 @@ def test_extract_columns_with_label_column(page, extract_label_server):
     assert current["label_column"] == "summary"
 
 
+def _preview_ratings(page, server):
+    from playwright.sync_api import expect
+
+    page.goto(f"{server}data/projects")
+    page.locator("details.actions-menu-links summary").click()
+    page.locator('button[data-table-action="extract-columns"]').click()
+    dialog = page.locator("#extract-columns-dialog")
+    dialog.locator('li[data-column="notes"] input[type=checkbox]').check()
+    dialog.locator('li[data-column="score"] input[type=checkbox]').check()
+    dialog.locator(".extract-table-name").fill("ratings")
+    pk = dialog.locator(".extract-primary-key")
+    expect(pk).to_have_value("")
+    expect(dialog.locator(".extract-fk-column")).to_have_value("ratings_id")
+    pk.select_option("score")
+    expect(dialog.locator(".extract-fk-column")).to_have_value("score")
+    expect(dialog.locator(".extract-save")).to_be_enabled()
+    return dialog
+
+
+@pytest.mark.playwright
+def test_extract_columns_with_primary_key_and_label(page, extract_label_server):
+    from playwright.sync_api import expect
+
+    server = extract_label_server
+    dialog = _preview_ratings(page, server)
+    # Only the destination column changes name. The foreign key stays "score".
+    dialog.locator('li[data-column="score"] .extract-column-rename').fill("code")
+    expect(dialog.locator(".extract-save")).to_be_enabled()
+    pk = dialog.locator(".extract-primary-key")
+    expect(pk).to_have_value("score")
+    expect(pk.locator("option:checked")).to_have_text("code")
+    expect(dialog.locator(".extract-fk-column")).to_have_value("score")
+    label = dialog.locator(".extract-label-column")
+    expect(label.locator('option[value="code"]')).to_have_count(0)
+    label.select_option("notes")
+    dialog.locator(".extract-save").click()
+    dialog.locator(".extract-done-close").click()
+
+    # The link should use the original score of 5.
+    link = page.locator("td.col-score a")
+    expect(link).to_have_text("Initial notes")
+    expect(link).to_have_attribute("href", "/data/ratings/5")
+    details = page.request.get(
+        f"{server}data/ratings.json?_extra=primary_keys,set_label_column_ui"
+    ).json()
+    assert details["primary_keys"] == ["code"]
+    assert details["set_label_column_ui"]["saved"] == "notes"
+
+
+@pytest.mark.playwright
+def test_extract_primary_key_conflict_after_preview(page, datasette_server, tmp_path):
+    from playwright.sync_api import expect
+
+    dialog = _preview_ratings(page, datasette_server)
+    # A second project with the same key but different notes arrives after
+    # preview. Confirming must leave both projects intact.
+    with closing(sqlite3.connect(tmp_path / "data.db")) as conn:
+        conn.execute(
+            "insert into projects (title, notes, score) "
+            "values ('Other', 'New notes', 5)"
+        )
+        conn.commit()
+        with page.expect_response("**/data/projects/-/extract") as response:
+            dialog.locator(".extract-save").click()
+        assert response.value.status == 400
+        expect(dialog.locator(".extract-error")).to_be_visible()
+        expect(dialog.locator(".extract-primary-key")).to_be_enabled()
+        rows = conn.execute("select score, notes from projects order by id").fetchall()
+        assert rows == [(5, "Initial notes"), (5, "New notes")]
+        assert not conn.execute(
+            "select 1 from sqlite_master where name = 'ratings'"
+        ).fetchone()
+
+
 @pytest.mark.playwright
 def test_extract_columns_into_existing_table(page, datasette_server):
     from playwright.sync_api import expect
@@ -160,6 +238,7 @@ def test_extract_columns_into_existing_table(page, datasette_server):
     expect(table_name).to_be_hidden()
     expect(dialog.locator(".extract-existing-name")).to_have_text("logos")
     expect(dialog.locator(".extract-target-label")).to_have_text("Existing table")
+    expect(dialog.locator(".extract-primary-key")).to_be_hidden()
     expect(dialog.locator(".extract-table-problem")).to_be_hidden()
 
     # The values go into the column of its unique key, and the foreign key

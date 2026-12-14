@@ -145,6 +145,188 @@ async def test_extract_tracks_events(ds_extract):
     assert last_event(ds_extract).name == "alter-table"
 
 
+@pytest.fixture
+def trees_with_taxon_id(ds_extract):
+    db = _db(ds_extract)
+    db["trees"].add_column("taxon_id", int)
+    db.conn.executemany(
+        "update trees set taxon_id = ? where id = ?",
+        [(47, 1), (47, 2), (9, 3), (9, 5)],
+    )
+    db.conn.commit()
+    return ds_extract
+
+
+@pytest.mark.parametrize(
+    "options,pk,fk",
+    [
+        ({}, "taxon_id", "taxon_id"),
+        ({"rename": {"taxon_id": "id"}}, "id", "taxon_id"),
+        ({"fk_column": "species_id"}, "taxon_id", "species_id"),
+    ],
+)
+async def test_extract_chosen_pk(trees_with_taxon_id, options, pk, fk):
+    ds = trees_with_taxon_id
+    body = {
+        "columns": ["common_name", "taxon_id", "latin_name"],
+        "table": "species",
+        "pk": "taxon_id",
+        "label_column": "common_name",
+        **options,
+    }
+    permissions = ("vt", "at", "ct", "slc")
+    preview = await _extract(ds, body, permissions, confirm=False)
+    assert preview.status_code == 200, preview.text
+    data = preview.json()
+    assert data["can_extract"] is True
+    assert data["extracted_pk"] == pk
+    assert data["fk_column"] == fk
+    assert {c["name"]: (c["is_pk"], c["source"]) for c in data["target_columns"]} == {
+        pk: (True, "taxon_id"),
+        "common_name": (False, "common_name"),
+        "latin_name": (False, "latin_name"),
+    }
+    assert (data["distinct_count"], data["null_row_count"]) == (2, 1)
+    assert not _db(ds)["species"].exists()
+
+    response = await _extract(ds, body, permissions)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["extracted_pk"] == pk
+    assert data["fk_column"] == fk
+    assert data["extracted_rows"] == 2
+    assert await ds.get_label_column("data", "species") == "common_name"
+
+    db = _db(ds)
+    assert db["species"].columns_dict == {
+        pk: int,
+        "common_name": str,
+        "latin_name": str,
+    }
+    assert db["species"].pks == [pk]
+    assert db["species"].get(47)["common_name"] == "Coast Live Oak"
+    assert db["species"].get(9)["latin_name"] == "Ginkgo biloba"
+    assert set(db["trees"].columns_dict) == {"id", "address", "caretaker", fk}
+    assert [row[fk] for row in db["trees"].rows_where(order_by="id")] == [
+        47,
+        47,
+        9,
+        None,
+        9,
+    ]
+    (foreign_key,) = db["trees"].foreign_keys
+    assert (foreign_key.column, foreign_key.other_table, foreign_key.other_column) == (
+        fk,
+        "species",
+        pk,
+    )
+    assert not db.conn.execute("pragma foreign_key_check").fetchall()
+
+
+async def test_extract_text_pk_preserves_leading_zeros(ds_extract):
+    db = _db(ds_extract)
+    db.execute(
+        "update trees set caretaker = case caretaker "
+        "when 'DPW' then '001' when 'Private' then '1' end"
+    )
+    db.conn.commit()
+    body = {"columns": ["caretaker"], "pk": "caretaker", "table": "people"}
+    preview = await _extract(ds_extract, body, confirm=False)
+    (fk,) = [c for c in preview.json()["source_columns"] if c["is_fk"]]
+    assert fk["type"] == "TEXT"
+    response = await _extract(ds_extract, body)
+    assert response.status_code == 200, response.text
+    db = _db(ds_extract)
+    assert db["people"].pks == ["caretaker"]
+    assert {r["caretaker"] for r in db["people"].rows} == {"001", "1"}
+    assert [r["caretaker"] for r in db["trees"].rows_where(order_by="id")] == [
+        "001",
+        "1",
+        "001",
+        "001",
+        None,
+    ]
+
+
+async def test_extract_pk_does_not_collapse_case_variants(ds_extract):
+    db = _db(ds_extract)
+    db.execute("alter table trees add column code text collate nocase")
+    db.execute(
+        "update trees set code = case id when 1 then 'Oak' when 2 then 'oak' end"
+    )
+    db.conn.commit()
+    body = {"columns": ["code"], "pk": "code", "table": "codes"}
+    preview = await _extract(ds_extract, body, confirm=False)
+    assert preview.json()["distinct_count"] == 2
+    assert {row["values"][0] for row in preview.json()["sample_rows"]} == {"Oak", "oak"}
+    response = await _extract(ds_extract, body)
+    assert response.status_code == 200, response.text
+    assert {row["code"] for row in _db(ds_extract)["codes"].rows} == {"Oak", "oak"}
+
+
+@pytest.mark.parametrize(
+    "change,error",
+    [
+        (
+            "update trees set common_name = 'Another oak' where id = 2",
+            "conflicting values",
+        ),
+        ("update trees set taxon_id = null where id = 2", "null taxon_id"),
+    ],
+)
+async def test_extract_rechecks_pk_before_writing(trees_with_taxon_id, change, error):
+    ds = trees_with_taxon_id
+    body = {
+        "columns": ["taxon_id", "common_name"],
+        "table": "species",
+        "pk": "taxon_id",
+        "label_column": "common_name",
+    }
+    permissions = ("vt", "at", "ct", "slc")
+    preview = await _extract(ds, body, permissions, confirm=False)
+    assert preview.json()["can_extract"] is True
+
+    # The data can change after a successful preview.
+    db = _db(ds)
+    db.execute(change)
+    db.conn.commit()
+    before = list(db.conn.iterdump())
+    response = await _extract(ds, body, permissions)
+    assert response.status_code == 400, response.text
+    assert "taxon_id" in response.json()["errors"][0]
+    assert error in response.json()["errors"][0]
+    assert list(_db(ds).conn.iterdump()) == before
+    assert await ds.get_label_column("data", "species") is None
+    assert not getattr(ds, "_tracked_events", [])
+
+
+@pytest.mark.parametrize(
+    "table,pk",
+    [
+        ("people", "missing"),
+        ("people", "address"),  # A real column, but not being extracted
+        ("people", "name"),  # The key must use the name before renaming
+        ("keepers", "caretaker"),  # Only new tables can use a chosen key
+    ],
+)
+async def test_extract_invalid_pk(ds_extract, table, pk):
+    body = {
+        "columns": ["caretaker"],
+        "rename": {"caretaker": "name"},
+        "table": table,
+        "pk": pk,
+    }
+    before = list(_db(ds_extract).conn.iterdump())
+    preview = await _extract(ds_extract, body, confirm=False)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["can_extract"] is False
+    problem = next(p for p in preview.json()["problems"] if p["field"] == "pk")
+    response = await _extract(ds_extract, body)
+    assert response.status_code == 400, response.text
+    assert problem["message"] in response.json()["errors"]
+    assert list(_db(ds_extract).conn.iterdump()) == before
+
+
 async def test_extract_without_confirm_changes_nothing(ds_extract):
     before = _db(ds_extract).schema
     response = await _extract(
@@ -268,13 +450,19 @@ async def test_extract_uses_chosen_label_for_foreign_keys(ds_extract):
     assert rows.json()["rows"][0]["species_id"]["label"] == "Quercus agrifolia"
 
 
-@pytest.mark.parametrize("label_column", ("common_name", "id", "{name}"))
-async def test_extract_label_must_be_a_destination_column(ds_extract, label_column):
+@pytest.mark.parametrize(
+    "label_column,options",
+    [("common_name", {}), ("id", {}), ("{name}", {}), ("name", {"pk": "common_name"})],
+)
+async def test_extract_label_must_be_a_destination_column(
+    ds_extract, label_column, options
+):
     body = {
         "columns": ["common_name", "latin_name"],
         "rename": {"common_name": "name"},
         "table": "species",
         "label_column": label_column,
+        **options,
     }
     permissions = ("vt", "at", "ct", "slc")
     before = list(_db(ds_extract).conn.iterdump())

@@ -72,11 +72,19 @@ function ensureExtractDialog() {
             </div>
             <p class="extract-help extract-table-help"></p>
           </fieldset>
-          <div class="extract-field">
-            <label for="extract-fk-column">Foreign key column</label>
-            <input id="extract-fk-column" class="extract-input extract-fk-column" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
-            <p class="extract-help extract-fk-help"></p>
-            <p class="extract-problem extract-fk-problem" hidden></p>
+          <div class="extract-keys">
+            <div class="extract-field extract-pk-field" hidden>
+              <label for="extract-primary-key">Primary key</label>
+              <select id="extract-primary-key" class="extract-input extract-primary-key" aria-describedby="extract-pk-help extract-pk-problem"></select>
+              <p id="extract-pk-help" class="extract-help" hidden>Rows with the same key must agree on the other extracted values.</p>
+              <p id="extract-pk-problem" class="extract-problem extract-pk-problem" hidden></p>
+            </div>
+            <div class="extract-field">
+              <label for="extract-fk-column">Foreign key column</label>
+              <input id="extract-fk-column" class="extract-input extract-fk-column" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+              <p class="extract-help extract-fk-help"></p>
+              <p class="extract-problem extract-fk-problem" hidden></p>
+            </div>
           </div>
           <div class="extract-field extract-label-field" hidden>
             <label for="extract-label-column">Label column</label>
@@ -120,6 +128,10 @@ function ensureExtractDialog() {
     suggestionList: dialog.querySelector(".extract-suggestion-list"),
     tableHelp: dialog.querySelector(".extract-table-help"),
     tableProblem: dialog.querySelector(".extract-table-problem"),
+    pkField: dialog.querySelector(".extract-pk-field"),
+    pkSelect: dialog.querySelector(".extract-primary-key"),
+    pkHelp: dialog.querySelector("#extract-pk-help"),
+    pkProblem: dialog.querySelector(".extract-pk-problem"),
     fkInput: dialog.querySelector(".extract-fk-column"),
     fkHelp: dialog.querySelector(".extract-fk-help"),
     fkProblem: dialog.querySelector(".extract-fk-problem"),
@@ -174,6 +186,10 @@ function ensureExtractDialog() {
     extractSetMode(state, "new");
     extractSchedulePreview(state, true);
     state.tableInput.focus();
+  });
+  state.pkSelect.addEventListener("change", function () {
+    extractSyncNames(state);
+    extractSchedulePreview(state, true);
   });
   state.fkInput.addEventListener("input", function () {
     state.fkEdited = true;
@@ -313,18 +329,41 @@ function extractPayload(state) {
     }
     return name;
   });
-  return {
+  var payload = {
     columns: columns,
     table: extractTableName(state),
     fk_column: state.fkInput.value.trim(),
     rename: rename,
   };
+  if (state.mode === "new" && state.pkSelect.value) {
+    payload.pk = state.pkSelect.value;
+  }
+  return payload;
 }
 
-// The default names. A new table is named for the columns, as sqlite-utils
-// does, and the foreign key column for the table. Several columns can be
-// extracted into the same existing table, so there the foreign key is
-// named for the column it replaces
+// Show each column's name in the new table, but keep the source name
+// as its value so that renaming a column doesn't change the selection.
+function extractSyncPrimaryKey(state) {
+  var select = state.pkSelect;
+  var previous = select.value;
+  var rows = state.mode === "new" ? extractSelectedRows(state) : [];
+  state.pkField.hidden = !rows.length;
+  select.replaceChildren(_E("option", { value: "", text: "Generate id" }));
+  rows.forEach(function (row) {
+    var name = row.dataset.column;
+    select.appendChild(
+      _E("option", {
+        value: name,
+        text: extractRowNewName(state, row) || name,
+        selected: name === previous,
+      }),
+    );
+  });
+}
+
+// A chosen primary key keeps its original name as the foreign key.
+// Otherwise name the foreign key for the new table or, for an existing
+// table, the column it replaces.
 function extractSyncNames(state) {
   var selected = extractSelectedRows(state).map(function (row) {
     return row.dataset.column;
@@ -334,7 +373,9 @@ function extractSyncNames(state) {
   }
   if (!state.fkEdited) {
     var table = extractTableName(state);
-    if (state.mode === "existing" && selected.length === 1) {
+    if (state.pkSelect.value) {
+      state.fkInput.value = state.pkSelect.value;
+    } else if (state.mode === "existing" && selected.length === 1) {
       state.fkInput.value = selected[0] + "_id";
     } else {
       state.fkInput.value = table ? table + "_id" : "";
@@ -399,6 +440,7 @@ function extractSetMode(state, mode, suggestion) {
     },
   );
   extractSyncMappings(state);
+  extractSyncPrimaryKey(state);
   extractSyncNames(state);
   extractRenderSuggestions(state);
 }
@@ -585,6 +627,7 @@ function extractBuildColumnRow(state, column, index) {
     renameWrap.hidden = !checkbox.checked;
     extractRenderSuggestions(state);
     extractSyncMappings(state);
+    extractSyncPrimaryKey(state);
     extractSyncNames(state);
     extractSchedulePreview(state, true);
   });
@@ -592,6 +635,7 @@ function extractBuildColumnRow(state, column, index) {
     extractSchedulePreview(state, true);
   });
   rename.addEventListener("input", function () {
+    extractSyncPrimaryKey(state);
     extractSchedulePreview(state);
   });
   return row;
@@ -633,6 +677,7 @@ function extractShowProblems(state, problems) {
   if (state.mode === "existing") {
     state.tableInput.classList.remove("extract-input-invalid");
   }
+  extractSetProblem(state.pkProblem, state.pkSelect, messagesFor(["pk"]));
   extractSetProblem(state.fkProblem, state.fkInput, messagesFor(["fk_column"]));
 }
 
@@ -651,8 +696,15 @@ function extractUpdateSaveButton(state) {
       ? "Extract " + count + " columns"
       : "Extract column";
   var table = extractTableName(state);
+  var pk = state.pkSelect.value
+    ? state.pkSelect.selectedOptions[0].textContent
+    : "id";
+  if (result && !state.previewPending && result.extracted_pk) {
+    pk = result.extracted_pk;
+  }
+  state.pkHelp.hidden = !state.pkSelect.value || count < 2;
   state.fkHelp.textContent = table
-    ? "Added to " + state.data.tableName + ", pointing at " + table + ".id"
+    ? "Links " + state.data.tableName + " to " + table + "." + pk + "."
     : "";
 }
 
@@ -883,10 +935,12 @@ function extractSourceCardRows(result) {
       rows.push({
         name: column.name,
         kind: "fk",
-        note: "→ " + result.table + ".id",
+        note: "→ " + result.table + "." + (result.extracted_pk || "id"),
       });
       result.columns.forEach(function (extracted) {
-        rows.push({ name: extracted.name, kind: "gone" });
+        if (extracted.name !== column.name) {
+          rows.push({ name: extracted.name, kind: "gone" });
+        }
       });
     } else {
       rows.push({ name: column.name, kind: column.is_pk ? "pk" : "" });
@@ -1207,6 +1261,7 @@ function extractSetSaving(state, isSaving) {
     input.disabled = isSaving;
   });
   state.cancelButton.disabled = isSaving;
+  state.pkSelect.disabled = isSaving;
   state.labelSelect.disabled = isSaving;
   extractUpdateSaveButton(state);
 }
@@ -1274,7 +1329,9 @@ function extractShowDone(state, data) {
       { class: "extract-done-text" },
       _E("code", { text: data.table + "." + data.fk_column }),
       " now points at ",
-      _E("code", { text: data.extracted_table + ".id" }),
+      _E("code", {
+        text: data.extracted_table + "." + (data.extracted_pk || "id"),
+      }),
       ".",
     ),
   );
@@ -1328,6 +1385,7 @@ function openExtractColumnsDialog(button, manager, options) {
     }),
   );
   state.tableInput.value = "";
+  state.pkSelect.value = "";
   state.mode = "new";
   state.existing = null;
   state.targets = null;

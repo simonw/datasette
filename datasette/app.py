@@ -3749,12 +3749,18 @@ class DatasetteRouter:
         # a response that has already been sent if an observer fails.
         if checks and response_status is not None and 200 <= response_status < 400:
             try:
-                for result in pm.hook.permission_checks(
+                results = pm.hook.permission_checks(
                     datasette=self.ds, request=request, checks=tuple(checks)
-                ):
-                    await await_me_maybe(result)
+                )
             except Exception:
                 logger.exception("Error in permission_checks hook")
+                return
+            # Await every observer even if an earlier one failed.
+            for result in results:
+                try:
+                    await await_me_maybe(result)
+                except Exception:
+                    logger.exception("Error in permission_checks hook")
 
     async def handle_401(self, request, send, exception):
         # A presented bearer token was recognized by a handler but rejected.

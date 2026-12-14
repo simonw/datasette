@@ -144,6 +144,34 @@ async def test_request_hook_isolation_and_success():
         ds.pm.unregister(plugin)
 
 
+async def test_failing_async_observer_does_not_skip_other_observers(bare_ds, caplog):
+    calls = []
+
+    class FailingObserver:
+        @hookimpl(tryfirst=True)
+        async def permission_checks(self, checks):
+            calls.append("first")
+            raise RuntimeError("observer failed")
+
+    class OtherObserver:
+        @hookimpl
+        async def permission_checks(self, checks):
+            calls.append("second")
+
+    first, second = FailingObserver(), OtherObserver()
+    bare_ds.pm.register(first)
+    bare_ds.pm.register(second)
+    try:
+        await bare_ds.invoke_startup()
+        response = await bare_ds.client.get("/")
+        assert response.status_code == 200
+        assert "observer failed" in caplog.text
+        assert calls == ["first", "second"]
+    finally:
+        bare_ds.pm.unregister(first)
+        bare_ds.pm.unregister(second)
+
+
 async def test_cached_derived_table_marks_source_used():
     ds = Datasette(memory=True)
     db = ds.add_memory_database("decision_source", name="demo")

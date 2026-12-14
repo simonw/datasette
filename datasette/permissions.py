@@ -1,6 +1,6 @@
 import contextvars
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 _SQLITE_IDENTIFIER_CASE = str.maketrans(
@@ -15,9 +15,15 @@ _skip_permission_checks = contextvars.ContextVar(
 # Request-scoped cache of permission check results. The ASGI router sets
 # this to a fresh dict at the start of each request, so cached verdicts
 # never outlive a request or leak between actors. Keys are
-# (actor_json, action, parent, child) tuples, values are booleans.
+# (actor_json, action, parent, child) tuples. Cache the verdict and any
+# derived table source decision, never whether the caller used the result.
 _permission_check_cache: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
     "permission_check_cache", default=None
+)
+
+# Kept separate from the bounded, process-local history on the debug page.
+_request_permission_checks = contextvars.ContextVar(
+    "request_permission_checks", default=None
 )
 
 
@@ -142,6 +148,39 @@ class Resource(ABC):
 
         Must return two columns: parent, child
         """
+
+
+@dataclass
+class PermissionCheck:
+    """One permission check in the debug history and permission_checks hook."""
+
+    when: str
+    actor: dict[str, Any] | None
+    action: str
+    parent: str | None
+    child: str | None
+    result: bool
+    used: bool = False
+
+
+@dataclass(frozen=True)
+class PermissionDecision:
+    """A permission result which can be marked used later in this request."""
+
+    allowed: bool
+    action: str
+    resource: Resource | None
+    actor: dict | None
+    _checks: tuple[PermissionCheck, ...] = field(repr=False, compare=False)
+
+    def __bool__(self):
+        return self.allowed
+
+    def used(self) -> None:
+        """Mark this grant and its prerequisites as used. Safe to call repeatedly."""
+        if self.allowed:
+            for check in self._checks:
+                check.used = True
 
 
 class AllowedResource(NamedTuple):

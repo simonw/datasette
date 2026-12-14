@@ -617,6 +617,30 @@ The method returns ``True`` if the permission is granted, ``False`` if denied.
 
 Results are cached for the duration of the current request, so checking the same ``(actor, action, resource)`` combination twice within one request only does the underlying permission resolution work once.
 
+.. _datasette_permission:
+
+await .permission(\*, action, resource, actor=None)
+---------------------------------------------------
+
+Accepts the same arguments as :ref:`datasette_allowed` and returns a ``PermissionDecision`` from ``datasette.permissions``. Test it in an ``if`` statement or read its boolean ``.allowed`` attribute. If you exercise the permission, call ``.used()`` during the same request.
+
+.. code-block:: python
+
+    from datasette.resources import TableResource
+
+    can_view = await datasette.permission(
+        action="view-table",
+        resource=TableResource(database="fixtures", table="places"),
+        actor=request.actor,
+    )
+    if can_view and return_rows:
+        result["rows"] = await fetch_rows()
+        can_view.used()
+
+If you are deciding whether to show a link or a button, you can test the decision and leave it unmarked. Calling ``.used()`` is synchronous, marks successful prerequisites too, and has no effect on a denied or already used decision. Each call to ``.permission()`` creates a separate decision even if the underlying permission result was cached.
+
+:ref:`datasette_allowed`, :ref:`datasette_allowed_many` and :ref:`datasette_ensure_permission` automatically mark successful checks as used. You can inspect the distinction on ``/-/permissions`` and in the :ref:`plugin_hook_permission_checks` hook.
+
 .. _datasette_allowed_many:
 
 await .allowed_many(\*, actions, resource, actor=None)

@@ -1760,6 +1760,31 @@ The resolver will automatically apply the most specific rule.
 The ``UNION ALL`` ensures the deny rule is always present, while the second row
 adds the exception for trusted users.
 
+.. _plugin_hook_permission_checks:
+
+permission_checks(datasette, request, checks)
+---------------------------------------------
+
+Called once after a successful HTTP response (2xx or 3xx) if Datasette made any successful individual or batched permission checks for the request's actor. The response has already been sent. This hook is for observing permissions and cannot change the authorization decision.
+
+``checks`` is a tuple of ``PermissionCheck`` objects. Each has ``action``, ``parent``, ``child``, ``actor``, ``when``, ``result`` and ``used`` attributes. A plugin can return an awaitable. For example, to collect distinct permissions used during a request:
+
+.. code-block:: python
+
+    from datasette import hookimpl
+
+
+    @hookimpl
+    def permission_checks(datasette, request, checks):
+        used = {
+            (check.action, check.parent, check.child)
+            for check in checks
+            if check.used
+        }
+        print("Used", used)
+
+Checks can repeat, including cache hits. :ref:`datasette_permission` distinguishes checking access from using it. The existing ``allowed()``, ``allowed_many()`` and ``ensure_permission()`` methods count successful decisions as used, so this data can include permissions that only affected the UI. Prerequisites are included. Denied and skipped checks, checks for other actors and the results of bulk resource listings are excluded.
+
 .. _plugin_hook_register_magic_parameters:
 
 register_magic_parameters(datasette)

@@ -50,6 +50,7 @@ from .csrf import CrossOriginProtectionMiddleware
 from .database import Database, QueryInterrupted, _schema_checks
 from .events import Event
 from .labels import LabelTemplateError, resolve_label
+from .permissions import PermissionCheck, PermissionDecision, _request_permission_checks
 from .plugins import DEFAULT_PLUGINS, get_plugins, pm
 from .renderer import json_renderer
 from .resources import DatabaseResource, TableResource
@@ -198,18 +199,6 @@ class _DatasetteClientContext:
     def __exit__(self, exc_type, exc_val, exc_tb):
         _in_datasette_client.reset(self.token)
         return False
-
-
-@dataclasses.dataclass
-class PermissionCheck:
-    """Represents a logged permission check for debugging purposes."""
-
-    when: str
-    actor: dict[str, Any] | None
-    action: str
-    parent: str | None
-    child: str | None
-    result: bool
 
 
 # https://github.com/simonw/datasette/issues/283#issuecomment-781591015
@@ -1801,10 +1790,10 @@ class Datasette:
         if request:
             actor = request.actor
         # Top-level link
-        if await self.allowed(action="view-instance", actor=actor):
+        if await self.permission(action="view-instance", actor=actor):
             crumbs.append({"href": self.urls.instance(), "label": "home"})
         # Database link
-        if database and await self.allowed(
+        if database and await self.permission(
             action="view-database",
             resource=DatabaseResource(database=database),
             actor=actor,
@@ -1818,7 +1807,7 @@ class Datasette:
         # Table link
         if table:
             assert database, "table= requires database="
-            if await self.allowed(
+            if await self.permission(
                 action="view-table",
                 resource=TableResource(database=database, table=table),
                 actor=actor,
@@ -1900,7 +1889,7 @@ class Datasette:
             return False, False
 
         # Check if anonymous user can see it (for "private" flag)
-        if not await self.allowed(action=action, resource=resource, actor=None):
+        if not await self.permission(action=action, resource=resource, actor=None):
             # Actor can see it but anonymous cannot - it's private
             return True, True
 
@@ -1967,7 +1956,7 @@ class Datasette:
             return False
         # The source has no dependency in this map. Evaluate its own permission
         # and prerequisites without starting another dependency check.
-        verdicts = await self._allowed_many(
+        verdicts = await self._permission_decisions(
             actions=["view-table"],
             resource=TableResource(database, source),
             actor=actor,
@@ -2041,9 +2030,9 @@ class Datasette:
             [
                 database_name,
                 child,
-                int(actor_allowed[(database_name, source)]),
+                int(bool(actor_allowed[(database_name, source)])),
                 *(
-                    [int(anonymous_allowed[(database_name, source)])]
+                    [int(bool(anonymous_allowed[(database_name, source)]))]
                     if include_is_private
                     else []
                 ),
@@ -2230,6 +2219,19 @@ ORDER BY allowed.parent, allowed.child
             _limit=limit,
         )
 
+    async def permission(
+        self,
+        *,
+        action: str,
+        resource: Resource = None,
+        actor: dict | None = None,
+    ) -> PermissionDecision:
+        """Check a permission without recording usage until decision.used() is called."""
+        decisions = await self._permission_decisions(
+            actions=[action], resource=resource, actor=actor
+        )
+        return decisions[action]
+
     async def allowed(
         self,
         *,
@@ -2256,10 +2258,9 @@ ORDER BY allowed.parent, allowed.child
             # For global actions, resource can be omitted:
             can_debug = await datasette.allowed(action="permissions-debug", actor=actor)
         """
-        results = await self.allowed_many(
-            actions=[action], resource=resource, actor=actor
-        )
-        return results[action]
+        decision = await self.permission(action=action, resource=resource, actor=actor)
+        decision.used()
+        return decision.allowed
 
     async def allowed_many(
         self,
@@ -2286,11 +2287,16 @@ ORDER BY allowed.parent, allowed.child
             )
             # {"edit-schema": True, "drop-table": True, "insert-row": False}
         """
-        return await self._allowed_many(
-            actions=actions, resource=resource, actor=actor, check_derived=True
+        decisions = await self._permission_decisions(
+            actions=actions, resource=resource, actor=actor
         )
+        for decision in decisions.values():
+            decision.used()
+        return {name: decision.allowed for name, decision in decisions.items()}
 
-    async def _allowed_many(self, *, actions, resource, actor, check_derived):
+    async def _permission_decisions(
+        self, *, actions, resource=None, actor=None, check_derived=True
+    ) -> dict[str, PermissionDecision]:
         """Evaluate permissions, optionally applying the one-hop source policy."""
         from datasette.permissions import (
             _permission_check_cache,
@@ -2326,12 +2332,15 @@ ORDER BY allowed.parent, allowed.child
         cache = None if skip else _permission_check_cache.get()
 
         final = {}
+        source_decision = None
         to_check = []
         for name in expanded:
             if cache is not None:
                 key = _permission_cache_key(actor, self.actions[name], parent, child)
                 if key in cache:
-                    final[name] = cache[key]
+                    final[name], cached_source = cache[key]
+                    if name == "view-table":
+                        source_decision = cached_source
                     continue
             to_check.append(name)
 
@@ -2363,9 +2372,10 @@ ORDER BY allowed.parent, allowed.child
                 None,
             )
             if source is not None:
-                raw["view-table"] = await self._allowed_derived_table_source(
+                source_decision = await self._allowed_derived_table_source(
                     parent, source, actor=actor, dependencies=dependencies
                 )
+                raw["view-table"] = bool(source_decision)
 
         def resolve(name):
             # final verdict = own rules AND verdict of also_requires chain
@@ -2386,24 +2396,44 @@ ORDER BY allowed.parent, allowed.child
             for name in to_check:
                 cache[
                     _permission_cache_key(actor, self.actions[name], parent, child)
-                ] = final[name]
+                ] = (final[name], source_decision if name == "view-table" else None)
 
         # Log every check (including cache hits) for the debug page,
         # dependencies before the actions that required them
         when = datetime.datetime.now(datetime.UTC).isoformat()
+        checks = {}
+        recording = _request_permission_checks.get()
         for name in reversed(expanded):
-            self._permission_checks.append(
-                PermissionCheck(
-                    when=when,
-                    actor=actor,
-                    action=name,
-                    parent=parent,
-                    child=child,
-                    result=final[name],
-                )
+            check = PermissionCheck(
+                when=when,
+                actor=actor,
+                action=name,
+                parent=parent,
+                child=child,
+                result=final[name],
             )
+            self._permission_checks.append(check)
+            checks[name] = check
+            if recording and not skip and check.result:
+                ds, request_actor, collected = recording
+                if ds is self and actor == request_actor:
+                    collected.append(check)
 
-        return {name: final[name] for name in requested}
+        # Only mark prerequisites of a decision that was actually used. One
+        # batch can contain both speculative checks and required permissions.
+        decisions = {}
+        for name in requested:
+            related = []
+            dependency = name if final[name] and not skip else None
+            while dependency:
+                related.append(checks[dependency])
+                if dependency == "view-table" and source_decision:
+                    related.extend(source_decision._checks)
+                dependency = self.actions[dependency].also_requires
+            decisions[name] = PermissionDecision(
+                final[name], name, resource, actor, tuple(related)
+            )
+        return decisions
 
     async def ensure_permission(
         self,
@@ -3569,8 +3599,12 @@ class DatasetteRouter:
         match, view = resolve_routes(self.routes, path)
         is_static = view is favicon or getattr(view, "_datasette_static", False)
         original_send = send
+        response_status = None
 
         async def send(message):
+            nonlocal response_status
+            if message["type"] == "http.response.start":
+                response_status = message["status"]
             if message["type"] == "http.response.start" and not (
                 is_static and message["status"] in (200, 304)
             ):
@@ -3675,12 +3709,18 @@ class DatasetteRouter:
                 response_started = True
             await send(message)
 
+        checks = []
+        recording = (
+            (self.ds, request.actor, checks)
+            if pm.hook.permission_checks.get_hookimpls()
+            else None
+        )
+        recording_token = _request_permission_checks.set(recording)
         try:
             response = await view(request, send)
             if response:
                 self.ds._write_messages_to_response(request, response)
                 await response.asgi_send(tracking_send)
-            return
         except Exception as exception:
             # This IS the top-level error handler - it must catch everything
             if response_started:
@@ -3702,6 +3742,19 @@ class DatasetteRouter:
                     ), "Default forbidden() hook should have been called"
                     return await custom_response.asgi_send(send)
             return await self.handle_exception(request, send, exception)
+        finally:
+            _request_permission_checks.reset(recording_token)
+
+        # Include decisions made while streaming, and never try to replace
+        # a response that has already been sent if an observer fails.
+        if checks and response_status is not None and 200 <= response_status < 400:
+            try:
+                for result in pm.hook.permission_checks(
+                    datasette=self.ds, request=request, checks=tuple(checks)
+                ):
+                    await await_me_maybe(result)
+            except Exception:
+                logger.exception("Error in permission_checks hook")
 
     async def handle_401(self, request, send, exception):
         # A presented bearer token was recognized by a handler but rejected.

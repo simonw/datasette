@@ -630,7 +630,9 @@ Accepts the same arguments as :ref:`datasette_allowed` and returns a ``Permissio
 
     can_view = await datasette.permission(
         action="view-table",
-        resource=TableResource(database="fixtures", table="places"),
+        resource=TableResource(
+            database="fixtures", table="places"
+        ),
         actor=request.actor,
     )
     if can_view and return_rows:
@@ -639,7 +641,7 @@ Accepts the same arguments as :ref:`datasette_allowed` and returns a ``Permissio
 
 If you are deciding whether to show a link or a button, you can test the decision and leave it unmarked. Calling ``.used()`` is synchronous, marks successful prerequisites too, and has no effect on a denied or already used decision. Each call to ``.permission()`` creates a separate decision even if the underlying permission result was cached.
 
-:ref:`datasette_allowed`, :ref:`datasette_allowed_many` and :ref:`datasette_ensure_permission` automatically mark successful checks as used. You can inspect the distinction on ``/-/permissions`` and in the :ref:`plugin_hook_permission_checks` hook.
+Use :ref:`datasette_permission_many` to check several actions at once. :ref:`datasette_allowed`, :ref:`datasette_allowed_many` and :ref:`datasette_ensure_permission` automatically mark successful checks as used. You can inspect the distinction on ``/-/permissions`` and in the :ref:`plugin_hook_permission_checks` hook.
 
 .. _datasette_allowed_many:
 
@@ -672,9 +674,34 @@ Example usage:
     )
     # {"insert-row": True, "delete-row": True, "drop-table": False}
 
-Each result is stored in the per-request permission check cache, so subsequent ``datasette.allowed()`` calls for the same checks within the same request are served from that cache. Datasette uses this before running the ``table_actions`` and ``database_actions`` plugin hooks: it resolves every registered table-level action against the current table and every database-level action against its database first, which means ``allowed()`` calls made by those plugin hooks are usually served from the cache instead of triggering additional queries.
+Each result is stored in the per-request permission check cache, so subsequent ``datasette.allowed()`` calls for the same checks within the same request are served from that cache. Every successful check counts as used. Use :ref:`datasette_permission_many` to record usage selectively.
 
 Actions for which no plugin provides any permission rules are resolved to ``False`` directly, without being included in the SQL query at all.
+
+.. _datasette_permission_many:
+
+await .permission_many(\*, actions, resource=None, actor=None)
+--------------------------------------------------------------
+
+Accepts the same arguments as :ref:`datasette_allowed_many` and returns a dictionary mapping each requested action name to a :ref:`PermissionDecision <datasette_permission>`. Call ``.used()`` on the decisions you act on. This also marks their successful prerequisites.
+
+For example, a plugin can fetch rows and tell the client whether to show a delete button. Only the permission to view the table was exercised.
+
+.. code-block:: python
+
+    from datasette.resources import TableResource
+
+    decisions = await datasette.permission_many(
+        actions=["view-table", "delete-row"],
+        resource=TableResource("fixtures", "places"),
+        actor=request.actor,
+    )
+    if decisions["view-table"]:
+        result["rows"] = await fetch_rows()
+        decisions["view-table"].used()
+        result["can_delete"] = decisions["delete-row"].allowed
+
+Datasette uses this method to populate the request cache before running the ``table_actions`` and ``database_actions`` plugin hooks. Plugins can check the same actions again without additional queries. Each call gets fresh decisions with independent usage tracking.
 
 .. _datasette_allowed_resources:
 

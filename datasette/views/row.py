@@ -532,7 +532,7 @@ class RowView(BaseView):
 
             row_action_permissions = {}
             if is_table and db.is_mutable:
-                row_action_permissions = await self.ds._permission_decisions(
+                row_action_permissions = await self.ds.permission_many(
                     actions=["update-row", "delete-row"],
                     resource=TableResource(database=database, table=table),
                     actor=request.actor,

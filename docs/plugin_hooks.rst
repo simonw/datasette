@@ -1783,7 +1783,7 @@ Called once after a successful HTTP response (2xx or 3xx) if Datasette made any 
         }
         print("Used", used)
 
-Checks can repeat, including cache hits. :ref:`datasette_permission` distinguishes checking access from using it. The existing ``allowed()``, ``allowed_many()`` and ``ensure_permission()`` methods count successful decisions as used, so this data can include permissions that only affected the UI. Prerequisites are included. Denied and skipped checks, checks for other actors and the results of bulk resource listings are excluded.
+Checks can repeat, including cache hits. :ref:`datasette_permission` and :ref:`datasette_permission_many` distinguish checking access from using it. The existing ``allowed()``, ``allowed_many()`` and ``ensure_permission()`` methods count successful decisions as used, so this data can include permissions that only affected the UI. Prerequisites are included. Denied and skipped checks, checks for other actors and the results of bulk resource listings are excluded.
 
 .. _plugin_hook_register_magic_parameters:
 

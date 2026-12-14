@@ -1471,7 +1471,7 @@ async def _displayed_from_relation(
     kind = await junction_kind(db, relation.junction)
     can_add = can_remove = can_update = False
     if db.is_mutable and (configured or links_editable_by_default(kind)):
-        permissions = await datasette._permission_decisions(
+        permissions = await datasette.permission_many(
             actions=["insert-row", "delete-row", "update-row"],
             resource=TableResource(database=db.name, table=relation.junction),
             actor=actor,

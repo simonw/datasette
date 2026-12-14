@@ -2227,10 +2227,26 @@ ORDER BY allowed.parent, allowed.child
         actor: dict | None = None,
     ) -> PermissionDecision:
         """Check a permission without recording usage until decision.used() is called."""
-        decisions = await self._permission_decisions(
+        decisions = await self.permission_many(
             actions=[action], resource=resource, actor=actor
         )
         return decisions[action]
+
+    async def permission_many(
+        self,
+        *,
+        actions: Sequence[str],
+        resource: Resource = None,
+        actor: dict | None = None,
+    ) -> dict[str, PermissionDecision]:
+        """Check several actions on one resource, keyed by action name.
+
+        Call .used() on each decision you exercise. This also marks its
+        successful prerequisites, leaving unrelated grants unmarked.
+        """
+        return await self._permission_decisions(
+            actions=actions, resource=resource, actor=actor
+        )
 
     async def allowed(
         self,
@@ -2287,7 +2303,7 @@ ORDER BY allowed.parent, allowed.child
             )
             # {"edit-schema": True, "drop-table": True, "insert-row": False}
         """
-        decisions = await self._permission_decisions(
+        decisions = await self.permission_many(
             actions=actions, resource=resource, actor=actor
         )
         for decision in decisions.values():

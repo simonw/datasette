@@ -48,6 +48,23 @@ async def test_decision_and_boolean_compatibility():
         await ds.permission(action="unknown")
 
 
+async def test_permission_many_returns_grants_and_denials(bare_ds):
+    await bare_ds.invoke_startup()
+    decisions = await bare_ds.permission_many(
+        actions=["view-table", "delete-row"],
+        resource=TableResource("demo", "items"),
+        actor={"id": "reader"},
+    )
+    assert {name: decision.allowed for name, decision in decisions.items()} == {
+        "view-table": True,
+        "delete-row": False,
+    }
+    assert not any(check.used for check in bare_ds._permission_checks)
+    decisions["delete-row"].used()
+    decisions["view-table"].used()
+    assert [c.action for c in bare_ds._permission_checks if c.used] == ["view-table"]
+
+
 async def test_cached_decisions_have_independent_usage_and_transitive_prerequisites():
     ds = Datasette()
     ds.root_enabled = True
@@ -55,9 +72,10 @@ async def test_cached_decisions_have_independent_usage_and_transitive_prerequisi
     kwargs = {"actor": {"id": "root"}, "resource": DatabaseResource("demo")}
     token = _permission_check_cache.set({})
     try:
-        batch = await ds._permission_decisions(
+        batch = await ds.permission_many(
             actions=["trust-query", "create-view"], **kwargs
         )
+        assert set(batch) == {"trust-query", "create-view"}
         first = list(ds._permission_checks)
         assert not any(check.used for check in first)
         later = await ds.permission(action="trust-query", **kwargs)
@@ -89,19 +107,16 @@ async def test_request_hook_isolation_and_success():
         actor = request.actor
         await ds.allowed(action="view-instance", actor=None)
         await ds.allowed(action="view-instance", actor={"id": "another"})
-        await ds.allowed(
-            action="delete-row", actor=actor, resource=TableResource("demo", "items")
-        )
         await ds.permission(
             action="view-database", actor=actor, resource=DatabaseResource("demo")
         )
-        decision = await ds.permission(
-            action="view-table",
+        decisions = await ds.permission_many(
+            actions=["view-table", "delete-row"],
             actor=actor,
             resource=TableResource("demo", actor["id"]),
         )
         await asyncio.sleep(0)
-        decision.used()
+        decisions["view-table"].used()
         return Response.text("done", status=int(request.args.get("status", "200")))
 
     class Observer:

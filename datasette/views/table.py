@@ -792,7 +792,7 @@ async def display_columns_and_rows(
         table_label = await db.table_label(table_name)
     row_action_permissions = {}
     if link_column and request is not None and db.is_mutable:
-        row_action_permissions = await datasette._permission_decisions(
+        row_action_permissions = await datasette.permission_many(
             actions=["update-row", "delete-row"],
             resource=TableResource(database=database_name, table=table_name),
             actor=request.actor,
@@ -3423,7 +3423,7 @@ async def table_view_data(
         data["table_alter_ui"] = table_alter_ui
         row_mutation_ui = False
         if not is_view and db.is_mutable:
-            row_action_permissions = await datasette._permission_decisions(
+            row_action_permissions = await datasette.permission_many(
                 actions=["update-row", "delete-row"],
                 resource=TableResource(database=database_name, table=table_name),
                 actor=request.actor,

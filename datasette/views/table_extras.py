@@ -583,7 +583,7 @@ class ActionsExtra(Extra):
 async def precompute_table_action_permissions(
     datasette, actor, database_name, table_name
 ):
-    await datasette._permission_decisions(
+    await datasette.permission_many(
         actions=[
             name
             for name, action in datasette.actions.items()
@@ -595,7 +595,7 @@ async def precompute_table_action_permissions(
 
 
 async def precompute_database_action_permissions(datasette, actor, database_name):
-    await datasette._permission_decisions(
+    await datasette.permission_many(
         actions=[
             name
             for name, action in datasette.actions.items()

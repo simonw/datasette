@@ -731,6 +731,133 @@ async def test_extract_immutable_database(ds_extract):
     assert response.json() == error_body(["Database is immutable"], 403)
 
 
+@pytest.mark.parametrize(
+    "schema,existing",
+    [
+        (
+            "id integer primary key, name text unique, role text not null",
+            "42, 'DPW', 'staff'",
+        ),
+        (
+            "id integer primary key, name text unique check(name != 'Private')",
+            "42, 'Port'",
+        ),
+        ("id text primary key, name text unique", "'001', 'DPW'"),
+    ],
+)
+async def test_extract_rolls_back_unmatched_values(ds_extract, schema, existing):
+    # An existing row can match even if other inserts fail or receive NULL IDs.
+    db = _db(ds_extract)
+    db.execute(f"create table people ({schema})")
+    db.execute(f"insert into people values ({existing})")
+    db.conn.commit()
+    before = list(db.conn.iterdump())
+    body = {
+        "columns": ["caretaker"],
+        "table": "people",
+        "rename": {"caretaker": "name"},
+        "label_column": "name",
+    }
+    result = await _extract(ds_extract, body, permissions=("vt", "at", "ir", "slc"))
+    assert result.status_code == 400
+    assert "would lose or change values" in result.json()["errors"][0]
+    assert list(db.conn.iterdump()) == before
+    assert await ds_extract.get_label_column("data", "people") is None
+    assert not getattr(ds_extract, "_tracked_events", [])
+    assert not await ds_extract.get_database("data").execute_write_fn(
+        lambda conn: conn.execute(
+            "select name from sqlite_temp_master where name like 'extract_%'"
+        ).fetchall()
+    )
+
+
+@pytest.mark.parametrize(
+    "setup,columns,pk",
+    [
+        # sqlite-utils creates a TEXT column for an untyped integer.
+        (
+            "alter table trees add column code; update trees set code = 10;",
+            ["code", "caretaker"],
+            None,
+        ),
+        # The foreign keys all resolve, but one spelling would be lost.
+        (
+            (
+                "alter table trees add column name text collate nocase; "
+                "update trees set name = case id when 1 then 'Ada' else 'ada' end;"
+            ),
+            ["name"],
+            None,
+        ),
+        # Even columns outside the extraction can change during the rebuild.
+        *[
+            (
+                (
+                    "alter table trees add column note numeric; "
+                    f"update trees set note = {value};"
+                ),
+                ["common_name", "latin_name"],
+                pk,
+            )
+            for pk in (None, "common_name")
+            for value in (42, 9007199254740993)
+        ],
+    ],
+)
+async def test_extract_rolls_back_loss_of_stored_values(ds_extract, setup, columns, pk):
+    db = _db(ds_extract)
+    db.conn.executescript(setup)
+    before = list(db.conn.iterdump())
+    body = {"columns": columns, "table": "lookup", "pk": pk}
+    result = await _extract(ds_extract, body)
+    assert result.status_code == 400
+    assert "would lose or change values" in result.json()["errors"][0]
+    assert list(db.conn.iterdump()) == before
+    assert not getattr(ds_extract, "_tracked_events", [])
+
+
+async def test_extract_keeps_sparse_rowids_and_mixed_values(ds_extract):
+    db = _db(ds_extract)
+    db.conn.executescript("""
+        drop table trees;
+        create table trees (kind text, label text, note blob);
+        insert into trees (rowid, kind, label, note) values
+            (4, 'oak', null, x'00'), (28, 'oak', null, x''),
+            (70, null, null, 1), (95, null, '', 1.0);
+    """)
+    query = "select rowid, kind, label, note, typeof(note) from trees order by rowid"
+    before = db.execute(query).fetchall()
+    response = await _extract(
+        ds_extract, {"columns": ["kind", "label"], "table": "names"}
+    )
+    assert response.status_code == 200, response.text
+    assert (
+        db.execute(
+            "select t.rowid, n.kind, n.label, t.note, typeof(t.note) "
+            "from trees t left join names n on n.id = t.names_id order by t.rowid"
+        ).fetchall()
+        == before
+    )
+    assert not db.execute("pragma foreign_key_check").fetchall()
+
+
+@pytest.mark.parametrize(
+    "schema,reason",
+    [
+        ("(id text primary key, name text) without rowid", "WITHOUT ROWID"),
+        ("(rowid, _rowid_, oid, name text)", "rowid aliases"),
+    ],
+)
+async def test_extract_needs_accessible_rowid(ds_extract, schema, reason):
+    db = _db(ds_extract)
+    db.conn.executescript(f"drop table trees; create table trees {schema};")
+    before = list(db.conn.iterdump())
+    response = await _extract(ds_extract, {"columns": ["name"]})
+    assert response.status_code == 400
+    assert reason in response.json()["errors"][0]
+    assert list(db.conn.iterdump()) == before
+
+
 async def test_extract_into_existing_table(ds_extract):
     body = {
         "columns": ["caretaker"],

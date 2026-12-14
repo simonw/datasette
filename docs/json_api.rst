@@ -3908,6 +3908,8 @@ The original table's own primary key columns cannot be extracted. Extraction reb
 
 On confirmation, Datasette refuses to remove columns referenced by a foreign key and rolls back the extraction if a previously working view would stop working.
 
+Before committing, Datasette checks that joining the two tables reconstructs every original row, including the SQLite storage type of each value. If a destination constraint prevents a match, two spellings collapse into one, or any other value changes, the request returns a ``400`` error and both tables are left unchanged. This check uses a temporary copy of the source rows, which may need additional disk space. It requires an accessible SQLite rowid, so ``WITHOUT ROWID`` tables cannot be extracted from.
+
 For example, this keeps the existing ``user_id`` values in the original table and turns them into foreign keys to ``users.user_id``. Links to users display their logins.
 
 .. code-block:: json

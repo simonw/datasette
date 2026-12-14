@@ -347,12 +347,22 @@ class PermissionsDebugContext(Context):
 
     permission_checks: list = field(
         metadata={
-            "help": "Recent permission checks, most recent first. Each has ``when``, ``actor``, ``action``, ``parent``, ``child`` and ``result`` attributes. ``result`` is None if no rule had an opinion"
+            "help": "Recent permission checks, most recent first. Each has ``when``, ``actor``, ``action``, ``parent``, ``child``, ``result`` and ``used`` attributes. ``result`` records whether the check passed and ``used`` records whether the caller used that permission"
         }
     )
     filter: str = field(
         metadata={
             "help": "Which checks are listed, from ``?filter=``: ``all``, ``exclude-yours`` or ``only-yours``"
+        }
+    )
+    result_filter: str = field(
+        metadata={
+            "help": "The selected ``?result=`` filter, one of ``all``, ``used``, ``checked`` or ``denied``"
+        }
+    )
+    result_counts: dict[str, int] = field(
+        metadata={
+            "help": "Number of checks in each result filter for the selected actors"
         }
     )
     permissions: list[dict] = field(
@@ -376,27 +386,36 @@ class PermissionsDebugView(BaseView):
         await self.ds.ensure_permission(action="view-instance", actor=request.actor)
         await self.ds.ensure_permission(action="permissions-debug", actor=request.actor)
         filter_ = request.args.get("filter") or "all"
-        permission_checks = list(reversed(self.ds._permission_checks))
-        if filter_ == "exclude-yours":
-            permission_checks = [
-                check
-                for check in permission_checks
-                if (check.actor or {}).get("id") != request.actor["id"]
-            ]
-        elif filter_ == "only-yours":
-            permission_checks = [
-                check
-                for check in permission_checks
-                if (check.actor or {}).get("id") == request.actor["id"]
-            ]
+        if filter_ not in ("exclude-yours", "only-yours"):
+            filter_ = "all"
+        actor_id = (request.actor or {}).get("id")
+        checks = {"all": [], "used": [], "checked": [], "denied": []}
+        for check in reversed(self.ds._permission_checks):
+            yours = (check.actor or {}).get("id") == actor_id
+            if (filter_ == "exclude-yours" and yours) or (
+                filter_ == "only-yours" and not yours
+            ):
+                continue
+            checks["all"].append(check)
+            if check.used:
+                checks["used"].append(check)
+            elif check.result:
+                checks["checked"].append(check)
+            else:
+                checks["denied"].append(check)
+        result_filter = request.args.get("result")
+        if result_filter not in checks:
+            result_filter = "all"
         return await self.render(
             ["debug_permissions_playground.html"],
             request,
             PermissionsDebugContext(
                 # A list, so checks performed while the template renders
                 # do not change it
-                permission_checks=permission_checks,
+                permission_checks=checks[result_filter],
                 filter=filter_,
+                result_filter=result_filter,
+                result_counts={key: len(group) for key, group in checks.items()},
                 has_debug_permission=True,
                 permissions=[
                     {
@@ -793,7 +812,8 @@ async def _check_permission_for_actor(ds, action, parent, child, actor):
         # This shouldn't happen given validation in Action.__post_init__
         return error_body(f"Invalid action configuration: {action}", 500), 500
 
-    allowed = await ds.allowed(action=action, resource=resource_obj, actor=actor)
+    # Simulating a check does not exercise the permission being tested.
+    allowed = await ds.permission(action=action, resource=resource_obj, actor=actor)
 
     from datasette.utils.actions_sql import explain_permission_for_resource
 

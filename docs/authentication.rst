@@ -1232,6 +1232,17 @@ These tools are designed to help administrators and plugin authors understand an
 
 These debug endpoints are exempt from the :ref:`JSON API stability promise <json_api_stability>` - their JSON shapes may change in future releases.
 
+Permission activity
+-------------------
+
+The **Activity** tab at ``/-/permissions`` shows the last 200 checks in this Datasette process, most recent first. You can filter by actor and result together. For example, choose **Exclude yours** and **Used** to see which permissions other actors used.
+
+* **Used** (``?result=used``) means the check passed and the caller recorded use. Successful calls to ``datasette.allowed()`` and ``datasette.ensure_permission()`` count automatically. With ``datasette.permission()``, the caller marks a decision with ``.used()``. A recorded use does not guarantee that the operation succeeded.
+* **Checked only** (``?result=checked``) means the permission was granted but no use was recorded. For example, rendering a table can check whether to show a delete button without deleting a row.
+* **Denied** (``?result=denied``) means the permission check failed.
+
+To try this, open **Raw simulator**, select ``view-instance`` and run the check. Reload the page and choose **Checked only** to see the simulated decision if it passed. The permission checks needed to open the debug page itself appear under **Used**.
+
 .. _AllowedResourcesView:
 
 Allowed resources view

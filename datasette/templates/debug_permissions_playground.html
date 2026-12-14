@@ -5,20 +5,70 @@
 {% block extra_head %}
 {% include "_permission_ui_styles.html" %}
 <style type="text/css">
-.check-result-true {
-    color: green;
+.activity-simulator summary {
+    cursor: pointer;
+    color: #276890;
+    font-weight: 600;
+}
+.activity-filter {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    margin-bottom: 0.6rem;
+    font-size: 0.9rem;
+}
+.activity-filter a {
+    padding: 0.35rem 0.65rem;
+    border-radius: 5px;
+    color: #276890;
+    text-decoration: none;
+}
+.activity-filter a:hover {
+    text-decoration: underline;
+}
+.activity-filter a[aria-current] {
+    background: #e5effc;
+    color: #14437d;
+    font-weight: 600;
+}
+.activity-filter .count {
+    margin-left: 0.2rem;
+    color: #536978;
+    font-variant-numeric: tabular-nums;
+}
+.check-result {
+    display: inline-block;
+    padding: 0.15rem 0.5rem;
+    border-radius: 4px;
+    font-size: 0.825rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.check-result-used {
+    background: #e6f4ea;
+    color: #175c32;
+}
+.check-result-checked {
+    background: #edf1f6;
+    color: #3a526a;
 }
 .check-result-false {
-    color: red;
+    background: #fce8e6;
+    color: #9e231a;
 }
-.check-result-no-opinion {
-    color: #aaa;
-}
-.check h2 {
-    font-size: 1em
-}
-.check-action, .check-when, .check-result {
-    font-size: 1.3em;
+@media (max-width: 576px) {
+    .activity-filter a {
+        padding-inline: 0.35rem;
+        text-align: center;
+    }
+    .activity-filter .count {
+        display: block;
+        margin: 0;
+    }
+    .permission-checks-table td::before {
+        content: attr(data-label);
+    }
 }
 </style>
 {% endblock %}
@@ -29,7 +79,8 @@
 {% set current_tab = "permissions" %}
 {% include "_permissions_debug_tabs.html" %}
 
-<h2>Raw simulator</h2>
+<details class="activity-simulator">
+<summary>Raw simulator</summary>
 
 <p>This form runs a hypothetical permission check and returns its raw explanation JSON. Use the <a href="{{ urls.path('-/check') }}">Explain tool</a> for a visual explanation of the same decision.</p>
 
@@ -64,9 +115,11 @@
         <div class="form-actions">
             <button type="submit" class="submit-btn">Simulate permission check</button>
         </div>
-        <pre style="margin-top: 1em" id="debugResult"></pre>
+        <p id="simulation-activity" hidden><a href="{{ urls.path('-/permissions') }}">Refresh activity to see this check</a></p>
+        <pre style="margin-top: 1em" id="debugResult" aria-live="polite"></pre>
     </form>
 </div>
+</details>
 
 <script>
 var rawPerms = {{ permissions|tojson }};
@@ -88,8 +141,10 @@ updateResourceVisibility();
 // When #debug-post form is submitted, use fetch() to POST data
 var debugPost = document.getElementById('debug-post');
 var debugResult = document.getElementById('debugResult');
+var simulationActivity = document.getElementById('simulation-activity');
 debugPost.addEventListener('submit', function(ev) {
     ev.preventDefault();
+    simulationActivity.hidden = true;
     var formData = new FormData(debugPost);
     fetch(debugPost.action, {
         method: 'POST',
@@ -104,47 +159,54 @@ debugPost.addEventListener('submit', function(ev) {
         return response.json();
     }).then(function(data) {
         debugResult.innerText = JSON.stringify(data, null, 4);
+        simulationActivity.hidden = false;
     }).catch(function(error) {
         debugResult.innerText = JSON.stringify({ error: error.message }, null, 4);
     });
 });
 </script>
 
-<h2>Recent permission checks</h2>
+<h2 id="recent-checks">Recent permission checks</h2>
 
-<p>
-    {% if filter != "all" %}<a href="?filter=all">All</a>{% else %}<strong>All</strong>{% endif %},
-    {% if filter != "exclude-yours" %}<a href="?filter=exclude-yours">Exclude yours</a>{% else %}<strong>Exclude yours</strong>{% endif %},
-    {% if filter != "only-yours" %}<a href="?filter=only-yours">Only yours</a>{% else %}<strong>Only yours</strong>{% endif %}
-</p>
+<p>Successful <code>allowed()</code> calls count as <strong>Used</strong>. A grant from <code>permission()</code> stays <strong>Checked only</strong> until the caller marks it with <code>.used()</code>.</p>
+
+<nav class="activity-filter" aria-label="Filter by actor">
+    {% for key, label in [("all", "All actors"), ("exclude-yours", "Exclude yours"), ("only-yours", "Only yours")] %}
+    <a href="{{ urls.modify(request, replace={'filter': key}) }}"{% if filter == key %} aria-current="true"{% endif %}>{{ label }}</a>
+    {% endfor %}
+</nav>
+<nav class="activity-filter" aria-label="Filter by result">
+    {% for key, label in [("all", "All results"), ("used", "Used"), ("checked", "Checked only"), ("denied", "Denied")] %}
+    <a href="{{ urls.modify(request, replace={'result': key}) }}"{% if result_filter == key %} aria-current="true"{% endif %}>{{ label }} <span class="count">{{ result_counts[key] }}</span></a>
+    {% endfor %}
+</nav>
 
 {% if permission_checks %}
-<table class="rows-and-columns permission-checks-table" id="permission-checks-table">
+<div class="table-wrapper" role="region" aria-labelledby="recent-checks" tabindex="0">
+<table class="rows-and-columns permission-checks-table" id="permission-checks-table" aria-labelledby="recent-checks">
     <thead>
         <tr>
-            <th>When</th>
-            <th>Action</th>
-            <th>Parent</th>
-            <th>Child</th>
-            <th>Actor</th>
-            <th>Result</th>
+            {% for label in ("When", "Action", "Parent", "Child", "Actor", "Result") %}
+            <th scope="col">{{ label }}</th>
+            {% endfor %}
         </tr>
     </thead>
     <tbody>
         {% for check in permission_checks %}
             <tr>
-                <td><span style="font-size: 0.8em">{{ check.when.split('T', 1)[0] }}</span><br>{{ check.when.split('T', 1)[1].split('+', 1)[0].split('-', 1)[0].split('Z', 1)[0] }}</td>
-                <td><code>{{ check.action }}</code></td>
-                <td>{{ check.parent or '—' }}</td>
-                <td>{{ check.child or '—' }}</td>
-                <td>{% if check.actor %}<code>{{ check.actor|tojson }}</code>{% else %}<span class="check-actor-anon">anonymous</span>{% endif %}</td>
-                <td>{% if check.result %}<span class="check-result check-result-true">Allowed</span>{% elif check.result is none %}<span class="check-result check-result-no-opinion">No opinion</span>{% else %}<span class="check-result check-result-false">Denied</span>{% endif %}</td>
+                <td data-label="When"><time datetime="{{ check.when }}"><span style="font-size: 0.8em">{{ check.when.split('T', 1)[0] }}</span><br>{{ check.when.split('T', 1)[1].split('+', 1)[0].split('-', 1)[0].split('Z', 1)[0] }}</time></td>
+                <td data-label="Action"><code>{{ check.action }}</code></td>
+                <td data-label="Parent">{{ check.parent or '—' }}</td>
+                <td data-label="Child">{{ check.child or '—' }}</td>
+                <td data-label="Actor">{% if check.actor %}<code>{{ check.actor|tojson }}</code>{% else %}<span class="check-actor-anon">anonymous</span>{% endif %}</td>
+                <td data-label="Result">{% if check.used %}<span class="check-result check-result-true check-result-used">Used</span>{% elif check.result %}<span class="check-result check-result-true check-result-checked">Checked only</span>{% else %}<span class="check-result check-result-false">Denied</span>{% endif %}</td>
             </tr>
         {% endfor %}
-        </tbody>
+    </tbody>
 </table>
+</div>
 {% else %}
-<p class="no-results">No permission checks have been recorded yet.</p>
+<p class="no-results">No recent permission checks match these filters. <a href="{{ urls.path('-/permissions') }}">Show all checks</a></p>
 {% endif %}
 
 {% endblock %}

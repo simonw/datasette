@@ -1350,11 +1350,19 @@ The permissions playground at ``/-/permissions``, which lists recent permission 
 
 .. template-var:: permissions_debug.permission_checks list
 
-    Recent permission checks, most recent first. Each has ``when``, ``actor``, ``action``, ``parent``, ``child`` and ``result`` attributes. ``result`` is None if no rule had an opinion
+    Recent permission checks, most recent first. Each has ``when``, ``actor``, ``action``, ``parent``, ``child``, ``result`` and ``used`` attributes. ``result`` records whether the check passed and ``used`` records whether the caller used that permission
 
 .. template-var:: permissions_debug.permissions list[dict]
 
     Every registered action, each with ``name``, ``abbr``, ``description``, ``takes_parent`` and ``takes_child`` keys
+
+.. template-var:: permissions_debug.result_counts dict[str, int]
+
+    Number of checks in each result filter for the selected actors
+
+.. template-var:: permissions_debug.result_filter str
+
+    The selected ``?result=`` filter, one of ``all``, ``used``, ``checked`` or ``denied``
 
 .. template-var:: permissions_debug.select_templates list[str]
 

@@ -3904,7 +3904,7 @@ Each distinct combination of values in those columns becomes one row of the othe
 - ``rename`` maps the names of extracted columns to the names they should have in the other table.
 - ``label_column`` chooses the :ref:`label column <table_configuration_label_column>` for the destination table. Use the column name after any renaming. In the example above, links from the original table display the value of ``name``. The actor needs :ref:`actions_set_label_column` on the destination, even when creating it. Omit this option or pass ``null`` to leave the label unchanged. The picker offers individual columns other than the primary key. To set a template, use the :ref:`label column API <TableSetLabelColumnView>` after extraction.
 
-The original table's own primary key columns cannot be extracted.
+The original table's own primary key columns cannot be extracted. Extraction rebuilds the original table. If it has triggers or generated columns, the preview reports a problem and the operation is refused to avoid losing them.
 
 For example, this keeps the existing ``user_id`` values in the original table and turns them into foreign keys to ``users.user_id``. Links to users display their logins.
 

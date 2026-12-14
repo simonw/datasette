@@ -92,12 +92,8 @@ def existing_table_name(conn, name):
     return row[0] if row else None
 
 
-def _visible_columns(conn, table_name):
-    return [
-        column
-        for column in table_column_details(conn, table_name)
-        if not column.hidden and not column.generated
-    ]
+def _visible_columns(columns):
+    return [column for column in columns if not column.hidden and not column.generated]
 
 
 def _is_lookup_table(conn, table_name):
@@ -178,7 +174,7 @@ def extract_targets(conn, source_table):
                         "type": column.type or "",
                         "kind": kinds.get(column.name),
                     }
-                    for column in _visible_columns(conn, name)
+                    for column in _visible_columns(table_column_details(conn, name))
                     if column.name != LOOKUP_PK
                 ],
                 "unique_keys": keys,
@@ -207,7 +203,21 @@ def extract_plan(conn, table_name, extract_request):
     except ValueError:
         problem("columns", "Columns can only be extracted from an ordinary table")
 
-    details = _visible_columns(conn, table_name)
+    # Both extraction paths rebuild the source table. sqlite-utils would
+    # silently drop its triggers and generated columns, even unrelated ones.
+    all_columns = table_column_details(conn, table_name)
+    if any(column.generated for column in all_columns):
+        problem(
+            "columns",
+            f"Cannot extract from {table_name} because it has generated columns",
+        )
+    if conn.execute(
+        "select 1 from sqlite_master where type = 'trigger' "
+        "and tbl_name = ? collate nocase limit 1",
+        [table_name],
+    ).fetchone():
+        problem("columns", f"Cannot extract from {table_name} because it has triggers")
+    details = _visible_columns(all_columns)
     by_name = {column.name: column for column in details}
 
     columns = []
@@ -416,7 +426,7 @@ def _existing_target_columns(conn, table_name, target, columns, new_names, probl
     values it would take.
     """
     sources = {new_names[name]: name for name in columns}
-    target_details = _visible_columns(conn, target)
+    target_details = _visible_columns(table_column_details(conn, target))
     target_columns = [
         {
             "name": column.name,

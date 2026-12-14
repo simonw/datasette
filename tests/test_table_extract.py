@@ -11,6 +11,7 @@ import sqlite_utils
 from datasette.app import Datasette
 from datasette.tokens import TokenRestrictions
 from datasette.utils import error_body
+from datasette.utils.sqlite import supports_generated_columns
 
 from .test_api_write import _headers, write_token
 from .utils import last_event
@@ -622,6 +623,44 @@ async def test_extract_problems(ds_extract, body, field, message):
     assert response.status_code == 400
     assert message in response.json()["errors"]
     assert _db(ds_extract).schema == before
+
+
+@pytest.mark.parametrize("pk", [None, "common_name"])
+@pytest.mark.parametrize(
+    "feature",
+    [
+        "triggers",
+        pytest.param(
+            "generated columns",
+            marks=pytest.mark.skipif(
+                not supports_generated_columns(), reason="Needs generated columns"
+            ),
+        ),
+    ],
+)
+async def test_extract_refuses_loss_of_source_schema(ds_extract, pk, feature):
+    db = _db(ds_extract)
+    if feature == "triggers":
+        db.execute(
+            "create trigger log_address after insert on trees "
+            "begin insert into other(name) values (new.address); end"
+        )
+    else:
+        db.execute(
+            "alter table trees add column uppercase text "
+            "generated always as (upper(address)) virtual"
+        )
+    db.conn.commit()
+    before = list(db.conn.iterdump())
+    body = {"columns": ["common_name", "latin_name"], "table": "species", "pk": pk}
+    preview = await _extract(ds_extract, body, confirm=False)
+    assert preview.json()["can_extract"] is False
+    assert feature in preview.json()["problems"][0]["message"]
+    result = await _extract(ds_extract, body)
+    assert result.status_code == 400
+    assert feature in result.json()["errors"][0]
+    assert list(db.conn.iterdump()) == before
+    assert not getattr(ds_extract, "_tracked_events", [])
 
 
 @pytest.mark.parametrize("confirm", ("true", "false", 1, 0, None, "yes"))

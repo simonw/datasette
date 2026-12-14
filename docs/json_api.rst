@@ -3899,6 +3899,7 @@ Each distinct combination of values in those columns becomes one row of the othe
 ``columns`` is required. The other keys are optional:
 
 - ``table`` is the name of the table to extract the columns into. It defaults to the names of the columns joined by underscores. The table is created if it does not exist.
+- ``expected_table_exists`` can be set to the ``table_exists`` value from the preview. Set it to ``false`` to require a new table or ``true`` to require an existing table. If the destination no longer matches that choice, confirmation fails without changing either table.
 - ``fk_column`` names the foreign key column on the original table. It defaults to the name of the other table followed by ``_id``, or the original name of the chosen primary key column if you specify ``pk``.
 - ``pk`` picks one of the extracted columns as the primary key of a new table. Use its original name, before any renaming. Omit this option to generate an integer primary key called ``id``.
 - ``rename`` maps the names of extracted columns to the names they should have in the other table.

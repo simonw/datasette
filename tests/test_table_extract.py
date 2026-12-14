@@ -858,6 +858,35 @@ async def test_extract_needs_accessible_rowid(ds_extract, schema, reason):
     assert list(db.conn.iterdump()) == before
 
 
+@pytest.mark.parametrize("existing", (False, True))
+async def test_extract_destination_changed_after_preview(ds_extract, existing):
+    db = _db(ds_extract)
+    create = "create table people (id integer primary key, name text unique)"
+    if existing:
+        db.execute(create)
+        db.conn.commit()
+    body = {
+        "columns": ["caretaker"],
+        "table": "people",
+        "rename": {"caretaker": "name"},
+    }
+    preview = (await _extract(ds_extract, body, confirm=False)).json()
+    assert preview["can_extract"] and preview["table_exists"] is existing
+    db.execute("drop table people" if existing else create)
+    db.conn.commit()
+    before = list(db.conn.iterdump())
+    response = await _extract(
+        ds_extract,
+        dict(body, expected_table_exists=preview["table_exists"], label_column="name"),
+        permissions=("vt", "at", "ct", "ir", "slc"),
+    )
+    assert response.status_code == 400
+    assert "Choose the destination again" in response.json()["errors"][0]
+    assert list(db.conn.iterdump()) == before
+    assert await ds_extract.get_label_column("data", "people") is None
+    assert not getattr(ds_extract, "_tracked_events", [])
+
+
 async def test_extract_into_existing_table(ds_extract):
     body = {
         "columns": ["caretaker"],

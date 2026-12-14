@@ -17,7 +17,7 @@ import secrets
 from contextlib import contextmanager
 
 import sqlite_utils
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 
 from datasette.database import QueryInterrupted
 from datasette.events import AlterTableEvent, CreateTableEvent, InsertRowsEvent
@@ -53,6 +53,7 @@ class ExtractRequest(BaseModel):
 
     columns: list[str] = Field(min_length=1)
     table: str | None = None
+    expected_table_exists: StrictBool | None = None
     fk_column: str | None = None
     pk: str | None = None
     label_column: str | None = None
@@ -243,6 +244,12 @@ def extract_plan(conn, table_name, extract_request):
     existing = existing_table_name(conn, table) if table else None
     if existing:
         table = existing
+    # The dialog chooses between creating a table and inserting into one.
+    # Recheck that choice on the write connection, even if both are allowed.
+    expected = extract_request.expected_table_exists
+    if expected is not None and expected != bool(existing):
+        reason = "already exists" if existing else "no longer exists"
+        problem("table", f"{table} {reason}. Choose the destination again.")
 
     pk = extract_request.pk
     if pk is not None:

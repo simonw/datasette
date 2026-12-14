@@ -340,6 +340,7 @@ function extractPayload(state) {
   var payload = {
     columns: columns,
     table: extractTableName(state),
+    expected_table_exists: state.mode === "existing",
     fk_column: state.fkInput.value.trim(),
     rename: rename,
   };

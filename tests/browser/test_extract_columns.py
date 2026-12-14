@@ -234,6 +234,27 @@ def test_extract_primary_key_conflict_after_preview(page, datasette_server, tmp_
 
 
 @pytest.mark.playwright
+def test_extract_new_table_appears_after_preview(page, datasette_server, tmp_path):
+    from playwright.sync_api import expect
+
+    page.goto(f"{datasette_server}data/projects")
+    page.locator("details.actions-menu-links summary").click()
+    page.locator('button[data-table-action="extract-columns"]').click()
+    dialog = page.locator("#extract-columns-dialog")
+    dialog.locator('li[data-column="notes"] input[type=checkbox]').check()
+    expect(dialog.locator(".extract-save")).to_be_enabled()
+    with closing(sqlite3.connect(tmp_path / "data.db")) as conn:
+        conn.execute("create table notes (id integer primary key, notes text unique)")
+        conn.commit()
+        dialog.locator(".extract-save").click()
+        expect(dialog.locator(".extract-error")).to_contain_text("already exists")
+        assert not conn.execute("select * from notes").fetchall()
+        assert conn.execute("select notes from projects").fetchone() == (
+            "Initial notes",
+        )
+
+
+@pytest.mark.playwright
 def test_extract_columns_into_existing_table(page, datasette_server):
     from playwright.sync_api import expect
 

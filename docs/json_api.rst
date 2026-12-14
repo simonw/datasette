@@ -318,7 +318,8 @@ query string arguments:
     The shape of the JSON to return, documented above.
 
 ``?_nl=on``
-    When used with ``?_shape=array`` produces newline-delimited JSON objects.
+    With ``?_shape=array``, set ``_nl`` to ``on``, ``true`` or ``1`` to return one JSON
+    object per line. Set it to ``off``, ``false`` or ``0`` to return a single JSON array.
 
 ``?_pretty=1``
     Indents the JSON with two spaces so it is easier to read. This applies to

@@ -108,7 +108,7 @@ def test_extract_columns_with_label_column(page, extract_label_server):
     dialog.locator(".extract-table-name").fill("project_details")
     label = dialog.locator(".extract-label-column")
     expect(label).to_be_visible()
-    expect(label).to_have_value("")
+    expect(label).to_have_value("logo")
     expect(label.locator('option[value="logo"]')).to_have_count(1)
     label.select_option("notes")
 
@@ -124,6 +124,39 @@ def test_extract_columns_with_label_column(page, extract_label_server):
     current = page.evaluate("window._setLabelColumnData.current")
     assert current["source"] == "saved"
     assert current["label_column"] == "summary"
+
+
+@pytest.mark.playwright
+def test_extract_default_label_skips_ids(page, extract_label_server, tmp_path):
+    from playwright.sync_api import expect
+
+    with closing(sqlite3.connect(tmp_path / "data.db")) as conn:
+        conn.executescript("""
+            alter table projects add column user_id integer;
+            alter table projects add column user_login text;
+            alter table projects add column user_name text;
+            update projects set user_id = 72, user_login = 'sam', user_name = 'Sam Lee';
+            """)
+    page.goto(f"{extract_label_server}data/projects")
+    page.locator("details.actions-menu-links summary").click()
+    page.locator('button[data-table-action="extract-columns"]').click()
+    dialog = page.locator("#extract-columns-dialog")
+    label = dialog.locator(".extract-label-column")
+    dialog.locator('li[data-column="user_id"] input[type=checkbox]').check()
+    expect(label).to_be_visible()
+    expect(label).to_have_value("")
+    dialog.locator('li[data-column="user_login"] input[type=checkbox]').check()
+    dialog.locator('li[data-column="user_name"] input[type=checkbox]').check()
+    dialog.locator(".extract-table-name").fill("users")
+    expect(label).to_have_value("user_login")
+    dialog.locator(".extract-primary-key").select_option("user_id")
+    expect(dialog.locator(".extract-save")).to_be_enabled()
+    expect(label).to_have_value("user_login")
+    # Choosing Automatic explicitly must survive a later preview.
+    label.select_option("")
+    dialog.locator(".extract-fk-column").fill("observer")
+    expect(dialog.locator(".extract-save")).to_be_enabled()
+    expect(label).to_have_value("")
 
 
 def _preview_ratings(page, server):
@@ -160,7 +193,7 @@ def test_extract_columns_with_primary_key_and_label(page, extract_label_server):
     expect(dialog.locator(".extract-fk-column")).to_have_value("score")
     label = dialog.locator(".extract-label-column")
     expect(label.locator('option[value="code"]')).to_have_count(0)
-    label.select_option("notes")
+    expect(label).to_have_value("notes")
     dialog.locator(".extract-save").click()
     dialog.locator(".extract-done-close").click()
 

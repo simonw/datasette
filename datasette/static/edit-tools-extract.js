@@ -160,6 +160,9 @@ function ensureExtractDialog() {
     // Until the user types a name of their own, both follow the selection
     tableEdited: false,
     fkEdited: false,
+    // null follows the suggestion. An empty string is an explicit choice
+    // of Automatic (or Leave unchanged for an existing table).
+    labelChoice: null,
     previewTimer: null,
     previewRequest: null,
     previewResult: null,
@@ -191,6 +194,10 @@ function ensureExtractDialog() {
     extractSyncNames(state);
     extractSchedulePreview(state, true);
   });
+  state.labelSelect.addEventListener("change", function () {
+    var option = state.labelSelect.selectedOptions[0];
+    state.labelChoice = option.dataset.source || option.value;
+  });
   state.fkInput.addEventListener("input", function () {
     state.fkEdited = true;
     extractSchedulePreview(state);
@@ -214,6 +221,7 @@ function ensureExtractDialog() {
   });
   dialog.addEventListener("close", function () {
     extractCancelPreview(state);
+    state.labelChoice = null;
     extractUpdateLabelColumn(state, null);
     if (state.targetsRequest) {
       state.targetsRequest.abort();
@@ -416,6 +424,7 @@ function extractSyncMappings(state) {
 // suggestion is the existing table to use, for "existing"
 function extractSetMode(state, mode, suggestion) {
   state.mode = mode;
+  state.labelChoice = null;
   var existing = mode === "existing";
   state.existing = existing ? suggestion : null;
   state.tableInput.hidden = existing;
@@ -721,10 +730,13 @@ function extractCancelPreview(state) {
 // For a new table, follow a chosen column through any further renames.
 function extractUpdateLabelColumn(state, result) {
   var select = state.labelSelect;
-  var previous = select.selectedOptions[0];
   select.replaceChildren();
   state.labelField.hidden = true;
-  if (!result || !result.can_extract || !result.can_set_label_column) {
+  if (!result || !result.can_extract) {
+    return;
+  }
+  if (!result.can_set_label_column) {
+    state.labelChoice = null;
     return;
   }
   select.appendChild(
@@ -733,19 +745,31 @@ function extractUpdateLabelColumn(state, result) {
       text: result.table_exists ? "Leave unchanged" : "Automatic",
     }),
   );
-  result.target_columns.forEach(function (column) {
-    if (column.is_pk || !column.name.trim() || /[{}]/.test(column.name)) {
-      return;
+  var columns = result.target_columns.filter(function (column) {
+    return !column.is_pk && column.name.trim() && !/[{}]/.test(column.name);
+  });
+  var chosen = columns.find(function (column) {
+    return (
+      (result.table_exists ? column.name : column.source) === state.labelChoice
+    );
+  });
+  if (!chosen && state.labelChoice !== "") {
+    // The previous label might have been removed or become the primary key.
+    state.labelChoice = null;
+    if (!result.table_exists && result.columns.length > 1) {
+      chosen = columns.find(function (column) {
+        return (
+          !/(^|_)id$/i.test(column.name) && !/[a-z0-9]I[dD]$/.test(column.name)
+        );
+      });
     }
+  }
+  columns.forEach(function (column) {
     var option = _E("option", { value: column.name, text: column.name });
     if (!result.table_exists) {
       option.dataset.source = column.source;
     }
-    if (previous && previous.value) {
-      option.selected = result.table_exists
-        ? previous.value === column.name
-        : previous.dataset.source === column.source;
-    }
+    option.selected = column === chosen;
     select.appendChild(option);
   });
   state.labelHelp.textContent =
@@ -769,6 +793,7 @@ function extractSchedulePreview(state, immediate) {
     extractUpdateLabelColumn(state, null);
   }
   if (!hasSelection) {
+    state.labelChoice = null;
     state.previewPending = false;
     state.previewResult = null;
     extractShowProblems(state, []);

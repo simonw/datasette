@@ -520,10 +520,6 @@ function extractUpdateTargetHelp(state) {
       "Values already in " +
       state.existing.table +
       " are matched to its rows. Any others are added to it.";
-  } else if (!state.data.canCreateTable) {
-    help = state.suggestions.hidden
-      ? "You cannot create tables here, and no existing table suits these columns."
-      : "You cannot create tables here: pick an existing table.";
   }
   state.tableHelp.textContent = help;
 }
@@ -1416,7 +1412,6 @@ function openExtractColumnsDialog(button, manager, options) {
   state.existing = null;
   state.targets = null;
   state.columnKinds = null;
-  state.tableInput.disabled = !data.canCreateTable;
   state.fkInput.value = "";
   extractClearError(state);
   extractShowProblems(state, []);

@@ -3942,7 +3942,9 @@ The request records a ``create-table`` :ref:`event <events>` for each table crea
 Extracting columns into another table
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-To move one or more columns of a table into another table, make a ``POST`` to ``/<database>/<table>/-/extract-columns``. This requires the :ref:`actions_view_table` and :ref:`actions_alter_table` permissions for the table. It also requires the :ref:`actions_create_table` permission for the database, or if the other table already exists the :ref:`actions_view_table` and :ref:`actions_insert_row` permissions for that table.
+To move one or more columns of a table into another table, make a ``POST`` to ``/<database>/<table>/-/extract-columns``. You need :ref:`actions_view_table` and :ref:`actions_alter_table` on the source table and :ref:`actions_insert_row` on the destination. For a new destination you also need :ref:`actions_create_table` on the database. For an existing destination you need :ref:`actions_view_table` on that table.
+
+The **Extract columns** menu appears on writable tables if you can view and alter the table and have both ``create-table`` and ``insert-row`` on the database. The API checks ``insert-row`` against the specific destination name for both preview and confirmation, so a grant for just that name works through the API.
 
 Each distinct combination of values in those columns becomes one row of the other table. The columns are then removed from the original table and replaced by a single foreign key column which references the other table. Rows where every extracted column is ``null`` get a ``null`` foreign key.
 
@@ -4074,7 +4076,7 @@ The preview includes ``can_set_label_column`` for the requested destination. It 
 
 ``confirm`` must be the JSON boolean ``true``. ``"confirm": false`` is the same as leaving it out. Any other value, such as ``"true"`` or ``1``, is a ``400`` error, ``confirm must be true or false``, and nothing is changed.
 
-A ``GET`` to the same URL lists the existing tables that the actor could extract columns into. Each has its ``columns`` and the ``unique_keys`` that values could be matched against, as lists of column names. ``column_kinds`` gives the kind of value each column of this table holds, for comparing with the ``kind`` of those columns, and ``can_create_table`` shows if the actor could extract into a new table:
+A ``GET`` to the same URL lists the existing tables that the actor could extract columns into. Each has its ``columns`` and the ``unique_keys`` that values could be matched against, as lists of column names. ``column_kinds`` gives the kind of value each column of this table holds, for comparing with the ``kind`` of those columns, and ``can_create_table`` shows whether the actor has both ``create-table`` and ``insert-row`` on the database.
 
 .. code-block:: json
 

@@ -12,6 +12,29 @@ def extract_label_server(tmp_path):
     yield from start_datasette_server(tmp_path, {"set-label-column": True})
 
 
+@pytest.fixture(params=["create-table", "insert-row"])
+def restricted_extract_server(tmp_path, request):
+    yield from start_datasette_server(tmp_path, {request.param: False})
+
+
+@pytest.mark.playwright
+def test_extract_requires_database_permissions(page, restricted_extract_server):
+    from playwright.sync_api import expect
+
+    page.goto(f"{restricted_extract_server}data/projects")
+    # The projects table itself still grants insert-row and alter-table.
+    expect(page.locator('button[data-table-action="insert-row"]')).to_be_visible()
+    menu = page.locator("details.actions-menu-links summary")
+    menu.click()
+    expect(page.locator('button[data-table-action="alter-table"]')).to_be_visible()
+    expect(page.locator('button[data-table-action="extract-columns"]')).to_have_count(0)
+    menu.click()
+
+    page.locator('th[data-column="score"] .column-menu-trigger').click()
+    expect(page.get_by_role("menuitem", name="Sort descending")).to_be_visible()
+    expect(page.get_by_role("menuitem", name="Extract this column")).to_have_count(0)
+
+
 @pytest.mark.playwright
 def test_extract_columns_flow(page, datasette_server):
     from playwright.sync_api import expect

@@ -177,7 +177,7 @@ async def test_extract_chosen_pk(trees_with_taxon_id, options, pk, fk):
         "label_column": "common_name",
         **options,
     }
-    permissions = ("vt", "at", "ct", "slc")
+    permissions = ("vt", "at", "ct", "ir", "slc")
     preview = await _extract(ds, body, permissions, confirm=False)
     assert preview.status_code == 200, preview.text
     data = preview.json()
@@ -285,7 +285,7 @@ async def test_extract_rechecks_pk_before_writing(trees_with_taxon_id, change, e
         "pk": "taxon_id",
         "label_column": "common_name",
     }
-    permissions = ("vt", "at", "ct", "slc")
+    permissions = ("vt", "at", "ct", "ir", "slc")
     preview = await _extract(ds, body, permissions, confirm=False)
     assert preview.json()["can_extract"] is True
 
@@ -395,7 +395,7 @@ async def test_extract_label_column_permission_on_destination(
         .allow_all("view-table")
         .allow_resource("data", "trees", "alter-table")
         .allow_database("data", "create-table")
-        .allow_resource("data", "keepers", "insert-row")
+        .allow_resource("data", table, "insert-row")
         .allow_resource("data", table if allowed else "trees", "set-label-column")
     )
     token = await ds_extract.create_token(
@@ -449,7 +449,7 @@ async def test_extract_uses_chosen_label_for_foreign_keys(ds_extract):
             "rename": {"common_name": "name", "latin_name": "scientific_name"},
             "label_column": "scientific_name",
         },
-        permissions=("vt", "at", "ct", "slc"),
+        permissions=("vt", "at", "ct", "ir", "slc"),
     )
     assert response.status_code == 200, response.text
     # The saved choice takes precedence over the automatic "name" label.
@@ -471,7 +471,7 @@ async def test_extract_label_must_be_a_destination_column(
         "label_column": label_column,
         **options,
     }
-    permissions = ("vt", "at", "ct", "slc")
+    permissions = ("vt", "at", "ct", "ir", "slc")
     before = list(_db(ds_extract).conn.iterdump())
     preview = await _extract(ds_extract, body, permissions, confirm=False)
     assert preview.status_code == 200, preview.text
@@ -504,7 +504,7 @@ async def test_extract_warns_if_saving_label_fails(ds_extract, monkeypatch):
     response = await _extract(
         ds_extract,
         {"columns": ["caretaker"], "label_column": "caretaker"},
-        permissions=("vt", "at", "ct", "slc"),
+        permissions=("vt", "at", "ct", "ir", "slc"),
     )
     assert response.status_code == 200, response.text
     data = response.json()
@@ -708,9 +708,10 @@ async def test_extract_validation_errors(ds_extract, body, expected_error):
 @pytest.mark.parametrize(
     "permissions,expected_error",
     (
-        (["at", "ct"], "Permission denied: need view-table"),
-        (["vt", "ct"], "Permission denied: need alter-table"),
-        (["vt", "at"], "Permission denied: need create-table"),
+        (["at", "ct", "ir"], "Permission denied: need view-table"),
+        (["vt", "ct", "ir"], "Permission denied: need alter-table"),
+        (["vt", "at", "ir"], "Permission denied: need create-table"),
+        (["vt", "at", "ct"], "Permission denied: need insert-row for caretaker"),
     ),
 )
 async def test_extract_permission_denied(
@@ -721,6 +722,41 @@ async def test_extract_permission_denied(
     )
     assert response.status_code == 403
     assert response.json() == error_body([expected_error], 403)
+
+
+@pytest.mark.parametrize("insert_on", ("trees", "keepers", "people"))
+async def test_extract_new_table_requires_insert_on_destination(ds_extract, insert_on):
+    restrictions = (
+        TokenRestrictions()
+        .allow_resource("data", "trees", "view-table")
+        .allow_resource("data", "trees", "alter-table")
+        .allow_database("data", "create-table")
+        .allow_resource("data", insert_on, "insert-row")
+    )
+    token = await ds_extract.create_token(
+        "root", restrictions=restrictions, handler="signed"
+    )
+    before = list(_db(ds_extract).conn.iterdump())
+    for confirm in (False, True):
+        response = await ds_extract.client.post(
+            "/data/trees/-/extract-columns",
+            headers=_headers(token),
+            json={"columns": ["caretaker"], "table": "people", "confirm": confirm},
+        )
+        if insert_on == "people":
+            assert response.status_code == 200, response.text
+            if confirm:
+                assert response.json()["extracted_rows"] == 2
+                assert _db(ds_extract)["people"].exists()
+                continue
+            assert response.json()["can_extract"] is True
+        else:
+            assert response.status_code == 403, response.text
+            assert response.json() == error_body(
+                ["Permission denied: need insert-row for people"], 403
+            )
+        assert list(_db(ds_extract).conn.iterdump()) == before
+        assert not getattr(ds_extract, "_tracked_events", [])
 
 
 async def test_extract_immutable_database(ds_extract):
@@ -1168,6 +1204,57 @@ async def test_extract_lists_tables_to_extract_into(ds_extract):
         path, headers=_headers(write_token(ds_extract, permissions=["ir"]))
     )
     assert denied.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "can_alter,can_create,insert_on,show_extract",
+    [
+        (True, True, "database", True),
+        (False, True, "database", False),
+        (True, False, "database", False),
+        (True, True, None, False),
+        (True, True, "trees", False),
+        (True, True, "keepers", False),
+    ],
+)
+async def test_extract_ui_permissions(
+    ds_extract, can_alter, can_create, insert_on, show_extract
+):
+    restrictions = (
+        TokenRestrictions()
+        .allow_all("view-instance")
+        .allow_database("data", "view-database")
+        .allow_all("view-table")
+    )
+    if can_alter:
+        restrictions.allow_resource("data", "trees", "alter-table")
+    if can_create:
+        restrictions.allow_database("data", "create-table")
+    if insert_on == "database":
+        restrictions.allow_database("data", "insert-row")
+    elif insert_on:
+        restrictions.allow_resource("data", insert_on, "insert-row")
+    token = await ds_extract.create_token(
+        "root", restrictions=restrictions, handler="signed"
+    )
+    page = await ds_extract.client.get("/data/trees", headers=_headers(token))
+    assert page.status_code == 200, page.text
+    assert ('data-table-action="alter-table"' in page.text) is can_alter
+    assert ('"alterTable"' in page.text) is can_alter
+    assert ('data-table-action="extract-columns"' in page.text) is show_extract
+    assert ('"extractColumns"' in page.text) is show_extract
+
+    targets = await ds_extract.client.get(
+        "/data/trees/-/extract-columns", headers=_headers(token)
+    )
+    if not can_alter:
+        assert targets.status_code == 403
+        return
+    assert targets.status_code == 200, targets.text
+    assert targets.json()["can_create_table"] is show_extract
+    if insert_on == "keepers":
+        # A writable existing table is still available through the API.
+        assert [t["name"] for t in targets.json()["tables"]] == ["keepers"]
 
 
 async def test_extract_table_action_and_page_data(ds_extract):

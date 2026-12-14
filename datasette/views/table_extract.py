@@ -46,6 +46,15 @@ CONFIRM_MESSAGE = 'Pass "confirm": true to confirm'
 LOOKUP_PK = "id"
 
 
+async def can_create_extracted_table(datasette, actor, database):
+    # Until the user chooses a name, check insert-row at database scope,
+    # just as the Create table dialog does.
+    resource = DatabaseResource(database=database)
+    return await datasette.allowed(
+        action="create-table", resource=resource, actor=actor
+    ) and await datasette.allowed(action="insert-row", resource=resource, actor=actor)
+
+
 class ExtractRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -670,10 +679,8 @@ class TableExtractView(BaseView):
             {
                 "ok": True,
                 "column_kinds": source_kinds,
-                "can_create_table": await self.ds.allowed(
-                    action="create-table",
-                    resource=DatabaseResource(database=db.name),
-                    actor=request.actor,
+                "can_create_table": await can_create_extracted_table(
+                    self.ds, request.actor, db.name
                 ),
                 "tables": tables,
             }
@@ -711,8 +718,8 @@ class TableExtractView(BaseView):
         except ValidationError as e:
             return Response.error(_pydantic_errors(e), 400)
 
-        # Creating the lookup table needs create-table. Extracting into one
-        # that exists needs view-table and insert-row for it instead
+        # Both destinations need insert-row. Check the actual table name
+        # even for a new table, since grants can be specific to that name.
         requested_table = _requested_table(extract_request)
         existing = await db.execute_fn(
             lambda conn: existing_table_name(conn, requested_table)
@@ -729,6 +736,14 @@ class TableExtractView(BaseView):
             actor=request.actor,
         ):
             return Response.error(["Permission denied: need create-table"], 403)
+        elif not await self.ds.allowed(
+            action="insert-row",
+            resource=TableResource(database=database_name, table=requested_table),
+            actor=request.actor,
+        ):
+            return Response.error(
+                [f"Permission denied: need insert-row for {requested_table}"], 403
+            )
 
         # A table-specific grant may cover the new name, even before it exists.
         # Check the destination again on confirmation, independently of preview.

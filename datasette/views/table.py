@@ -83,6 +83,7 @@ from .table_create_alter import (
     default_expression_options,
     m2m_table_search_path,
 )
+from .table_extract import can_create_extracted_table
 from .table_extras import (
     TABLE_EXTRA_BUNDLES,
     TableExtraContext,
@@ -518,16 +519,12 @@ async def _table_page_data(
         data["insertRow"] = table_insert_ui
     if table_alter_ui:
         data["alterTable"] = table_alter_ui
-        # Extracting columns alters this table, and creates another table or
-        # adds rows to one: the dialog asks which tables it can add to
+    if table_alter_ui and await can_create_extracted_table(
+        datasette, request.actor, database_name
+    ):
         data["extractColumns"] = {
             "path": f"{data['tableUrl']}/-/extract-columns",
             "tableName": table_name,
-            "canCreateTable": await datasette.allowed(
-                action="create-table",
-                resource=DatabaseResource(database=database_name),
-                actor=request.actor,
-            ),
             "columns": [
                 {
                     "name": column["name"],

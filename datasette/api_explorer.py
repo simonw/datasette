@@ -515,6 +515,32 @@ def table_endpoints(target):
                     ("alter-table",),
                     "json_api.html#tableforeignkeysuggestionsview",
                 ),
+                Endpoint(
+                    change,
+                    "GET",
+                    f"{base}/-/extract-columns",
+                    "Extraction targets",
+                    "Existing tables that can receive extracted columns.",
+                    ("view-table", "alter-table"),
+                    "json_api.html#tableextractview",
+                ),
+                Endpoint(
+                    change,
+                    "POST",
+                    f"{base}/-/extract-columns",
+                    "Extract columns",
+                    "Preview moving columns into a new table and leaving a foreign key. "
+                    "Set confirm to true to apply the change. For an existing destination, "
+                    "view-table and insert-row on that table replace create-table.",
+                    ("view-table", "alter-table", "create-table"),
+                    "json_api.html#tableextractview",
+                    {
+                        "columns": [example_column],
+                        "table": "new_lookup",
+                        "expected_table_exists": False,
+                        "confirm": False,
+                    },
+                ),
             ]
         )
     # These two are stored by Datasette, not in the database file

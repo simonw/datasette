@@ -13,7 +13,6 @@ GET lists the existing tables that columns could be extracted into.
 
 import json
 import logging
-import sqlite3
 
 import sqlite_utils
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -23,7 +22,7 @@ from datasette.events import AlterTableEvent, CreateTableEvent, InsertRowsEvent
 from datasette.resources import DatabaseResource, TableResource
 from datasette.utils import confirm_from_json, table_column_details
 from datasette.utils.asgi import NotFound, PayloadTooLarge, Response
-from datasette.utils.sqlite import check_structured_write_table
+from datasette.utils.sqlite import check_structured_write_table, sqlite3
 
 from .base import BaseView
 from .table_create_alter import (
@@ -366,6 +365,45 @@ def extract_plan(conn, table_name, extract_request):
     }
 
 
+def _check_incoming_foreign_keys(conn, table_name, plan, pk):
+    # PRAGMA foreign_keys may be off. Replacing a referenced column, even
+    # with a generated ID of the same name, would break the relationship.
+    removed = {
+        column["name"].lower()
+        for column in plan["columns"]
+        if column["name"] != pk or pk != plan["fk_column"]
+    }
+    if not removed:
+        return
+    for (table,) in conn.execute("select name from sqlite_master where type = 'table'"):
+        # Check every part of a compound key. REFERENCES without a column
+        # list refers to the source primary key, which cannot be extracted.
+        for fk in conn.execute(f"pragma main.foreign_key_list({_q(table)})"):
+            parent, column = fk[2], fk[4]
+            if (
+                parent.lower() == table_name.lower()
+                and column is not None
+                and column.lower() in removed
+            ):
+                raise ValueError(
+                    f"Extracting {column} would break a foreign key referencing "
+                    f"{table_name}. No changes were made."
+                )
+
+
+def _working_views(conn):
+    # Let SQLite resolve nested views without reading their rows. A view
+    # that was already invalid should not prevent an unrelated extraction.
+    views = set()
+    for (name,) in conn.execute("select name from sqlite_master where type = 'view'"):
+        try:
+            conn.execute(f"select * from main.{_q(name)} limit 0").fetchone()
+        except sqlite3.OperationalError:
+            continue
+        views.add(name)
+    return views
+
+
 def _extract_with_pk(conn, table_name, plan, pk):
     """Keep the original key values. Runs inside execute_write_fn's transaction."""
     db = sqlite_utils.Database(conn)
@@ -641,6 +679,8 @@ class TableExtractView(BaseView):
                 )
             if plan["problems"]:
                 raise ExtractProblems(plan["problems"])
+            _check_incoming_foreign_keys(conn, table_name, plan, extract_request.pk)
+            views = _working_views(conn)
             before_schema = _table_schema_from_conn(conn, table_name)
             count_sql = f"select count(*) from {_q(plan['table'])}"
             rows_before = (
@@ -672,6 +712,11 @@ class TableExtractView(BaseView):
                 for index in lookup.indexes:
                     if index.name not in indexes_before:
                         conn.execute(f"drop index {_q(index.name)}")
+            if views and views - _working_views(conn):
+                raise ValueError(
+                    "Extracting these columns would break a view that depends "
+                    "on this table. No changes were made."
+                )
             row_count = conn.execute(count_sql).fetchone()[0]
             return (
                 plan,

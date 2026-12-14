@@ -3906,6 +3906,8 @@ Each distinct combination of values in those columns becomes one row of the othe
 
 The original table's own primary key columns cannot be extracted. Extraction rebuilds the original table. If it has triggers or generated columns, the preview reports a problem and the operation is refused to avoid losing them.
 
+On confirmation, Datasette refuses to remove columns referenced by a foreign key and rolls back the extraction if a previously working view would stop working.
+
 For example, this keeps the existing ``user_id`` values in the original table and turns them into foreign keys to ``users.user_id``. Links to users display their logins.
 
 .. code-block:: json

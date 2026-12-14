@@ -33,19 +33,21 @@ def ds_extract(tmp_path):
         conn = sqlite3.connect(path)
         conn.execute("vacuum")
         conn.execute(
-            "create table trees (id integer primary key, address text, "
-            "common_name text, latin_name text, caretaker text)"
+            "create table trees (id INTEGER primary key, address TEXT, "
+            "common_name TEXT, latin_name TEXT, caretaker TEXT)"
         )
         conn.executemany("insert into trees values (?, ?, ?, ?, ?)", TREES)
         conn.execute("create table other (id integer primary key, name text)")
         # Columns can be extracted into a table with a unique key, like
         # these two. Extracting never adds an index to an existing table
-        conn.execute("create table keepers (id integer primary key, name text unique)")
-        conn.execute("create table owners (id integer primary key, name text)")
+        conn.execute("create table keepers (id INTEGER primary key, name TEXT unique)")
+        conn.execute("create table owners (id INTEGER primary key, name TEXT)")
         conn.execute("create unique index owners_name on owners (name)")
         conn.execute("insert into keepers (name) values ('Port'), ('DPW')")
         conn.execute("create table no_id (pk integer primary key, name text)")
-        conn.execute("create view a_view as select * from trees")
+        # SQLite 3.25.0 refuses to rebuild a table referenced by a view.
+        # Dependent views are covered in test_extract_dependencies.py.
+        conn.execute("create view a_view as select * from other")
         conn.commit()
         conn.close()
     ds = Datasette([db_path], immutables=[immutable_path])

@@ -275,7 +275,7 @@ class M2MRelationshipsView(BaseView):
         by_junction = {}
         for d in relationships:
             by_junction.setdefault(d.relation.junction, []).append(d)
-        can_create = db.is_mutable and await self.ds.allowed(
+        can_create = db.is_mutable and await self.ds.permission(
             action="create-table",
             resource=DatabaseResource(database=db.name),
             actor=request.actor,
@@ -287,7 +287,7 @@ class M2MRelationshipsView(BaseView):
             can_drop = (
                 editable
                 and db.is_mutable
-                and await self.ds.allowed(
+                and await self.ds.permission(
                     action="drop-table",
                     resource=TableResource(database=db.name, table=junction),
                     actor=request.actor,

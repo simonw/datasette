@@ -153,7 +153,7 @@ class DatabaseView(View):
         # Resolve the registered database-level actions for this database in
         # one batched query, seeding the request permission cache so allowed()
         # calls made inside plugin hooks below are served from the cache.
-        database_action_permissions = await datasette.allowed_many(
+        database_action_permissions = await datasette._permission_decisions(
             actions=[
                 name
                 for name, action in datasette.actions.items()
@@ -193,11 +193,7 @@ class DatabaseView(View):
 
         attached_databases = [d.name for d in await db.attached_databases()]
 
-        allow_execute_sql = await datasette.allowed(
-            action="execute-sql",
-            resource=DatabaseResource(database=database),
-            actor=request.actor,
-        )
+        allow_execute_sql = bool(database_action_permissions.get("execute-sql"))
         json_data = {
             "ok": True,
             "database": database,
@@ -981,12 +977,12 @@ class QueryView(View):
                 if it_can_render:
                     renderers[key] = datasette.urls.modify(request, format=key)
 
-            allow_execute_sql = await datasette.allowed(
+            allow_execute_sql = await datasette.permission(
                 action="execute-sql",
                 resource=DatabaseResource(database=database),
                 actor=request.actor,
             )
-            allow_store_query = await datasette.allowed(
+            allow_store_query = await datasette.permission(
                 action="store-query",
                 resource=DatabaseResource(database=database),
                 actor=request.actor,
@@ -1114,7 +1110,7 @@ class QueryView(View):
                         show_hide_link=datasette.urls.path(show_hide_link),
                         show_hide_text=show_hide_text,
                         editable=not stored_query,
-                        allow_execute_sql=allow_execute_sql,
+                        allow_execute_sql=bool(allow_execute_sql),
                         save_query_url=save_query_url,
                         tables=await get_tables(datasette, request, db, allowed_dict),
                         named_parameter_values=named_parameter_values,

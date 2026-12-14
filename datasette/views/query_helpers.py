@@ -270,7 +270,7 @@ async def _analysis_rows_with_permissions(
         if isinstance(decision, RequireWriteSqlPermissions):
             row["allowed"] = True
             for permission in decision.permissions:
-                if not await datasette.allowed(
+                if not await datasette.permission(
                     action=permission.action,
                     resource=permission.resource,
                     actor=actor,
@@ -369,12 +369,15 @@ async def _ensure_stored_query_execution_permissions(
         )
 
 
-async def _can_trust_queries(datasette, db, actor):
-    return await datasette.allowed(
+async def _can_trust_queries(datasette, db, actor, *, for_display=False):
+    decision = await datasette.permission(
         action="trust-query",
         resource=DatabaseResource(db.name),
         actor=actor,
     )
+    if not for_display:
+        decision.used()
+    return bool(decision)
 
 
 async def _trusted_query_change_error(datasette, db, existing: StoredQuery, actor):
@@ -492,7 +495,9 @@ async def _query_create_form_context(
         "description": description,
         "is_private": is_private,
         "is_trusted": is_trusted,
-        "can_trust": await _can_trust_queries(datasette, db, request.actor),
+        "can_trust": await _can_trust_queries(
+            datasette, db, request.actor, for_display=True
+        ),
         **_analysis_template_data(analysis_data),
     }
 
@@ -524,7 +529,9 @@ async def _query_edit_form_context(
         "description": description or "",
         "is_private": is_private,
         "is_trusted": is_trusted,
-        "can_trust": await _can_trust_queries(datasette, db, request.actor),
+        "can_trust": await _can_trust_queries(
+            datasette, db, request.actor, for_display=True
+        ),
         "query_url": datasette.urls.table(db.name, existing.name),
         **_analysis_template_data(analysis_data),
     }

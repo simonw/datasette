@@ -583,7 +583,7 @@ class ActionsExtra(Extra):
 async def precompute_table_action_permissions(
     datasette, actor, database_name, table_name
 ):
-    await datasette.allowed_many(
+    await datasette._permission_decisions(
         actions=[
             name
             for name, action in datasette.actions.items()
@@ -595,7 +595,7 @@ async def precompute_table_action_permissions(
 
 
 async def precompute_database_action_permissions(datasette, actor, database_name):
-    await datasette.allowed_many(
+    await datasette._permission_decisions(
         actions=[
             name
             for name, action in datasette.actions.items()
@@ -953,7 +953,7 @@ class SetColumnTypeUiExtra(Extra):
         if context.is_view:
             return None
 
-        if not await context.datasette.allowed(
+        if not await context.datasette.permission(
             action="set-column-type",
             resource=TableResource(
                 database=context.database_name, table=context.table_name
@@ -1035,7 +1035,7 @@ class SetLabelColumnUiExtra(Extra):
         if context.is_view:
             return None
         datasette = context.datasette
-        if not await datasette.allowed(
+        if not await datasette.permission(
             action="set-label-column",
             resource=TableResource(
                 database=context.database_name, table=context.table_name
@@ -1531,7 +1531,7 @@ class ForeignKeyDetailsExtra(Extra):
         )
         if not foreign_keys:
             return []
-        details = await reference_clear_details(
+        details, _ = await reference_clear_details(
             context.datasette, context.db, context.table_name, context.request.actor
         )
         junctions = await reference_junction_details(
@@ -1620,6 +1620,9 @@ async def reference_clear_details(datasette, db, table, actor):
     ``column`` of ``table``, its ``on_delete`` action, and whether ``actor`` could clear
     it, setting it to null, when the row is deleted: ``can_clear``, with
     ``cannot_clear_reason`` saying why not.
+
+    Also return the per-table update decisions so the delete API can mark
+    just the requested reference changes as used.
     """
     fk_details = await incoming_foreign_key_details(db, table)
     can_update = {}
@@ -1634,7 +1637,7 @@ async def reference_clear_details(datasette, db, table, actor):
             reason = CANNOT_CLEAR_IMMUTABLE
         else:
             if other_table not in can_update:
-                can_update[other_table] = await datasette.allowed(
+                can_update[other_table] = await datasette.permission(
                     action="update-row",
                     resource=TableResource(database=db.name, table=other_table),
                     actor=actor,
@@ -1648,7 +1651,7 @@ async def reference_clear_details(datasette, db, table, actor):
             "can_clear": reason is None,
             "cannot_clear_reason": reason,
         }
-    return details
+    return details, can_update
 
 
 class M2MExtra(Extra):

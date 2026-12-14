@@ -374,7 +374,7 @@ async def warn_unresolved_m2m_name(datasette, request, database, table, name, wh
         if not await db.table_exists(junction):
             reason = f"there is no table {junction} in database {database}"
         else:
-            if not await datasette.allowed(
+            if not await datasette.permission(
                 action="view-table",
                 resource=TableResource(database=database, table=junction),
                 actor=request.actor if request is not None else None,
@@ -1030,7 +1030,7 @@ async def _extra_column_infos(datasette, request, db, relation, extra_columns):
         other_pks = await db.primary_keys(fk["other_table"])
         if len(other_pks) != 1 or fk["other_column"] not in (None, other_pks[0]):
             continue
-        if not await datasette.allowed(
+        if not await datasette.permission(
             action="view-table",
             resource=TableResource(database=db.name, table=fk["other_table"]),
             actor=request.actor if request is not None else None,
@@ -1471,7 +1471,7 @@ async def _displayed_from_relation(
     kind = await junction_kind(db, relation.junction)
     can_add = can_remove = can_update = False
     if db.is_mutable and (configured or links_editable_by_default(kind)):
-        permissions = await datasette.allowed_many(
+        permissions = await datasette._permission_decisions(
             actions=["insert-row", "delete-row", "update-row"],
             resource=TableResource(database=db.name, table=relation.junction),
             actor=actor,
@@ -1488,7 +1488,7 @@ async def _displayed_from_relation(
     )
     can_create = False
     if can_add and create_label_column:
-        can_create = await datasette.allowed(
+        can_create = await datasette.permission(
             action="insert-row",
             resource=TableResource(database=db.name, table=relation.other_table),
             actor=actor,
@@ -2440,7 +2440,7 @@ async def _m2m_filter_relation_entry(datasette, request, db, relation, label=Non
         relation.other_column is not None
         and await db.table_exists(relation.other_table)
         and await db.primary_keys(relation.other_table) == [relation.other_column]
-        and await datasette.allowed(
+        and await datasette.permission(
             action="view-table",
             resource=TableResource(database=db.name, table=relation.other_table),
             actor=request.actor if request is not None else None,

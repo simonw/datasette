@@ -656,7 +656,7 @@ async def allowed_actions(datasette, actor, action_names, database, table, query
             allowed[name] = False
             continue
         allowed[name] = bool(
-            await datasette.allowed(action=name, resource=resource, actor=actor)
+            await datasette.permission(action=name, resource=resource, actor=actor)
         )
     return allowed
 
@@ -682,7 +682,7 @@ async def endpoints_for(datasette, target, actor):
     for endpoint in endpoints:
         for action in endpoint.actions:
             if action not in allowed_cache:
-                allowed_cache[action] = await datasette.allowed(
+                allowed_cache[action] = await datasette.permission(
                     action=action,
                     resource=_resource_for(datasette, target, action),
                     actor=actor,

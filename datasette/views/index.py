@@ -218,7 +218,7 @@ class IndexView(BaseView):
                 "previous_url": context["previous_url"],
                 "next_url": context["next_url"],
                 "metadata": await self.ds.get_instance_metadata(),
-                "private": not await self.ds.allowed(
+                "private": not await self.ds.permission(
                     action="view-instance", actor=None
                 ),
             },
@@ -253,7 +253,9 @@ class IndexView(BaseView):
             context=IndexContext(
                 **context,
                 metadata=await self.ds.get_instance_metadata(),
-                private=not await self.ds.allowed(action="view-instance", actor=None),
+                private=not await self.ds.permission(
+                    action="view-instance", actor=None
+                ),
                 top_homepage=make_slot_function("top_homepage", self.ds, request),
                 homepage_actions=homepage_actions,
                 noindex=alternative_homepage,

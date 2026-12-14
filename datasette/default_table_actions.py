@@ -8,7 +8,7 @@ def table_actions(datasette, actor, database, table, request):
         db = datasette.get_database(database)
         resource = TableResource(database=database, table=table)
         actions = []
-        if db.is_mutable and await datasette.allowed(
+        if db.is_mutable and await datasette.permission(
             action="alter-table", resource=resource, actor=actor
         ):
             actions.append(
@@ -24,7 +24,7 @@ def table_actions(datasette, actor, database, table, request):
             )
         # The label is saved in the internal database, so it can be set for
         # an immutable database too
-        if await datasette.allowed(
+        if await datasette.permission(
             action="set-label-column", resource=resource, actor=actor
         ) and not await db.view_exists(table):
             actions.append(

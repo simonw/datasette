@@ -356,22 +356,41 @@ class M2MWritePlan:
             raise M2MWriteError("Database is immutable", 403)
         add, remove, update = _check_lists(data)
         plan.remove = remove
-        if add and not displayed.can_add:
-            raise M2MWriteError(
-                f"Permission denied: need insert-row on {relation.junction}", 403
-            )
-        if remove and not displayed.can_remove:
-            raise M2MWriteError(
-                f"Permission denied: need delete-row on {relation.junction}", 403
-            )
-        if update and not displayed.can_update:
-            raise M2MWriteError(
-                f"Permission denied: need update-row on {relation.junction}", 403
-            )
+        # The relationship UI has already warmed the permission cache. Count
+        # only the permissions for the changes requested by this write.
+        for changes, action, editable in (
+            (add, "insert-row", displayed.can_add),
+            (remove, "delete-row", displayed.can_remove),
+            (update, "update-row", displayed.can_update),
+        ):
+            if changes and (
+                not editable
+                or not await datasette.allowed(
+                    action=action,
+                    resource=TableResource(database=db.name, table=relation.junction),
+                    actor=request.actor,
+                )
+            ):
+                raise M2MWriteError(
+                    f"Permission denied: need {action} on {relation.junction}", 403
+                )
         wants_create = any(
             isinstance(item, dict) and item.get("create") is not None for item in add
         )
-        if wants_create and displayed.create_label_column and not displayed.can_create:
+        if (
+            wants_create
+            and displayed.create_label_column
+            and (
+                not displayed.can_create
+                or not await datasette.allowed(
+                    action="insert-row",
+                    resource=TableResource(
+                        database=db.name, table=relation.other_table
+                    ),
+                    actor=request.actor,
+                )
+            )
+        ):
             raise M2MWriteError(
                 f"Permission denied: need insert-row on {relation.other_table}",
                 403,

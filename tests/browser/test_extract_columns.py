@@ -36,6 +36,27 @@ def test_extract_requires_database_permissions(page, restricted_extract_server):
 
 
 @pytest.mark.playwright
+def test_api_explorer_checks_extraction_destination(page, datasette_server):
+    from playwright.sync_api import expect
+
+    page.goto(f"{datasette_server}-/api?database=data&table=projects")
+    endpoints = page.locator("#endpoint-docs li[data-actions]")
+    extract = endpoints.filter(has_text="Extract columns.").locator(".denied")
+    insert = endpoints.filter(has_text="Insert.").locator(".denied")
+    expect(extract).to_be_hidden()
+    expect(insert).to_be_hidden()
+
+    # On a change of identity, only deny inserts on the example destination.
+    page.route(
+        "**/-/api.json?*table=new_lookup&*",
+        lambda route: route.fulfill(json={"allowed": {"insert-row": False}}),
+    )
+    page.get_by_role("radio", name="An API token").check()
+    expect(extract).to_be_visible()
+    expect(insert).to_be_hidden()
+
+
+@pytest.mark.playwright
 def test_extract_columns_flow(page, datasette_server):
     from playwright.sync_api import expect
 

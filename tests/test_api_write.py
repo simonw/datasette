@@ -643,6 +643,39 @@ async def test_api_explorer_table(ds_explorer):
     assert '<span class="denied">' not in html
 
 
+@pytest.mark.parametrize("insert_table", ["docs", "new_lookup"])
+async def test_api_explorer_extract_permissions(ds_explorer, insert_table):
+    from datasette.tokens import TokenRestrictions
+
+    restrictions = (
+        TokenRestrictions()
+        .allow_all("view-instance")
+        .allow_database("data", "view-database")
+        .allow_resource("data", "docs", "view-table")
+        .allow_resource("data", "docs", "alter-table")
+        .allow_database("data", "create-table")
+        .allow_resource("data", insert_table, "insert-row")
+    )
+    token = await ds_explorer.create_token(
+        "root", restrictions=restrictions, handler="signed"
+    )
+    response = await ds_explorer.client.get(
+        "/-/api.json?database=data&table=docs", headers=_headers(token)
+    )
+    endpoints = _explorer_endpoints(response.json())
+    extract = endpoints["Extract columns"]
+    assert extract["actions"] == [
+        "view-table",
+        "alter-table",
+        "create-table",
+        "insert-row",
+    ]
+    assert extract["action_tables"] == {"insert-row": extract["json"]["table"]}
+    assert extract["allowed"] is (insert_table == "new_lookup")
+    assert endpoints["Insert"]["allowed"] is (insert_table == "docs")
+    assert endpoints["Extraction targets"]["allowed"] is True
+
+
 @pytest.mark.parametrize(
     "table,row_path,update",
     (

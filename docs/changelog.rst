@@ -25,6 +25,8 @@ Extracting columns into another table
 
 - New "Extract columns" table action, and an "Extract this column" item in each column's menu, for moving one or more columns into another table and leaving a foreign key column in their place. The dialog previews the change before it is made, and the columns can go into a new table or an existing one, with suitable existing tables suggested for the selected columns - extracting two columns into the same table turns both into foreign keys to a shared lookup table. Uses the new ``/<database>/<table>/-/extract`` :ref:`JSON API <TableExtractView>`, built on the sqlite-utils `extract mechanism <https://sqlite-utils.datasette.io/en/stable/python-api.html#extracting-columns-into-a-separate-table>`__.
 
+- Users with :ref:`actions_set_label_column` on the destination can choose its :ref:`label column <table_configuration_label_column>` in the Extract columns dialog. For example, when extracting ``user_id``, ``user_login`` and ``user_name`` into a new ``users`` table, choose ``user_login`` to display each login on links to that user.
+
 .. _v1_0_a47:
 
 1.0a47 (2026-12-02)

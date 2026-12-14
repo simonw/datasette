@@ -12,6 +12,7 @@ GET lists the existing tables that columns could be extracted into.
 """
 
 import json
+import logging
 
 import sqlite_utils
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -29,6 +30,8 @@ from .table_create_alter import (
     _pydantic_errors,
     _table_schema_from_conn,
 )
+
+logger = logging.getLogger(__name__)
 
 # Each of the preview's queries gets at most this long
 PREVIEW_TIME_LIMIT_MS = 1000
@@ -48,6 +51,7 @@ class ExtractRequest(BaseModel):
     columns: list[str] = Field(min_length=1)
     table: str | None = None
     fk_column: str | None = None
+    label_column: str | None = None
     rename: dict[str, str] = Field(default_factory=dict)
     confirm: bool = False
 
@@ -267,6 +271,19 @@ def extract_plan(conn, table_name, extract_request):
             {"name": new_names[name], "is_pk": False, "source": name}
             for name in columns
         ]
+
+    # Check the final column names after renaming. Braces are reserved for
+    # templates by set_label_column(), so only offer plain column names here.
+    label = extract_request.label_column
+    if label is not None and (
+        not label.strip()
+        or "{" in label
+        or "}" in label
+        or not any(c["name"] == label and not c["is_pk"] for c in target_columns)
+    ):
+        problem(
+            "label_column", f"Choose a column other than the primary key in {table}"
+        )
 
     fk_column = extract_request.fk_column
     if fk_column is None:
@@ -520,8 +537,24 @@ class TableExtractView(BaseView):
         ):
             return Response.error(["Permission denied: need create-table"], 403)
 
-        if not extract_request.confirm:
-            return await self._preview(db, table_name, extract_request)
+        # A table-specific grant may cover the new name, even before it exists.
+        # Check the destination again on confirmation, independently of preview.
+        label_column = extract_request.label_column
+        if not extract_request.confirm or label_column is not None:
+            target = existing or requested_table
+            can_set_label_column = await self.ds.allowed(
+                action="set-label-column",
+                resource=TableResource(database=database_name, table=target),
+                actor=request.actor,
+            )
+            if label_column is not None and not can_set_label_column:
+                return Response.error(
+                    [f"Permission denied: need set-label-column for {target}"], 403
+                )
+            if not extract_request.confirm:
+                return await self._preview(
+                    db, table_name, extract_request, can_set_label_column
+                )
 
         def extract(conn):
             plan = extract_plan(conn, table_name, extract_request)
@@ -586,6 +619,26 @@ class TableExtractView(BaseView):
             return Response.error([str(e)], 400)
 
         lookup_table = plan["table"]
+        label_result = {}
+        if label_column is not None:
+            # Labels live in the internal database. The extraction has already
+            # committed, so a failed label write must not invite a retry.
+            try:
+                await self.ds.set_label_column(
+                    database_name, lookup_table, label_column
+                )
+            except Exception:
+                logger.exception(
+                    "Could not save label column for %s in %s",
+                    lookup_table,
+                    database_name,
+                )
+                label_result["label_column_warning"] = (
+                    "The columns were extracted, but the label could not be saved. "
+                    f"Use Set label column on {lookup_table} to try again."
+                )
+            else:
+                label_result["label_column"] = label_column
         if not plan["table_exists"]:
             await self.ds.track_event(
                 CreateTableEvent(
@@ -642,11 +695,12 @@ class TableExtractView(BaseView):
                 "extracted_schema": extracted_schema,
                 "extracted_rows": row_count,
                 "extracted_rows_added": rows_added,
+                **label_result,
             },
             status=200,
         )
 
-    async def _preview(self, db, table_name, extract_request):
+    async def _preview(self, db, table_name, extract_request, can_set_label_column):
         plan = await db.execute_fn(
             lambda conn: extract_plan(conn, table_name, extract_request)
         )
@@ -654,6 +708,7 @@ class TableExtractView(BaseView):
             "ok": True,
             "message": CONFIRM_MESSAGE,
             "can_extract": not plan["problems"],
+            "can_set_label_column": can_set_label_column,
             "row_count": None,
             "distinct_count": None,
             "new_row_count": None,

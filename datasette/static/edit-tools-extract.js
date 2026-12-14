@@ -78,6 +78,11 @@ function ensureExtractDialog() {
             <p class="extract-help extract-fk-help"></p>
             <p class="extract-problem extract-fk-problem" hidden></p>
           </div>
+          <div class="extract-field extract-label-field" hidden>
+            <label for="extract-label-column">Label column</label>
+            <select id="extract-label-column" class="extract-input extract-label-column" aria-describedby="extract-label-help"></select>
+            <p id="extract-label-help" class="extract-help"></p>
+          </div>
         </div>
         <div class="extract-preview" role="region" aria-label="Preview" aria-live="polite"></div>
       </div>
@@ -118,6 +123,9 @@ function ensureExtractDialog() {
     fkInput: dialog.querySelector(".extract-fk-column"),
     fkHelp: dialog.querySelector(".extract-fk-help"),
     fkProblem: dialog.querySelector(".extract-fk-problem"),
+    labelField: dialog.querySelector(".extract-label-field"),
+    labelSelect: dialog.querySelector(".extract-label-column"),
+    labelHelp: dialog.querySelector("#extract-label-help"),
     preview: dialog.querySelector(".extract-preview"),
     footerInfo: dialog.querySelector(".extract-footer-info"),
     cancelButton: dialog.querySelector(".extract-cancel"),
@@ -190,6 +198,7 @@ function ensureExtractDialog() {
   });
   dialog.addEventListener("close", function () {
     extractCancelPreview(state);
+    extractUpdateLabelColumn(state, null);
     if (state.targetsRequest) {
       state.targetsRequest.abort();
       state.targetsRequest = null;
@@ -656,11 +665,58 @@ function extractCancelPreview(state) {
   }
 }
 
+// The preview supplies both the permission and the final column names.
+// For a new table, follow a chosen column through any further renames.
+function extractUpdateLabelColumn(state, result) {
+  var select = state.labelSelect;
+  var previous = select.selectedOptions[0];
+  select.replaceChildren();
+  state.labelField.hidden = true;
+  if (!result || !result.can_extract || !result.can_set_label_column) {
+    return;
+  }
+  select.appendChild(
+    _E("option", {
+      value: "",
+      text: result.table_exists ? "Leave unchanged" : "Automatic",
+    }),
+  );
+  result.target_columns.forEach(function (column) {
+    if (column.is_pk || !column.name.trim() || /[{}]/.test(column.name)) {
+      return;
+    }
+    var option = _E("option", { value: column.name, text: column.name });
+    if (!result.table_exists) {
+      option.dataset.source = column.source;
+    }
+    if (previous && previous.value) {
+      option.selected = result.table_exists
+        ? previous.value === column.name
+        : previous.dataset.source === column.source;
+    }
+    select.appendChild(option);
+  });
+  state.labelHelp.textContent =
+    "Choose how Datasette labels links to rows in " + result.table + ".";
+  state.labelField.hidden = select.options.length < 2;
+  select.disabled = false;
+}
+
 // immediate skips the pause that waits for typing to finish
 function extractSchedulePreview(state, immediate) {
   extractCancelPreview(state);
   extractClearError(state);
-  if (!extractSelectedRows(state).length) {
+  var hasSelection = extractSelectedRows(state).length > 0;
+  var previous = state.previewResult;
+  if (
+    !hasSelection ||
+    !previous ||
+    previous.table !== extractTableName(state) ||
+    previous.table_exists !== (state.mode === "existing")
+  ) {
+    extractUpdateLabelColumn(state, null);
+  }
+  if (!hasSelection) {
     state.previewPending = false;
     state.previewResult = null;
     extractShowProblems(state, []);
@@ -669,6 +725,7 @@ function extractSchedulePreview(state, immediate) {
     return;
   }
   state.previewPending = true;
+  state.labelSelect.disabled = true;
   state.preview.classList.add("extract-preview-stale");
   extractUpdateSaveButton(state);
   state.previewTimer = window.setTimeout(
@@ -734,6 +791,7 @@ async function extractLoadPreview(state) {
     ];
   }
   state.previewResult = result;
+  extractUpdateLabelColumn(state, result);
   state.preview.classList.remove("extract-preview-stale");
   if (failure) {
     extractShowProblems(state, []);
@@ -1149,6 +1207,7 @@ function extractSetSaving(state, isSaving) {
     input.disabled = isSaving;
   });
   state.cancelButton.disabled = isSaving;
+  state.labelSelect.disabled = isSaving;
   extractUpdateSaveButton(state);
 }
 
@@ -1158,6 +1217,11 @@ async function extractSubmit(state) {
   }
   extractClearError(state);
   extractSetSaving(state, true);
+  var payload = extractPayload(state);
+  payload.confirm = true;
+  if (state.previewResult.can_set_label_column && state.labelSelect.value) {
+    payload.label_column = state.labelSelect.value;
+  }
   var data = null;
   try {
     var response = await fetch(state.data.path, {
@@ -1166,9 +1230,7 @@ async function extractSubmit(state) {
         "Content-Type": "application/json",
         Accept: "application/json",
       },
-      body: JSON.stringify(
-        Object.assign(extractPayload(state), { confirm: true }),
-      ),
+      body: JSON.stringify(payload),
     });
     try {
       data = await response.json();
@@ -1216,6 +1278,15 @@ function extractShowDone(state, data) {
       ".",
     ),
   );
+  if (data.label_column_warning) {
+    state.doneBody.appendChild(
+      _E("p", {
+        class: "extract-done-warning",
+        attrs: { role: "alert" },
+        text: data.label_column_warning,
+      }),
+    );
+  }
   state.doneView.textContent = "View " + data.extracted_table;
   state.doneView.href = data.extracted_table_url;
   state.doneClose.focus();

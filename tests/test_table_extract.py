@@ -9,6 +9,7 @@ import pytest
 import sqlite_utils
 
 from datasette.app import Datasette
+from datasette.tokens import TokenRestrictions
 from datasette.utils import error_body
 
 from .test_api_write import _headers, write_token
@@ -160,6 +161,7 @@ async def test_extract_without_confirm_changes_nothing(ds_extract):
         "ok": True,
         "message": 'Pass "confirm": true to confirm',
         "can_extract": True,
+        "can_set_label_column": False,
         "problems": [],
         "table": "species",
         "table_exists": False,
@@ -194,6 +196,131 @@ async def test_extract_without_confirm_changes_nothing(ds_extract):
     }
     assert _db(ds_extract).schema == before
     assert not getattr(ds_extract, "_tracked_events", [])
+
+
+@pytest.mark.parametrize("table", ("people", "keepers"))
+@pytest.mark.parametrize("allowed", (False, True))
+async def test_extract_label_column_permission_on_destination(
+    ds_extract, table, allowed
+):
+    # "people" is new, "keepers" already exists. Permission to set the
+    # label on the source alone is not enough for either destination.
+    restrictions = (
+        TokenRestrictions()
+        .allow_all("view-table")
+        .allow_resource("data", "trees", "alter-table")
+        .allow_database("data", "create-table")
+        .allow_resource("data", "keepers", "insert-row")
+        .allow_resource("data", table if allowed else "trees", "set-label-column")
+    )
+    token = await ds_extract.create_token("root", restrictions=restrictions)
+    body = {
+        "columns": ["caretaker"],
+        "table": table,
+        "rename": {"caretaker": "name"},
+    }
+
+    async def post(**options):
+        return await ds_extract.client.post(
+            "/data/trees/-/extract", headers=_headers(token), json={**body, **options}
+        )
+
+    before = list(_db(ds_extract).conn.iterdump())
+    preview = await post()
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["can_extract"] is True
+    assert preview.json()["can_set_label_column"] is allowed
+
+    preview = await post(label_column="name")
+    assert preview.status_code == (200 if allowed else 403), preview.text
+    assert await ds_extract.get_label_column("data", table) is None
+    assert list(_db(ds_extract).conn.iterdump()) == before
+
+    response = await post(label_column="name", confirm=True)
+    if allowed:
+        assert response.status_code == 200, response.text
+        assert response.json()["label_column"] == "name"
+        assert await ds_extract.get_label_column("data", table) == "name"
+        label = await ds_extract.get_database("data").table_label(table)
+        assert (label.column, label.source) == ("name", "saved")
+    else:
+        assert response.status_code == 403, response.text
+        assert await ds_extract.get_label_column("data", table) is None
+        assert list(_db(ds_extract).conn.iterdump()) == before
+        assert not getattr(ds_extract, "_tracked_events", [])
+    assert await ds_extract.get_label_column("data", "trees") is None
+
+
+async def test_extract_uses_chosen_label_for_foreign_keys(ds_extract):
+    response = await _extract(
+        ds_extract,
+        {
+            "columns": ["common_name", "latin_name"],
+            "table": "species",
+            "rename": {"common_name": "name", "latin_name": "scientific_name"},
+            "label_column": "scientific_name",
+        },
+        permissions=("vt", "at", "ct", "slc"),
+    )
+    assert response.status_code == 200, response.text
+    # The saved choice takes precedence over the automatic "name" label.
+    rows = await ds_extract.client.get("/data/trees.json?_labels=on&_sort=id")
+    assert rows.json()["rows"][0]["species_id"]["label"] == "Quercus agrifolia"
+
+
+@pytest.mark.parametrize("label_column", ("common_name", "id", "{name}"))
+async def test_extract_label_must_be_a_destination_column(ds_extract, label_column):
+    body = {
+        "columns": ["common_name", "latin_name"],
+        "rename": {"common_name": "name"},
+        "table": "species",
+        "label_column": label_column,
+    }
+    permissions = ("vt", "at", "ct", "slc")
+    before = list(_db(ds_extract).conn.iterdump())
+    preview = await _extract(ds_extract, body, permissions, confirm=False)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["can_extract"] is False
+    (problem,) = preview.json()["problems"]
+    assert problem["field"] == "label_column"
+
+    response = await _extract(ds_extract, body, permissions)
+    assert response.status_code == 400, response.text
+    assert problem["message"] in response.json()["errors"]
+    assert list(_db(ds_extract).conn.iterdump()) == before
+    assert await ds_extract.get_label_column("data", "species") is None
+
+
+async def test_extract_omitting_label_preserves_existing_choice(ds_extract):
+    await ds_extract.set_label_column("data", "keepers", "Keeper {name}")
+    response = await _extract(
+        ds_extract,
+        {"columns": ["caretaker"], "table": "keepers", "rename": {"caretaker": "name"}},
+    )
+    assert response.status_code == 200, response.text
+    assert await ds_extract.get_label_column("data", "keepers") == "Keeper {name}"
+
+
+async def test_extract_warns_if_saving_label_fails(ds_extract, monkeypatch):
+    async def fail_to_save_label(database, table, label_column):
+        raise sqlite3.OperationalError("internal database is locked")
+
+    monkeypatch.setattr(ds_extract, "set_label_column", fail_to_save_label)
+    response = await _extract(
+        ds_extract,
+        {"columns": ["caretaker"], "label_column": "caretaker"},
+        permissions=("vt", "at", "ct", "slc"),
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["ok"] is True
+    assert "Set label column" in data["label_column_warning"]
+    assert "label_column" not in data
+    assert await ds_extract.get_label_column("data", "caretaker") is None
+    db = _db(ds_extract)
+    key = db["trees"].get(1)["caretaker_id"]
+    assert db["caretaker"].get(key)["caretaker"] == "DPW"
+    assert last_event(ds_extract).name == "alter-table"
 
 
 @pytest.mark.parametrize(

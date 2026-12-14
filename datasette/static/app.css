@@ -9764,6 +9764,14 @@ dialog.extract-dialog {
     overflow-wrap: anywhere;
 }
 
+.extract-dialog .extract-done-warning {
+    margin: 12px 0 0;
+    color: #854d0e;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
 .extract-dialog a.modal-btn {
     text-decoration: none;
 }

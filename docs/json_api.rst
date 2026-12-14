@@ -3892,6 +3892,7 @@ Each distinct combination of values in those columns becomes one row of the othe
         "rename": {
             "common_name": "name"
         },
+        "label_column": "name",
         "confirm": true
     }
 
@@ -3900,6 +3901,7 @@ Each distinct combination of values in those columns becomes one row of the othe
 - ``table`` is the name of the table to extract the columns into. It defaults to the names of the columns joined by underscores. The table is created if it does not exist.
 - ``fk_column`` is the name of the foreign key column that replaces the extracted columns. It defaults to the name of the other table followed by ``_id``.
 - ``rename`` maps the names of extracted columns to the names they should have in the other table.
+- ``label_column`` chooses the :ref:`label column <table_configuration_label_column>` for the destination table. Use the column name after any renaming. In the example above, links from the original table display the value of ``name``. The actor needs :ref:`actions_set_label_column` on the destination, even when creating it. Omit this option or pass ``null`` to leave the label unchanged. The picker offers individual columns other than the primary key. To set a template, use the :ref:`label column API <TableSetLabelColumnView>` after extraction.
 
 A new table has an integer primary key called ``id``. Primary key columns cannot be extracted.
 
@@ -3944,6 +3946,7 @@ A confirmed request that succeeds returns this:
         "fk_column": "species_id",
         "extracted_table": "species",
         "extracted_table_created": true,
+        "label_column": "name",
         "extracted_table_url": "http://localhost/data/species",
         "extracted_table_api_url": "http://localhost/data/species.json",
         "extracted_schema": "CREATE TABLE ...",
@@ -3953,6 +3956,8 @@ A confirmed request that succeeds returns this:
 
 ``extracted_rows`` is the number of rows in the other table, and ``extracted_rows_added`` is how many of those this request added.
 
+If you chose a label, ``label_column`` gives the saved column name. Datasette saves labels in its internal database after the extraction commits. If saving the label fails, the extraction still succeeds and the response includes ``label_column_warning``. You can then set the label on the destination table without repeating the extraction.
+
 Nothing is changed unless the request includes ``"confirm": true``. Without it the response describes what the request would do, with a status of ``200``:
 
 .. code-block:: json
@@ -3961,6 +3966,7 @@ Nothing is changed unless the request includes ``"confirm": true``. Without it t
         "ok": true,
         "message": "Pass \"confirm\": true to confirm",
         "can_extract": true,
+        "can_set_label_column": true,
         "problems": [],
         "table": "species",
         "table_exists": false,
@@ -3973,7 +3979,7 @@ Nothing is changed unless the request includes ``"confirm": true``. Without it t
 
 That response includes the ``table`` and ``fk_column`` names that would be used, whether that table exists already as ``table_exists``, the ``columns`` being extracted, the ``target_columns`` of the other table and ``source_columns`` of the original table as they would end up, a ``row_count`` for the original table, the ``distinct_count`` of different values, the ``new_row_count`` of rows that would be added to the other table, the ``null_row_count`` of rows that would get a ``null`` foreign key and ``sample_rows`` showing the most common values and whether each one ``exists`` in the other table already. Any of those counts can be ``null`` if the table is too large to count quickly.
 
-It also has a ``can_extract`` boolean and a list of ``problems`` that would stop the extract from working, each with a ``field`` (``columns``, ``table``, ``fk_column`` or ``rename``) and a ``message``. The same problems are returned as a ``400`` error if the request is confirmed.
+The preview includes ``can_set_label_column`` for the requested destination. It also has a ``can_extract`` boolean and a list of ``problems`` that would stop the extract from working, each with a ``field`` (``columns``, ``table``, ``fk_column``, ``label_column`` or ``rename``) and a ``message``. The same problems are returned as a ``400`` error if the request is confirmed.
 
 ``confirm`` must be the JSON boolean ``true``. ``"confirm": false`` is the same as leaving it out. Any other value, such as ``"true"`` or ``1``, is a ``400`` error, ``confirm must be true or false``, and nothing is changed.
 

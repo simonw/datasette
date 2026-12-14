@@ -1,5 +1,12 @@
 import pytest
 
+from .helpers import start_datasette_server
+
+
+@pytest.fixture
+def extract_label_server(tmp_path):
+    yield from start_datasette_server(tmp_path, {"set-label-column": True})
+
 
 @pytest.mark.playwright
 def test_extract_columns_flow(page, datasette_server):
@@ -26,6 +33,8 @@ def test_extract_columns_flow(page, datasette_server):
     expect(table_name).to_have_value("notes")
     expect(fk_column).to_have_value("notes_id")
     expect(save).to_be_enabled()
+    # This actor can extract columns but cannot set a table's label.
+    expect(dialog.locator(".extract-label-column")).to_be_hidden()
     expect(save).to_have_text("Extract column")
     expect(dialog.locator(".extract-stat-value")).to_have_text(["1", "1"])
     expect(dialog.locator(".extract-card-column-fk")).to_contain_text("notes_id")
@@ -80,6 +89,37 @@ def test_extract_columns_flow(page, datasette_server):
     expect(page.locator('th[data-column="project_notes_id"]')).to_be_visible()
     expect(page.locator('th[data-column="notes"]')).to_have_count(0)
     expect(page.locator("td.col-project_notes_id a")).to_have_text("Initial notes")
+
+
+@pytest.mark.playwright
+def test_extract_columns_with_label_column(page, extract_label_server):
+    from playwright.sync_api import expect
+
+    page.goto(f"{extract_label_server}data/projects")
+    page.locator("details.actions-menu-links summary").click()
+    page.locator('button[data-table-action="extract-columns"]').click()
+    dialog = page.locator("#extract-columns-dialog")
+    dialog.locator('li[data-column="logo"] input[type=checkbox]').check()
+    dialog.locator('li[data-column="notes"] input[type=checkbox]').check()
+    dialog.locator(".extract-table-name").fill("project_details")
+    label = dialog.locator(".extract-label-column")
+    expect(label).to_be_visible()
+    expect(label).to_have_value("")
+    expect(label.locator('option[value="logo"]')).to_have_count(1)
+    label.select_option("notes")
+
+    # The choice follows the column when it is renamed in the new table.
+    dialog.locator('li[data-column="notes"] .extract-column-rename').fill("summary")
+    expect(label).to_have_value("summary")
+    expect(label.locator('option[value="notes"]')).to_have_count(0)
+    dialog.locator(".extract-save").click()
+    dialog.locator(".extract-done-close").click()
+
+    expect(page.locator("td.col-project_details_id a")).to_have_text("Initial notes")
+    page.goto(f"{extract_label_server}data/project_details")
+    current = page.evaluate("window._setLabelColumnData.current")
+    assert current["source"] == "saved"
+    assert current["label_column"] == "summary"
 
 
 @pytest.mark.playwright

@@ -40,6 +40,7 @@ _query_fields = {
     "fragment",
     "parameters",
     "is_private",
+    "is_trusted",
     "on_success_message",
     "on_success_redirect",
     "on_error_message",
@@ -368,6 +369,33 @@ async def _ensure_stored_query_execution_permissions(
         )
 
 
+async def _can_trust_queries(datasette, db, actor):
+    return await datasette.allowed(
+        action="trust-query",
+        resource=DatabaseResource(db.name),
+        actor=actor,
+    )
+
+
+async def _trusted_query_change_error(datasette, db, existing: StoredQuery, actor):
+    """
+    Returns an error message if this actor may not modify this query
+    because it is trusted, otherwise None.
+
+    Trusted queries from configuration or plugins are managed outside the
+    web interface and API. Trusted queries created by users can be modified
+    by actors with trust-query, since a change to the SQL of a trusted query
+    changes what everyone who can view it is able to do.
+    """
+    if not existing.is_trusted:
+        return None
+    if existing.source != "user":
+        return "Trusted queries cannot be edited"
+    if not await _can_trust_queries(datasette, db, actor):
+        return "Permission denied: need trust-query"
+    return None
+
+
 async def _execute_write_analysis_data(datasette, db, sql, actor):
     parameter_names = []
     analysis_rows = []
@@ -452,6 +480,7 @@ async def _query_create_form_context(
     title="",
     description="",
     is_private=True,
+    is_trusted=False,
 ):
     analysis_data = await _query_create_analysis_data(datasette, db, sql, request.actor)
     return {
@@ -462,6 +491,8 @@ async def _query_create_form_context(
         "title": title,
         "description": description,
         "is_private": is_private,
+        "is_trusted": is_trusted,
+        "can_trust": await _can_trust_queries(datasette, db, request.actor),
         **_analysis_template_data(analysis_data),
     }
 
@@ -476,11 +507,13 @@ async def _query_edit_form_context(
     title=None,
     description=None,
     is_private=None,
+    is_trusted=None,
 ):
     sql = existing.sql if sql is None else sql
     title = existing.title if title is None else title
     description = existing.description if description is None else description
     is_private = existing.is_private if is_private is None else is_private
+    is_trusted = existing.is_trusted if is_trusted is None else is_trusted
     analysis_data = await _query_create_analysis_data(datasette, db, sql, request.actor)
     return {
         "database": db.name,
@@ -490,6 +523,8 @@ async def _query_edit_form_context(
         "title": title or "",
         "description": description or "",
         "is_private": is_private,
+        "is_trusted": is_trusted,
+        "can_trust": await _can_trust_queries(datasette, db, request.actor),
         "query_url": datasette.urls.table(db.name, existing.name),
         **_analysis_template_data(analysis_data),
     }
@@ -543,7 +578,7 @@ async def _inserted_row_url(datasette, db, analysis, cursor):
 
 def _apply_query_data_types(data):
     typed = dict(data)
-    for key in ("hide_sql", "is_private"):
+    for key in ("hide_sql", "is_private", "is_trusted"):
         if key in typed:
             typed[key] = _as_bool(typed[key])
     return typed
@@ -557,6 +592,17 @@ async def _prepare_query_create(datasette, request, db, data):
         )
 
     data = _apply_query_data_types(data)
+    is_trusted = bool(data.get("is_trusted"))
+    # Queries are private unless they say otherwise, but a trusted query
+    # is one that other actors are meant to run
+    is_private = _as_bool(data.get("is_private", not is_trusted))
+    if is_trusted:
+        if not await _can_trust_queries(datasette, db, request.actor):
+            raise QueryValidationError(
+                "Permission denied: need trust-query", status=403
+            )
+        if is_private:
+            raise QueryValidationError("Trusted queries cannot be private")
     name = data.get("name")
     await _check_query_name(db, name)
     if await datasette.get_query(db.name, name) is not None:
@@ -584,8 +630,8 @@ async def _prepare_query_create(datasette, request, db, data):
         "fragment": data.get("fragment"),
         "parameters": parameters,
         "is_write": is_write,
-        "is_private": _as_bool(data.get("is_private", True)),
-        "is_trusted": False,
+        "is_private": is_private,
+        "is_trusted": is_trusted,
         "source": "user",
         "owner_id": _actor_id(request.actor),
         "on_success_message": data.get("on_success_message"),
@@ -609,7 +655,20 @@ async def _prepare_query_update(datasette, request, db, existing: StoredQuery, u
     derived = _derived_query_parameters(sql)
     parameters = None
 
-    if "sql" in update:
+    error = await _trusted_query_change_error(datasette, db, existing, request.actor)
+    if error:
+        raise QueryValidationError(error, status=403)
+    is_trusted = update.get("is_trusted", existing.is_trusted)
+    is_private = update.get("is_private", existing.is_private)
+    becoming_trusted = is_trusted and not existing.is_trusted
+    if becoming_trusted and not await _can_trust_queries(datasette, db, request.actor):
+        raise QueryValidationError("Permission denied: need trust-query", status=403)
+    if is_trusted and is_private:
+        raise QueryValidationError("Trusted queries cannot be private")
+
+    # Trusting a query vouches for its SQL, so the actor doing that needs
+    # the permissions the SQL requires even if they did not write it
+    if "sql" in update or becoming_trusted:
         query_is_write, derived, _ = await _analyze_user_query(
             datasette,
             db,
@@ -637,6 +696,7 @@ async def _prepare_query_update(datasette, request, db, existing: StoredQuery, u
         "parameters": parameters,
         "is_write": query_is_write,
         "is_private": update.get("is_private"),
+        "is_trusted": update.get("is_trusted"),
         "on_success_message": update.get("on_success_message"),
         "on_success_redirect": update.get("on_success_redirect"),
         "on_error_message": update.get("on_error_message"),
@@ -648,7 +708,7 @@ async def _prepare_query_update(datasette, request, db, existing: StoredQuery, u
             update_kwargs[field_name] = value
     if parameters is not None:
         update_kwargs["parameters"] = parameters
-    if "sql" in update:
+    if "sql" in update or becoming_trusted:
         update_kwargs["is_write"] = query_is_write
     return update_kwargs
 

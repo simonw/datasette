@@ -46,30 +46,42 @@ async def test_facet_ignores_unrelated_prefixes(ds_client, query_string):
     assert facets["state"]["results"]
 
 
-@pytest.mark.parametrize("path", ("/fixtures/facetable.json", "/fixtures/facetable"))
-@pytest.mark.parametrize("query_string", ("_facet={oops", "_facet={}"))
-async def test_malformed_facet_config_returns_bad_request(
-    ds_client, path, query_string
-):
-    response = await ds_client.get(path + "?" + query_string)
+@pytest.mark.parametrize(
+    "path",
+    (
+        "/fixtures/facetable?_facet=state&_facet=taxon_id",
+        "/fixtures/facetable.json?_facet=taxon_id",
+        "/fixtures/facetable.json?_facet_date=taxon_id",
+        "/fixtures/facetable.json?_facet_array=taxon_id",
+        '/fixtures/facetable.json?_facet={"column":"taxon_id"}',
+    ),
+)
+async def test_missing_facet_column(ds_client, path):
+    response = await ds_client.get(path)
     assert response.status_code == 400
+    if ".json" in path:
+        assert response.json()["error"] == "Invalid facet column: taxon_id"
+    else:
+        assert "Invalid facet column: taxon_id" in response.text
 
 
 @pytest.mark.parametrize(
-    "key,config",
+    "path",
     (
-        ("_facet", {"simple": 5}),
-        ("_facet", {"simple": ["a"]}),
-        ("_facet", {"column": None}),
-        ("_facet_date", {"column": ["d"]}),
+        "/fixtures/no_primary_key.json?_facet=rowid",
+        "/fixtures/facetable.json?_nocol=state&_facet=STATE",
     ),
 )
-async def test_facet_config_with_non_string_value_returns_bad_request(
-    ds_client, key, config
-):
-    response = await ds_client.get(
-        f"/fixtures/facetable.json?{key}={json.dumps(config)}"
-    )
+async def test_facet_column_available_in_full_query(ds_client, path):
+    response = await ds_client.get(path)
+    assert response.status_code == 200
+    assert response.json()["facet_results"]["results"]
+
+
+@pytest.mark.parametrize("path", ("/fixtures/facetable.json", "/fixtures/facetable"))
+@pytest.mark.parametrize("key", ("_facet", "_facet_dummy"))
+async def test_malformed_facet_config_returns_bad_request(ds_client, path, key):
+    response = await ds_client.get(f"{path}?{key}={{oops")
     assert response.status_code == 400
 
 

@@ -149,9 +149,9 @@ The page for a stored query includes a "Query actions" menu with **Edit this que
 
 The owner of a stored query can always edit and delete it. For queries that are not private, any actor granted the ``update-query`` or ``delete-query`` permission can edit or delete the query, even if they did not create it. Private queries can only be edited or deleted by their owner, regardless of any broad permission grants.
 
-Editing a query lets you change its title, description, SQL and whether it is private. Changing the SQL also requires the ``execute-sql`` permission (and the relevant write permissions for writable queries). The same operations are available through the JSON API by sending a ``POST`` to ``/<database>/<query>/-/update`` or ``/<database>/<query>/-/delete``. Trusted stored queries cannot be edited or deleted through the web interface or the JSON API.
+Editing a query lets you change its title, description, SQL and whether it is private. Changing the SQL also requires the ``execute-sql`` permission (and the relevant write permissions for writable queries). The same operations are available through the JSON API by sending a ``POST`` to ``/<database>/<query>/-/update`` or ``/<database>/<query>/-/delete``. Trusted stored queries that come from configuration cannot be edited or deleted through the web interface or the JSON API.
 
-Stored queries created by users are untrusted. This means they execute using the permissions of the actor who runs them, as if that actor had pasted the SQL into the regular custom SQL interface or write SQL interface. Read-only stored queries require ``execute-sql``. Writable stored queries require ``execute-write-sql`` plus the relevant table-level write permissions. SQL functions are allowed and are not separately restricted by Datasette permissions.
+Stored queries created by users are untrusted unless they were saved as trusted by an actor with the :ref:`trust-query <actions_trust_query>` permission. Being untrusted means they execute using the permissions of the actor who runs them, as if that actor had pasted the SQL into the regular custom SQL interface or write SQL interface. Read-only stored queries require ``execute-sql``. Writable stored queries require ``execute-write-sql`` plus the relevant table-level write permissions. SQL functions are allowed and are not separately restricted by Datasette permissions.
 
 .. _trusted_stored_queries:
 .. _trusted_saved_queries:
@@ -161,7 +161,10 @@ Trusted stored queries
 
 A trusted stored query can execute with ``view-query`` permission alone. It skips the additional ``execute-sql`` and write permission checks that are applied to untrusted stored queries.
 
-Trusted stored queries should only be used for SQL that has been reviewed by someone trusted to configure the Datasette instance. For that reason, trusted stored queries can only be added using configuration. Users cannot create trusted stored queries through the web interface or the stored query JSON API.
+Trusted stored queries should only be used for SQL that has been reviewed by someone trusted to decide what other users of the Datasette instance can read and write. There are two ways to create one: in configuration, or as an actor with the :ref:`trust-query <actions_trust_query>` permission.
+
+Trusted queries in configuration
+################################
 
 Queries defined in ``datasette.yaml`` are trusted by default:
 
@@ -183,6 +186,31 @@ You can opt out of this behavior for a configured query using ``is_trusted: fals
           report:
             sql: select * from report
             is_trusted: false
+
+.. _trusted_stored_queries_permission:
+
+Trusted queries created by users
+################################
+
+Actors with the :ref:`trust-query <actions_trust_query>` permission see a **Trusted** checkbox on the forms for creating and editing a stored query. The JSON API accepts ``"is_trusted": true`` from those actors, in the ``query`` object sent to ``/<database>/-/queries/store`` and the ``update`` object sent to ``/<database>/<query>/-/update``. No actor has this permission by default. Here is how to grant it to one user in ``datasette.yaml``:
+
+.. code-block:: yaml
+
+    databases:
+      mydatabase:
+        permissions:
+          trust-query:
+            id: admin
+
+These rules apply to trusted queries created by users:
+
+- The actor who marks a query as trusted needs every permission its SQL requires at that moment: ``execute-sql``, plus ``execute-write-sql`` and the relevant table-level write permissions for a writable query. This is true even if a different actor wrote the SQL. The query keeps working for everyone who can view it if that actor later loses those permissions, or ``trust-query`` itself.
+- A trusted query cannot be private. Use ``view-query`` permissions to control who can run it.
+- Editing a trusted query requires ``trust-query`` as well as ``update-query``, because changing its SQL changes what everyone who can view it is able to do. An actor with ``trust-query`` can untick the checkbox to turn it back into an ordinary query.
+- Deleting one requires ``delete-query``.
+- The restrictions on user-authored SQL still apply, so these queries cannot use :ref:`magic parameters <queries_magic_parameters>` or ``VACUUM``.
+
+The ``owner_id`` column of the ``queries`` table in the :ref:`internal database <internals_internal>` records who created each query, but Datasette does not keep a record of who marked a query as trusted.
 
 .. _queries_named_parameters:
 

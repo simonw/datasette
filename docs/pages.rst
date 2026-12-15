@@ -150,6 +150,12 @@ The HTML interface is worth spending some time exploring. As with other pages, y
 
 The query string arguments are described in more detail here: :ref:`table_arguments`
 
+Related rows from other tables are shown in extra columns: one for each :ref:`many-to-many relationship <many_to_many>`, and one for each table with an indexed foreign key that points at this table. See :ref:`many_to_many_table_page`.
+
+The **Columns** button above the table chooses which columns are shown and in what order. Column headings can also be dragged to move them, or onto the "Hide column" area to hide them. Your choice is remembered for that table in your browser, and used whenever you follow a link to the table that does not list columns of its own. A URL with ``?_col=`` always shows exactly the columns it lists, so it can be shared.
+
+The filter form can also filter by :ref:`many-to-many relationships <many_to_many_filter_form>`, by choosing a related table from the column list.
+
 You can also use the table page to interactively construct a SQL query - by applying different filters and a sort order for example - and then click the "View and edit SQL" button to see the SQL query that was used for the page and edit and re-submit it.
 
 Some examples:
@@ -182,6 +188,8 @@ Rows which are the targets of foreign key references from other tables will show
 `../fixtures/facet_cities/1 <https://latest.datasette.io/fixtures/facet_cities/1>`_
 
 Note that this URL includes the encoded primary key of the record.
+
+Rows that are related to other rows through a junction table show those rows in a "Related rows" section - see :ref:`many_to_many_row_page`.
 
 The "Export data" button on a row page offers that row as TSV, CSV or JSON, to view, download or copy - see :ref:`csv_export`.
 
@@ -232,4 +240,4 @@ Use ``/database-name/-/schema`` to see the complete schema for a specific databa
 Table schema
 ------------
 
-Use ``/database-name/table-name/-/schema`` to see the schema for a specific table. The ``.md`` and ``.json`` extensions work here too. The JSON returns an object with ``"ok"``, ``"database"``, ``"table"``, and ``"schema"`` keys.
+Use ``/database-name/table-name/-/schema`` to see the schema for a specific table. The ``.md`` and ``.json`` extensions work here too. The JSON returns an object with ``"ok"``, ``"database"``, ``"table"``, and ``"schema"`` keys. The database and table names are :ref:`tilde encoded <internals_tilde_encoding>` in the URL. It returns a ``404`` error if there is no table or view with that name, and a ``403`` error if the actor does not have the :ref:`actions_view_table` permission on it.

@@ -5,6 +5,7 @@ from typing import Any
 from datasette.rows import Row
 from datasette.utils import (
     CustomJSONEncoder,
+    ValueAsBooleanError,
     error_body,
     path_from_row_pks,
     remove_infinites,
@@ -280,12 +281,20 @@ async def json_renderer(
         data = error_body(f"Invalid _shape: {shape}", status_code)
 
     # Handle _nl option for _shape=array
-    nl = args.get("_nl", "")
+    try:
+        nl = value_as_boolean(args.get("_nl", "0"))
+    except ValueAsBooleanError:
+        nl = False
     if nl and shape == "array":
         body = "\n".join(json.dumps(item, cls=CustomJSONEncoder) for item in data)
         content_type = "text/plain"
     else:
-        body = json.dumps(data, cls=CustomJSONEncoder)
+        # ?_pretty=1 indents the JSON so it is easier to read
+        try:
+            pretty = value_as_boolean(args.get("_pretty", "0"))
+        except ValueAsBooleanError:
+            pretty = False
+        body = json.dumps(data, cls=CustomJSONEncoder, indent=2 if pretty else None)
         content_type = "application/json; charset=utf-8"
     headers = {}
     return Response(

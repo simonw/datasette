@@ -334,17 +334,15 @@ def test_template_context_docs_cover_every_documented_key():
     assert docs_path.exists(), "docs/template_context.rst is missing"
     docs = docs_path.read_text()
     for name in TEMPLATE_BASE_CONTEXT:
-        assert f"``{name}``" in docs, name
+        assert f".. template-var:: base.{name}\n" in docs, name
     for page_name, klass in PAGES.items():
         title = klass.page_title()
         assert title in docs, title
         for context_field in klass.documented_fields():
             assert (
-                f"``{context_field.name}``" in docs
+                f".. template-var:: {page_name}.{context_field.name} "
+                f"{context_field.type_name}\n" in docs
             ), f"{context_field.name} ({page_name} page)"
-            assert (
-                f"``{context_field.name}`` - ``{context_field.type_name}``" in docs
-            ), f"{context_field.name} type ({page_name} page)"
 
 
 # Documented variables that none of Datasette's default templates use.
@@ -360,7 +358,9 @@ UNUSED_BY_DEFAULT_TEMPLATES = {
     # next: the pagination token, for templates that build their own links
     # count_sql: matches ?_extra=count_sql
     "table": {"columns", "count_sql", "next", "rows", "url_csv"},
-    "row": {"columns", "rows", "url_csv"},
+    # foreign_key_tables: the default template uses related_rows, which
+    # groups the same tables
+    "row": {"columns", "foreign_key_tables", "rows", "url_csv"},
     "query_list": {"next"},
 }
 # base_url: used by templates in plugins

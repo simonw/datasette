@@ -1,0 +1,587 @@
+"""
+Columns on the table page for tables with a foreign key that points at
+the table, see datasette/incoming_columns.py
+"""
+
+import json
+import re
+import types
+
+import pytest
+from bs4 import BeautifulSoup as Soup
+
+import datasette.database
+import datasette.m2m
+from datasette.app import Datasette
+from datasette.database import QueryInterrupted
+from datasette.utils.sqlite import supports_json
+
+pytestmark = pytest.mark.skipif(
+    not supports_json(), reason="Needs SQLite's JSON functions"
+)
+
+SCHEMA = """
+create table authors (id integer primary key, name text);
+create table books (
+    id integer primary key,
+    title text,
+    author_id integer references authors(id)
+);
+create index books_author_id on books(author_id);
+-- Not indexed, so no column
+create table letters (
+    id integer primary key,
+    subject text,
+    author_id integer references authors(id)
+);
+-- A junction table, shown as a many-to-many column instead
+create table tags (id integer primary key, tag text);
+create table author_tags (
+    author_id integer references authors(id),
+    tag_id integer references tags(id),
+    primary key (author_id, tag_id)
+);
+-- No label column: its rows borrow the label of the book
+create table reviews (
+    id integer primary key,
+    author_id integer references authors(id),
+    book_id integer references books(id),
+    stars integer,
+    body text,
+    reviewed text,
+    source text
+);
+create index reviews_author_id on reviews(author_id);
+insert into authors values (1, 'Ann'), (2, 'Bo'), (3, 'Cy');
+insert into books values
+    (1, 'One', 1), (2, 'Two', 1), (3, 'Three', 1), (4, 'Four', 1),
+    (5, 'Five', 1), (6, 'Six', 1), (7, 'Seven', 2);
+insert into letters values (1, 'Hello', 1);
+insert into tags values (1, 'poetry');
+insert into author_tags values (1, 1);
+insert into reviews values (1, 2, 1, 5, 'Good', '2026', 'web');
+"""
+
+
+async def _ds(config=None):
+    ds = Datasette(memory=True, config=config)
+    db = ds.add_memory_database("test_incoming_columns", name="data")
+    await db.execute_write_script(SCHEMA)
+    await ds.invoke_startup()
+    return ds
+
+
+def _text(element):
+    return re.sub(r"\s+", " ", element.text).strip()
+
+
+async def _soup(ds, path):
+    response = await ds.client.get(path)
+    assert response.status_code == 200
+    return Soup(response.text, "html.parser")
+
+
+@pytest.fixture
+async def ds():
+    ds = await _ds()
+    yield ds
+    ds.remove_database("data")
+
+
+async def test_incoming_columns_headings(ds):
+    soup = await _soup(ds, "/data/authors")
+    headings = soup.select("th[data-incoming]")
+    # letters.author_id is not indexed, and author_tags is a many-to-many
+    # column, so neither gets one
+    assert [th["data-incoming"] for th in headings] == [
+        "books.author_id",
+        "reviews.author_id",
+    ]
+    assert _text(headings[0]) == "books where author_id = this"
+    assert [th["data-m2m"] for th in soup.select("th[data-m2m]")] == ["author_tags"]
+
+
+async def test_incoming_columns_pills(ds):
+    soup = await _soup(ds, "/data/authors")
+    rows = soup.select("tbody tr")
+    ann = rows[0].select_one('td[data-incoming="books.author_id"]')
+    # The five most recent, by primary key, then "6 total"
+    assert [(a.text, a["href"]) for a in ann.select("a.m2m-item")] == [
+        ("Six", "/data/books/6"),
+        ("Five", "/data/books/5"),
+        ("Four", "/data/books/4"),
+        ("Three", "/data/books/3"),
+        ("Two", "/data/books/2"),
+    ]
+    total = ann.select_one("a.m2m-total")
+    assert (total.text, total["href"]) == ("6 total", "/data/books?author_id=1")
+    assert ann["data-incoming-total"] == "6"
+    # All of Bo's books fit, so there is no total link
+    bo = rows[1].select_one('td[data-incoming="books.author_id"]')
+    assert [a.text for a in bo.select("a.m2m-item")] == ["Seven"]
+    assert not bo.select("a.m2m-total")
+    # Cy has none
+    cy = rows[2].select_one('td[data-incoming="books.author_id"]')
+    assert cy.text.strip() == ""
+
+
+async def test_incoming_columns_borrowed_label(ds):
+    # reviews has no label column: its pills show the book's title, and
+    # link to the review
+    soup = await _soup(ds, "/data/authors")
+    bo = soup.select("tbody tr")[1].select_one('td[data-incoming="reviews.author_id"]')
+    assert [(a.text, a["href"]) for a in bo.select("a.m2m-item")] == [
+        ("One", "/data/reviews/1")
+    ]
+
+
+async def test_incoming_columns_mobile_labels(ds):
+    # By position: id, name, author_tags, then books
+    response = await ds.client.get("/data/authors")
+    assert (
+        ".rows-and-columns td:nth-of-type(4):before "
+        '{ content: "books (where author_id = this)"; }'
+    ) in response.text
+
+
+async def test_incoming_columns_not_in_json(ds):
+    data = (await ds.client.get("/data/authors.json?_extra=m2m")).json()
+    assert "incoming_columns" not in data
+    assert set(data["m2m"]) == {"author_tags"}
+
+
+async def test_incoming_columns_permissions():
+    ds = await _ds(
+        config={"databases": {"data": {"tables": {"books": {"allow": {"id": "root"}}}}}}
+    )
+    soup = await _soup(ds, "/data/authors")
+    assert [th["data-incoming"] for th in soup.select("th[data-incoming]")] == [
+        "reviews.author_id"
+    ]
+
+
+@pytest.mark.parametrize("path", ("/data/authors", "/data/authors/2"))
+async def test_borrowed_labels_need_view_table(path):
+    # reviews has no label column, so its pills are labelled by the book
+    # each review is of - but only for an actor who can view books
+    ds = await _ds(
+        config={"databases": {"data": {"tables": {"books": {"allow": {"id": "root"}}}}}}
+    )
+
+    async def review_pills(cookies):
+        response = await ds.client.get(path, cookies=cookies)
+        assert response.status_code == 200
+        soup = Soup(response.text, "html.parser")
+        pills = soup.select(
+            'td[data-incoming="reviews.author_id"] a.m2m-item, '
+            '[data-referenced-by="reviews"] a.m2m-item'
+        )
+        return [(a.text, a["href"]) for a in pills], response.text
+
+    pills, html = await review_pills(
+        {"ds_actor": ds.client.actor_cookie({"id": "root"})}
+    )
+    assert pills == [("One", "/data/reviews/1")]
+    pills, html = await review_pills({})
+    # Labelled by its own primary key, and the book's title is nowhere
+    assert pills == [("1", "/data/reviews/1")]
+    assert ">One<" not in html and '"One"' not in html
+
+
+async def test_incoming_columns_one_query_each(ds, monkeypatch):
+    original_execute = datasette.database.Database.execute
+    queries = []
+
+    async def recording(self, sql, *args, **kwargs):
+        if "json_each(:ids)" in sql:
+            queries.append(sql)
+        return await original_execute(self, sql, *args, **kwargs)
+
+    monkeypatch.setattr(datasette.database.Database, "execute", recording)
+    await ds.client.get("/data/authors")
+    # One for each column, for the whole page
+    assert len(queries) == 2
+
+
+async def test_incoming_columns_timeout(ds, monkeypatch):
+    original_execute = datasette.database.Database.execute
+
+    async def interrupted(self, sql, *args, **kwargs):
+        if "json_each(:ids)" in sql and "from books t" in sql:
+            raise QueryInterrupted(None, sql, {})
+        return await original_execute(self, sql, *args, **kwargs)
+
+    monkeypatch.setattr(datasette.database.Database, "execute", interrupted)
+    soup = await _soup(ds, "/data/authors")
+    cells = soup.select('td[data-incoming="books.author_id"]')
+    assert [cell.text.strip() for cell in cells] == ["timed out"] * 3
+    # The other column is unaffected
+    bo = soup.select("tbody tr")[1].select_one('td[data-incoming="reviews.author_id"]')
+    assert bo.select("a.m2m-item")
+
+
+async def test_incoming_columns_not_on_views(ds):
+    await ds.get_database("data").execute_write(
+        "create view author_names as select id, name from authors"
+    )
+    soup = await _soup(ds, "/data/author_names")
+    assert not soup.select("[data-incoming]")
+
+
+async def _relationship_columns(ds, query):
+    soup = await _soup(ds, "/data/authors" + query)
+    return [
+        (
+            ("m2m:" + th["data-m2m"])
+            if th.has_attr("data-m2m")
+            else ("ref:" + th["data-incoming"])
+        )
+        for th in soup.select("th[data-m2m], th[data-incoming]")
+    ]
+
+
+@pytest.mark.parametrize(
+    "query,expected",
+    (
+        ("", ["m2m:author_tags", "ref:books.author_id", "ref:reviews.author_id"]),
+        # ?_col= lists them, in order
+        (
+            "?_col=ref:reviews.author_id&_col=ref:books.author_id",
+            ["ref:reviews.author_id", "ref:books.author_id"],
+        ),
+        ("?_col=m2m:author_tags", ["m2m:author_tags"]),
+        # The two kinds can be in any order
+        (
+            "?_col=ref:reviews.author_id&_col=m2m:author_tags",
+            ["ref:reviews.author_id", "m2m:author_tags"],
+        ),
+        # ?_nocol= hides some of the default ones
+        (
+            "?_nocol=ref:books.author_id",
+            ["m2m:author_tags", "ref:reviews.author_id"],
+        ),
+        # ...or all of them
+        (
+            (
+                "?_nocol=m2m:author_tags&_nocol=ref:books.author_id"
+                "&_nocol=ref:reviews.author_id"
+            ),
+            [],
+        ),
+        # Duplicates are shown once
+        (
+            "?_col=ref:books.author_id&_col=ref:books.author_id",
+            ["ref:books.author_id"],
+        ),
+    ),
+)
+async def test_col_chooses_relationship_columns(ds, query, expected):
+    assert await _relationship_columns(ds, query) == expected
+
+
+async def test_hidden_m2m_junction_is_not_a_column(ds):
+    # Hiding the many-to-many column does not turn its junction table into
+    # a column for a table that points here
+    assert await _relationship_columns(ds, "?_nocol=m2m:author_tags") == [
+        "ref:books.author_id",
+        "ref:reviews.author_id",
+    ]
+
+
+@pytest.mark.parametrize(
+    "query,message",
+    (
+        # Without a prefix it is a column of the table
+        ("?_col=books.author_id", "invalid columns"),
+        (
+            "?_col=ref:letters.author_id",
+            "_col=ref:letters.author_id - invalid relationships",
+        ),
+        ("?_col=m2m:nope", "_col=m2m:nope - invalid relationships"),
+        ("?_col=name&_col=ref:nope.x", "_col=ref:nope.x - invalid relationships"),
+        ("?_nocol=ref:nope.x", "_nocol=ref:nope.x - invalid relationships"),
+    ),
+)
+async def test_relationship_column_errors(ds, query, message):
+    # letters.author_id is not indexed, so it cannot be shown
+    response = await ds.client.get("/data/authors" + query)
+    assert response.status_code == 400
+    assert message in response.text
+
+
+async def test_relationship_columns_m2m_extra(ds):
+    async def m2m_keys(query):
+        response = await ds.client.get("/data/authors.json?_extra=m2m&" + query)
+        return list(response.json()["m2m"])
+
+    assert await m2m_keys("_nocol=m2m:author_tags") == []
+    assert await m2m_keys("_col=name&_col=ref:books.author_id") == []
+    assert await m2m_keys("_nocol=ref:books.author_id") == ["author_tags"]
+    # ?_col= is the complete list, for the m2m extra too
+    assert await m2m_keys("_col=name") == []
+    assert await m2m_keys("_col=name&_col=m2m:author_tags") == ["author_tags"]
+
+
+async def test_relationship_choices_for_the_dialog(ds):
+    response = await ds.client.get(
+        "/data/authors?_col=ref:reviews.author_id&_col=m2m:author_tags"
+    )
+    data = json.loads(
+        re.search(r"window._columnChooserData = (.*);", response.text).group(1)
+    )
+    relationships = data["relationships"]
+    # The shown ones first, in order, then the others
+    assert relationships["choices"] == [
+        {
+            "value": "ref:reviews.author_id",
+            "label": "reviews",
+            "via": "where author_id = this",
+            "checked": True,
+        },
+        {
+            "value": "m2m:author_tags",
+            "label": "tags",
+            "via": "via author_tags",
+            "checked": True,
+        },
+        {
+            "value": "ref:books.author_id",
+            "label": "books",
+            "via": "where author_id = this",
+            "checked": False,
+        },
+    ]
+    assert relationships["default"] == [
+        "m2m:author_tags",
+        "ref:books.author_id",
+        "ref:reviews.author_id",
+    ]
+
+
+async def test_rel_cells_follow_headings(ds):
+    soup = await _soup(
+        ds, "/data/authors?_col=ref:books.author_id&_col=m2m:author_tags"
+    )
+    first = soup.select("tbody tr")[0]
+    cells = [
+        td.get("data-m2m") or td.get("data-incoming")
+        for td in first.select("td[data-m2m], td[data-incoming]")
+    ]
+    assert cells == ["books.author_id", "author_tags"]
+    assert [a.text for a in first.select('td[data-m2m="author_tags"] a.m2m-item')] == [
+        "poetry"
+    ]
+
+
+async def _column_order(ds, query):
+    soup = await _soup(ds, "/data/authors" + query)
+    order = []
+    for th in soup.select("table.rows-and-columns thead th"):
+        if th.has_attr("data-m2m"):
+            order.append("m2m:" + th["data-m2m"])
+        elif th.has_attr("data-incoming"):
+            order.append("ref:" + th["data-incoming"])
+        else:
+            order.append(th["data-column"])
+    return order
+
+
+@pytest.mark.parametrize(
+    "query,expected",
+    (
+        (
+            "",
+            [
+                "id",
+                "name",
+                "m2m:author_tags",
+                "ref:books.author_id",
+                "ref:reviews.author_id",
+            ],
+        ),
+        # Relationship columns in ?_col= go where they are listed
+        (
+            "?_col=ref:books.author_id&_col=name&_col=m2m:author_tags",
+            ["id", "ref:books.author_id", "name", "m2m:author_tags"],
+        ),
+        ("?_col=ref:books.author_id", ["id", "ref:books.author_id"]),
+        # ?_col= is the complete list: no relationship columns unless listed
+        ("?_col=name", ["id", "name"]),
+        # A single empty ?_col= is just the primary key
+        ("?_col=", ["id"]),
+        # ?_nocol= hides those listed in ?_col= too
+        (
+            (
+                "?_col=m2m:author_tags&_col=name&_col=ref:books.author_id"
+                "&_nocol=ref:books.author_id"
+            ),
+            ["id", "m2m:author_tags", "name"],
+        ),
+    ),
+)
+async def test_col_mixes_relationship_columns(ds, query, expected):
+    assert await _column_order(ds, query) == expected
+
+
+async def test_col_mixed_cells_and_mobile_labels(ds):
+    query = "?_col=ref:books.author_id&_col=name&_col=m2m:author_tags"
+    response = await ds.client.get("/data/authors" + query)
+    soup = Soup(response.text, "html.parser")
+    first = soup.select("tbody tr")[0]
+    cells = [
+        td.get("data-incoming")
+        or td.get("data-m2m")
+        or next(c for c in td["class"] if c.startswith("col-"))
+        for td in first.select("td")
+    ]
+    assert cells == ["col-id", "books.author_id", "col-name", "author_tags"]
+    # Stacked cards label the table's own columns by position
+    assert 'td:nth-of-type(1):before { content: "id"; }' in response.text
+    assert 'td:nth-of-type(3):before { content: "name"; }' in response.text
+
+
+async def test_col_relationships_ignored_in_json_rows(ds):
+    response = await ds.client.get(
+        "/data/authors.json?_col=name&_col=ref:books.author_id"
+    )
+    assert response.status_code == 200
+    assert list(response.json()["rows"][0]) == ["id", "name"]
+
+
+async def test_column_named_like_a_relationship():
+    # A column of the table named m2m:x is a column of the table
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_incoming_named_like", name="data")
+    await db.execute_write_script(
+        'create table t (id integer primary key, "m2m:x" text, other text);'
+        "insert into t values (1, 'a', 'b');"
+    )
+    response = await ds.client.get("/data/t.json?_col=m2m:x")
+    assert response.status_code == 200
+    assert response.json()["rows"] == [{"id": 1, "m2m:x": "a"}]
+    response = await ds.client.get("/data/t.json?_nocol=m2m:x")
+    assert response.json()["rows"] == [{"id": 1, "other": "b"}]
+
+
+async def test_headings_have_their_col_value(ds):
+    # data-col-value is what ?_col= takes to show that column. The primary
+    # key has one too, though it is always shown
+    soup = await _soup(ds, "/data/authors")
+    assert [
+        th.get("data-col-value") for th in soup.select("table.rows-and-columns th")
+    ] == [
+        "id",
+        "name",
+        "m2m:author_tags",
+        "ref:books.author_id",
+        "ref:reviews.author_id",
+    ]
+    # The Link column of a table without a primary key is not a column
+    await ds.get_database("data").execute_write("create table nopk (a text)")
+    await ds.get_database("data").execute_write("insert into nopk values ('x')")
+    soup = await _soup(ds, "/data/nopk")
+    assert [
+        th.get("data-col-value") for th in soup.select("table.rows-and-columns th")
+    ] == [None, "rowid", "a"]
+
+
+async def test_relationship_time_limit_is_shared_by_the_page(ds, monkeypatch):
+    # relationship_time_limit_ms (500ms) is one budget for all of a page's
+    # relationship queries, from the first of them. With 300ms passing
+    # between each: author_tags gets 500ms, books the 200ms left, and
+    # reviews none, so it times out without running
+    clock = iter([0.0, 0.3, 0.6, 0.9, 1.2])
+    monkeypatch.setattr(
+        datasette.m2m, "time", types.SimpleNamespace(monotonic=lambda: next(clock))
+    )
+    original_execute = datasette.database.Database.execute
+    limits = {}
+
+    async def recording(self, sql, *args, **kwargs):
+        for name in ("author_tags", "books", "reviews"):
+            if f"from {name}" in sql and "json_each" in sql:
+                limits[name] = kwargs["custom_time_limit"]
+        return await original_execute(self, sql, *args, **kwargs)
+
+    monkeypatch.setattr(datasette.database.Database, "execute", recording)
+    soup = await _soup(ds, "/data/authors")
+    assert limits == {"author_tags": 500, "books": 200}
+    ann = soup.select("tbody tr")[0]
+    assert ann.select('td[data-m2m="author_tags"] a.m2m-item')
+    assert ann.select('td[data-incoming="books.author_id"] a.m2m-item')
+    cells = soup.select('td[data-incoming="reviews.author_id"]')
+    assert [cell.text.strip() for cell in cells] == ["timed out"] * 3
+
+
+async def test_binary_values_do_not_break_the_pages():
+    # JSON cannot hold binary values. A binary label falls back to the row's
+    # primary key, and a table whose rows have a binary primary key gets no
+    # pills, without affecting the other tables
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_incoming_binary", name="data")
+    await db.execute_write_script("""
+        create table authors (id integer primary key, name text);
+        create table photos (
+            id integer primary key, name blob,
+            author_id integer references authors(id)
+        );
+        create index photos_author_id on photos(author_id);
+        create table files (
+            key blob primary key, note text,
+            author_id integer references authors(id)
+        );
+        create index files_author_id on files(author_id);
+        create table books (
+            id integer primary key, title text,
+            author_id integer references authors(id)
+        );
+        create index books_author_id on books(author_id);
+        insert into authors values (1, 'Ann');
+        insert into photos values (7, x'0102', 1);
+        insert into files values (x'0a0b', 'a note', 1);
+        insert into books values (3, 'Three', 1);
+        """)
+    await ds.invoke_startup()
+    try:
+        for path in ("/data/authors", "/data/authors/1"):
+            soup = await _soup(ds, path)
+            links = {
+                (a.text, a["href"])
+                for a in soup.select(".relationship-col a.m2m-item")
+                + soup.select(".row-m2m-reference a.m2m-item")
+            }
+            assert ("7", "/data/photos/7") in links, path
+            assert ("Three", "/data/books/3") in links, path
+            assert not any(href.startswith("/data/files/") for _, href in links)
+        # The files column and section are still there, linking to its rows
+        soup = await _soup(ds, "/data/authors")
+        assert soup.select_one('th[data-incoming="files.author_id"]')
+        soup = await _soup(ds, "/data/authors/1")
+        section = soup.select_one('.row-m2m-reference[data-referenced-by="files"]')
+        assert section.select_one("a.row-m2m-total")["href"] == (
+            "/data/files?author_id=1"
+        )
+    finally:
+        ds.remove_database("data")
+
+
+async def test_table_with_a_binary_primary_key():
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_incoming_binary_pk", name="data")
+    await db.execute_write_script("""
+        create table things (key blob primary key, name text);
+        create table parts (
+            id integer primary key, name text,
+            thing_key blob references things(key)
+        );
+        create index parts_thing_key on parts(thing_key);
+        insert into things values (x'0a', 'Thing');
+        insert into parts values (1, 'Part', x'0a');
+        """)
+    await ds.invoke_startup()
+    try:
+        soup = await _soup(ds, "/data/things")
+        assert soup.select_one('th[data-incoming="parts.thing_key"]')
+        assert not soup.select(".relationship-col a.m2m-item")
+    finally:
+        ds.remove_database("data")

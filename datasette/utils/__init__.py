@@ -24,7 +24,6 @@ from collections.abc import Iterable
 from contextlib import contextmanager
 from shutil import copytree
 
-import aiofiles
 import click
 import markupsafe
 import mergedeep
@@ -294,6 +293,25 @@ async def await_me_maybe(value: typing.Any) -> typing.Any:
     if asyncio.iscoroutine(value):
         value = await value
     return value
+
+
+CONFIRM_MUST_BE_BOOLEAN = "confirm must be true or false"
+
+
+def confirm_from_json(data):
+    """
+    For the drop APIs: ``True`` if ``data["confirm"]`` is the JSON boolean
+    ``true``, ``False`` if it is ``false`` or missing (or ``data`` is not a
+    dictionary). Any other value raises ``ValueError`` with
+    ``CONFIRM_MUST_BE_BOOLEAN``, so that a value such as ``"false"`` cannot
+    confirm a drop by being truthy.
+    """
+    if not isinstance(data, dict) or "confirm" not in data:
+        return False
+    confirm = data["confirm"]
+    if confirm is True or confirm is False:
+        return confirm
+    raise ValueError(CONFIRM_MUST_BE_BOOLEAN)
 
 
 def urlsafe_components(token):
@@ -1153,6 +1171,41 @@ def table_column_details(conn, table):
 filter_column_re = re.compile(r"^_filter_column_\d+$")
 
 
+# Operators the filter form can submit for a many-to-many relationship,
+# whose column select value is "_m2m.NAME"
+_M2M_FILTER_REDIRECT_LOOKUPS = ("not", "in", "notin")
+
+
+def _filter_redirect_key(column, op):
+    if column.startswith("_m2m."):
+        from datasette.m2m import M2M_PREFIX, m2m_filter_key
+
+        # ?_m2m.NAME=value for "has", ?_m2m.NAME__not=value and so on
+        name = column[len(M2M_PREFIX) :]
+        if op in ("", "exact"):
+            return m2m_filter_key(name)
+        if op in _M2M_FILTER_REDIRECT_LOOKUPS:
+            return m2m_filter_key(name, op)
+        from datasette.utils.asgi import BadRequest
+
+        raise BadRequest(
+            f"Invalid _m2m: the {op} operator cannot be used with a related "
+            "table, use has (exact), does not have (not), has any of (in) or "
+            "has none of (notin)"
+        )
+    if column.startswith("_ref."):
+        # ?_ref.TABLE.COLUMN=1 for "has any", =0 for "has none"
+        if op in ("", "exact"):
+            return column
+        from datasette.utils.asgi import BadRequest
+
+        raise BadRequest(
+            f"Invalid _ref: the {op} operator cannot be used with a table "
+            "that links here, use has any or has none"
+        )
+    return f"{column}__{op}"
+
+
 def filters_should_redirect(special_args):
     redirect_params = []
     # Handle _filter_column=foo&_filter_op=exact&_filter_value=...
@@ -1162,7 +1215,9 @@ def filters_should_redirect(special_args):
     if "__" in filter_op:
         filter_op, filter_value = filter_op.split("__", 1)
     if filter_column:
-        redirect_params.append((f"{filter_column}__{filter_op}", filter_value))
+        redirect_params.append(
+            (_filter_redirect_key(filter_column, filter_op), filter_value)
+        )
     for key in ("_filter_column", "_filter_op", "_filter_value"):
         if key in special_args:
             redirect_params.append((key, None))
@@ -1176,7 +1231,7 @@ def filters_should_redirect(special_args):
         if "__" in op:
             op, value = op.split("__", 1)
         if column:
-            redirect_params.append((f"{column}__{op}", value))
+            redirect_params.append((_filter_redirect_key(column, op), value))
         redirect_params.extend(
             [
                 (f"_filter_column_{number}", None),
@@ -2017,7 +2072,8 @@ def redact_keys(original: dict, key_patterns: Iterable) -> dict:
     return redact(original)
 
 
-_etag_cache = {}
+# Maps a file path to ((mtime_ns, size, inode, device), sha256 hexdigest)
+_file_hash_cache = {}
 
 
 def sha256_file(filepath, chunk_size=4096):
@@ -2031,22 +2087,33 @@ def sha256_file(filepath, chunk_size=4096):
     return hasher.hexdigest()
 
 
+def _file_stat_key(path):
+    st = os.stat(path)
+    return (st.st_mtime_ns, st.st_size, st.st_ino, st.st_dev)
+
+
+def sha256_file_cached(filepath, chunk_size=4096):
+    """
+    SHA-256 hex digest of a file, cached until the file changes.
+
+    Each call stats the file and only reads it again if its modification
+    time, size or inode differ from when the cached hash was calculated.
+    Raises FileNotFoundError if the file does not exist.
+    """
+    path = os.fspath(filepath)
+    key = _file_stat_key(path)
+    cached = _file_hash_cache.get(path)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    digest = sha256_file(path, chunk_size=chunk_size)
+    # Don't cache a hash of a file that changed while it was being read
+    if _file_stat_key(path) == key:
+        _file_hash_cache[path] = (key, digest)
+    return digest
+
+
 async def calculate_etag(filepath, chunk_size=4096):
-    if filepath in _etag_cache:
-        return _etag_cache[filepath]
-
-    hasher = hashlib.md5()
-    async with aiofiles.open(filepath, "rb") as f:
-        while True:
-            chunk = await f.read(chunk_size)
-            if not chunk:
-                break
-            hasher.update(chunk)
-
-    etag = f'"{hasher.hexdigest()}"'
-    _etag_cache[filepath] = etag
-
-    return etag
+    return f'"{sha256_file_cached(filepath, chunk_size=chunk_size)}"'
 
 
 def deep_dict_update(dict1, dict2):

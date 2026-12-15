@@ -5,7 +5,7 @@ from markupsafe import Markup
 
 from datasette import Response, hookimpl
 
-from .utils import add_cors_headers, error_body, request_wants_json
+from .utils import error_body, request_wants_json
 from .utils.asgi import (
     Base400,
 )
@@ -54,8 +54,7 @@ def handle_exception(datasette, request, exception):
             traceback.print_exc()
         templates = [f"{status}.html", "error.html"]
         headers = {}
-        if datasette.cors:
-            add_cors_headers(headers)
+        datasette.add_cors_headers(request, headers)
         path = request.path.split("?")[0]
         if path.endswith((".csv", ".tsv")):
             return Response.text(

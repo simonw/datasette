@@ -45,9 +45,11 @@ from . import stored_queries, write_sql
 from .background_tasks import BackgroundTask, BackgroundTaskSupervisor
 from .column_types import SQLiteType
 from .context_debug import build_context_debug, context_as_json
+from .cors import parse_cors_config
 from .csrf import CrossOriginProtectionMiddleware
 from .database import Database, QueryInterrupted, _schema_checks
 from .events import Event
+from .labels import LabelTemplateError, resolve_label
 from .plugins import DEFAULT_PLUGINS, get_plugins, pm
 from .renderer import json_renderer
 from .resources import DatabaseResource, TableResource
@@ -90,7 +92,7 @@ from .utils import (
     resolve_env_secrets,
     resolve_routes,
     row_sql_params_pks,
-    sha256_file,
+    sha256_file_cached,
     tilde_decode,
     tilde_encode,
     to_css_class,
@@ -126,6 +128,8 @@ from .views.database import (
 )
 from .views.execute_write import ExecuteWriteAnalyzeView, ExecuteWriteView
 from .views.index import IndexView
+from .views.m2m_schema import M2MRelationshipsView
+from .views.m2m_write import M2MWriteView
 from .views.row import RowDeleteView, RowUpdateView, RowView
 from .views.special import (
     AllowDebugView,
@@ -159,11 +163,13 @@ from .views.stored_queries import (
 )
 from .views.table import (
     TableAutocompleteView,
+    TableColumnValuesView,
     TableCountView,
     TableDropView,
     TableFragmentView,
     TableInsertView,
     TableSetColumnTypeView,
+    TableSetLabelColumnView,
     TableUpsertView,
     table_view,
 )
@@ -173,6 +179,7 @@ from .views.table_create_alter import (
     TableCreateView,
     TableForeignKeySuggestionsView,
 )
+from .views.table_extract import TableExtractView
 
 app_root = Path(__file__).parent.parent
 
@@ -239,6 +246,12 @@ SETTINGS = (
         "default_facet_size", 30, "Number of values to return for requested facets"
     ),
     Setting("facet_time_limit_ms", 200, "Time limit for calculating a requested facet"),
+    Setting(
+        "relationship_time_limit_ms",
+        500,
+        "Time limit for fetching the related rows shown on a table or row "
+        "page, shared by all of its relationships",
+    ),
     Setting(
         "facet_suggest_time_limit_ms",
         50,
@@ -393,9 +406,22 @@ async def favicon(request, send):
 
 
 ResolvedTable = collections.namedtuple("ResolvedTable", ("db", "table", "is_view"))
-ResolvedRow = collections.namedtuple(
-    "ResolvedRow", ("db", "table", "sql", "params", "pks", "pk_values", "row")
-)
+
+
+class ResolvedRow(
+    collections.namedtuple(
+        "ResolvedRow", ("db", "table", "sql", "params", "pks", "pk_values", "row")
+    )
+):
+    __slots__ = ()
+
+    @property
+    def row_pk_values(self):
+        """
+        The primary key values read from the row, in their SQLite types,
+        unlike pk_values which are decoded from the URL: [1] not ["1"].
+        """
+        return [self.row[pk] for pk in self.pks]
 
 
 def _to_string(value):
@@ -510,6 +536,9 @@ class Datasette:
         self.databases = collections.OrderedDict()
         self.actions = {}  # .invoke_startup() will populate this
         self._column_types = {}  # .invoke_startup() will populate this
+        # {(database, table): label_column} saved with set_label_column(),
+        # read from the internal database the first time it is needed
+        self._saved_label_columns = None
         self._setup_db_done = False
         self._suppress_background_tasks = False
         try:
@@ -545,7 +574,6 @@ class Datasette:
         self._internal_database.name = INTERNAL_DB_NAME
 
         self.cache_headers = cache_headers
-        self._static_asset_hashes = {}
         self.cors = cors
         config_files = []
         metadata_files = []
@@ -634,6 +662,13 @@ class Datasette:
                         )
 
         self.config = config
+        # A list of origins in the config file takes precedence over cors=True,
+        # so that a deployment that always passes --cors cannot widen it
+        self._cors_config = parse_cors_config(config.get("cors"))
+        if self._cors_config is not None:
+            self.cors = self._cors_config.allow_all
+            if self._cors_config.allow_all:
+                self._cors_config = None
         # CLI settings should overwrite datasette.json settings
         self._settings = {
             **DEFAULT_SETTINGS,
@@ -778,7 +813,10 @@ class Datasette:
         ):
             return
         self._last_schema_refresh = time.monotonic()
-        if self._refresh_schemas_lock.locked():
+        # A refresh that is already running may have read the schema before
+        # the change that a forced refresh is for, so that one waits its
+        # turn instead of leaving it to the refresh in progress
+        if self._refresh_schemas_lock.locked() and not force:
             return
         async with self._refresh_schemas_lock:
             await self._refresh_schemas()
@@ -1066,6 +1104,26 @@ class Datasette:
     def setting(self, key):
         return self._settings.get(SETTING_ALIASES.get(key, key), None)
 
+    def add_cors_headers(self, request, headers):
+        """
+        Add CORS headers to the ``headers`` dictionary, modifying it in place,
+        if Datasette is configured to send them in response to ``request``.
+
+        With ``--cors`` these are the headers that ``add_cors_headers()`` adds.
+        With a list of origins in the ``cors:`` block of the configuration,
+        they are only added if the request's ``Origin`` header matches one of
+        them, and ``Access-Control-Allow-Origin`` is set to that origin.
+        """
+        if self.cors:
+            add_cors_headers(headers)
+            return
+        if self._cors_config is None:
+            return
+        origin = request.headers.get("origin")
+        if self._cors_config.origin_allowed(origin):
+            add_cors_headers(headers)
+            headers["Access-Control-Allow-Origin"] = origin
+
     def settings_dict(self):
         # Returns a fully resolved settings dictionary, useful for templates
         settings = {option.name: self.setting(option.name) for option in SETTINGS}
@@ -1189,6 +1247,50 @@ class Datasette:
                 ON CONFLICT(database_name, resource_name, column_name, key) DO UPDATE SET value = excluded.value;
             """,
             [database_name, resource_name, column_name, key, value],
+        )
+
+    async def delete_instance_metadata(self, key: str | None = None):
+        await self.get_internal_database().execute_write(
+            "DELETE FROM metadata_instance WHERE (? IS NULL OR key = ?)",
+            [key, key],
+        )
+
+    async def delete_database_metadata(
+        self, database_name: str, key: str | None = None
+    ):
+        await self.get_internal_database().execute_write(
+            """
+              DELETE FROM metadata_databases
+              WHERE database_name = ? AND (? IS NULL OR key = ?)
+            """,
+            [database_name, key, key],
+        )
+
+    async def delete_resource_metadata(
+        self, database_name: str, resource_name: str, key: str | None = None
+    ):
+        await self.get_internal_database().execute_write(
+            """
+              DELETE FROM metadata_resources
+              WHERE database_name = ? AND resource_name = ? AND (? IS NULL OR key = ?)
+            """,
+            [database_name, resource_name, key, key],
+        )
+
+    async def delete_column_metadata(
+        self,
+        database_name: str,
+        resource_name: str,
+        column_name: str,
+        key: str | None = None,
+    ):
+        await self.get_internal_database().execute_write(
+            """
+              DELETE FROM metadata_columns
+              WHERE database_name = ? AND resource_name = ? AND column_name = ?
+                AND (? IS NULL OR key = ?)
+            """,
+            [database_name, resource_name, column_name, key, key],
         )
 
     @staticmethod
@@ -1525,6 +1627,60 @@ class Datasette:
             [database, resource, column],
         )
 
+    async def _label_columns(self) -> dict:
+        if self._saved_label_columns is None:
+            rows = await self.get_internal_database().execute(
+                "SELECT database_name, resource_name, label_column FROM label_columns"
+            )
+            self._saved_label_columns = {
+                (database, table): label_column
+                for database, table, label_column in rows.rows
+            }
+        return self._saved_label_columns
+
+    async def get_label_column(self, database: str, table: str) -> str | None:
+        """
+        The label column or label template saved for a table with
+        ``set_label_column()``, or None. See ``Database.table_label()`` for
+        the label a table actually uses.
+        """
+        if not self.internal_db_created:
+            return None
+        return (await self._label_columns()).get((database, table))
+
+    async def set_label_column(
+        self, database: str, table: str, label_column: str | None
+    ) -> None:
+        """
+        Save the label for a table: a column name or a label template such
+        as ``"{app_label}: {model}"``. This takes
+        priority over the ``label_column`` table configuration. Pass None to
+        remove it. Raises ``LabelTemplateError`` if it cannot be used for
+        the table.
+        """
+        if not self.internal_db_created:
+            await self.refresh_schemas(force=True)
+        internal_db = self.get_internal_database()
+        if label_column is None:
+            await internal_db.execute_write(
+                "DELETE FROM label_columns "
+                "WHERE database_name = ? AND resource_name = ?",
+                [database, table],
+            )
+            (await self._label_columns()).pop((database, table), None)
+            return
+        db = self.get_database(database)
+        names = (await db.table_column_details(table)).names
+        if not names:
+            raise LabelTemplateError(f"Table not found: {table}")
+        spec = resolve_label(label_column, names, "saved").spec
+        await internal_db.execute_write(
+            "INSERT OR REPLACE INTO label_columns "
+            "(database_name, resource_name, label_column) VALUES (?, ?, ?)",
+            [database, table, spec],
+        )
+        (await self._label_columns())[(database, table)] = spec
+
     def capped_time_limit_ms(self, time_limit_ms):
         """
         Cap a time limit at the sql_time_limit_ms setting.
@@ -1600,15 +1756,7 @@ class Datasette:
         raise FileNotFoundError(f"No static mount found for {mount_name}")
 
     def _static_asset_hash(self, filepath):
-        filepath = Path(filepath)
-        if self.cache_headers:
-            cached = self._static_asset_hashes.get(filepath)
-            if cached:
-                return cached
-        digest = sha256_file(filepath)[:12]
-        if self.cache_headers:
-            self._static_asset_hashes[filepath] = digest
-        return digest
+        return sha256_file_cached(filepath)[:12]
 
     def static(self, path, plugin=None, mount=None):
         if plugin and mount:
@@ -1739,9 +1887,8 @@ class Datasette:
         return result
 
     async def track_event(self, event: Event):
-        assert isinstance(
-            event, self.event_classes
-        ), f"Invalid event type: {type(event)}"
+        if not isinstance(event, self.event_classes):
+            raise TypeError(f"Invalid event type: {type(event)}")
         for hook in pm.hook.track_event(datasette=self, event=event):
             await await_me_maybe(hook)
 
@@ -2423,20 +2570,20 @@ ORDER BY allowed.parent, allowed.child
             return None
         other_table, other_column = target
         db = self.databases[database]
-        label_column = await db.label_column_for_table(other_table)
-        if not label_column:
+        label_sql = await db.label_sql_for_table(other_table)
+        if not label_sql:
             return other_table, None
         labels: dict[Any, Any] = {}
         distinct_values = list({value for value in values if value is not None})
         if not distinct_values:
             return other_table, labels
         sql = """
-            select {other_column}, {label_column}
+            select {other_column}, {label}
             from {other_table}
             where {other_column} in ({placeholders})
         """.format(
             other_column=escape_sqlite(other_column),
-            label_column=escape_sqlite(label_column),
+            label=label_sql,
             other_table=escape_sqlite(other_table),
             placeholders=", ".join(["?"] * len(distinct_values)),
         )
@@ -3070,7 +3217,7 @@ ORDER BY allowed.parent, allowed.child
         )
         add_route(
             ApiExplorerView.as_view(self),
-            r"/-/api$",
+            r"/-/api(\.(?P<format>json))?$",
         )
         add_route(
             JumpView.as_view(self),
@@ -3206,12 +3353,20 @@ ORDER BY allowed.parent, allowed.child
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/alter$",
         )
         add_route(
+            TableExtractView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/extract-columns$",
+        )
+        add_route(
             TableForeignKeySuggestionsView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/foreign-key-suggestions$",
         )
         add_route(
             TableSetColumnTypeView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/set-column-type$",
+        )
+        add_route(
+            TableSetLabelColumnView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/set-label-column$",
         )
         add_route(
             TableCountView.as_view(self),
@@ -3226,8 +3381,16 @@ ORDER BY allowed.parent, allowed.child
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/autocomplete$",
         )
         add_route(
+            TableColumnValuesView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/column-values$",
+        )
+        add_route(
             TableDropView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/drop$",
+        )
+        add_route(
+            M2MRelationshipsView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/m2m$",
         )
         add_route(
             TableSchemaView.as_view(self),
@@ -3240,6 +3403,10 @@ ORDER BY allowed.parent, allowed.child
         add_route(
             RowUpdateView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^/]+?)/(?P<pks>[^/]+?)/-/update$",
+        )
+        add_route(
+            M2MWriteView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^/]+?)/(?P<pks>[^/]+?)/-/m2m/(?P<m2m>[^/]+)$",
         )
         return [
             # Compile any strings to regular expressions
@@ -3484,7 +3651,11 @@ class DatasetteRouter:
                     if part.strip()
                 ]
                 if b"*" not in vary:
-                    for name in (b"Cookie", b"Authorization"):
+                    vary_names = [b"Cookie", b"Authorization"]
+                    if self.ds._cors_config is not None:
+                        # Access-Control-Allow-Origin depends on the Origin
+                        vary_names.append(b"Origin")
+                    for name in vary_names:
                         if name.lower() not in {part.lower() for part in vary}:
                             vary.append(name)
                 headers = [(k, v) for k, v in headers if k.lower() != b"vary"]
@@ -3585,8 +3756,7 @@ class DatasetteRouter:
         # A presented bearer token was recognized by a handler but rejected.
         # Bearer tokens are API credentials, so this is always JSON.
         headers = {"www-authenticate": 'Bearer error="invalid_token"'}
-        if self.ds.cors:
-            add_cors_headers(headers)
+        self.ds.add_cors_headers(request, headers)
         response = Response.error([str(exception)], 401, headers=headers)
         await response.asgi_send(send)
 

@@ -108,22 +108,23 @@ async def test_write_through_datasette_is_seen_immediately(db, in_request):
     with request_scope() if in_request else contextlib.nullcontext():
         before = await all_lookups(db, "books")
         assert before["table_columns"] == ["id", "title", "author_id"]
-        await db.execute_write("alter table books add column name text")
-        await db.execute_write("create unique index books_name on books(name)")
+        await db.execute_write("alter table books rename column title to headline")
+        await db.execute_write("alter table books add column isbn text")
+        await db.execute_write("create unique index books_isbn on books(isbn)")
         await db.execute_write("create table publishers (id integer primary key)")
         await db.execute_write(
             "alter table books add column publisher_id integer"
             " references publishers(id)"
         )
         await db.execute_write(
-            "create virtual table books_fts using fts5(title, content='books')"
+            "create virtual table books_fts using fts5(headline, content='books')"
         )
         after = await all_lookups(db, "books")
     assert after["table_columns"] == [
         "id",
-        "title",
+        "headline",
         "author_id",
-        "name",
+        "isbn",
         "publisher_id",
     ]
     assert after["table_column_details"] == after["table_columns"]
@@ -131,9 +132,9 @@ async def test_write_through_datasette_is_seen_immediately(db, in_request):
         "authors",
         "publishers",
     }
-    # A single unique text column is preferred over one called title
+    # With no title column left, the new unique index makes isbn the label
     assert before["label_column_for_table"] == "title"
-    assert after["label_column_for_table"] == "name"
+    assert after["label_column_for_table"] == "isbn"
     assert after["fts_table"] == "books_fts"
 
 
@@ -568,3 +569,133 @@ async def test_warm_table_page_makes_no_sqlite_master_queries(ds):
     ]
     assert schema_statements == []
     assert (await ds.client.get("/data/nope")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_concurrent_lookups_of_one_key_share_one_call(ds):
+    if ds.setting("num_sql_threads") == 0:
+        pytest.skip("Without SQL threads lookups run one at a time on the event loop")
+    # Two extras of a cold page asking for the same lookup at the same time
+    # make one call of the function between them
+    import asyncio
+    import threading
+
+    db = ds.get_database("data")
+    calls = []
+    release = threading.Event()
+
+    def slow(conn):
+        calls.append(1)
+        release.wait(30)
+        return ("result",)
+
+    with request_scope():
+        # Read the schema version first, so that neither caller below has
+        # to wait for it before it reaches the lookup
+        await db._get_schema_cache()
+        first = asyncio.ensure_future(db._cached_schema_lookup(("shared",), slow))
+        second = asyncio.ensure_future(db._cached_schema_lookup(("shared",), slow))
+        try:
+            # Let both start and reach the running lookup
+            while not calls:
+                await asyncio.sleep(0.01)
+            for _ in range(20):
+                await asyncio.sleep(0.01)
+        finally:
+            release.set()
+        assert await first == await second == ("result",)
+        assert len(calls) == 1
+        assert db._schema_cache[("shared",)] == ("result",)
+        assert not db._schema_lookups_running
+        # Then it comes from the cache
+        assert await db._cached_schema_lookup(("shared",), slow) == ("result",)
+        assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_failed_lookup_is_not_cached(ds):
+    db = ds.get_database("data")
+    calls = []
+
+    def failing(conn):
+        calls.append(1)
+        if len(calls) == 1:
+            raise ValueError("schema lookup failed")
+        return ("worked",)
+
+    with request_scope():
+        with pytest.raises(ValueError, match="schema lookup failed"):
+            await db._cached_schema_lookup(("failing",), failing)
+        assert len(calls) == 1
+        assert ("failing",) not in db._schema_cache
+        assert not db._schema_lookups_running
+        # A later caller tries again
+        assert await db._cached_schema_lookup(("failing",), failing) == ("worked",)
+        assert len(calls) == 2
+        assert db._schema_cache[("failing",)] == ("worked",)
+
+
+@pytest.mark.asyncio
+async def test_failed_lookup_fails_for_every_caller_waiting_on_it(ds):
+    if ds.setting("num_sql_threads") == 0:
+        pytest.skip("Without SQL threads lookups run one at a time on the event loop")
+    import asyncio
+    import threading
+
+    db = ds.get_database("data")
+    calls = []
+    release = threading.Event()
+
+    def failing(conn):
+        calls.append(1)
+        # Held until both callers are waiting on this one call
+        release.wait(30)
+        raise ValueError("schema lookup failed")
+
+    with request_scope():
+        # Read the schema version first, so that neither caller below has
+        # to wait for it before it reaches the lookup
+        await db._get_schema_cache()
+        first = asyncio.ensure_future(db._cached_schema_lookup(("failing",), failing))
+        second = asyncio.ensure_future(db._cached_schema_lookup(("failing",), failing))
+        try:
+            while not calls:
+                await asyncio.sleep(0.01)
+            # The second caller needs no more than a few turns of the event
+            # loop to find the lookup that is running
+            for _ in range(20):
+                await asyncio.sleep(0.01)
+        finally:
+            release.set()
+        results = await asyncio.gather(first, second, return_exceptions=True)
+        # Both callers get the failure of the one call
+        assert [str(r) for r in results] == ["schema lookup failed"] * 2
+        assert len(calls) == 1
+        assert ("failing",) not in db._schema_cache
+        assert not db._schema_lookups_running
+
+
+@pytest.mark.asyncio
+async def test_lookup_running_when_cancelled_still_finishes(ds):
+    if ds.setting("num_sql_threads") == 0:
+        pytest.skip("Without SQL threads lookups run one at a time on the event loop")
+    import asyncio
+    import threading
+
+    db = ds.get_database("data")
+    release = threading.Event()
+
+    def slow(conn):
+        release.wait(5)
+        return ("done",)
+
+    with request_scope():
+        first = asyncio.ensure_future(db._cached_schema_lookup(("cancel",), slow))
+        await asyncio.sleep(0.05)
+        second = asyncio.ensure_future(db._cached_schema_lookup(("cancel",), slow))
+        await asyncio.sleep(0.05)
+        first.cancel()
+        release.set()
+        assert await second == ("done",)
+        with pytest.raises(asyncio.CancelledError):
+            await first

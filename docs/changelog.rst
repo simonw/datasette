@@ -9,7 +9,247 @@ Changelog
 Unreleased
 ----------
 
+Extracting columns into another table
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- New "Extract columns" table action, and an "Extract this column" item in each column's menu, for moving one or more columns into another table and leaving a foreign key column in their place. The dialog previews the change before it is made, and the columns can go into a new table or an existing one, with suitable existing tables suggested for the selected columns - extracting two columns into the same table turns both into foreign keys to a shared lookup table. Uses the new ``/<database>/<table>/-/extract-columns`` :ref:`JSON API <TableExtractView>`, built on the sqlite-utils `extract mechanism <https://sqlite-utils.datasette.io/en/stable/python-api.html#extracting-columns-into-a-separate-table>`__.
+- When extracting columns into a new table, you can choose one of them as its primary key. For example, extract ``user_id``, ``user_login`` and ``user_name`` into ``users`` with ``user_id`` as the primary key. If any ID has conflicting values, the extraction fails without changing the database.
+- Users with :ref:`actions_set_label_column` on the destination can choose its :ref:`label column <table_configuration_label_column>` in the Extract columns dialog. For new tables with multiple extracted columns, the dialog suggests the first column that does not look like an ID, such as ``user_login``.
+- Datasette now requires ``sqlite-utils>=4.4``. Its new ``before_swap`` callback lets Datasette check that the extracted data matches the original rows without making an extra copy of the source table.
+
+API explorer
+~~~~~~~~~~~~
+
+- The ``/-/api`` API explorer has been rebuilt. Instead of listing example API calls for every table, which was slow on instances with hundreds of tables, it now has a search box that finds a database, table, view or stored query and shows every API endpoint for it. ``?database=``, ``?table=`` and ``?query=`` link directly to those. (:pr:`3199`)
+- Many more endpoints are covered, each with a description, the permissions it needs, a link to its documentation and an example built from the table's real columns. Endpoints the actor is not allowed to use are now listed and marked, where previously they were hidden.
+- Requests can be sent as the signed-in user, anonymously, or with a pasted API token. The page shows who a token acts as, when it expires and what it is restricted to.
+- New ``/-/api.json`` endpoint returning the same endpoints as JSON. Adding ``?action=`` arguments returns whether the actor is allowed each of those actions instead.
+
+Range requests
+~~~~~~~~~~~~~~
+
+- Static files now support HTTP ``Range`` requests, so a browser can seek within a video or audio file served from a ``--static`` directory, and Safari and iOS will play MP4 files from one. This applies to Datasette's own static files and those bundled with plugins as well. A request for a single byte range gets a ``206 Partial Content`` response, and a range that starts beyond the end of the file gets a ``416``. Requests for several ranges at once are answered with the whole file. (:pr:`3200`)
+- Database downloads support ``Range`` requests too, so an interrupted download of a large database can be resumed.
+- An ``If-Range`` header is checked against the ``ETag`` of the file or database, and the whole file is returned if it no longer matches.
+
+Other changes
+~~~~~~~~~~~~~
+
+- Table and row pages now show foreign key links as pills, matching the links for many-to-many relationships. (:pr:`3217`)
+
+.. _v1_0_a48:
+
+1.0a48 (2026-12-08)
+-------------------
+
+Big improvements to the table filter form, a new page design for creating API tokens, users with ``trust-query`` can now create trusted SQL queries (which run even if the caller does not have the necessary permissions), and tables can now be created by dragging and dropping CSV, TSV and JSON files directly onto the database page.
+
+Table filter form
+~~~~~~~~~~~~~~~~~
+
+- Filter value boxes on the table page now suggest the column's values with their row counts, for the ``=``, ``!=``, ``in`` and ``not in`` operators. The counts take the form's other filters into account. (:pr:`3174`)
+- Filters on a foreign key column search the rows of the table it points at. The chosen row is shown as a pill with its key and label, such as "25 | West Portal". ``in``, ``not in`` and the "has any of" and "has none of" filters for a :ref:`related table <many_to_many_filter_form>` take any number of pills.
+- Tables can be filtered by whether other tables have rows that point at them, using ``?_ref.TABLE.COLUMN=1`` for rows that have at least one and ``=0`` for rows that have none. The filter form offers these under "Tables that link here". See :ref:`json_api_table_ref`.
+- The sentence that describes the filters on a table page now shows related rows and the values of ``in`` and ``not in`` lists as pills. The HTML is the new ``human_description_html`` :ref:`template variable <template_context>`, and ``human_description_en`` is unchanged.
+- The ``date`` operator has a button that opens the browser's date picker, and operators that take no value, such as ``is null``, no longer show a value box.
+- The "Apply filters" button is pale until the form has changes, then says how many rows it would return, such as "Apply filters · 78 rows".
+- New ``/<database>/<table>/-/column-values?column=`` JSON endpoint, which the suggestions use. See :ref:`TableColumnValuesView`.
+
+Create token page
+~~~~~~~~~~~~~~~~~
+
+- The :ref:`/-/create-token <CreateTokenView>` page has been redesigned. Expiry is a choice between "Never" and a number of minutes, hours or days. To restrict a token, search for databases, tables, views or stored queries, then choose actions for each. A sentence below the form says what the token will be able to do. Actions that need another action, such as ``execute-sql`` needing ``view-database``, add it automatically. (:pr:`3198`)
+- Choosing "Only what I choose" without picking anything is now an error instead of creating an unrestricted token.
+- The new token is shown with a copy button, its expiry date, a summary of what it can do and an example ``curl`` command.
+
+Trusted stored queries created by users
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- New :ref:`trust-query <actions_trust_query>` permission. Actors who have it can save a stored query as trusted, using a "Trusted" checkbox on the create and edit query forms or ``"is_trusted": true`` in the JSON API. Previously :ref:`trusted stored queries <trusted_stored_queries>` could only be defined in configuration. See :ref:`trusted_stored_queries_permission`. (:issue:`2735`, :pr:`3196`)
+- Trusted queries created by users can be edited by actors with both ``update-query`` and ``trust-query``, and deleted by actors with ``delete-query``.
+
+Dropping and pasting files
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- A CSV, TSV or JSON file can now be dropped or pasted onto a database page to create a table from it, or onto a table page to insert its rows. This opens the "Create table from data" or "Insert multiple rows" dialog at a preview of the rows, for actors with the :ref:`create-table <actions_create_table>` or :ref:`insert-row <actions_insert_row>` permission. (:pr:`3184`)
+- Both dialogs now have a visible drop zone and an "Open a file" button.
+- Several files dropped, pasted or opened at once on a database page create a table each. The dialog previews each file in turn, and nothing is created until the last one has been confirmed. Files that cannot be used are left out and listed above the preview. (:pr:`3187`)
+
+CORS for specific origins
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- The new ``cors`` block in ``datasette.yaml`` lists the origins that may make cross-origin requests to Datasette, such as ``https://example.com``, ``https://*.example.com`` or ``http://localhost:*``. Only requests from those origins get the CORS headers. A list of origins takes precedence over ``--cors``. See :ref:`configuration_reference_cors`. (:pr:`3195`)
+- New :ref:`datasette.add_cors_headers(request, headers) <datasette_add_cors_headers>` method, for plugins that return their own JSON responses.
+
+Other changes
+~~~~~~~~~~~~~
+
+- The application menu now has a "Create API token" link to the :ref:`/-/create-token <CreateTokenView>` page, for signed-in users who can use that page.
+- Datasette now remembers only the 100 most recently finished :ref:`background tasks <internals_background_tasks>`. Previously every task was kept for the life of the process, so a plugin that registered a task for each job used more and more memory. (:pr:`3189`)
+- New ``?_pretty=1`` argument for JSON responses, which indents the JSON with two spaces. The "View JSON" link in the export dialog now uses it. See :ref:`json_api_special`.
+- The insert row dialog has a new "Insert and add another" button, which inserts the row and keeps the dialog open with blank fields.
+- Link hover and focus colours have changed from low-contrast light green to near-black. Visited links are now deep purple instead of green, including the ``--link-visited`` CSS variable. (:issue:`3145`, :pr:`3176`)
+- The Playwright browser tests have moved from ``tests/test_playwright.py`` to a ``tests/browser/`` package, run with ``pytest tests/browser --playwright``. See :ref:`contributing_running_tests`. (:issue:`3175`, :pr:`3177`)
+- Each database in the ``databases`` list on the homepage and in ``/.json`` now includes ``title``, ``description`` and a ``metadata`` dictionary of its database-level :ref:`metadata <metadata>`, for use in custom ``index.html`` templates. The default homepage shows a database's title in place of its name, and the description, license and source of the selected database. (:issue:`646`, :pr:`3190`)
+- Table and row pages now send ``Referrer-Policy: same-origin`` instead of ``no-referrer``, which caused form submissions to fail Datasette's CSRF check on ``http://`` addresses other than ``localhost``. (:issue:`3197`)
+- :ref:`datasette.track_event() <datasette_track_event>` now raises a ``TypeError`` for an event that is not an instance of a registered event class. This was previously an ``assert``, which ``python -O`` removes. Thanks, `gztong666 <https://github.com/gztong666>`__. (:pr:`3185`)
+
+Security fix
+~~~~~~~~~~~~
+
+- Fixed a security issue where a POST to a :ref:`stored query <stored_queries>` that is not a :ref:`writable query <queries_writable>` ran its SQL against the database's write connection. A stored query from configuration with ``"write": false``, or no ``write`` key, and SQL such as ``insert`` would write to the database when sent a POST. This now returns a 403 error. This was introduced in :ref:`1.0a3 <v1_0_a3>`. Thanks, `Orion Wills <https://github.com/brevitywithorion>`__, and thanks for the report, `Nicolás Bellino <https://github.com/Nikok97>`__. (:issue:`3172`, :pr:`3173`)
+
+Bug fixes
+~~~~~~~~~
+
+- Editing a static file no longer needs a restart for its ``?_hash=`` URL and ``ETag`` to change. Both are now calculated again when the file changes. ``ETag`` values are now the file's SHA-256 instead of its MD5. See :ref:`customization_static_files`. (:pr:`3188`)
+- Fixed a bug where ``datasette.refresh_schemas(force=True)`` returned without doing anything if another refresh was already running, which could leave a newly created table missing from the database page.
+- With ``--cors``, the ``OPTIONS`` preflight request for the database and query pages, such as ``/db.json`` and ``/db/-/query.json``, now gets the CORS headers. Browsers send this before a cross-origin request with an ``Authorization`` header, such as a query with an :ref:`API token <CreateTokenView>`.
+- The built-in homepage at ``/-/`` is now served when :ref:`setting_base_url` is set and a custom ``index.html`` template is in use. Thanks, `biefan <https://github.com/biefan>`__. (:pr:`3182`)
+
+.. _v1_0_a47:
+
+1.0a47 (2026-12-02)
+-------------------
+
+Choosing and moving table columns
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- Tables now get a column for each table with an indexed foreign key that points at them, after the :ref:`many-to-many columns <many_to_many_table_page>`, headed for example "reviews where movie_id = this". Each cell has pills for the 5 most recent rows that point at that row and an "N total" link, like the row page's :ref:`"Related rows" section <many_to_many_row_page>` added in 1.0a46. (:issue:`3138`, :pr:`3164`)
+- Many-to-many columns and these new columns can be mixed in with the table's own columns and moved among them. ``?_col=`` takes ``m2m:`` and the name of a relationship, such as ``m2m:movie_actors``, or ``ref:`` and a table and column that point at this table, such as ``ref:reviews.movie_id``, alongside column names, in the order to show them. ``?_nocol=`` can hide them in the same way. See :ref:`json_api_table_arguments`.
+- Column headings can be dragged to move their column, on desktop. Dropping a column on the red "Hide column" area at the left of the screen, or pressing ``Delete``, ``Backspace`` or ``D`` while dragging it, hides it. The table changes in place without reloading the page, and the address bar and the page's links and forms are updated to match.
+- A new **Columns** button above the table opens the dialog for choosing columns, which can now choose and order relationship columns too. When the columns shown are not the default it says how many are shown, such as "Columns · 5 of 14", and whether they are personalized or came from the link. It replaces "Choose columns" in each column's menu.
+- The table page remembers the columns chosen for each table in the browser's local storage. A link to the table without ``?_col=`` or ``?_nocol=``, such as a row page's breadcrumbs, then shows those columns. A link with either is always shown as it is and never remembered, so a shared link shows everyone the same columns. "Reset to default" in the dialog forgets them.
+- New :ref:`setting_relationship_time_limit_ms` setting, 500ms by default, for the queries that fetch the related rows shown on table and row pages. It is one budget for each page, shared by all of its relationships, so relationship columns add at most that much time to a page however many there are. These queries previously used :ref:`setting_facet_time_limit_ms` (200ms) each.
+- Relationship headings and cells on the table page now have a ``relationship-col`` CSS class.
+
+Label templates and setting a table's label column
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- A table's :ref:`label_column <table_configuration_label_column>` can now be a :ref:`label template <table_configuration_label_template>` that combines several columns, such as ``"{first_name} {last_name}"``, as well as the name of a single column. Templates are compiled into a SQL expression, so they work everywhere labels are used: foreign key links, ``?_labels=on``, facets, autocomplete and the pills for related rows and many-to-many relationships. (:pr:`3165`)
+- New :ref:`set-label-column <actions_set_label_column>` permission. Actors who have it get a "Set label column" item in the table actions menu, with a dialog for choosing the default label, a column or a template, and a preview of the first five rows' labels. The label is :ref:`saved in the internal database <table_configuration_label_column_saved>` and takes priority over the ``label_column`` configuration. (:pr:`3165`)
+- New ``POST /<database>/<table>/-/set-label-column`` API for saving or removing a table's label column or template. See :ref:`TableSetLabelColumnView`. (:pr:`3165`)
+- New internals for plugins: :ref:`db.table_label() <database_table_label>`, ``db.label_sql_for_table()`` and ``db.detected_label_column()``, and :ref:`datasette.get_label_column() <datasette_get_label_column>` and :ref:`datasette.set_label_column() <datasette_set_label_column>`. ``db.label_column_for_table()`` returns ``None`` for a table whose label is a template, since callers use its result as a column name. (:pr:`3165`)
+- Label column detection has changed. A ``name`` or ``title`` column now wins over a unique text column, so a ``users`` table with a unique ``email`` column is labelled by its name. A text primary key is only used as the label when nothing else applies, and the rule for tables with two columns now uses the primary key whatever it is called. See :ref:`table_configuration_label_column` for the rules. (:pr:`3163`)
+- A configured ``label_column`` that is not a column of the table is now ignored, with a warning in the log, and the label column is detected instead. Previously it made the pages of that table, and of every table linked to it, fail with "no such column". The configured name is now matched case-insensitively. (:pr:`3163`)
+
+Create table from data
+~~~~~~~~~~~~~~~~~~~~~~
+
+- "Create table from data" can now import a CSV or TSV file with blank or repeated column headers, such as one with a trailing comma on every line. A blank header is named ``untitled_`` and its position, and a repeated one gets ``_2``, ``_3`` and so on, with a note under the preview saying which columns were renamed. (:pr:`3168`)
+- Column names can be edited in the preview. Blank and duplicate names are marked as you type, and stop the table being created. (:pr:`3168`)
+- A column can be skipped, using its type menu. It stays in the preview, greyed out, and is left out of the table. (:pr:`3168`)
+
+Breaking changes
+~~~~~~~~~~~~~~~~
+
+- **Backwards incompatible, since 1.0a45:** ``?_col=`` is now the complete list of the table page's columns, relationship columns included. With ``?_col=``, many-to-many columns it does not list are not shown, and the :ref:`m2m extra <json_api_m2m_extra>` only returns the relationships it lists, so ``?_col=title&_extra=m2m`` returns none. Previously ``?_col=`` did not affect relationships. This only changes the many-to-many columns added in 1.0a45.
+- **Backwards incompatible, since 1.0a45:** the ``?_nom2m=1`` argument added in 1.0a45 has been removed. Use ``?_nocol=m2m:NAME`` or a ``?_col=`` list to hide relationship columns, or ``"m2m": false`` in the :ref:`table configuration <table_configuration_m2m>` to turn them off.
+- **Backwards incompatible, since 1.0a45:** tables with more than 10 detected many-to-many relationships and no ``m2m`` configuration list still show only the first 10, but the table and row pages no longer say so, and the ``m2m`` extra no longer adds a top-level ``m2m_capped`` key. ``?_col=m2m:NAME`` shows one beyond the first 10. See :ref:`at most 10 relationships for each table <many_to_many_detection_limit>`.
+- **Backwards incompatible, since 1.0a45 and 1.0a46:** template variables for relationships have changed, for :ref:`custom templates <customization_custom_templates>`. Table templates get ``table_columns``, every column in the order shown with its ``kind`` (``col``, ``m2m`` or ``ref``), and each row has ``row.table_cells`` in the same order, replacing ``m2m_columns`` and ``row.m2m_cells`` from 1.0a45. Row templates get ``related_rows``, one list of sections for the "Related rows" section, replacing ``m2m_sections`` from 1.0a45 and ``referenced_by`` from 1.0a46. ``m2m_capped`` has been removed from both.
+
+Other changes
+~~~~~~~~~~~~~
+
+- The column actions menu now shows the column's type beside its name, such as "TEXT" or "VARCHAR(255) NOT NULL", instead of in a footer below the actions. This applies to table pages and to the column menus on SQL query results.
+
+Security fix
+~~~~~~~~~~~~
+
+- Fixed a security issue where the labels of rows in a table an actor could not view were shown to them on other pages. In the :ref:`"Related rows" section <many_to_many_row_page>` of the row page, added in :ref:`1.0a46 <v1_0_a46>`, a table with no label column of its own has its rows labelled by the row that its other foreign key points to, and that label was used without checking that the actor could view the table it came from. For example, with a private ``users`` table, a visitor who could view ``movies`` and ``reviews`` saw the names of the users who wrote each review. Those rows are now labelled by their own primary key unless the actor can view the other table.
+
+.. _v1_0_a46:
+
+1.0a46 (2026-12-01)
+-------------------
+
+CSV and TSV imports of any size
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- "Create table from data" can now import CSV and TSV files of any size. A file larger than 1MB is no longer loaded into the dialog's textarea, or into memory: it is read a piece at a time and its rows are inserted in batches, with a progress bar and a button to stop. The preview shows the first 100 rows and detects column types from the first 1,000, with a menu on each column for changing its type. If a row cannot be imported the dialog asks whether to skip it, skip every row like it or stop, and an import that does not finish offers to drop the table it created, given the :ref:`actions_drop_table` permission. JSON files are still read whole, and are limited to 50MB. (:pr:`3160`)
+- "Insert multiple rows" can import CSV and TSV files of any size in the same way, into a table that exists already. Its preview shows the first 100 rows, and it asks what to do about a row that cannot be inserted instead of stopping.
+- Integers too large for JavaScript, such as 64 bit IDs, are no longer rounded when they are imported from CSV or TSV.
+- Creating a table from pasted or uploaded CSV or TSV no longer loses the leading zeros of values such as the ZIP code ``01234``, or stores ``0x1A`` as ``26``: a column with a value like those is now a text column.
+- With "Skip existing rows", the insert multiple rows dialog now says how many rows were inserted and how many existed already. The :ref:`insert API <TableInsertView>` returns these as ``"inserted"`` and ``"ignored"`` when ``"ignore": true`` is used.
+- The code for importing data is only fetched when one of those dialogs is switched to "Create table from data" or "Insert multiple rows".
+
+Related rows on the row page
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- The row page's "Referenced by" list of row counts has been replaced. Tables with a foreign key that points at the row are now shown in the :ref:`"Related rows" section <many_to_many_row_page>`, after the many-to-many relationships, each under a heading such as "reviews where movie_id = this" with an "N total" link and pills for up to 20 of those rows, most recent first. A pill shows the row's :ref:`label column <table_configuration_label_column>`, or for a table without one the label of the row its other foreign key points to. Tables with no rows that point at this one are listed together in one sentence. Many-to-many headings now say "through movie_actors" instead of "via movie_actors". Custom ``row.html`` templates can use the new ``referenced_by`` template variable, as the ``row-referenced-by`` section is gone. (:issue:`3138`, :pr:`3156`)
+- A table with two foreign keys and four or more other columns, such as an ``assets`` table with an ``uploader``, a ``release`` and columns of its own, is no longer detected as a junction table. Its rows are shown on the row page as a table that points at the row instead. The :ref:`m2m configuration <many_to_many_guide_configuration>` can still name such a table as a relationship. See :ref:`many_to_many_detection`. (:pr:`3156`)
+- Split pills no longer cut a short related row label down to an ellipsis, such as "v0.…" for "v0.1.2", when the values on their right are too wide to fit. (:pr:`3156`)
+
+Breaking changes
+~~~~~~~~~~~~~~~~
+
+- **Backwards incompatible:** the :ref:`create table API <TableCreateView_example>` now applies the :ref:`setting_max_insert_rows` limit to its ``rows``, as the insert API does. A request with more than 100 rows, by default, is a ``400`` error and no table is created. Previously the only limit was the size of the request body.
+- **Backwards incompatible:** the ``pks`` of ``update-row`` and ``delete-row`` :ref:`events <plugin_hook_track_event>` sent by the row update and row delete APIs now hold the primary key values as SQLite stores them, such as ``[1]`` for an integer primary key, instead of the strings from the row's URL, such as ``["1"]``. This matches the events sent for rows changed by many-to-many edits and ``clear_references``. The ``ResolvedRow`` returned by :ref:`datasette.resolve_row() <datasette_resolve_row>` has a new ``row_pk_values`` property with these values. Thanks, `Shian Michael <https://github.com/ShianMike>`__. (:issue:`3150`, :pr:`3159`)
+
+Other features
+~~~~~~~~~~~~~~
+
+- The :ref:`create table API <TableCreateView>`, and the ``add_foreign_key`` and ``set_foreign_keys`` operations of the :ref:`alter table API <TableAlterView>`, now create an index named ``idx_<table>_<column>`` on each new foreign key column, unless the column is the table's primary key or already starts an index. This also applies to tables and foreign keys created with the create table and alter table dialogs. (:issue:`3144`, :pr:`3152`)
+- The :ref:`insert <TableInsertView_compact>` and :ref:`upsert <TableUpsertView>` APIs accept a new compact form for larger batches of rows: a ``columns`` list of column names, with each of the ``rows`` as a list of values. This form is limited by :ref:`setting_max_post_body_bytes` rather than :ref:`setting_max_insert_rows`.
+- The create table and alter table dialogs now have a drag handle on each column for reordering them, like the column chooser, in place of their four move buttons. The handles work with touch, and from the keyboard: with a handle focused the up and down arrow keys move its column, and ``Home`` and ``End`` move it as far as it can go. The column chooser's handles can be used from the keyboard in the same way. (:pr:`3157`)
+
+Bug fixes
+~~~~~~~~~
+
+- A table created with the :ref:`create table API <TableCreateView>` is now listed on its database page straight away. It could be missing for up to a second.
+- Refreshing the internal catalog is much faster for databases with thousands of tables. Working out which tables are hidden re-read the type of every table for each table, which took around two minutes for each refresh of a database with 10,000 tables. (:issue:`3148`, :pr:`3151`)
+- Negative ``?_m2m.`` filters no longer omit rows whose linking column is ``null``. ``?_m2m.table__not=`` and ``__notin=`` used ``column not in (subquery)``, which is unknown when the column is null, so those rows were dropped even though they have no relationship to the filtered value. Thanks, `Tehilla Obanor <https://github.com/TEHILLA-O>`__. (:issue:`3153`, :pr:`3154`)
+
+.. _v1_0_a45:
+
+1.0a45 (2026-11-30)
+-------------------
+
+Many-to-many relationships
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Datasette now displays :ref:`many-to-many relationships <many_to_many>` on table and row pages, and provides tools for manipulating those relationships while editing a row. :pr:`3133`
+
+- Pills for a junction table with :ref:`extra columns <many_to_many_extra_columns>` are split in two: the related row on the left, and on the right a link to the junction table row showing the values of its first two text or number columns, such as a ``role``, followed by "+N" for any others, with every value in its tooltip. See :ref:`many_to_many_pill_columns`.
+- Links can be added, removed and changed through plain junction tables and junction tables with extra columns (:ref:`many_to_many_detection`). Unless they are configured, the links of relationships through :ref:`repeatable junction tables <many_to_many_repeatable>`, such as a ``reviews`` table with columns of its own, cannot be changed from the rows they link, only by editing the junction table's own rows, and these relationships are only shown if their foreign key is indexed.
+- New ``m2m`` table configuration key, for turning relationships off for a table, or choosing which ones to show, how to label them and which extra columns their pills show. The links of configured relationships can be edited from the rows they link whatever the kind of their junction table. See :ref:`table_configuration_m2m`.
+- New ``?_m2m_size=``, ``?_m2m_truncate=0`` and ``?_nom2m=1`` table and row arguments, for changing how many related rows are shown, showing extra column values in full and turning relationships off. See :ref:`json_api_table_arguments`.
+- New ``?_m2m.TABLE=value`` table filter, with ``__not``, ``__in`` and ``__notin`` lookups, which filters a table by its rows' related rows through the junction table ``TABLE``. The table page filter form shows these filters and can add them, searching the related table by label. See :ref:`json_api_table_m2m` and :ref:`many_to_many_filter_form`.
+- New ``?_facet_m2m=TABLE`` facet type, and ``m2m`` facets in configuration, which facet a table by its related rows. Datasette suggests these facets for tables that have a junction table. See :ref:`facet_by_m2m`.
+- The row edit and insert row dialogs can add and remove links, set and change the values of their extra columns, and create a related row from a label. The row and all of its link changes are saved in one transaction. See :ref:`many_to_many_editing`.
+- The delete row dialog says what links to the row and what references it, and can delete its links and clear the foreign keys of rows that reference it, in the same transaction as the row. See :ref:`many_to_many_deleting`.
+- The create table and alter table dialogs have a "Relationships" section, for creating relationships, which creates a junction table, and removing them, which drops it. See :ref:`many_to_many_creating`.
+- New ``?_extra=m2m`` and ``?_extra=m2m_through`` extras for table and row JSON, and a ``?_extra=foreign_key_details`` row extra. See :ref:`json_api_m2m`.
+- New APIs: ``POST /<database>/<table>/<row-pks>/-/m2m/<relationship>`` for adding, removing and changing links (:ref:`M2MWriteView`), and ``GET /<database>/<table>/-/m2m`` for listing a table's relationships (:ref:`M2MRelationshipsView`).
+- New options for existing write APIs: an ``m2m`` key for the :ref:`row update <RowUpdateView_m2m>`, :ref:`row insert <TableInsertView_m2m>` and :ref:`create table <TableCreateView>` APIs, ``add_m2m`` and ``drop_m2m`` operations for the :ref:`alter table API <TableAlterView_m2m>`, which do not need ``alter-table`` on their own, and ``delete_m2m`` and ``clear_references`` keys for the :ref:`row delete API <RowDeleteView_delete_m2m>`.
+- Custom table templates get ``m2m_columns`` and ``row.m2m_cells``, and row templates get ``m2m_sections``. Relationship columns have the CSS classes ``m2m-col`` and ``m2m-col-NAME`` and a ``data-m2m="NAME"`` attribute. See :ref:`customization_custom_templates`.
+
+Breaking changes
+~~~~~~~~~~~~~~~~
+
+- **Backwards incompatible:** the ``?_through={json}`` table filter has been removed, replaced by ``?_m2m.TABLE.COLUMN=value``. Unlike ``?_through=``, ``?_m2m.`` only matches against foreign key columns. For now table pages redirect ``?_through=`` to the equivalent ``?_m2m.`` URL, in every format, and return a ``400`` error for a ``?_through=`` that cannot be translated. The redirect will be removed in a later release. See the :ref:`upgrade guide <upgrade_guide_v1_through>`. (:issue:`621`)
+- **Backwards incompatible:** the :ref:`drop table API <TableDropView>` now only drops the table if ``confirm`` is the JSON boolean ``true``. Previously any truthy value, such as ``"false"``, ``"no"`` or ``1``, dropped the table. Clients that send something other than a boolean now get a ``400`` error, ``confirm must be true or false``, and the table is not dropped; ``false`` or no ``confirm`` still returns the preview.
+- **Backwards incompatible:** a request to the :ref:`row delete API <RowDeleteView>` sent as ``application/json`` must now have a valid JSON body, otherwise it returns a ``400`` error. A request with no body, or a body of another content type, deletes the row as before.
+
+Other features
+~~~~~~~~~~~~~~
+
+- The :ref:`/-/jump <JumpView>` endpoint has a new ``?database=`` parameter, for returning only the items that belong to a database, such as its tables.
+- New ``?_extra=row_paths`` table extra: the path of each row in ``rows``, as used in its row page URL, in the same order. The :ref:`insert <TableInsertView>` and :ref:`upsert <TableUpsertView>` APIs return the same ``row_paths`` list alongside ``rows`` when rows are returned.
+- The ``foreign_key_tables`` row extra, used for the "Referenced by" section of the row page, stops each ``count`` at 10,000, with a new ``count_capped`` key that is ``true`` if there are more, and counts under the :ref:`setting_facet_time_limit_ms` time limit. If counting takes too long every ``count`` is ``null``, rather than the list being empty.
 - Arbitrary SQL queries can now use ``explain`` and ``explain query plan`` with ``insert``, ``update``, ``delete`` and ``replace`` statements.
+- Datasette now depends on ``sqlite-utils>=4.2.2``. With earlier versions the :ref:`alter table API <TableAlterView>` could lose a table's ``UNIQUE`` constraints, ``CHECK`` constraints and column collations, and made a nullable column ``NOT NULL`` when asked to keep it nullable, and the :ref:`upsert API <TableUpsertView>` could overwrite values with ``NULL`` when rows in one request had different keys.
+
+Bug fixes
+~~~~~~~~~
+
+- Renaming a table using the :ref:`alter table API <TableAlterView>` or the alter table dialog now updates the foreign keys in other tables that reference it on every build of SQLite 3.26.0 or later. Previously those foreign keys were left pointing at the old name on builds where ``PRAGMA legacy_alter_table`` is on by default, including the SQLite that ships with macOS.
+- A ``rename-table`` :ref:`event <events>` is no longer recorded when a single write drops one table and creates or rebuilds another. The new table can be given the storage that the dropped table had, which looked like a rename. A rename is now only reported if the table has the same definition before and after.
+- The schema pages, ``/<database>/-/schema`` and ``/<database>/<table>/-/schema`` with their ``.json`` and ``.md`` versions, find databases and tables whose names are :ref:`tilde encoded <internals_tilde_encoding>` in the URL, such as a database called ``release.v2`` or a table name containing a ``/`` or a ``.``. They returned a 404 for those databases and tables.
+- The :ref:`foreign key targets endpoint <DatabaseForeignKeyTargetsView>` used by the create and alter table dialogs no longer fails for a database with a table or view named ``pragma_table_info``.
+- The list of suggestions shown by Datasette's autocomplete fields is attached to its input, so it is placed correctly with the on-screen keyboard open in iOS Safari. A search response that arrives after a suggestion was chosen, or the box was closed or emptied, is ignored.
+- Table pages no longer leave rows with a ``null`` primary key out of the count of rows before the current page, as used by ``?_count=before``, when the check for null primary keys runs out of time on a large table.
+- Long breadcrumbs in the header now wrap at word boundaries, including after each underscore in a database or table name, instead of breaking in the middle of a word. (:pr:`3128`)
 
 .. _v1_0_a44:
 

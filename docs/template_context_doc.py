@@ -23,12 +23,12 @@ def template_context(cog):
         ),
     )
     for name, doc in TEMPLATE_BASE_CONTEXT.items():
-        cog.out(f"``{name}``\n")
+        cog.out(f".. template-var:: base.{name}\n\n")
         cog.out(f"    {doc}\n\n")
 
-    for klass in PAGES.values():
+    for key, klass in PAGES.items():
         if klass.stable:
-            _page(cog, klass, "-")
+            _page(cog, key, klass, "-")
 
     cog.out(".. _template_context_debugging_tools:\n\n")
     _section(
@@ -41,12 +41,12 @@ def template_context(cog):
             "may change or be removed in any release."
         ),
     )
-    for klass in PAGES.values():
+    for key, klass in PAGES.items():
         if not klass.stable:
-            _page(cog, klass, "~")
+            _page(cog, key, klass, "~")
 
 
-def _page(cog, klass, underline):
+def _page(cog, key, klass, underline):
     # The first paragraph of the docstring introduces the page, any
     # further paragraphs follow the sentence naming its template
     first, *rest = [
@@ -63,7 +63,7 @@ def _page(cog, klass, underline):
             "<json_api>` for this page.\n\n"
         )
     for f in sorted(klass.documented_fields(), key=lambda f: f.name):
-        cog.out(f"``{f.name}`` - ``{f.type_name}``\n")
+        cog.out(f".. template-var:: {key}.{f.name} {f.type_name}\n\n")
         cog.out(f"    {f.help}\n\n")
 
 

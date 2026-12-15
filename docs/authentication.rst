@@ -50,7 +50,7 @@ The one exception is the "root" account, which you can sign into while using Dat
 The ``--root`` flag is designed for local development and testing. When you start Datasette with ``--root``, the root user automatically receives every permission, including:
 
 * All view permissions (``view-instance``, ``view-database``, ``view-table``, etc.)
-* All write permissions (``insert-row``, ``update-row``, ``delete-row``, ``create-table``, ``create-view``, ``alter-table``, ``set-column-type``, ``drop-table``, ``drop-view``)
+* All write permissions (``insert-row``, ``update-row``, ``delete-row``, ``create-table``, ``create-view``, ``alter-table``, ``set-column-type``, ``set-label-column``, ``drop-table``, ``drop-view``)
 * Debug permissions (``permissions-debug``, ``debug-menu``)
 * Any custom permissions defined by plugins
 
@@ -970,7 +970,7 @@ To grant ``create-table`` to the user with ``id`` of ``editor`` for the ``docs``
         }
 .. [[[end]]]
 
-Other table-scoped write permissions, including ``set-column-type``, can be configured in the same place.
+Other table-scoped write permissions, including ``set-column-type`` and ``set-label-column``, can be configured in the same place.
 
 And for ``insert-row`` against the ``reports`` table in that ``docs`` database:
 
@@ -1030,9 +1030,11 @@ API Tokens
 
 Datasette includes a default mechanism for generating API tokens that can be used to authenticate requests.
 
-Authenticated users can create new API tokens using a form on the ``/-/create-token`` page.
+Authenticated users can create new API tokens using a form on the ``/-/create-token`` page. Users who can use that page will see a "Create API token" link to it in the application menu.
 
-Tokens created in this way can be further restricted to only allow access to specific actions, or to limit those actions to specific databases, tables or queries.
+The form sets when the token expires, if ever, and what it can do: either everything the user can do, or only the actions they choose. Actions can be granted everywhere, or limited to specific databases, tables or stored queries, found with a search box. Choosing an action that needs another one, such as :ref:`actions_execute_sql`, which also needs :ref:`actions_view_database`, adds that one too. A token can never do more than the user who created it.
+
+Once the token has been created the page shows it with a button to copy it, when it expires, what it can do and an example ``curl`` command that uses it. Datasette does not store tokens, so this is the only time the token is shown.
 
 Created tokens can then be passed in the ``Authorization: Bearer $token`` header of HTTP requests to Datasette.
 
@@ -1415,6 +1417,18 @@ Actor is allowed to create stored queries against a database.
 ``resource`` - ``datasette.resources.DatabaseResource(database)``
     ``database`` is the name of the database (string)
 
+.. _actions_trust_query:
+
+trust-query
+-----------
+
+Actor is allowed to create :ref:`trusted stored queries <trusted_stored_queries>` against a database, to mark existing stored queries as trusted and to edit trusted stored queries that were created by users. Also requires ``store-query``.
+
+Anyone who can view a trusted stored query can run it, whatever their other permissions. This permission should only be granted to actors who are trusted to decide what other users of the database can read and write. No actor has it by default, other than the :ref:`root actor <authentication_root>`.
+
+``resource`` - ``datasette.resources.DatabaseResource(database)``
+    ``database`` is the name of the database (string)
+
 .. _actions_update_query:
 
 update-query
@@ -1513,6 +1527,18 @@ set-column-type
 ---------------
 
 Actor is allowed to set assigned :ref:`column types <table_configuration_column_types>` for columns in a table.
+
+``resource`` - ``datasette.resources.TableResource(database, table)``
+    ``database`` is the name of the database (string)
+
+    ``table`` is the name of the table (string)
+
+.. _actions_set_label_column:
+
+set-label-column
+----------------
+
+Actor is allowed to set the :ref:`label column <table_configuration_label_column>` of a table, using the :ref:`set label column API <TableSetLabelColumnView>` or the "Set label column" table action.
 
 ``resource`` - ``datasette.resources.TableResource(database, table)``
     ``database`` is the name of the database (string)

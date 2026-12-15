@@ -945,8 +945,8 @@ Returns a database object for reading and writing to the private :ref:`internal 
 
 .. _datasette_get_set_metadata:
 
-Getting and setting metadata
-----------------------------
+Getting, setting and deleting metadata
+--------------------------------------
 
 Metadata about the instance, databases, tables and columns is stored in tables in :ref:`internals_internal`. The following methods are the supported API for plugins to read and update that stored metadata.
 
@@ -1066,6 +1066,20 @@ await .set_column_metadata(self, database_name, resource_name, column_name, key,
 Adds a new metadata entry for the specified column.
 Any previous column-level metadata entry with the same ``key`` will be overwritten.
 Internally upserts the value into the  the ``metadata_columns`` table inside the :ref:`internal database <internals_internal>`.
+
+.. _datasette_delete_metadata:
+
+Deleting metadata
+~~~~~~~~~~~~~~~~~
+
+Plugins can use these methods to delete stored metadata.
+
+- ``await datasette.delete_instance_metadata(key=None)``
+- ``await datasette.delete_database_metadata(database_name, key=None)``
+- ``await datasette.delete_resource_metadata(database_name, resource_name, key=None)``
+- ``await datasette.delete_column_metadata(database_name, resource_name, column_name, key=None)``
+
+Pass a ``key`` to delete that entry. Omit ``key`` or pass ``None`` to clear the entries at the specified level. Deleting a missing entry succeeds.
 
 .. _datasette_stored_queries:
 
@@ -1358,6 +1372,38 @@ Removes the column type assignment for the specified column.
         "mydb", "mytable", "location"
     )
 
+.. _datasette_get_label_column:
+
+await .get_label_column(database, table)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``database`` - string
+    The name of the database.
+``table`` - string
+    The name of the table.
+
+Returns the label column or :ref:`label template <table_configuration_label_template>` saved for the table with ``set_label_column()``, or ``None``. Use :ref:`db.table_label(table) <database_table_label>` for the label the table actually uses.
+
+.. _datasette_set_label_column:
+
+await .set_label_column(database, table, label_column)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``database`` - string
+    The name of the database.
+``table`` - string
+    The name of the table.
+``label_column`` - string or None
+    A column name, a :ref:`label template <table_configuration_label_template>` such as ``"{app_label}: {model}"``, or ``None`` to remove the saved label.
+
+Saves the :ref:`label column <table_configuration_label_column>` for a table in the internal database, where it takes priority over the ``label_column`` table configuration. This is what the :ref:`set label column API <TableSetLabelColumnView>` uses. Raises ``datasette.labels.LabelTemplateError``, a subclass of ``ValueError``, if the table does not exist, the template cannot be parsed, or it names a column the table does not have.
+
+.. code-block:: python
+
+    await datasette.set_label_column(
+        "mydb", "django_content_type", "{app_label}: {model}"
+    )
+
 .. _datasette_add_database:
 
 .add_database(db, name=None, \*, route=None)
@@ -1580,6 +1626,31 @@ For example:
         "default_allow_download"
     )
 
+.. _datasette_add_cors_headers:
+
+.add_cors_headers(request, headers)
+-----------------------------------
+
+``request`` - Request
+    The current Request object
+
+``headers`` - dictionary
+    The headers of the response, which this method modifies in place
+
+Adds the :ref:`CORS headers <json_api_cors>` to ``headers`` if Datasette is configured to send them in response to this request. Plugins that return their own JSON responses can use this:
+
+.. code-block:: python
+
+    from datasette import Response
+
+
+    async def my_view(datasette, request):
+        headers = {}
+        datasette.add_cors_headers(request, headers)
+        return Response.json({"ok": True}, headers=headers)
+
+If Datasette was started with ``--cors`` this adds ``Access-Control-Allow-Origin: *`` and the other headers listed in :ref:`json_api_cors`. If the :ref:`cors block <configuration_reference_cors>` of the configuration lists origins, the headers are only added if the request's ``Origin`` header matches one of them, and ``Access-Control-Allow-Origin`` is set to that origin. Otherwise ``headers`` is left unchanged.
+
 .. _datasette_capped_time_limit_ms:
 
 .capped_time_limit_ms(time_limit_ms)
@@ -1674,6 +1745,8 @@ It returns a ``ResolvedRow`` named tuple instance with the following fields:
 
 ``row`` - :ref:`Row <internals_row>`
     The row itself
+
+It also has a ``row_pk_values`` property: the primary key values read from ``row``, in the types SQLite stored them as. For an integer primary key this is ``[1]``, where ``pk_values`` is ``["1"]``. For a table without a primary key it is ``[rowid]``.
 
 If the database or table cannot be found it raises a ``datasette.utils.asgi.DatabaseNotFound`` exception.
 
@@ -1979,6 +2052,8 @@ Datasette supervises each registered task:
 - Keeps the task alive.
 - Logs exceptions other than ``asyncio.CancelledError``, with their tracebacks, to the ``datasette.background_tasks`` logger. The exception is recorded on the handle's ``.exception``, and its ``.state`` becomes ``crashed``.
 - Cancels running tasks during shutdown and gives them five seconds to stop. See :ref:`datasette_lifecycle`.
+
+Datasette remembers the 100 most recently finished tasks - those that completed, crashed or were cancelled - so they can be listed by ``/-/tasks``. Older finished tasks are forgotten, so it is safe to register a task for each job in a long-running process. A ``BackgroundTask`` handle that your plugin has kept continues to work after Datasette has forgotten the task, and the name of a forgotten task can be used again.
 
 .. _internals_background_tasks_launch:
 
@@ -2657,7 +2732,43 @@ The ``Database`` class also provides properties and methods for introspecting th
     The name of the FTS table associated with this table, if one exists.
 
 ``await db.label_column_for_table(table)`` - string or None
-    The label column that is associated with this table - either automatically detected or using the ``"label_column"`` key in configuration, see :ref:`table_configuration_label_column`.
+    The label column that is associated with this table - either saved using :ref:`datasette_set_label_column`, set using the ``"label_column"`` key in configuration or automatically detected, see :ref:`table_configuration_label_column`. ``None`` if the table has no label column, or if its label is a :ref:`label template <table_configuration_label_template>` that combines several columns - use ``table_label()`` for those.
+
+.. _database_table_label:
+
+``await db.table_label(table, ignore_saved=False)`` - ``TableLabel`` or None
+    How the rows of this table are labelled, or ``None`` if they have no label. ``ignore_saved=True`` returns the label the table would use without a label saved using :ref:`datasette_set_label_column`. A ``datasette.labels.TableLabel`` has these properties and methods:
+
+    ``.column`` - string or None
+        The label column, or ``None`` if the label is a template.
+    ``.template`` - string or None
+        The label template, such as ``"{app_label}: {model}"``, or ``None`` if the label is a single column.
+    ``.columns`` - list of strings
+        The columns the label uses.
+    ``.source`` - string
+        ``"saved"``, ``"configured"`` or ``"detected"``.
+    ``.sql(alias=None)`` - string
+        A SQL expression for the label, which can be used in a ``select`` against the table. ``alias`` is the table alias to qualify its columns with.
+    ``.render(row)`` - string or None
+        The label of a row, which can be a dictionary, as text. ``None`` if the row has no label.
+
+``await db.label_sql_for_table(table, alias=None)`` - string or None
+    A SQL expression for the label of each row of this table, or ``None`` if it has no label. For a single column label that is the escaped column name, and for a :ref:`label template <table_configuration_label_template>` it builds the label text from the template's columns. Use it as it is in a ``select`` against the table, without quoting it as a column name. ``alias`` is the table alias to qualify its columns with:
+
+    .. code-block:: python
+
+        label_sql = await db.label_sql_for_table(
+            "django_content_type", alias="t"
+        )
+        if label_sql:
+            results = await db.execute(
+                f"select t.id, {label_sql} as label "
+                "from django_content_type t where t.id = ?",
+                [3],
+            )
+
+``await db.detected_label_column(table)`` - string or None
+    The label column that Datasette detects for this table, ignoring any saved or configured label column.
 
 ``await db.foreign_keys_for_table(table)`` - list of dictionaries
     Details of columns in this table which are foreign keys to other tables. A list of dictionaries where each dictionary is shaped like this: ``{"column": string, "other_table": string, "other_column": string}``.
@@ -3021,7 +3132,7 @@ You can also set the ``DATASETTE_INTERNAL`` environment variable to specify this
 
 Datasette maintains tables called ``catalog_databases``, ``catalog_tables``, ``catalog_views``, ``catalog_columns``, ``catalog_indexes``, ``catalog_foreign_keys`` with details of the attached databases and their schemas. The ``hidden`` column on ``catalog_tables`` is ``1`` for :ref:`hidden tables <DatabaseView_hidden>`. These tables should not be considered a stable API - they may change between Datasette releases.
 
-Metadata is stored in tables ``metadata_instance``, ``metadata_databases``, ``metadata_resources`` and ``metadata_columns``. Plugins can interact with these tables via the :ref:`get_*_metadata() and set_*_metadata() methods <datasette_get_set_metadata>`.
+Metadata is stored in tables ``metadata_instance``, ``metadata_databases``, ``metadata_resources`` and ``metadata_columns``. Plugins can interact with these tables via the :ref:`get_*_metadata(), set_*_metadata() and delete_*_metadata() methods <datasette_get_set_metadata>`.
 
 The internal database is not exposed in the Datasette application by default, which means private data can safely be stored without worry of accidentally leaking information through the default Datasette interface and API. However, other plugins do have full read and write access to the internal database.
 
@@ -3174,6 +3285,12 @@ The internal database schema is as follows:
     );
     CREATE INDEX queries_owner_idx
         ON queries(owner_id);
+    CREATE TABLE label_columns (
+        database_name TEXT NOT NULL,
+        resource_name TEXT NOT NULL,
+        label_column TEXT NOT NULL,
+        PRIMARY KEY (database_name, resource_name)
+    );
 
 .. [[[end]]]
 
@@ -3353,7 +3470,7 @@ Checks an actor against an ``"allow"`` block. See :ref:`authentication_actor_mat
 add_cors_headers(headers)
 -------------------------
 
-Plugins that return their own JSON responses can use this to send the same headers as Datasette's ``--cors`` option, listed in :ref:`json_api_cors`.
+This adds the headers that Datasette's ``--cors`` option sends, listed in :ref:`json_api_cors`, including ``Access-Control-Allow-Origin: *``. It does not check whether CORS is enabled, or which origins the :ref:`configuration <configuration_reference_cors>` allows. Plugins that return their own JSON responses should usually call :ref:`datasette.add_cors_headers(request, headers) <datasette_add_cors_headers>` instead, which does both.
 
 .. code-block:: python
 

@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import urllib
 
 import pytest
@@ -248,12 +249,27 @@ async def test_table_shape_array_and_object(ds_client, path, expected):
     assert response.json() == expected
 
 
-async def test_table_shape_array_nl(ds_client):
+@pytest.mark.parametrize(
+    "nl,enabled",
+    (
+        ("on", True),
+        ("true", True),
+        ("1", True),
+        ("off", False),
+        ("false", False),
+        ("0", False),
+    ),
+)
+async def test_table_shape_array_nl(ds_client, nl, enabled):
     response = await ds_client.get(
-        "/fixtures/simple_primary_key.json?_shape=array&_nl=on"
+        f"/fixtures/simple_primary_key.json?_shape=array&_nl={nl}"
     )
-    lines = response.text.split("\n")
-    results = [json.loads(line) for line in lines]
+    if enabled:
+        assert response.headers["content-type"].startswith("text/plain")
+        results = [json.loads(line) for line in response.text.split("\n")]
+    else:
+        assert response.headers["content-type"].startswith("application/json")
+        results = response.json()
     assert results == [
         {"id": 1, "content": "hello"},
         {"id": 2, "content": "world"},
@@ -261,6 +277,43 @@ async def test_table_shape_array_nl(ds_client):
         {"id": 4, "content": "RENDER_CELL_DEMO"},
         {"id": 5, "content": "RENDER_CELL_ASYNC"},
     ]
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        "/fixtures/simple_primary_key.json",
+        "/fixtures/simple_primary_key.json?_shape=array",
+        "/fixtures/simple_primary_key/1.json",
+        "/fixtures/-/query.json?sql=select+1+as+n",
+    ),
+)
+@pytest.mark.parametrize("pretty", ("1", "on", "true"))
+async def test_json_pretty(ds_client, path, pretty):
+    sep = "&" if "?" in path else "?"
+    compact = await ds_client.get(path)
+    response = await ds_client.get(f"{path}{sep}_pretty={pretty}")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/json; charset=utf-8"
+    data = response.json()
+    assert response.text == json.dumps(data, indent=2)
+    # query_ms differs between the two requests
+    expected = compact.json()
+    for d in (data, expected):
+        if isinstance(d, dict):
+            d.pop("query_ms", None)
+    assert data == expected
+    assert "\n  " in response.text
+    assert "\n" not in compact.text
+
+
+@pytest.mark.parametrize("pretty", ("0", "off", "", "invalid"))
+async def test_json_pretty_off(ds_client, pretty):
+    response = await ds_client.get(
+        f"/fixtures/simple_primary_key.json?_pretty={pretty}"
+    )
+    assert response.status_code == 200
+    assert "\n" not in response.text
 
 
 async def test_table_shape_invalid(ds_client):
@@ -800,38 +853,6 @@ async def test_table_filter_extra_where_disabled_if_no_sql_allowed():
     assert response.json()["error"] == "_where= is not allowed"
 
 
-async def test_table_through(ds_client):
-    # Just the museums:
-    response = await ds_client.get(
-        "/fixtures/roadside_attractions.json?_shape=arrays"
-        '&_through={"table":"roadside_attraction_characteristics","column":"characteristic_id","value":"1"}'
-        "&_extra=human_description_en"
-    )
-    assert response.json()["rows"] == [
-        [
-            3,
-            "Burlingame Museum of PEZ Memorabilia",
-            "214 California Drive, Burlingame, CA 94010",
-            None,
-            37.5793,
-            -122.3442,
-        ],
-        [
-            4,
-            "Bigfoot Discovery Museum",
-            "5497 Highway 9, Felton, CA 95018",
-            "https://www.bigfootdiscoveryproject.com/",
-            37.0414,
-            -122.0725,
-        ],
-    ]
-
-    assert (
-        response.json()["human_description_en"]
-        == 'where roadside_attraction_characteristics.characteristic_id = "1"'
-    )
-
-
 async def test_max_returned_rows(ds_client):
     response = await ds_client.get(
         "/fixtures/-/query.json?sql=select+content+from+no_primary_key"
@@ -1244,6 +1265,21 @@ async def test_expand_label(ds_client):
 async def test_ttl_parameter(ds_client, path, expected_cache_control):
     response = await ds_client.get(path)
     assert response.headers["Cache-Control"] == expected_cache_control
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        "/fixtures/facetable",
+        "/fixtures/facetable.json",
+        "/fixtures/simple_primary_key/1",
+        "/fixtures/simple_primary_key/1.json",
+    ),
+)
+async def test_referrer_policy_same_origin(ds_client, path):
+    response = await ds_client.get(path)
+    assert response.status_code == 200
+    assert response.headers["Referrer-Policy"] == "same-origin"
 
 
 @pytest.mark.parametrize(
@@ -1870,31 +1906,61 @@ async def test_next_url_included_by_default(ds_client):
     assert data["next_url"] is None
 
 
-async def test_table_through_requires_view_table_on_through_table():
-    # GHSA-53fc-rhfg-h7qp issue 3: ?_through= runs a sub-select against the
-    # caller-supplied through table, so the actor must be allowed to view it.
-    # Otherwise it is an equality oracle over any column of a denied table.
-    from datasette.app import Datasette
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path,expected",
+    (
+        # A single primary key, tilde-encoded
+        (
+            "/fixtures/simple_primary_key.json?_extra=row_paths&_shape=objects",
+            ["1", "2", "3", "4", "5"],
+        ),
+        # A compound primary key
+        (
+            "/fixtures/compound_primary_key.json?_extra=row_paths",
+            ["a,b", "a~2Fb,~2Ec-d", "d,e"],
+        ),
+        # No primary key: the rowid
+        (
+            "/fixtures/no_primary_key.json?_extra=row_paths&_size=2",
+            ["1", "2"],
+        ),
+        # Still there when ?_col= leaves the primary key out
+        (
+            "/fixtures/compound_primary_key.json?_extra=row_paths&_col=content",
+            ["a,b", "a~2Fb,~2Ec-d", "d,e"],
+        ),
+        # Views have no row pages
+        ("/fixtures/simple_view.json?_extra=row_paths&_size=1", None),
+    ),
+)
+async def test_row_paths_extra(ds_client, path, expected):
+    response = await ds_client.get(path)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["row_paths"] == expected
+    if expected is not None:
+        assert len(data["rows"]) == len(expected)
+        # Each one is the path of that row's page
+        table = path.split(".json")[0]
+        for row_path in expected:
+            assert (await ds_client.get(f"{table}/{row_path}.json")).status_code == 200
 
-    ds = Datasette(
-        memory=True,
-        config={"databases": {"data": {"tables": {"salaries": {"allow": False}}}}},
-    )
-    db = ds.add_memory_database("table_through_denied", name="data")
-    await db.execute_write("create table people (id integer primary key, name text)")
-    await db.execute_write(
-        "create table salaries (id integer primary key, "
-        "person_id integer references people(id), note text)"
-    )
-    await db.execute_write("insert into people values (1, 'alice'), (2, 'bob')")
-    await db.execute_write("insert into salaries values (1, 1, 'TOPSECRET-A')")
-    await ds.invoke_startup()
 
-    # Sanity: anonymous cannot read salaries directly
-    assert (await ds.client.get("/data/salaries.json")).status_code == 403
-
-    response = await ds.client.get(
-        "/data/people.json?_shape=array"
-        '&_through={"table":"salaries","column":"note","value":"TOPSECRET-A"}'
-    )
-    assert response.status_code == 403, response.text
+@pytest.mark.asyncio
+async def test_row_paths_extra_null_primary_key(tmp_path):
+    # SQLite allows a null primary key in a rowid table with a text key.
+    # Such a row has no row page, so no path, as in the insert API
+    db_path = str(tmp_path / "data.db")
+    conn = sqlite3.connect(db_path)
+    conn.execute("create table t (k text primary key, name text)")
+    conn.execute("insert into t values ('a', 'one'), (null, 'two')")
+    conn.commit()
+    conn.close()
+    ds = Datasette([db_path])
+    try:
+        data = (await ds.client.get("/data/t.json?_extra=row_paths&_sort=name")).json()
+        assert [row["k"] for row in data["rows"]] == ["a", None]
+        assert data["row_paths"] == ["a", None]
+    finally:
+        ds.close()

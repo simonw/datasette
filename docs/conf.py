@@ -128,7 +128,6 @@ html_favicon = "_static/datasette-favicon.png"
 html_css_files = [
     "css/custom.css",
 ]
-html_js_files = ["js/custom.js"]
 
 # -- Options for HTMLHelp output ------------------------------------------
 
@@ -190,3 +189,46 @@ texinfo_documents = [
         "Miscellaneous",
     ),
 ]
+
+
+# -- Linkable JSON extras and template context variables -------------------
+#
+# The generated lists in json_api.rst and template_context.rst use these
+# directives so that each entry gets an anchor and a permalink, e.g.
+# json_api.html#json-extra-table.sorted_facet_results
+#
+# The directive argument is "<scope>.<name>", optionally followed by a type:
+#
+#     .. json-extra:: table.sorted_facet_results
+#     .. template-var:: table.sorted_facet_results list
+#
+# Only <name> (and the type) are displayed. The scope keeps the anchors
+# unique, since the same name can appear in several scopes. Link to one
+# with :json-extra:`table.sorted_facet_results` or
+# :template-var:`table.sorted_facet_results`.
+
+
+def _parse_scoped_name(env, sig, signode):
+    from sphinx import addnodes
+
+    target, _, type_name = sig.strip().partition(" ")
+    name = target.split(".", 1)[-1]
+    signode += addnodes.desc_name(name, name)
+    if type_name:
+        signode += addnodes.desc_annotation(f": {type_name}", f": {type_name}")
+    return target
+
+
+def setup(app):
+    app.add_object_type(
+        "json-extra",
+        "json-extra",
+        objname="JSON extra",
+        parse_node=_parse_scoped_name,
+    )
+    app.add_object_type(
+        "template-var",
+        "template-var",
+        objname="template context variable",
+        parse_node=_parse_scoped_name,
+    )

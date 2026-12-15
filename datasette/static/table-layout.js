@@ -269,7 +269,12 @@
     const tall = trs
       .flatMap((tr) => [...tr.cells])
       .filter(
-        (td) => !td.querySelector(":scope > .long-value") && mightBeTall(td),
+        (td) =>
+          // Relationship cells are a short, capped list of links: never
+          // clamp them
+          !td.classList.contains("relationship-col") &&
+          !td.querySelector(":scope > .long-value") &&
+          mightBeTall(td),
       )
       .filter((td) => {
         range.selectNodeContents(td);

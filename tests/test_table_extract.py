@@ -73,6 +73,39 @@ async def _extract(
     )
 
 
+@pytest.mark.parametrize("error", [RuntimeError, ValueError, sqlite3.ProgrammingError])
+async def test_extract_unexpected_error_rolls_back(ds_extract, monkeypatch, error):
+    from datasette.views import table_extract
+
+    before = list(_db(ds_extract).conn.iterdump())
+    schema = table_extract._table_schema_from_conn
+
+    def broken_schema(conn, table_name):
+        if table_name == "people":
+            # The new table has been populated, but the transaction is still open.
+            assert conn.execute("select count(*) from people").fetchone()[0] == 2
+            raise error("broken schema lookup")
+        return schema(conn, table_name)
+
+    monkeypatch.setattr(table_extract, "_table_schema_from_conn", broken_schema)
+    response = await _extract(ds_extract, {"columns": ["caretaker"], "table": "people"})
+    assert response.status_code == 500
+    assert "broken schema lookup" in response.text
+    assert list(_db(ds_extract).conn.iterdump()) == before
+    assert not getattr(ds_extract, "_tracked_events", [])
+
+
+async def test_extract_cannot_drop_indexed_column(ds_extract):
+    db = _db(ds_extract)
+    db.execute("create index by_caretaker on trees(caretaker)")
+    db.conn.commit()
+    before = list(db.conn.iterdump())
+    response = await _extract(ds_extract, {"columns": ["caretaker"]})
+    assert response.status_code == 400
+    assert "by_caretaker" in response.json()["errors"][0]
+    assert list(db.conn.iterdump()) == before
+
+
 async def test_extract_single_column_uses_sqlite_utils_defaults(ds_extract):
     response = await _extract(ds_extract, {"columns": ["caretaker"]})
     assert response.status_code == 200, response.text
@@ -578,6 +611,21 @@ async def test_extract_warns_if_saving_label_fails(ds_extract, monkeypatch):
             {"columns": ["caretaker"], "table": "a_view"},
             "table",
             "a_view already exists and is not a table",
+        ),
+        (
+            {"columns": ["caretaker"], "table": "bad\x00name"},
+            "table",
+            "Invalid table name",
+        ),
+        (
+            {"columns": ["caretaker"], "fk_column": "bad\x00name"},
+            "fk_column",
+            "Column names cannot contain null characters",
+        ),
+        (
+            {"columns": ["caretaker"], "rename": {"caretaker": "bad\x00name"}},
+            "rename",
+            "Column names cannot contain null characters",
         ),
         (
             {"columns": ["caretaker"], "table": "sqlite_things"},

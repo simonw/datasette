@@ -10,6 +10,7 @@ from datasette.permissions import (
     _permission_check_cache,
 )
 from datasette.resources import DatabaseResource, TableResource
+from datasette.utils.asgi import NotFound
 
 
 async def test_decision_and_boolean_compatibility():
@@ -99,7 +100,7 @@ async def test_cached_decisions_have_independent_usage_and_transitive_prerequisi
         _permission_check_cache.reset(token)
 
 
-async def test_request_hook_isolation_and_success():
+async def test_request_hook_isolates_checks_and_status_by_request():
     ds = Datasette()
     observed = {}
 
@@ -125,30 +126,41 @@ async def test_request_hook_isolation_and_success():
             return [("^/observe$", view)]
 
         @hookimpl
-        async def request_permission_checks(self, datasette, request, checks):
+        async def request_permission_checks(
+            self, datasette, request, checks, status_code
+        ):
             assert datasette is ds
-            assert all(c.actor == request.actor and c.result for c in checks)
+            assert all(c.actor == request.actor for c in checks)
             observed.setdefault(request.actor["id"], []).append(
-                [(c.action, c.child, c.used) for c in checks]
+                (status_code, [(c.action, c.child, c.result, c.used) for c in checks])
             )
 
     plugin = Observer()
     ds.pm.register(plugin, name="permission-observer")
     try:
         await ds.invoke_startup()
-        actors = ["one", "two"]
+        statuses = {"one": 200, "two": 302, "three": 400, "four": 503}
         responses = await asyncio.gather(
-            *(ds.client.get("/observe", actor={"id": a}) for a in actors)
+            *(
+                ds.client.get(f"/observe?status={status}", actor={"id": actor})
+                for actor, status in statuses.items()
+            )
         )
-        assert all(r.status_code == 200 for r in responses)
+        assert [r.status_code for r in responses] == list(statuses.values())
         assert observed == {
-            a: [[("view-database", None, False), ("view-table", a, True)]]
-            for a in actors
+            actor: [
+                (
+                    status,
+                    [
+                        ("view-database", None, True, False),
+                        ("delete-row", actor, False, False),
+                        ("view-table", actor, True, True),
+                    ],
+                )
+            ]
+            for actor, status in statuses.items()
         }
         observed.clear()
-        assert (
-            await ds.client.get("/observe?status=400", actor={"id": "bad"})
-        ).status_code == 400
         assert (
             await ds.client.get(
                 "/observe", actor={"id": "skip"}, skip_permission_checks=True
@@ -157,6 +169,99 @@ async def test_request_hook_isolation_and_success():
         assert not observed
     finally:
         ds.pm.unregister(plugin)
+
+
+@pytest.mark.parametrize(
+    "case, expected_status, expected_checks",
+    (
+        ("denied", 403, [("permissions-debug", False, False)]),
+        ("missing", 404, [("view-instance", True, True)]),
+        ("unmatched", 410, [("view-instance", True, False)]),
+        ("error", 500, [("view-instance", True, True)]),
+        ("no-checks", 400, []),
+    ),
+)
+async def test_request_hook_error_responses(
+    bare_ds, case, expected_status, expected_checks
+):
+    observed = []
+
+    async def view(request):
+        if case == "no-checks":
+            return Response.text("bad input", status=400)
+        if case == "denied":
+            await bare_ds.ensure_permission(
+                action="permissions-debug", actor=request.actor
+            )
+        await bare_ds.ensure_permission(action="view-instance", actor=request.actor)
+        if case == "missing":
+            raise NotFound("missing")
+        raise RuntimeError("unexpected error")
+
+    class Observer:
+        @hookimpl
+        def register_routes(self):
+            return [(r"^/observe-error\.json$", view)]
+
+        @hookimpl
+        async def handle_exception(self, request, exception):
+            if case == "unmatched" and isinstance(exception, NotFound):
+                # Only the error handler makes a check. Report its actual status.
+                await bare_ds.allowed_check(action="view-instance", actor=request.actor)
+                return Response.text("gone", status=410)
+
+        @hookimpl
+        def request_permission_checks(self, checks, status_code):
+            observed.append(
+                (status_code, [(c.action, c.result, c.used) for c in checks])
+            )
+
+    plugin = Observer()
+    bare_ds.pm.register(plugin)
+    try:
+        url = "/gone.json" if case == "unmatched" else "/observe-error.json"
+        response = await bare_ds.client.get(url)
+        assert response.status_code == expected_status
+        assert observed == (
+            [(expected_status, expected_checks)] if expected_checks else []
+        )
+    finally:
+        bare_ds.pm.unregister(plugin)
+
+
+async def test_request_hook_waits_for_complete_stream(bare_ds):
+    observed = []
+
+    async def view(request):
+        async def body():
+            yield "first"
+            await bare_ds.allowed(action="view-instance", actor=request.actor)
+            if request.args.get("fail"):
+                raise ValueError("stream failed")
+            yield "last"
+
+        return Response.stream(body(), status=206)
+
+    class Observer:
+        @hookimpl
+        def register_routes(self):
+            return [(r"^/observe-stream$", view)]
+
+        @hookimpl
+        def request_permission_checks(self, checks, status_code):
+            observed.append((status_code, [c.action for c in checks]))
+
+    plugin = Observer()
+    bare_ds.pm.register(plugin)
+    try:
+        with pytest.raises(ValueError, match="stream failed"):
+            await bare_ds.client.get("/observe-stream?fail=1")
+        assert not observed
+        response = await bare_ds.client.get("/observe-stream")
+        assert response.text == "firstlast"
+        assert observed == [(206, ["view-instance"])]
+    finally:
+        bare_ds.pm.unregister(plugin)
 
 
 async def test_failing_async_observer_does_not_skip_other_observers(bare_ds, caplog):

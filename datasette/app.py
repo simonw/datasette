@@ -2477,7 +2477,7 @@ ORDER BY allowed.parent, allowed.child
             )
             self._permission_checks.append(check)
             checks[name] = check
-            if recording and not skip and check.result:
+            if recording and not skip:
                 ds, request_actor, collected = recording
                 if ds is self and actor == request_actor:
                     collected.append(check)
@@ -3667,9 +3667,10 @@ class DatasetteRouter:
         is_static = view is favicon or getattr(view, "_datasette_static", False)
         original_send = send
         response_status = None
+        response_complete = False
 
         async def send(message):
-            nonlocal response_status
+            nonlocal response_status, response_complete
             if message["type"] == "http.response.start":
                 response_status = message["status"]
             if message["type"] == "http.response.start" and not (
@@ -3714,6 +3715,8 @@ class DatasetteRouter:
                 headers.append((b"vary", b", ".join(vary)))
                 message = dict(message, headers=headers)
             await original_send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body"):
+                response_complete = True
 
         # Populate request_messages if ds_messages cookie is present
         try:
@@ -3756,26 +3759,6 @@ class DatasetteRouter:
         scope = dict(scope, **scope_modifications)
         request.scope = scope
 
-        if match is None:
-            return await self.handle_404(request, send)
-
-        # Now the route is known, add it to the request span
-        span = request_span(scope)
-        if span is not None:
-            route = match.re.pattern
-            span.set_attribute(HTTP_ROUTE, route)
-            span.update_name(f"{clamp_http_method(request.method)} {route}")
-
-        new_scope = dict(scope, url_route={"kwargs": match.groupdict()})
-        request.scope = new_scope
-        response_started = False
-
-        async def tracking_send(message):
-            nonlocal response_started
-            if message["type"] == "http.response.start":
-                response_started = True
-            await send(message)
-
         checks = []
         recording = (
             (self.ds, request.actor, checks)
@@ -3784,50 +3767,64 @@ class DatasetteRouter:
         )
         recording_token = _request_permission_checks.set(recording)
         try:
-            response = await view(request, send)
-            if response:
-                self.ds._write_messages_to_response(request, response)
-                await response.asgi_send(tracking_send)
-        except Exception as exception:
-            # This IS the top-level error handler - it must catch everything
-            if response_started:
-                # A streaming response failed part way through. It is too
-                # late to send an error page, so re-raise and let the server
-                # drop the connection: the client then sees a failed
-                # response, not a truncated one that looks complete.
-                raise
-            if isinstance(exception, NotFound):
-                return await self.handle_404(request, send, exception)
-            if isinstance(exception, Forbidden):
-                # Try the forbidden() plugin hook
-                for custom_response in pm.hook.forbidden(
-                    datasette=self.ds, request=request, message=exception.args[0]
-                ):
-                    custom_response = await await_me_maybe(custom_response)
-                    assert (
-                        custom_response
-                    ), "Default forbidden() hook should have been called"
-                    return await custom_response.asgi_send(send)
-            return await self.handle_exception(request, send, exception)
+            if match is None:
+                return await self.handle_404(request, send)
+
+            # Now the route is known, add it to the request span
+            span = request_span(scope)
+            if span is not None:
+                route = match.re.pattern
+                span.set_attribute(HTTP_ROUTE, route)
+                span.update_name(f"{clamp_http_method(request.method)} {route}")
+
+            request.scope = dict(scope, url_route={"kwargs": match.groupdict()})
+            try:
+                response = await view(request, send)
+                if response:
+                    self.ds._write_messages_to_response(request, response)
+                    await response.asgi_send(send)
+            except Exception as exception:
+                # Once a response has started, let the server drop the
+                # connection rather than sending a second response.
+                if response_status is not None:
+                    raise
+                if isinstance(exception, NotFound):
+                    return await self.handle_404(request, send, exception)
+                if isinstance(exception, Forbidden):
+                    for custom_response in pm.hook.forbidden(
+                        datasette=self.ds, request=request, message=exception.args[0]
+                    ):
+                        custom_response = await await_me_maybe(custom_response)
+                        assert (
+                            custom_response
+                        ), "Default forbidden() hook should have been called"
+                        return await custom_response.asgi_send(send)
+                return await self.handle_exception(request, send, exception)
         finally:
             _request_permission_checks.reset(recording_token)
+            # Error handlers can send their own responses. A failed stream
+            # can have a status code without ever sending the final chunk.
+            if checks and response_complete and response_status is not None:
+                await self._notify_permission_checks(request, checks, response_status)
 
-        # Include decisions made while streaming, and never try to replace
-        # a response that has already been sent if an observer fails.
-        if checks and response_status is not None and 200 <= response_status < 400:
+    async def _notify_permission_checks(self, request, checks, status_code):
+        # The response has already been sent. Log observer failures and
+        # continue awaiting the other observers.
+        try:
+            results = pm.hook.request_permission_checks(
+                datasette=self.ds,
+                request=request,
+                checks=tuple(checks),
+                status_code=status_code,
+            )
+        except Exception:
+            logger.exception("Error in request_permission_checks hook")
+            return
+        for result in results:
             try:
-                results = pm.hook.request_permission_checks(
-                    datasette=self.ds, request=request, checks=tuple(checks)
-                )
+                await await_me_maybe(result)
             except Exception:
                 logger.exception("Error in request_permission_checks hook")
-                return
-            # Await every observer even if an earlier one failed.
-            for result in results:
-                try:
-                    await await_me_maybe(result)
-                except Exception:
-                    logger.exception("Error in request_permission_checks hook")
 
     async def handle_401(self, request, send, exception):
         # A presented bearer token was recognized by a handler but rejected.

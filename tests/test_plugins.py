@@ -52,7 +52,7 @@ def test_hook_jump_items_sql():
 
 
 def test_hook_request_permission_checks():
-    # Request isolation and successful responses are tested in test_permission_decisions.py.
+    # Request isolation, errors and streaming are tested in test_permission_decisions.py.
     assert "request_permission_checks" in dir(pm.hook)
 
 

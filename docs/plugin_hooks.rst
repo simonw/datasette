@@ -1762,12 +1762,16 @@ adds the exception for trusted users.
 
 .. _plugin_hook_request_permission_checks:
 
-request_permission_checks(datasette, request, checks)
------------------------------------------------------
+request_permission_checks(datasette, request, checks, status_code)
+------------------------------------------------------------------
 
-Datasette calls this hook once per request, after sending a 2xx or 3xx response, if any individual or batched permission checks succeeded for the request's actor. The hook can observe those checks but cannot change the authorization decision.
+Datasette calls this hook once after sending the complete response if it made any individual or batched permission checks for the request's actor. This includes requests where every check was denied. The hook can return an awaitable and cannot change the authorization decision or the response.
 
-``checks`` is a tuple of ``PermissionCheck`` objects. Each has ``action``, ``parent``, ``child``, ``actor``, ``when``, ``result`` and ``used`` attributes. A plugin can return an awaitable. For example, to collect distinct permissions used during a request:
+``status_code`` is the integer HTTP status sent to the client, including redirects and errors. For streamed responses, the hook runs after the last chunk and includes checks made while streaming. If the stream fails before completion, the hook does not run.
+
+``checks`` is a tuple of ``PermissionCheck`` objects. Each has ``action``, ``parent``, ``child``, ``actor``, ``when``, ``result`` and ``used`` attributes. A denied check has ``result=False`` and ``used=False``. A grant has ``result=True`` even if the request later returns an error.
+
+For example, this plugin reports denied checks for any response status.
 
 .. code-block:: python
 
@@ -1775,15 +1779,12 @@ Datasette calls this hook once per request, after sending a 2xx or 3xx response,
 
 
     @hookimpl
-    def request_permission_checks(datasette, request, checks):
-        used = {
-            (check.action, check.parent, check.child)
-            for check in checks
-            if check.used
-        }
-        print("Used", used)
+    def request_permission_checks(checks, status_code):
+        for check in checks:
+            if not check.result:
+                print(status_code, "Denied", check.action)
 
-Checks can repeat, including cache hits. :ref:`datasette_allowed_check` and :ref:`datasette_allowed_check_many` distinguish checking access from using it. The existing ``allowed()``, ``allowed_many()`` and ``ensure_permission()`` methods count successful decisions as used, so this data can include permissions that only affected the UI. Prerequisites are included. Denied and skipped checks, checks for other actors and the results of bulk resource listings are excluded.
+Checks can repeat, including cache hits. :ref:`datasette_allowed_check` and :ref:`datasette_allowed_check_many` distinguish checking access from using it. The existing ``allowed()``, ``allowed_many()`` and ``ensure_permission()`` methods count successful decisions as used, so this data can include permissions that only affected the UI. Prerequisites are included. Skipped checks, checks for other actors and the results of bulk resource listings are excluded.
 
 .. _plugin_hook_register_magic_parameters:
 

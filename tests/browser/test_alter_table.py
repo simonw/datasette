@@ -1,7 +1,11 @@
 import time
+from contextlib import closing
+from urllib.parse import unquote
 
 import httpx2
 import pytest
+
+from datasette.utils.sqlite import sqlite3
 
 
 @pytest.mark.playwright
@@ -299,6 +303,70 @@ def test_create_table_columns_reordered_with_drag_handles(page, datasette_server
     expect(dialog.locator(".drag-reorder-ghost")).to_be_visible()
     page.mouse.up()
     assert column_names() == ["id", "title", "body"]
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize(
+    "before,after",
+    [
+        ("_facet=project_id&_facet=name&id=1", "_facet=project&_facet=name&id=1"),
+        (
+            "_facet=PROJECT_ID&project_id=1&_sort_desc=project_id",
+            "_facet=project&project=1&_sort_desc=project",
+        ),
+        (
+            '_facet={"column":"project_id"}&project_id__exact=1',
+            '_facet={"column":"project"}&project__exact=1',
+        ),
+    ],
+)
+def test_alter_table_rename_faceted_foreign_key(
+    page, datasette_server, tmp_path, before, after
+):
+    with closing(sqlite3.connect(tmp_path / "data.db")) as conn:
+        conn.executescript("""
+            alter table drop_demo add column project_id integer references projects(id);
+            update drop_demo set project_id = 1;
+        """)
+    table_url = f"{datasette_server}data/drop_demo"
+    assert page.goto(table_url + "?" + before).status == 200
+    page.locator("details.actions-menu-links summary").click()
+    page.locator('button[data-table-action="alter-table"]').click()
+    dialog = page.locator("#table-alter-dialog")
+    dialog.locator(".table-alter-column-name").last.fill("project")
+    dialog.locator(".table-alter-drag-handle").last.press("ArrowUp")
+    save = dialog.locator(".table-alter-save")
+    save.click()
+    dialog.locator(".table-alter-review").wait_for()
+    with page.expect_navigation() as navigation:
+        save.click()
+    assert navigation.value.status == 200
+    assert unquote(page.url) == table_url + "?" + after
+    with closing(sqlite3.connect(tmp_path / "data.db")) as conn:
+        assert [r[1] for r in conn.execute("pragma table_info(drop_demo)")] == [
+            "id",
+            "project",
+            "name",
+        ]
+        fk = conn.execute("pragma foreign_key_list(drop_demo)").fetchone()
+        assert fk[2:5] == ("projects", "project", "id")
+
+
+@pytest.mark.playwright
+def test_alter_table_drop_faceted_column(page, datasette_server):
+    url = f"{datasette_server}data/projects"
+    page.goto(url + "?_facet=score&score__gte=0&_facet=title&_facet_size=5")
+    page.locator("details.actions-menu-links summary").click()
+    page.locator('button[data-table-action="alter-table"]').click()
+    dialog = page.locator("#table-alter-dialog")
+    dialog.locator(".table-alter-remove-column").last.click()
+    save = dialog.locator(".table-alter-save")
+    save.click()
+    dialog.locator(".table-alter-review").wait_for()
+    with page.expect_navigation() as navigation:
+        save.click()
+    assert navigation.value.status == 200
+    assert page.url == url + "?_facet=title&_facet_size=5"
 
 
 @pytest.mark.playwright

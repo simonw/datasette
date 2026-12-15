@@ -4590,6 +4590,86 @@ function tableAlterSetColumnTypeUrl(tableUrl) {
   return url.toString();
 }
 
+function tableAlterPageUrl(result) {
+  var url = new URL(location.href);
+  // Show all columns, including any that were just added.
+  url.searchParams.delete("_col");
+  url.searchParams.delete("_nocol");
+
+  // SQLite column names are case-insensitive for ASCII letters.
+  function columnKey(name) {
+    return name.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  }
+  var changes = new Map();
+  var operations = result.payload ? result.payload.operations : [];
+  operations.forEach(function ({ op, args }) {
+    if (op === "rename_column" || op === "drop_column") {
+      changes.set(
+        columnKey(args.name),
+        op === "rename_column" ? args.to : null,
+      );
+    }
+  });
+  if (!changes.size) {
+    return url;
+  }
+
+  // Keep repeated parameters in order and apply each rename only once.
+  var params = new URLSearchParams();
+  url.searchParams.forEach(function (value, key) {
+    var facet = [
+      "_facet",
+      "_facet_column",
+      "_facet_date",
+      "_facet_array",
+    ].includes(key);
+    if (facet || ["_sort", "_sort_desc", "_label"].includes(key)) {
+      // A facet can also be a JSON object containing the column name.
+      var config = null;
+      if (facet && value.startsWith("{")) {
+        try {
+          config = JSON.parse(value);
+        } catch {
+          // Leave unrecognized values alone.
+        }
+      }
+      var field = config && (config.column ? "column" : "simple");
+      var column = config ? config[field] : value;
+      var renamed =
+        typeof column === "string" ? changes.get(columnKey(column)) : undefined;
+      if (renamed === null) {
+        return;
+      }
+      if (renamed !== undefined) {
+        if (config) {
+          config[field] = renamed;
+          value = JSON.stringify(config);
+        } else {
+          value = renamed;
+        }
+      }
+    } else if (!key.startsWith("_") || key.includes("__")) {
+      // A selected facet value is a filter, e.g. city=1 or tags__arraycontains=a.
+      var lookup = key.lastIndexOf("__");
+      var name = lookup === -1 ? key : key.slice(0, lookup);
+      var to = changes.get(columnKey(name));
+      if (to === null) {
+        return;
+      }
+      if (to !== undefined) {
+        var suffix = lookup === -1 ? "" : key.slice(lookup);
+        if (!suffix && (to.startsWith("_") || to.includes("__"))) {
+          suffix = "__exact";
+        }
+        key = to + suffix;
+      }
+    }
+    params.append(key, value);
+  });
+  url.search = params.toString();
+  return url;
+}
+
 function tableAlterResultRenamesTable(result) {
   return !!(
     result &&
@@ -4773,11 +4853,7 @@ async function applyTableAlterChanges(state, result) {
     if (tableAlterResultRenamesTable(result) && tableUrl) {
       window.location.href = tableUrl;
     } else {
-      // A URL that lists columns could name one that has just been renamed
-      // or dropped, which is an error, and would not show one just added
-      var url = new URL(location.href);
-      url.searchParams.delete("_col");
-      url.searchParams.delete("_nocol");
+      var url = tableAlterPageUrl(result);
       if (url.href !== location.href) {
         // Table pages can be cached for a few seconds (default_cache_ttl),
         // and a cached copy of that page would list the old columns

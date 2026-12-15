@@ -83,6 +83,18 @@ database column they are representing, for example:
         </tbody>
     </table>
 
+Custom favicon
+~~~~~~~~~~~~~~
+
+To change the icon shown in browser tabs, place a file named ``favicon.ico`` in
+your custom template directory (for example ``templates/favicon.ico``). A plugin
+can also provide this file in its template directory. Your custom directory is
+checked before plugins, just as it is for templates.
+
+The file can contain ICO, PNG, or GIF image data. Datasette serves it with the
+corresponding content type, or uses the built-in icon if no supported file is found.
+The icon is served from the Datasette instance and is cached by browsers for one hour.
+
 .. _customization_css:
 
 Writing custom CSS

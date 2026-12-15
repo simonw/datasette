@@ -1,15 +1,18 @@
+import base64
 import copy
 import hashlib
 import json
 import pathlib
 import re
 import sqlite3
+import struct
 import urllib.parse
 
 import pytest
 from bs4 import BeautifulSoup as Soup
 
 from datasette.app import Datasette
+from datasette.plugins import get_plugins
 from datasette.utils import allowed_pragmas
 from datasette.utils.sqlite import sqlite_version
 
@@ -141,6 +144,87 @@ async def test_favicon(ds_client):
     assert response.headers["cache-control"] == "max-age=3600, public"
     assert int(response.headers["content-length"]) > 100
     assert response.headers["content-type"] == "image/png"
+
+
+FAVICON_TEST_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgqP8PAAIBAX+15rfNAAAAAElFTkSuQmCC"
+)
+FAVICON_TEST_GIF = base64.b64decode(
+    "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+)
+
+
+@pytest.mark.parametrize("image_format", ["png", "gif", "ico"])
+async def test_custom_favicon(tmp_path, image_format):
+    image, content_type = {
+        "png": (FAVICON_TEST_PNG, "image/png"),
+        "gif": (FAVICON_TEST_GIF, "image/gif"),
+        "ico": (
+            struct.pack(
+                "<3H4B2H2I", 0, 1, 1, 1, 1, 0, 0, 1, 32, len(FAVICON_TEST_PNG), 22
+            )
+            + FAVICON_TEST_PNG,
+            "image/vnd.microsoft.icon",
+        ),
+    }[image_format]
+    (tmp_path / "favicon.ico").write_bytes(image)
+    ds = await make_ds(template_dir=str(tmp_path), settings={"base_url": "/prefix/"})
+    try:
+        response = await ds.client.get("/favicon.ico")
+        assert response.status_code == 200
+        assert response.content == image
+        assert response.headers["content-type"] == content_type
+        assert response.headers["cache-control"] == "max-age=3600, public"
+        page = await ds.client.get("/")
+        assert page.status_code == 200
+        icon = Soup(page.content, "html.parser").find("link", rel="icon")
+        assert icon["href"] == "/prefix/favicon.ico"
+    finally:
+        ds.close()
+
+
+async def test_favicon_template_directory_takes_priority_over_plugin(
+    tmp_path, monkeypatch
+):
+    plugin_directory = tmp_path / "plugin"
+    plugin_directory.mkdir()
+    (plugin_directory / "favicon.ico").write_bytes(FAVICON_TEST_GIF)
+    plugin = {
+        "name": "favicon-test",
+        "static_path": None,
+        "templates_path": str(plugin_directory),
+        "hooks": [],
+    }
+    monkeypatch.setattr("datasette.app.get_plugins", lambda: get_plugins() + [plugin])
+
+    custom_directory = tmp_path / "custom"
+    custom_directory.mkdir()
+    custom = custom_directory / "favicon.ico"
+    custom.write_bytes(FAVICON_TEST_PNG)
+    ds = await make_ds(template_dir=str(custom_directory))
+    try:
+        response = await ds.client.get("/favicon.ico")
+        assert response.content == FAVICON_TEST_PNG
+        assert response.headers["content-type"] == "image/png"
+        custom.unlink()
+        response = await ds.client.get("/favicon.ico")
+        assert response.content == FAVICON_TEST_GIF
+        assert response.headers["content-type"] == "image/gif"
+    finally:
+        ds.close()
+
+
+async def test_ignores_unsupported_custom_favicon(tmp_path, ds_client):
+    (tmp_path / "favicon.ico").write_bytes(b"not a supported image")
+    ds = await make_ds(template_dir=str(tmp_path))
+    try:
+        response = await ds.client.get("/favicon.ico")
+        default = await ds_client.get("/favicon.ico")
+        assert response.status_code == 200
+        assert response.content == default.content
+        assert response.headers["content-type"] == "image/png"
+    finally:
+        ds.close()
 
 
 async def test_static(ds_client):

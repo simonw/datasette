@@ -3937,6 +3937,168 @@ Errors for relationship operations use the :ref:`standard error format <json_api
 
 The request records a ``create-table`` :ref:`event <events>` for each table created and a ``drop-table`` event for each junction table dropped, as well as an ``alter-table`` event if the table's own schema changed.
 
+.. _TableExtractView:
+
+Extracting columns into another table
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+To move one or more columns of a table into another table, make a ``POST`` to ``/<database>/<table>/-/extract-columns``. You need :ref:`actions_view_table` and :ref:`actions_alter_table` on the source table and :ref:`actions_insert_row` on the destination. For a new destination you also need :ref:`actions_create_table` on the database. For an existing destination you need :ref:`actions_view_table` on that table.
+
+The **Extract columns** menu appears on writable tables if you can view and alter the table and have both ``create-table`` and ``insert-row`` on the database. The API checks ``insert-row`` against the specific destination name for both preview and confirmation, so a grant for just that name works through the API.
+
+Each distinct combination of values in those columns becomes one row of the other table. The columns are then removed from the original table and replaced by a single foreign key column which references the other table. Rows where every extracted column is ``null`` get a ``null`` foreign key.
+
+::
+
+    POST /<database>/<table>/-/extract-columns
+    Content-Type: application/json
+    Authorization: Bearer dstok_<rest-of-token>
+
+.. code-block:: json
+
+    {
+        "columns": ["common_name", "latin_name"],
+        "table": "species",
+        "fk_column": "species_id",
+        "rename": {
+            "common_name": "name"
+        },
+        "label_column": "name",
+        "confirm": true
+    }
+
+``columns`` is required. The other keys are optional:
+
+- ``table`` is the name of the table to extract the columns into. It defaults to the names of the columns joined by underscores. The table is created if it does not exist.
+- ``expected_table_exists`` can be set to the ``table_exists`` value from the preview. Set it to ``false`` to require a new table or ``true`` to require an existing table. If the destination no longer matches that choice, confirmation fails without changing either table.
+- ``fk_column`` names the foreign key column on the original table. It defaults to the name of the other table followed by ``_id``, or the original name of the chosen primary key column if you specify ``pk``.
+- ``pk`` picks one of the extracted columns as the primary key of a new table. Use its original name, before any renaming. Omit this option to generate an integer primary key called ``id``.
+- ``rename`` maps the names of extracted columns to the names they should have in the other table.
+- ``label_column`` chooses the :ref:`label column <table_configuration_label_column>` for the destination table. Use the column name after any renaming. In the example above, links from the original table display the value of ``name``. The actor needs :ref:`actions_set_label_column` on the destination, even when creating it. Omit this option or pass ``null`` to leave the label unchanged. The picker offers individual columns other than the primary key. To set a template, use the :ref:`label column API <TableSetLabelColumnView>` after extraction.
+
+The original table's own primary key columns cannot be extracted. Extraction rebuilds the original table. If it has triggers or generated columns, the preview reports a problem and the operation is refused to avoid losing them.
+
+On confirmation, Datasette refuses to remove columns referenced by a foreign key and rolls back the extraction if a previously working view would stop working.
+
+If you extract into an existing table, its insert triggers run as usual. Any changes they make to the source rows happen before Datasette verifies the extraction.
+
+Before replacing the source table, Datasette checks that joining the rebuilt table to the destination reconstructs every source row, including the SQLite storage type of each value. If a destination constraint prevents a match, two spellings collapse into one, or any other value changes during the rebuild, the request returns a ``400`` error and the entire extraction rolls back. This check requires an accessible SQLite rowid, so ``WITHOUT ROWID`` tables cannot be extracted from.
+
+For example, this keeps the existing ``user_id`` values in the original table and turns them into foreign keys to ``users.user_id``. Links to users display their logins.
+
+.. code-block:: json
+
+    {
+        "columns": ["user_id", "user_login", "user_name"],
+        "table": "users",
+        "pk": "user_id",
+        "label_column": "user_login",
+        "confirm": true
+    }
+
+Repeated identical combinations produce one user. If the same ``user_id`` has different logins or names, or a row has a login or name but a null ``user_id``, the confirmed extraction returns a ``400`` error and leaves both the data and schema unchanged. This check runs at confirmation even if the preview succeeded. Rows with all three values null keep a null foreign key. When you specify ``pk``, the preview and successful response include ``extracted_pk``, the name of the primary key in the new table after any renaming.
+
+If ``table`` already exists the values are matched against its rows, and a row is added for each combination of values it does not have yet. That table must have a single primary key called ``id``, and columns with the same names and types as the extracted columns - use ``rename`` if they are called something different.
+
+Those columns of the existing table must have a unique index or ``UNIQUE`` constraint covering exactly them, so that each value can only match one row. Extracting never adds an index to a table that exists already: a table without one is refused, with an error saying which columns need it. A table created by an earlier extract has that index.
+
+Extracting several columns into the same table, one request at a time, turns each of them into a foreign key to one shared table. This extracts both ``caretaker`` and ``planted_by`` into a ``people`` table with a ``name`` column:
+
+.. code-block:: json
+
+    {
+        "columns": ["caretaker"],
+        "table": "people",
+        "fk_column": "caretaker_id",
+        "rename": {"caretaker": "name"},
+        "confirm": true
+    }
+
+.. code-block:: json
+
+    {
+        "columns": ["planted_by"],
+        "table": "people",
+        "fk_column": "planted_by_id",
+        "rename": {"planted_by": "name"},
+        "confirm": true
+    }
+
+A confirmed request that succeeds returns this:
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "database": "data",
+        "table": "trees",
+        "table_url": "http://localhost/data/trees",
+        "table_api_url": "http://localhost/data/trees.json",
+        "schema": "CREATE TABLE ...",
+        "before_schema": "CREATE TABLE ...",
+        "fk_column": "species_id",
+        "extracted_table": "species",
+        "extracted_table_created": true,
+        "label_column": "name",
+        "extracted_table_url": "http://localhost/data/species",
+        "extracted_table_api_url": "http://localhost/data/species.json",
+        "extracted_schema": "CREATE TABLE ...",
+        "extracted_rows": 12,
+        "extracted_rows_added": 12
+    }
+
+``extracted_rows`` is the number of rows in the other table, and ``extracted_rows_added`` is how many of those this request added.
+
+If you chose a label, ``label_column`` gives the saved column name. Datasette saves labels in its internal database after the extraction commits. If saving the label fails, the extraction still succeeds and the response includes ``label_column_warning``. You can then set the label on the destination table without repeating the extraction.
+
+Nothing is changed unless the request includes ``"confirm": true``. Without it the response describes what the request would do, with a status of ``200``:
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "message": "Pass \"confirm\": true to confirm",
+        "can_extract": true,
+        "can_set_label_column": true,
+        "problems": [],
+        "table": "species",
+        "table_exists": false,
+        "fk_column": "species_id",
+        "row_count": 1204,
+        "distinct_count": 12,
+        "new_row_count": 12,
+        "null_row_count": 38
+    }
+
+That response includes the ``table`` and ``fk_column`` names that would be used, whether that table exists already as ``table_exists``, the ``columns`` being extracted, the ``target_columns`` of the other table and ``source_columns`` of the original table as they would end up, a ``row_count`` for the original table, the ``distinct_count`` of different values, the ``new_row_count`` of rows that would be added to the other table, the ``null_row_count`` of rows that would get a ``null`` foreign key and ``sample_rows`` showing the most common values and whether each one ``exists`` in the other table already. Any of those counts can be ``null`` if the table is too large to count quickly.
+
+The preview includes ``can_set_label_column`` for the requested destination. It also has a ``can_extract`` boolean and a list of ``problems`` that would stop the extract from working, each with a ``field`` (``columns``, ``table``, ``pk``, ``fk_column``, ``label_column`` or ``rename``) and a ``message``. The same problems are returned as a ``400`` error if the request is confirmed.
+
+``confirm`` must be the JSON boolean ``true``. ``"confirm": false`` is the same as leaving it out. Any other value, such as ``"true"`` or ``1``, is a ``400`` error, ``confirm must be true or false``, and nothing is changed.
+
+A ``GET`` to the same URL lists the existing tables that the actor could extract columns into. Each has its ``columns`` and the ``unique_keys`` that values could be matched against, as lists of column names. ``column_kinds`` gives the kind of value each column of this table holds, for comparing with the ``kind`` of those columns, and ``can_create_table`` shows whether the actor has both ``create-table`` and ``insert-row`` on the database.
+
+.. code-block:: json
+
+    {
+        "ok": true,
+        "can_create_table": true,
+        "column_kinds": {
+            "id": "int",
+            "address": "str",
+            "caretaker": "str"
+        },
+        "tables": [
+            {
+                "name": "people",
+                "columns": [
+                    {"name": "name", "type": "TEXT", "kind": "str"}
+                ],
+                "unique_keys": [["name"]]
+            }
+        ]
+    }
+
 .. _TableSetColumnTypeView:
 
 Setting a column type

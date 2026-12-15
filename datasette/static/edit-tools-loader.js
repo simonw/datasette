@@ -73,6 +73,14 @@
       },
     },
     {
+      selector: 'button[data-table-action="extract-columns"]',
+      open: "openExtractColumnsDialog",
+      files: ["extract"],
+      enabled: function () {
+        return !!tablePageData().extractColumns;
+      },
+    },
+    {
       selector: 'button[data-table-action="insert-row"]',
       open: "openRowInsertDialog",
       files: ["rows", "links"],
@@ -521,6 +529,25 @@
     }
     document.addEventListener("pointerover", preload);
     document.addEventListener("focusin", preload);
+
+    // For code that opens a dialog from something other than one of the
+    // buttons in ACTIONS, such as an item in a column's menu. name is the
+    // action's open function, which is passed options as its third
+    // argument. Returns false if the action is not available
+    window.datasetteEditToolsLoader = {
+      open: function (name, button, options) {
+        var action = actions.find(function (candidate) {
+          return candidate.open === name;
+        });
+        if (!action) {
+          return false;
+        }
+        openDialog(action, button, function (tools, button) {
+          return tools[action.open](button, manager, options);
+        });
+        return true;
+      },
+    };
 
     document.addEventListener("click", function (ev) {
       var match = matchAction(ev.target, actions);

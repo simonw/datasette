@@ -83,6 +83,7 @@ from .table_create_alter import (
     default_expression_options,
     m2m_table_search_path,
 )
+from .table_extract import can_create_extracted_table
 from .table_extras import (
     TABLE_EXTRA_BUNDLES,
     TableExtraContext,
@@ -246,7 +247,7 @@ class TableContext(Context):
     )
     table_page_data: dict = field(
         metadata={
-            "help": "JSON data used by JavaScript on the table page. Includes ``database``, ``table`` and ``tableUrl``, plus optional ``foreignKeys`` mapping column names to autocomplete URLs, optional ``insertRow`` data, optional ``alterTable`` data and optional ``executeSql`` data with ``queryUrl`` and ``editorUrl`` keys, present if the current actor can execute custom SQL against this database. ``executeSql`` also has a ``columns`` list of every column in the table with its ``name`` and declared ``type``, and an optional ``filter`` key with the ``where`` clause, ``params`` and human readable ``description`` of the filters currently applied to the table."
+            "help": "JSON data used by JavaScript on the table page. Includes ``database``, ``table`` and ``tableUrl``, plus optional ``foreignKeys`` mapping column names to autocomplete URLs, optional ``insertRow`` data, optional ``alterTable`` data, optional ``extractColumns`` data and optional ``executeSql`` data with ``queryUrl`` and ``editorUrl`` keys, present if the current actor can execute custom SQL against this database. ``executeSql`` also has a ``columns`` list of every column in the table with its ``name`` and declared ``type``, and an optional ``filter`` key with the ``where`` clause, ``params`` and human readable ``description`` of the filters currently applied to the table."
         }
     )
     table_insert_ui: dict = field(
@@ -518,6 +519,22 @@ async def _table_page_data(
         data["insertRow"] = table_insert_ui
     if table_alter_ui:
         data["alterTable"] = table_alter_ui
+    if table_alter_ui and await can_create_extracted_table(
+        datasette, request.actor, database_name
+    ):
+        data["extractColumns"] = {
+            "path": f"{data['tableUrl']}/-/extract-columns",
+            "tableName": table_name,
+            "columns": [
+                {
+                    "name": column["name"],
+                    "type": column["sqlite_type"],
+                    "is_pk": column["is_pk"],
+                    "is_fk": bool(column["foreign_key"]),
+                }
+                for column in table_alter_ui["columns"]
+            ],
+        }
     if execute_sql_ui:
         data["executeSql"] = execute_sql_ui
     if not is_view:

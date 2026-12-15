@@ -572,6 +572,8 @@ async def test_api_explorer_table(ds_explorer):
         "Delete": ("POST", "/data/docs/<row-pks>/-/delete"),
         "Alter": ("POST", "/data/docs/-/alter"),
         "Foreign key suggestions": ("GET", "/data/docs/-/foreign-key-suggestions"),
+        "Extraction targets": ("GET", "/data/docs/-/extract-columns"),
+        "Extract columns": ("POST", "/data/docs/-/extract-columns"),
         "Set column type": ("POST", "/data/docs/-/set-column-type"),
         "Set label column": ("POST", "/data/docs/-/set-label-column"),
         "Drop": ("POST", "/data/docs/-/drop"),
@@ -582,6 +584,12 @@ async def test_api_explorer_table(ds_explorer):
     # The values the first row already has
     assert endpoints["Update"]["json"] == {"update": {"title": "Two", "body": None}}
     assert endpoints["Drop"]["json"] == {"confirm": False}
+    assert endpoints["Extract columns"]["json"] == {
+        "columns": ["title"],
+        "table": "new_lookup",
+        "expected_table_exists": False,
+        "confirm": False,
+    }
     assert endpoints["Insert"]["docs"] == "json_api.html#tableinsertview"
 
     # Every GET example works, and so do the POST examples that change nothing
@@ -589,13 +597,16 @@ async def test_api_explorer_table(ds_explorer):
         if endpoint["method"] == "GET":
             response = await client.get(endpoint["path"], actor={"id": "root"})
             assert response.status_code == 200, endpoint["path"]
-    for title in ("Count", "Update"):
+    for title in ("Count", "Update", "Extract columns"):
         response = await client.post(
             endpoints[title]["path"],
             json=endpoints[title]["json"],
             actor={"id": "root"},
         )
         assert response.status_code == 200, title
+        if title == "Extract columns":
+            assert response.json()["can_extract"] is True
+            assert not await ds_explorer.get_database("data").table_exists("new_lookup")
     # Drop needs confirm to be true, and Delete needs a real row
     response = await client.post(
         endpoints["Drop"]["path"], json=endpoints["Drop"]["json"], actor={"id": "root"}
@@ -614,6 +625,8 @@ async def test_api_explorer_table(ds_explorer):
     assert list(anonymous) == list(endpoints)
     assert anonymous["Rows"]["allowed"] is True
     assert anonymous["Insert"]["allowed"] is False
+    assert anonymous["Extract columns"]["allowed"] is False
+    assert anonymous["Extraction targets"]["allowed"] is False
     html = (await client.get("/-/api?database=data&table=docs")).text
     assert "<code>insert-row</code>" in html
     # The note about reading rows links to the table page
@@ -628,6 +641,39 @@ async def test_api_explorer_table(ds_explorer):
     ).text
     assert '<span class="denied" hidden>, which is not allowed as root</span>' in html
     assert '<span class="denied">' not in html
+
+
+@pytest.mark.parametrize("insert_table", ["docs", "new_lookup"])
+async def test_api_explorer_extract_permissions(ds_explorer, insert_table):
+    from datasette.tokens import TokenRestrictions
+
+    restrictions = (
+        TokenRestrictions()
+        .allow_all("view-instance")
+        .allow_database("data", "view-database")
+        .allow_resource("data", "docs", "view-table")
+        .allow_resource("data", "docs", "alter-table")
+        .allow_database("data", "create-table")
+        .allow_resource("data", insert_table, "insert-row")
+    )
+    token = await ds_explorer.create_token(
+        "root", restrictions=restrictions, handler="signed"
+    )
+    response = await ds_explorer.client.get(
+        "/-/api.json?database=data&table=docs", headers=_headers(token)
+    )
+    endpoints = _explorer_endpoints(response.json())
+    extract = endpoints["Extract columns"]
+    assert extract["actions"] == [
+        "view-table",
+        "alter-table",
+        "create-table",
+        "insert-row",
+    ]
+    assert extract["action_tables"] == {"insert-row": extract["json"]["table"]}
+    assert extract["allowed"] is (insert_table == "new_lookup")
+    assert endpoints["Insert"]["allowed"] is (insert_table == "docs")
+    assert endpoints["Extraction targets"]["allowed"] is True
 
 
 @pytest.mark.parametrize(

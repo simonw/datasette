@@ -167,6 +167,8 @@ def write_playwright_database(db_path):
             city text
         );
         create table drop_demo (id integer primary key, name text);
+        create table logos (id integer primary key, name text unique);
+        insert into logos (name) values ('asset-other');
         insert into drop_demo (name) values ('one'), ('two');
         with recursive sequence(n) as (
             select 1 union all select n + 1 from sequence where n < 20

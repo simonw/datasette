@@ -46,6 +46,38 @@ async def test_facet_ignores_unrelated_prefixes(ds_client, query_string):
     assert facets["state"]["results"]
 
 
+@pytest.mark.parametrize(
+    "path",
+    (
+        "/fixtures/facetable?_facet=state&_facet=taxon_id",
+        "/fixtures/facetable.json?_facet=taxon_id",
+        "/fixtures/facetable.json?_facet_date=taxon_id",
+        "/fixtures/facetable.json?_facet_array=taxon_id",
+        '/fixtures/facetable.json?_facet={"column":"taxon_id"}',
+    ),
+)
+async def test_missing_facet_column(ds_client, path):
+    response = await ds_client.get(path)
+    assert response.status_code == 400
+    if ".json" in path:
+        assert response.json()["error"] == "Invalid facet column: taxon_id"
+    else:
+        assert "Invalid facet column: taxon_id" in response.text
+
+
+@pytest.mark.parametrize(
+    "path",
+    (
+        "/fixtures/no_primary_key.json?_facet=rowid",
+        "/fixtures/facetable.json?_nocol=state&_facet=STATE",
+    ),
+)
+async def test_facet_column_available_in_full_query(ds_client, path):
+    response = await ds_client.get(path)
+    assert response.status_code == 200
+    assert response.json()["facet_results"]["results"]
+
+
 # https://github.com/simonw/datasette/issues/3021
 @pytest.mark.parametrize(
     "query_string,where_sql",

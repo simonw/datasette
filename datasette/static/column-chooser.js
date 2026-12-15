@@ -107,7 +107,7 @@ class ColumnChooser extends HTMLElement {
    * @param {function(string[]): void} opts.onApply - Called with the selected columns in order when Apply is clicked.
    * @param {function(): void} [opts.onReset] - If given, a "Reset to default" button is shown, and this is called when it is clicked.
    */
-  open({
+  async open({
     columns,
     selected = [],
     relationships = [],
@@ -116,6 +116,8 @@ class ColumnChooser extends HTMLElement {
     onApply,
     onReset,
   }) {
+    if (!(await DatasetteModal.loadStyles("drag-reorder", "column-chooser")))
+      return;
     this._items = [...columns];
     this._checked = new Set(selected);
     this._labels = new Map(relationships.map((r) => [r.value, r]));

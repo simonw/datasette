@@ -1,0 +1,128 @@
+/* drag-reorder.js: lists reordered by dragging a handle */
+.drag-reorder-handle {
+    appearance: none;
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+    color: #a09c94;
+    cursor: grab;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    touch-action: none;
+    transition: color 0.15s;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+.drag-reorder-handle:hover,
+.drag-reorder-handle:focus-visible,
+.drag-reorder-ghost .drag-reorder-handle {
+    color: var(--accent, #1a56db);
+}
+
+.drag-reorder-handle:focus-visible {
+    outline: 3px solid #b3d4ff;
+    outline-offset: -3px;
+}
+
+.drag-reorder-handle:disabled {
+    color: #a09c94;
+    cursor: not-allowed;
+    opacity: 0.45;
+}
+
+.drag-reorder-handle svg {
+    display: block;
+    pointer-events: none;
+}
+
+/* The item being dragged leaves a gap: a copy of it follows the pointer */
+.drag-reorder-dragging {
+    opacity: 0;
+}
+
+.drag-reorder-active,
+.drag-reorder-active * {
+    cursor: grabbing !important;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+.drag-reorder-ghost {
+    position: fixed;
+    margin: 0;
+    pointer-events: none;
+    z-index: 9999;
+    background: white;
+    border-radius: 6px;
+    box-shadow:
+        0 8px 32px rgba(0, 0, 0, 0.18),
+        0 2px 8px rgba(0, 0, 0, 0.1);
+    opacity: 0.97;
+}
+
+.drag-reorder-ghost.drag-reorder-settling {
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+    opacity: 0;
+    transition:
+        left 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+        top 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow 0.15s,
+        opacity 0.1s 0.1s;
+}
+
+/* The line showing where the item will be dropped */
+.drag-reorder-indicator {
+    position: fixed;
+    height: 2px;
+    background: var(--accent, #1a56db);
+    border-radius: 99px;
+    pointer-events: none;
+    z-index: 9998;
+}
+
+/* Shown at the edge the list is scrolling towards */
+.drag-reorder-scroll-hint {
+    position: fixed;
+    width: 32px;
+    height: 32px;
+    margin-left: -16px;
+    border-radius: 50%;
+    background: var(--accent, #1a56db);
+    opacity: 0.18;
+    pointer-events: none;
+    z-index: 9998;
+    animation: drag-reorder-pulse 0.8s ease-in-out infinite;
+}
+
+.drag-reorder-indicator[hidden],
+.drag-reorder-scroll-hint[hidden] {
+    display: none;
+}
+
+@keyframes drag-reorder-pulse {
+    0%,
+    100% {
+        transform: scale(1);
+        opacity: 0.18;
+    }
+    50% {
+        transform: scale(1.5);
+        opacity: 0.07;
+    }
+}
+
+.drag-reorder-status {
+    border: 0;
+    clip: rect(0 0 0 0);
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    padding: 0;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+}

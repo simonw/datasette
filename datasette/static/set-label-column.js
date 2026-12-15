@@ -469,11 +469,12 @@
     updatePreview();
   }
 
-  function open() {
+  async function open() {
     var info = data();
     if (!info || !window.HTMLDialogElement) {
       return;
     }
+    if (!(await DatasetteModal.loadStyles("set-label-column"))) return;
     ensureDialog();
     state.error.hidden = true;
     state.defaultOption.detail.textContent = describeDefault();

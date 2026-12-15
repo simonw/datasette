@@ -1,0 +1,695 @@
+dialog.table-create-dialog {
+    width: min(980px, calc(100vw - 32px));
+    max-height: min(780px, calc(100vh - 32px));
+}
+
+:where(dialog).table-create-dialog .modal-title {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+}
+
+:where(dialog.table-create-dialog) .table-create-form {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+    flex-direction: column;
+}
+
+:where(dialog.table-create-dialog) .table-create-error {
+    border-left: 4px solid #b91c1c;
+    border-radius: 4px;
+    background: #fff1f1;
+    color: #7f1d1d;
+    font-size: 0.9rem;
+    margin: 12px 24px 0;
+    padding: 10px 12px;
+}
+
+:where(dialog.table-create-dialog) .table-create-error:focus {
+    outline: 3px solid rgba(185, 28, 28, 0.18);
+    outline-offset: 2px;
+}
+
+:where(dialog.table-create-dialog) .table-create-fields {
+    display: grid;
+    gap: 18px;
+}
+
+:where(dialog.table-create-dialog) .table-create-field {
+    display: grid;
+    grid-template-columns: minmax(120px, 180px) minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+}
+
+:where(dialog.table-create-dialog) .table-create-label,
+:where(dialog.table-create-dialog) .table-create-column-headings {
+    color: var(--ink);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.82rem;
+}
+
+:where(dialog.table-create-dialog) .table-create-label {
+    padding-top: 8px;
+}
+
+:where(dialog.table-create-dialog) .table-create-column-label {
+    border: 0;
+    clip: rect(0 0 0 0);
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    padding: 0;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+}
+
+:where(dialog.table-create-dialog) .table-create-input {
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 46px;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    padding: 8px 10px;
+    color: var(--ink);
+    background: #fff;
+    font: inherit;
+    line-height: 1.35;
+}
+
+:where(dialog.table-create-dialog) select.table-create-input {
+    height: 46px;
+}
+
+:where(dialog.table-create-dialog) .table-create-input-placeholder {
+    color: var(--muted);
+}
+
+:where(dialog.table-create-dialog) .table-create-foreign-key-target option,
+:where(dialog.table-create-dialog) .table-create-custom-column-type option,
+:where(dialog.table-create-dialog) .table-create-default-expr option {
+    color: var(--ink);
+}
+
+:where(dialog.table-create-dialog) .table-create-foreign-key-target option[value=""],
+:where(dialog.table-create-dialog) .table-create-custom-column-type option[value=""],
+:where(dialog.table-create-dialog) .table-create-default-expr option[value=""] {
+    color: var(--muted);
+}
+
+:where(dialog.table-create-dialog) .table-create-table-name {
+    width: 100%;
+}
+
+:where(dialog.table-create-dialog) .table-create-input:focus {
+    border-color: var(--accent);
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+}
+
+:where(dialog.table-create-dialog) .table-create-columns {
+    display: grid;
+    gap: 10px;
+}
+
+:where(dialog.table-create-dialog) .table-create-columns[hidden],
+:where(dialog.table-create-dialog) .table-create-data[hidden],
+:where(dialog.table-create-dialog) .table-create-data-editor[hidden],
+:where(dialog.table-create-dialog) .table-create-data-preview[hidden] {
+    display: none;
+}
+
+:where(dialog.table-create-dialog) .table-create-data,
+:where(dialog.table-create-dialog) .table-create-data-editor {
+    display: grid;
+    gap: 8px;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-label {
+    color: var(--ink);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.82rem;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-textarea {
+    /* About two thirds of the editor, the drop zone below has the rest */
+    min-height: 10.5rem;
+    resize: vertical;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.82rem;
+    line-height: 1.45;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-note {
+    color: var(--muted);
+    font-size: 0.82rem;
+    margin: 0;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-note label,
+:where(dialog.table-create-dialog) .table-create-data-note .button-as-link {
+    font: inherit;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview {
+    display: grid;
+    gap: 10px;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-summary {
+    color: var(--ink);
+    font-size: 0.9rem;
+    font-weight: 600;
+    margin: 0;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-pk-field {
+    display: grid;
+    grid-template-columns: minmax(120px, 180px) minmax(0, 1fr);
+    gap: 12px;
+    align-items: center;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-table-wrap {
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    max-height: 18rem;
+    overflow: auto;
+    background: #fff;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-table {
+    border-collapse: collapse;
+    font-size: 0.78rem;
+    min-width: 100%;
+    width: max-content;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-table th,
+:where(dialog.table-create-dialog) .table-create-data-preview-table td {
+    border-bottom: 1px solid var(--rule);
+    border-right: 1px solid var(--rule);
+    max-width: 18rem;
+    overflow-wrap: anywhere;
+    padding: 6px 8px;
+    text-align: left;
+    vertical-align: top;
+    white-space: normal;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-table th {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-weight: 600;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-table tr:last-child td {
+    border-bottom: none;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-table th:last-child,
+:where(dialog.table-create-dialog) .table-create-data-preview-table td:last-child {
+    border-right: none;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-null {
+    color: var(--muted);
+    font-style: italic;
+}
+
+:where(dialog.table-create-dialog) .table-create-column-list {
+    display: grid;
+    gap: 8px;
+}
+
+:where(dialog.table-create-dialog) .table-create-column-headings,
+:where(dialog.table-create-dialog) .table-create-column-main {
+    display: grid;
+    grid-template-columns: 24px minmax(140px, 1.2fr) minmax(7.5rem, 0.7fr) 32px;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+:where(dialog.table-create-dialog) .table-create-column-row {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+}
+
+:where(dialog.table-create-dialog) .table-create-column-headings {
+    color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.72rem;
+    padding: 0 1px;
+}
+
+:where(dialog.table-create-dialog) .table-create-column-details {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 12px 16px;
+    padding: 12px;
+    border-left: 3px solid var(--rule);
+    background: #f8fafc;
+}
+
+:where(dialog.table-create-dialog) .table-create-column-details[hidden] {
+    display: none;
+}
+
+:where(dialog.table-create-dialog) .table-create-detail-field {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+}
+
+:where(dialog.table-create-dialog) .table-create-detail-label {
+    color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.72rem;
+}
+
+:where(dialog.table-create-dialog) .table-create-detail-check {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 8px;
+    color: var(--ink);
+    font-size: 0.85rem;
+    line-height: 1.35;
+    min-width: 0;
+    white-space: normal;
+}
+
+:where(dialog.table-create-dialog) .table-create-not-null,
+:where(dialog.table-create-dialog) .table-create-primary-key,
+:where(dialog.table-create-dialog) .table-create-foreign-key-field,
+:where(dialog.table-create-dialog) .table-create-default-options {
+    grid-column: 1 / -1;
+}
+
+:where(dialog.table-create-dialog) .table-create-detail-check input {
+    flex: 0 0 auto;
+    margin: 0.15rem 0 0;
+}
+
+:where(dialog.table-create-dialog) .table-create-detail-check span {
+    min-width: 0;
+    overflow-wrap: break-word;
+}
+
+:where(dialog.table-create-dialog) .table-create-drag-handle {
+    height: 32px;
+    position: relative;
+    width: 24px;
+}
+
+/* A larger target for fingers, reaching into the space around the handle */
+:where(dialog.table-create-dialog) .table-create-drag-handle::before {
+    content: "";
+    position: absolute;
+    inset: -6px -4px -6px -14px;
+}
+
+/* The copy of a column row that follows the pointer while it is dragged */
+:where(dialog.table-create-dialog) .drag-reorder-ghost {
+    box-sizing: content-box;
+    margin: -6px;
+    padding: 6px;
+}
+
+:where(dialog.table-create-dialog) .table-create-more-options {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.85rem;
+    justify-self: start;
+    padding: 0;
+    grid-column: 2 / -1;
+    text-align: left;
+}
+
+:where(dialog.table-create-dialog) .table-create-more-options:hover,
+:where(dialog.table-create-dialog) .table-create-more-options:focus {
+    text-decoration: underline;
+}
+
+:where(dialog.table-create-dialog) .table-create-more-options:focus {
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+    outline-offset: 2px;
+}
+
+:where(dialog.table-create-dialog) .table-create-more-options:disabled {
+    color: var(--muted);
+    cursor: default;
+    text-decoration: none;
+}
+
+:where(dialog.table-create-dialog) .table-create-icon-button {
+    appearance: none;
+    border: 1px solid rgba(74, 85, 104, 0.24);
+    background: transparent;
+    color: #4a5568;
+    border-radius: 4px;
+    cursor: pointer;
+    display: inline-grid;
+    place-items: center;
+    height: 32px;
+    width: 32px;
+    padding: 0;
+}
+
+:where(dialog.table-create-dialog) .table-create-icon-button:hover,
+:where(dialog.table-create-dialog) .table-create-icon-button:focus {
+    background: rgba(74, 85, 104, 0.07);
+}
+
+:where(dialog.table-create-dialog) .table-create-icon-button:focus {
+    outline: 3px solid #b3d4ff;
+    outline-offset: 1px;
+}
+
+:where(dialog.table-create-dialog) .table-create-icon-button svg {
+    display: block;
+}
+
+:where(dialog.table-create-dialog) .table-create-add-column {
+    appearance: none;
+    justify-self: start;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    background: #fff;
+    color: var(--accent);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font: inherit;
+    font-size: 0.85rem;
+    padding: 7px 10px;
+}
+
+:where(dialog.table-create-dialog) .table-create-add-column svg {
+    display: block;
+    flex: 0 0 auto;
+}
+
+:where(dialog.table-create-dialog) .table-create-add-column:hover,
+:where(dialog.table-create-dialog) .table-create-add-column:focus {
+    background: #f8fafc;
+}
+
+:where(dialog.table-create-dialog) .table-create-add-column:focus {
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+    outline-offset: 1px;
+}
+
+:where(dialog.table-create-dialog) .table-create-mode-link {
+    color: var(--accent);
+    font-size: 0.9rem;
+    margin-right: auto;
+}
+
+:where(dialog.table-create-dialog) .table-create-mode-link[hidden] {
+    display: none;
+}
+
+:where(dialog).table-create-dialog .modal-btn:disabled,
+:where(dialog.table-create-dialog) .table-create-add-column:disabled,
+:where(dialog.table-create-dialog) .table-create-icon-button:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+    dialog.table-create-dialog {
+        width: 95vw;
+        max-height: 85vh;
+        border-radius: 0.5rem;
+    }
+
+    :where(dialog).table-create-dialog .modal-header,
+    :where(dialog.table-create-dialog) .table-create-fields {
+        padding-left: 18px;
+        padding-right: 18px;
+    }
+
+    :where(dialog.table-create-dialog) .table-create-error {
+        margin-left: 18px;
+        margin-right: 18px;
+    }
+
+    :where(dialog.table-create-dialog) .table-create-field {
+        grid-template-columns: 1fr;
+        gap: 5px;
+    }
+
+    :where(dialog.table-create-dialog) .table-create-label {
+        padding-top: 0;
+    }
+
+    :where(dialog.table-create-dialog) .table-create-data-pk-field {
+        grid-template-columns: 1fr;
+        gap: 5px;
+    }
+
+    :where(dialog.table-create-dialog) .table-create-column-headings {
+        display: none;
+    }
+
+    :where(dialog.table-create-dialog) .table-create-column-row {
+        padding-bottom: 8px;
+        border-bottom: 1px solid var(--rule);
+    }
+
+    :where(dialog.table-create-dialog) .drag-reorder-ghost .table-create-column-row {
+        padding-bottom: 0;
+        border-bottom: 0;
+    }
+
+    :where(dialog.table-create-dialog) .table-create-column-main {
+        grid-template-columns: 24px minmax(0, 1fr) minmax(7.5rem, 0.8fr) 32px;
+    }
+
+    :where(dialog.table-create-dialog) .table-create-column-details {
+        grid-template-columns: 1fr;
+    }
+
+    :where(dialog.table-create-dialog) .table-create-default-grid {
+        grid-template-columns: 1fr;
+    }
+
+    :where(dialog).table-create-dialog .modal-footer {
+        padding-left: 18px;
+        padding-right: 18px;
+    }
+}
+
+@media (pointer: coarse) {
+    :where(dialog.table-create-dialog) .table-create-data-textarea,
+    :where(dialog.table-create-dialog) .table-create-data-preview-column-name,
+    :where(dialog.table-create-dialog) .table-create-data-preview-type {
+        font-size: 16px;
+    }
+}
+
+/* The file that a table is being created from, in place of the textarea */
+:where(dialog.table-create-dialog) .table-create-data-file {
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    background: var(--paper);
+    color: var(--ink);
+    font-size: 0.9rem;
+    margin: 0;
+    overflow-wrap: anywhere;
+    padding: 12px;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-file[hidden],
+:where(dialog.table-create-dialog) .table-create-data-textarea[hidden],
+:where(dialog.table-create-dialog) .table-create-data-import[hidden] {
+    display: none;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-file .button-as-link {
+    font: inherit;
+    margin-left: 0.5em;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-column-name {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    min-width: 8rem;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    padding: 3px 6px;
+    color: var(--ink);
+    background: #fff;
+    font: inherit;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-column-name:focus {
+    border-color: var(--accent);
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-column-name[aria-invalid="true"] {
+    border-color: #b42318;
+    background: #fff8f7;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-column-name:disabled {
+    background: transparent;
+    text-decoration: line-through;
+}
+
+/* A column that is skipped is still shown, so the data it holds can be
+   seen, but it is greyed out */
+:where(dialog.table-create-dialog) .table-create-data-preview-table th.table-create-data-preview-skipped,
+:where(dialog.table-create-dialog) .table-create-data-preview-table td.table-create-data-preview-skipped {
+    color: var(--muted);
+    background: #f6f7f9;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-renamed {
+    color: var(--ink);
+    font-size: 0.85rem;
+    margin: 0;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-type {
+    display: block;
+    font-family: inherit;
+    font-size: 0.72rem;
+    font-weight: normal;
+    margin-top: 4px;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-import {
+    display: grid;
+    gap: 12px;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-import-summary {
+    color: var(--ink);
+    font-size: 0.9rem;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-import-summary p {
+    margin: 0 0 8px;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-import-result {
+    font-weight: 600;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-import-mismatches {
+    margin: 0 0 8px;
+    padding-left: 1.2em;
+}
+
+/* Several files at once: which file the preview is of, see
+   loadTableCreateDataFiles() in edit-tools-table.js */
+:where(dialog.table-create-dialog) .table-create-batch-step {
+    display: grid;
+    gap: 6px;
+    font-size: 0.9rem;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-step[hidden],
+:where(dialog.table-create-dialog) .table-create-batch-left-out[hidden],
+:where(dialog.table-create-dialog) .table-create-table-name-field[hidden],
+:where(dialog.table-create-dialog) .table-create-cancel[hidden] {
+    display: none;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-file {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    margin: 0;
+    color: var(--ink);
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-count {
+    flex: none;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: #dcebff;
+    color: var(--accent);
+    font-size: 0.8rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-file-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-skip {
+    margin-left: auto;
+    font-size: inherit;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-left-out {
+    padding: 8px 12px;
+    border: 1px solid var(--rule);
+    border-left: 4px solid #b45309;
+    border-radius: 5px;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-left-out p {
+    margin: 0 0 4px;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-left-out ul {
+    margin: 0;
+    padding-left: 1.2em;
+}
+
+/* And then the progress of every import */
+:where(dialog.table-create-dialog) .table-create-batch-imports {
+    display: grid;
+    gap: 10px;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import {
+    display: grid;
+    gap: 6px;
+    padding: 10px 12px;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import-title {
+    margin: 0;
+    font-size: 0.95rem;
+    overflow-wrap: anywhere;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import-file {
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import .table-create-data-import-summary:empty {
+    display: none;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import-error {
+    color: #b91c1c;
+}

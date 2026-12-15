@@ -1,5 +1,13 @@
 {% extends "base.html" %}
 
+{% block page_css %}
+    <link rel="stylesheet" href="{{ static('results.css') }}">
+    <link rel="stylesheet" href="{{ static('data.css') }}">
+{% if query_page_data %}
+    <template id="column-stats-css"><link rel="stylesheet" href="{{ static('column-stats.css') }}"></template>
+{% endif %}
+{% endblock %}
+
 {% block title %}{{ database }}{% if query and query.sql %}: {{ query.sql }}{% endif %}{% endblock %}
 
 {% block extra_head %}

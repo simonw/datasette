@@ -1,0 +1,1334 @@
+/* The table and facets are swapped in place: each gets its own transition
+   group, so the old table crossfades into the new one (after applying a
+   filter, sorting, paginating) rather than being blended into the rest of
+   the page. Names only apply during a transition, as view-transition-name
+   creates a stacking context that would trap column and action menus. */
+html:active-view-transition .content > .facet-results {
+    view-transition-name: facet-results;
+}
+html:active-view-transition .table-wrapper:has(> table.rows-and-columns) {
+    view-transition-name: rows-table;
+}
+/* No slide from the old position to the new one - when the old page was
+   scrolled (clicking "Next page" below a long table) that would sweep the
+   table in from thousands of pixels away. The group sits where the new
+   element is and the old snapshot is clipped to it as it fades out.
+   Only animation-name is reset: the old/new crossfade inherits its
+   duration from the group, so the "animation" shorthand would kill it. */
+::view-transition-group(facet-results),
+::view-transition-group(rows-table) {
+    animation-name: none;
+    overflow: clip;
+}
+
+:where(h3).table-summary .count-all ~ .table-summary-description {
+    margin-left: 0.5rem;
+}
+
+:where(h3).table-summary .count-error:not(:empty) {
+    display: block;
+    margin-top: 0.25rem;
+    font-size: 0.875rem;
+    font-weight: 400;
+    line-height: 1.5;
+}
+
+/* A small chip beside the capped count in the table heading */
+button.count-all {
+    position: relative;
+    appearance: none;
+    border: 1px solid #c5d9f2;
+    border-radius: 999px;
+    background: #fff;
+    padding: 0.12em 0.7em 0.16em;
+    margin-left: 0.35rem;
+    color: #1e4f8f;
+    font-family: inherit;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.4;
+    vertical-align: 0.18em;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.15s, border-color 0.15s;
+}
+
+button.count-all:hover,
+button.count-all:focus-visible {
+    border-color: #7fa8dc;
+    background: #eef4fd;
+}
+
+button.count-all:focus-visible {
+    outline: 2px solid #1a56db;
+    outline-offset: 2px;
+}
+
+button.count-all:disabled {
+    border-color: #d8dee9;
+    background: #f5f7fa;
+    color: #596478;
+    cursor: wait;
+}
+
+/* The chip stays small on touch screens; its tap target does not */
+@media (pointer: coarse) {
+    button.count-all::after {
+        content: "";
+        position: absolute;
+        inset: -12px -6px;
+    }
+}
+
+/* URL arguments */
+.extra-wheres {
+    margin-bottom: 1rem;
+}
+.extra-wheres ul,
+.extra-wheres li {
+    list-style-type: none;
+    padding: 0;
+    margin: 0;
+}
+.extra-wheres li + li {
+    margin-top: 0.25rem;
+}
+
+.wrapped-sql {
+    white-space: pre-wrap;
+    margin: 1rem 0;
+    font-family: monospace;
+}
+
+/* Collapsed CREATE TABLE / CREATE VIEW at the bottom of the table page */
+:where(details).table-schema {
+    margin: 1.5rem 0 1rem;
+}
+:where(details).table-schema > summary {
+    cursor: pointer;
+    width: fit-content;
+    color: var(--muted, #6b6b6b);
+    font-weight: 600;
+}
+:where(details).table-schema > summary:hover {
+    color: var(--ink, #0f0f0f);
+}
+:where(details).table-schema .wrapped-sql {
+    margin: 0.5rem 0 0;
+    /* Room on the right for the copy button */
+    padding: 0.75rem 2.75rem 0.75rem 1rem;
+    background: var(--card, #fff);
+    border: 1px solid var(--rule, #d8e6f5);
+    border-radius: 0.4rem;
+    font-size: 0.85rem;
+}
+
+.search-row {
+    margin-bottom: 1.8em;
+}
+
+.search-row label {
+    font-size: 1.2em;
+    padding-right: 0.5em;
+    display: inline-block;
+    width: 80px;
+}
+
+.filters .search-row {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: max-content minmax(16rem, 1fr);
+    align-items: center;
+    gap: 0.6rem;
+    margin: 0 0 0.45rem;
+    padding-right: var(--filter-two-icon-space);
+}
+
+.filters .search-row label {
+    width: auto;
+    padding: 0;
+    color: var(--filter-muted);
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.filters {
+    --filter-ink: #0f0f0f;
+    --filter-paper: #eef6ff;
+    --filter-muted: #6b6b6b;
+    --filter-rule: #d8e6f5;
+    --filter-accent: #1a56db;
+    --filter-control-border: #bfccd9;
+    --filter-control-height: 2.125rem;
+    --filter-control-gap: 0.4rem;
+    --filter-row-icon-size: 2rem;
+    --filter-two-icon-space: calc(
+        (2 * var(--filter-row-icon-size)) + (2 * var(--filter-control-gap))
+    );
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.55rem;
+    max-width: 760px;
+    margin: 0 0 1rem;
+    padding: 0.75rem;
+    border: 1px solid var(--filter-rule);
+    border-radius: 8px;
+    background: var(--filter-paper);
+    color: var(--filter-ink);
+    font-size: 0.875rem;
+}
+
+.filters .filter-row {
+    margin-bottom: 0;
+}
+
+.filters .filter-controls-row {
+    display: grid;
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    grid-template-columns:
+        minmax(8rem, 0.75fr)
+        minmax(6.5rem, 0.5fr)
+        minmax(12rem, 1.2fr)
+        var(--filter-row-icon-size)
+        var(--filter-row-icon-size);
+    gap: var(--filter-control-gap);
+    align-items: center;
+}
+
+.filters .filter-actions-row {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+}
+
+.select-wrapper.filter-op {
+    width: 80px;
+}
+
+.filters .select-wrapper {
+    width: auto;
+}
+
+.filters input.filter-value {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    height: var(--filter-control-height);
+    border: 1px solid var(--filter-control-border);
+    border-radius: 5px;
+    background: #fff;
+    color: inherit;
+    font-family: inherit;
+    font-size: 0.875rem;
+    line-height: 1.25;
+    padding: 7px 9px;
+}
+
+/* "has any", "has none", "is null" and the like say it all: there is no
+   value to type. table.js puts a note in the input's place, which keeps
+   the row's buttons in line with those of the other rows; until it has,
+   the input of a row the server rendered keeps its space. */
+.filters .filter-row-ref input.filter-value {
+    visibility: hidden;
+}
+.filters .filter-row-no-value input.filter-value {
+    display: none;
+}
+.filters .filter-value-note {
+    display: flex;
+    align-items: center;
+    min-height: var(--filter-control-height);
+    padding: 0 2px;
+    color: var(--filter-muted);
+    font-size: 0.875rem;
+    line-height: 1.25;
+}
+
+/* A value that is a row of another table, or several: pills and an input
+   to search for more, inside one box that looks like the other inputs */
+.filters datasette-autocomplete.filter-value-relation {
+    box-sizing: border-box;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    min-height: var(--filter-control-height);
+    border: 1px solid var(--filter-control-border);
+    border-radius: 5px;
+    background: #fff;
+    padding: 3px 6px;
+    cursor: text;
+}
+.filters datasette-autocomplete.filter-value-relation:focus-within {
+    border-color: var(--filter-accent);
+    box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14);
+}
+.filters datasette-autocomplete.filter-value-relation:has(input[aria-invalid="true"]) {
+    border-color: #a3262a;
+}
+.filters datasette-autocomplete.filter-value-relation input.filter-value,
+.filters datasette-autocomplete.filter-value-relation input.filter-value:focus {
+    flex: 1 1 2rem;
+    width: auto;
+    min-width: 2rem;
+    height: auto;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+    padding: 2px 3px;
+}
+.filter-value-pill {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+    /* Clips the halves of a split pill to the rounded outline */
+    overflow: hidden;
+    border: 1px solid var(--m2m-rule);
+    border-radius: 999px;
+    background: var(--m2m-paper);
+    color: var(--m2m-ink);
+    font-size: 0.85rem;
+    line-height: 1.4;
+    cursor: default;
+}
+/* The key of a split pill, "25 | West Portal", as in the split pills of
+   relationship columns */
+.filter-value-pill-key {
+    flex: none;
+    padding: 1px 0.4rem 1px 0.55rem;
+    border-right: 1px solid var(--m2m-rule);
+    background: #f8fbff;
+    color: #5b7fb0;
+    font-variant-numeric: tabular-nums;
+}
+.filter-value-pill-label {
+    min-width: 0;
+    padding: 1px 0 1px 0.45rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.filters button.filter-value-pill-remove[type=button] {
+    appearance: none;
+    flex: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0 999px 999px 0;
+    background: transparent;
+    color: #5b7fb0;
+    cursor: pointer;
+    font: inherit;
+    font-size: 1rem;
+    line-height: 1;
+    padding: 1px 0.45rem 2px 0.3rem;
+}
+.filters button.filter-value-pill-remove[type=button]:hover,
+.filters button.filter-value-pill-remove[type=button]:focus-visible {
+    color: var(--m2m-ink);
+    background: var(--m2m-rule);
+    outline: none;
+}
+
+/* The date operator: yyyy-mm-dd text with a button for the browser's date
+   picker, which is anchored to an invisible date input under the button */
+.filters .filter-value-date {
+    position: relative;
+    display: block;
+}
+.filters .filter-value-date input.filter-value {
+    width: 100%;
+    padding-right: 2.4rem;
+}
+.filters button.filter-date-button[type=button] {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    bottom: 1px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.1rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-left: 1px solid var(--filter-rule);
+    border-radius: 0 4px 4px 0;
+    background: transparent;
+    color: var(--filter-muted);
+    cursor: pointer;
+}
+.filters button.filter-date-button[type=button]:hover,
+.filters button.filter-date-button[type=button]:focus-visible {
+    background: #f8fbff;
+    color: var(--filter-ink);
+}
+input.filter-date-picker {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* A row of another table in the sentence that describes the filters. It
+   keeps the heading's own ink and weight, so it reads as part of it. */
+.table-summary .filter-pill {
+    border: 1px solid var(--m2m-rule);
+    border-radius: 999px;
+    background: var(--m2m-paper);
+    padding: 0.02em 0.5em 0.06em;
+    font-size: 0.92em;
+    white-space: nowrap;
+}
+/* Split into its key and its label: "25 | West Portal" */
+.table-summary .filter-pill-split {
+    padding-left: 0;
+}
+.table-summary .filter-pill-key {
+    margin-right: 0.35em;
+    padding: 0.02em 0.1em 0.06em 0.5em;
+    border-right: 1px solid var(--m2m-rule);
+    border-radius: 999px 0 0 999px;
+    background: #fff;
+    color: color-mix(in srgb, currentColor 62%, transparent);
+    font-variant-numeric: tabular-nums;
+}
+.filters input.filter-value:focus {
+    border-color: var(--filter-accent);
+    box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14);
+    outline: none;
+}
+
+/* Many-to-many filter rows: the value searches the related table, see
+   initM2MFilterRows() in table.js. Otherwise they look like other rows. */
+.filters :is(datasette-autocomplete.filter-value-relation, datasette-autocomplete.filter-value-column-values, .filter-value-date, .filter-value-note) {
+    min-width: 0;
+    max-width: none;
+}
+
+.filters :is(datasette-autocomplete.filter-value-relation, datasette-autocomplete.filter-value-column-values, .filter-value-date, .filter-value-note) input.filter-value {
+    max-width: none;
+}
+
+.filters .filter-value-error {
+    grid-column: 1 / -1;
+    margin: 0;
+    color: #a3262a;
+    font-size: 0.85rem;
+}
+
+.filters input.filter-value[aria-invalid="true"] {
+    border-color: #a3262a;
+}
+
+.filters input[type=submit] {
+    border-color: var(--filter-accent);
+    background: var(--filter-accent);
+    border-radius: 5px;
+    font-weight: 500;
+    padding: 0.55rem 0.85rem;
+}
+
+.filters input[type=submit]:hover,
+.filters input[type=submit]:focus {
+    background: #1949b8;
+    border-color: #1949b8;
+}
+
+.filters input[type=submit] {
+    transition: background-color 0.2s ease, border-color 0.2s ease,
+        color 0.2s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+    .filters input[type=submit] {
+        transition: none;
+    }
+}
+/* Quieter while the form matches the filters on the page: table.js sets
+   this class, and takes it away once there is something to apply */
+.filters.filters-unchanged input[type=submit] {
+    background: #e8effc;
+    border-color: #c3d3f5;
+    color: var(--filter-accent);
+}
+.filters.filters-unchanged input[type=submit]:hover,
+.filters.filters-unchanged input[type=submit]:focus {
+    background: #d9e5fb;
+    border-color: #a9c0f0;
+}
+
+/* Secondary action: same treatment as the filter row remove buttons */
+.filters a.filters-clear {
+    display: inline-block;
+    border: 1px solid var(--filter-rule);
+    border-radius: 5px;
+    background: #fff;
+    color: var(--filter-muted);
+    font-size: 0.9rem;
+    font-weight: 500;
+    line-height: 1;
+    padding: 0.55rem 0.85rem;
+    text-decoration: none;
+}
+
+.filters a.filters-clear:hover,
+.filters a.filters-clear:focus {
+    border-color: #c9d5e3;
+    background: #f8fbff;
+    color: var(--filter-ink);
+}
+
+.filters a.filters-clear:focus-visible {
+    outline: 3px solid rgba(26, 86, 219, 0.14);
+    outline-offset: 2px;
+}
+
+.filters button.filter-row-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: var(--filter-row-icon-size);
+    height: var(--filter-row-icon-size);
+    min-width: var(--filter-row-icon-size);
+    padding: 0;
+    border: 1px solid var(--filter-rule);
+    border-radius: 5px;
+    background: #fff;
+    color: var(--filter-muted);
+    font-family: inherit;
+    font-size: 1.15rem;
+    font-weight: 600;
+    line-height: 1;
+}
+
+.filters button.filter-row-icon[hidden] {
+    display: none;
+}
+
+.filters button.filter-row-icon:focus-visible {
+    outline: 3px solid rgba(26, 86, 219, 0.14);
+    outline-offset: 2px;
+}
+
+.filters .filter-row-remove-icon {
+    display: block;
+    height: 14px;
+    width: 14px;
+}
+
+.filters button.filter-row-remove:hover,
+.filters button.filter-row-remove:focus {
+    border-color: #c9d5e3;
+    background: #f8fbff;
+    color: var(--filter-ink);
+}
+
+.filters button.filter-row-add {
+    border-color: var(--filter-accent);
+    background: var(--filter-accent);
+    color: #fff;
+}
+
+.filters .filter-row-add-icon {
+    display: block;
+    height: 16px;
+    width: 16px;
+}
+
+.filters button.filter-row-add:hover,
+.filters button.filter-row-add:focus {
+    border-color: #1949b8;
+    background: #1949b8;
+    color: #fff;
+}
+
+.filters button.filter-row-add:focus-visible svg {
+    color: #fff;
+    stroke: currentColor;
+}
+
+#_search {
+    font-size: 16px;
+}
+
+.filters #_search {
+    box-sizing: border-box;
+    width: 100%;
+    height: var(--filter-control-height);
+    border: 1px solid var(--filter-control-border);
+    border-radius: 5px;
+    background: #fff;
+    color: var(--filter-ink);
+    font: inherit;
+    padding: 7px 9px;
+}
+
+.filters #_search:focus {
+    border-color: var(--filter-accent);
+    box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14);
+    outline: none;
+}
+
+/* Facet results: one card per facet, using the same colors, borders and
+   radius as the filter box and the suggested facet chips. */
+.facet-results {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.75rem;
+    margin: 0 0 1rem;
+}
+.facet-info {
+    box-sizing: border-box;
+    width: 250px;
+    max-width: 100%;
+    padding: 0.3rem;
+    border: 1px solid #d8e6f5;
+    border-radius: 8px;
+    background: #fff;
+    font-size: 0.875rem;
+}
+.facet-info p.facet-info-name {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 1.75rem;
+    margin: 0 0 0.1rem;
+    padding: 0.1rem 0.1rem 0.1rem 0.45rem;
+}
+.facet-info-name strong {
+    flex: 1;
+    min-width: 0;
+    font-weight: 600;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+.facet-info-type {
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: #eef6ff;
+    color: #6b6b6b;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.7rem;
+    font-weight: 400;
+    white-space: nowrap;
+}
+.facet-info-total {
+    margin-left: 0.15rem;
+    color: #6b6b6b;
+    font-size: 0.75rem;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.facet-info a.cross:link,
+.facet-info a.cross:visited,
+.facet-info a.cross:hover,
+.facet-info a.cross:focus,
+.facet-info a.cross:active {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    border-radius: 5px;
+    color: #6b6b6b;
+    text-decoration: none;
+}
+.facet-info a.cross svg {
+    display: block;
+}
+.facet-info-name a.cross:link,
+.facet-info-name a.cross:visited {
+    width: 1.5rem;
+    height: 1.5rem;
+    color: #8a8a8a;
+}
+.facet-info-name a.cross:hover,
+.facet-info-name a.cross:focus-visible {
+    background: #eef6ff;
+    color: #0f0f0f;
+}
+.facet-info a.cross:focus-visible {
+    outline: 2px solid #1a56db;
+    outline-offset: 1px;
+}
+.facet-results .facet-info ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+/* Long labels wrap but the count stays on one line -
+   https://github.com/simonw/datasette/issues/2754 */
+.facet-results .facet-info li {
+    position: relative;
+    display: flex;
+    align-items: baseline;
+    gap: 0.75rem;
+    margin: 0;
+    padding: 0.2rem 0.45rem;
+    border-radius: 4px;
+    list-style: none;
+    line-height: 1.35;
+    word-break: normal;
+    /* Proportion bar: this value's share of the rows in the current result
+       set, from the --facet-proportion set on the li by the template */
+    background-image: linear-gradient(
+        to right,
+        rgba(26, 86, 219, 0.1) var(--facet-proportion, 0%),
+        transparent var(--facet-proportion, 0%)
+    );
+}
+/* The value link stretches to cover the whole row, count included */
+.facet-results .facet-info li > a:first-child {
+    flex: 1;
+    min-width: 0;
+    color: #1a56db;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+.facet-results .facet-info li > a:first-child::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 4px;
+}
+.facet-results .facet-info li > a:first-child:focus-visible {
+    outline: none;
+}
+.facet-results .facet-info li > a:first-child:focus-visible::after {
+    outline: 2px solid #1a56db;
+    outline-offset: -1px;
+}
+.facet-results .facet-info li:has(> a:first-child):hover {
+    background-color: #f3f7fe;
+}
+.facet-results .facet-info li:has(> a:first-child):hover > a:first-child {
+    color: #1949b8;
+}
+.facet-count {
+    flex: none;
+    margin-left: auto;
+    color: #6b6b6b;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.facet-results .facet-info li.facet-selected {
+    align-items: center;
+    background-color: #e8effd;
+    color: #1949b8;
+    font-weight: 600;
+}
+.facet-value-label {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.facet-selected .facet-count {
+    font-weight: 400;
+}
+.facet-selected a.cross:link,
+.facet-selected a.cross:visited {
+    width: 1.25rem;
+    height: 1.25rem;
+    margin: -0.1rem -0.25rem -0.1rem -0.35rem;
+    color: #1a56db;
+}
+.facet-selected a.cross:hover,
+.facet-selected a.cross:focus-visible {
+    background: #fff;
+    color: #1949b8;
+}
+.facet-results .facet-info li.facet-truncated {
+    color: #6b6b6b;
+}
+.facet-results .facet-info li.facet-truncated > a:first-child {
+    color: #6b6b6b;
+}
+@media (pointer: coarse) {
+    .facet-results .facet-info li {
+        padding-top: 0.4rem;
+        padding-bottom: 0.4rem;
+    }
+}
+@media only screen and (max-width: 576px) {
+    .facet-info {
+        width: 100%;
+    }
+}
+
+/* Suggested facets: a row of "add facet" chips that reuse the colors
+   and radius of the filter controls above them. */
+.suggested-facets {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.4rem 0.6rem;
+    max-width: 760px;
+    margin: 0 0 1rem;
+    font-size: 0.875rem;
+}
+
+.suggested-facets-label {
+    flex: none;
+    color: #6b6b6b;
+    font-weight: 600;
+    line-height: 1.75rem;
+}
+
+.suggested-facets-list {
+    display: flex;
+    flex: 1 1 16rem;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+}
+
+.suggested-facets-list li {
+    display: flex;
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+}
+
+.suggested-facets a.suggested-facet {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    box-sizing: border-box;
+    max-width: 100%;
+    min-height: 1.75rem;
+    padding: 0.2rem 0.6rem;
+    border: 1px solid #d8e6f5;
+    border-radius: 5px;
+    background: #fff;
+    color: #1a56db;
+    line-height: 1.2;
+    text-decoration: none;
+    transition: background 0.12s, border-color 0.12s;
+}
+
+.suggested-facets a.suggested-facet:hover {
+    border-color: #1a56db;
+    background: #e8effd;
+    color: #1949b8;
+}
+
+.suggested-facets a.suggested-facet:focus-visible {
+    border-color: #1a56db;
+    background: #e8effd;
+    color: #1949b8;
+    outline: 2px solid #1a56db;
+    outline-offset: 2px;
+}
+
+.suggested-facet-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.suggested-facet-type {
+    flex-shrink: 0;
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: #eef6ff;
+    color: #6b6b6b;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.7rem;
+}
+
+@media (pointer: coarse) {
+    .suggested-facets-label {
+        line-height: 2.25rem;
+    }
+    .suggested-facets a.suggested-facet {
+        min-height: 2.25rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .suggested-facets a.suggested-facet {
+        transition: none;
+    }
+}
+
+/* "Columns": highlighted when a custom set of columns is shown */
+.columns-button-count {
+    font-variant-numeric: tabular-nums;
+}
+.columns-button-count::before {
+    content: "·";
+    margin-right: 0.35rem;
+    color: #8a9bb0;
+}
+.columns-button-source {
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    background: #dbe7fb;
+    color: #1949b8;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1.5;
+}
+.quiet-button.columns-button.is-custom {
+    border-color: #9cbcef;
+    background: #f1f6fe;
+    color: #1949b8;
+}
+.quiet-button.columns-button.is-custom svg {
+    color: #1949b8;
+}
+
+:where(div).table-row-toolbar {
+    margin: 0 0 0.75rem;
+}
+
+/* Same box as .quiet-button and the actions menu trigger. Needs .core
+   to outrank the button.core[type=button] defaults. */
+button.core.table-insert-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    box-sizing: border-box;
+    min-height: 1.75rem;
+    padding: 0.2rem 0.6rem;
+    border-radius: 5px;
+    font-size: 0.875rem;
+    line-height: 1.2;
+}
+
+button.table-insert-row svg {
+    display: block;
+    flex-shrink: 0;
+}
+
+.row-link-with-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+}
+
+.row-inline-actions {
+    display: inline-flex;
+    gap: 0.2rem;
+    align-items: center;
+}
+
+.row-inline-action {
+    appearance: none;
+    border: 1px solid rgba(74, 85, 104, 0.24);
+    background: transparent;
+    color: #4a5568;
+    border-radius: 4px;
+    cursor: pointer;
+    display: inline-grid;
+    place-items: center;
+    min-height: 24px;
+    min-width: 24px;
+    padding: 2px;
+    position: relative;
+}
+
+.row-inline-action:hover,
+.row-inline-action:focus {
+    background: rgba(74, 85, 104, 0.07);
+}
+
+.row-inline-action:focus {
+    outline: 3px solid #b3d4ff;
+    outline-offset: 1px;
+}
+
+.row-inline-action-icon {
+    display: block;
+    height: 13px;
+    width: 13px;
+}
+
+@media (max-width: 640px) {
+    .row-inline-action {
+        min-height: 30px;
+        min-width: 30px;
+        padding: 4px;
+    }
+
+    .row-inline-action-icon {
+        height: 14px;
+        width: 14px;
+    }
+}
+
+@media only screen and (max-width: 576px) {
+    .row-inline-actions {
+        margin-bottom: 0.35rem;
+    }
+
+    .filters {
+        max-width: none;
+        padding: 0.65rem;
+    }
+    .filters .search-row {
+        grid-template-columns: max-content minmax(0, 1fr);
+        padding-right: 0;
+    }
+    .filters .filter-controls-row {
+        --filter-value-button-space: 0px;
+        --filter-remove-button-offset: 0px;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .filters .filter-controls-row-one-button {
+        --filter-value-button-space: calc(
+            var(--filter-row-icon-size) + var(--filter-control-gap)
+        );
+    }
+    .filters .filter-controls-row-two-buttons {
+        --filter-value-button-space: var(--filter-two-icon-space);
+        --filter-remove-button-offset: calc(
+            var(--filter-row-icon-size) + var(--filter-control-gap)
+        );
+    }
+    .filters .filter-controls-row .select-wrapper {
+        grid-row: 1;
+        grid-column: 1 / 2;
+    }
+    .filters .filter-controls-row .select-wrapper.filter-op {
+        grid-column: 2 / 3;
+    }
+    .filters input.filter-value {
+        grid-row: 2;
+        grid-column: 1 / 3;
+        justify-self: start;
+        width: calc(100% - var(--filter-value-button-space));
+    }
+    .filters :is(datasette-autocomplete.filter-value-relation, datasette-autocomplete.filter-value-column-values, .filter-value-date, .filter-value-note) {
+        grid-row: 2;
+        grid-column: 1 / 3;
+        justify-self: start;
+        width: calc(100% - var(--filter-value-button-space));
+    }
+    .filters :is(datasette-autocomplete.filter-value-relation, datasette-autocomplete.filter-value-column-values, .filter-value-date, .filter-value-note) input.filter-value {
+        width: 100%;
+    }
+    .filters .filter-value-error {
+        grid-row: 3;
+    }
+    .filters button.filter-row-icon {
+        grid-row: 2;
+        grid-column: 1 / 3;
+        justify-self: end;
+    }
+    .filters .filter-controls-row-two-buttons button.filter-row-remove:not([hidden]) {
+        margin-right: var(--filter-remove-button-offset);
+    }
+    /* A row with nothing in the place of its value, such as "is null":
+       its buttons go beside the selects, not on a line of their own */
+    .filters .filter-controls-row:has(.filter-value-note:empty) {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) max-content;
+    }
+    .filters .filter-controls-row .filter-value-note:empty {
+        display: none;
+    }
+    .filters .filter-controls-row:has(.filter-value-note:empty) button.filter-row-icon {
+        grid-row: 1;
+        grid-column: 3;
+    }
+    .filters .filter-actions-row {
+        justify-content: flex-start;
+    }
+    .filters .filter-actions-row input[type=submit] {
+        flex: 0 1 auto;
+    }
+    :where(div).table-row-toolbar {
+        margin-bottom: 0.75rem;
+    }
+
+    button.table-insert-row {
+        width: 100%;
+        margin-bottom: 0;
+    }
+}
+
+dl.column-descriptions dt {
+    font-weight: bold;
+}
+dl.column-descriptions dd {
+    padding-left: 1.5em;
+    white-space: pre-wrap;
+    line-height: 1.1em;
+    color: #666;
+}
+
+@media (pointer: coarse) {
+    .filters {
+        /* Taller filter controls so the 16px text fits */
+        --filter-control-height: 2.5rem;
+    }
+    .filters input.filter-value,
+    .filters #_search {
+        font-size: 16px;
+    }
+}
+
+/* Dragging a table heading by its handle moves the whole column,
+   see column-drag.js */
+table.rows-and-columns th .column-drag-handle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    /* At the right end of the heading, whatever else is added to it */
+    float: right;
+    width: 16px;
+    height: 20px;
+    margin: 0 -4px 0 6px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: #9aa7b8;
+    cursor: grab;
+    vertical-align: middle;
+    touch-action: none;
+}
+table.rows-and-columns th .column-drag-handle:hover,
+table.rows-and-columns th .column-drag-handle:focus-visible {
+    color: #1a56db;
+    background: rgba(26, 86, 219, 0.1);
+}
+@media (max-width: 576px) {
+    /* Stacked cards have no columns to drag */
+    table.rows-and-columns th .column-drag-handle {
+        display: none;
+    }
+}
+body.column-drag-active,
+body.column-drag-active * {
+    cursor: grabbing !important;
+    user-select: none;
+    -webkit-user-select: none;
+}
+/* The other columns slide aside as the dragged one passes them */
+table.rows-and-columns.is-column-dragging > * > tr > * {
+    transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* The dragged column follows the pointer, above the rest */
+table.rows-and-columns.is-column-dragging > * > tr > .column-drag-cell {
+    position: relative;
+    z-index: 5;
+    transition: opacity 0.12s;
+    box-shadow:
+        -1px 0 0 #7fa8dc,
+        1px 0 0 #7fa8dc;
+}
+/* Soft shadows down both sides. They are gradients on a pseudo-element,
+   not a blurred box-shadow, so they run unbroken across cell boundaries
+   instead of fading at every row. */
+table.rows-and-columns.is-column-dragging > * > tr > .column-drag-cell::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -14px;
+    right: -14px;
+    background:
+        linear-gradient(to left, rgba(20, 40, 80, 0.16), rgba(20, 40, 80, 0)) left / 14px 100% no-repeat,
+        linear-gradient(to right, rgba(20, 40, 80, 0.16), rgba(20, 40, 80, 0)) right / 14px 100% no-repeat;
+    pointer-events: none;
+}
+table.rows-and-columns.is-column-removing > * > tr > .column-drag-cell::after {
+    display: none;
+}
+table.rows-and-columns.is-column-dragging > tbody > tr > td.column-drag-cell {
+    background: #fff;
+}
+table.rows-and-columns.is-column-dragging > thead > tr > th.column-drag-cell {
+    background: #c9dcf5;
+}
+/* Let go: it slides into its new place, or back */
+table.rows-and-columns.is-column-settling > * > tr > .column-drag-cell {
+    transition:
+        transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1),
+        opacity 0.12s;
+}
+/* Over the remove strip */
+table.rows-and-columns.is-column-removing > * > tr > .column-drag-cell {
+    opacity: 0.35;
+    box-shadow:
+        -1px 0 0 #d92d20,
+        1px 0 0 #d92d20;
+}
+table.rows-and-columns.is-column-removing > tbody > tr > td.column-drag-cell,
+table.rows-and-columns.is-column-removing > thead > tr > th.column-drag-cell {
+    background: #fde7e5;
+}
+.column-remove-zone {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 1000;
+    width: 96px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px;
+    border-right: 2px dashed #d92d20;
+    background: rgba(217, 45, 32, 0.14);
+    /* Blur what is behind it, so the label reads clearly over the page */
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+    color: #b42318;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-align: center;
+    pointer-events: none;
+    transform: translateX(-100%);
+    transition:
+        transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1),
+        background 0.12s;
+}
+.column-remove-zone.is-shown {
+    transform: translateX(0);
+}
+.column-remove-zone.is-active {
+    border-right-style: solid;
+    background: #d92d20;
+    color: #fff;
+}
+.column-remove-zone-name {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 400;
+    opacity: 0;
+}
+.column-remove-zone.is-active .column-remove-zone-name {
+    opacity: 1;
+}
+/* Under the label: the key that does the same */
+.column-remove-zone-hint {
+    margin-top: 10px;
+    color: rgba(180, 35, 24, 0.75);
+    font-size: 0.6875rem;
+    font-weight: 400;
+    line-height: 1.6;
+}
+.column-remove-zone-hint kbd {
+    display: inline-block;
+    padding: 0 4px;
+    border: 1px solid rgba(180, 35, 24, 0.45);
+    border-bottom-width: 2px;
+    border-radius: 3px;
+    font-family: inherit;
+    font-size: 0.625rem;
+    line-height: 1.4;
+}
+.column-remove-zone.is-active .column-remove-zone-hint {
+    color: rgba(255, 255, 255, 0.9);
+}
+.column-remove-zone.is-active .column-remove-zone-hint kbd {
+    border-color: rgba(255, 255, 255, 0.7);
+}
+@media (prefers-reduced-motion: reduce) {
+    table.rows-and-columns.is-column-dragging > * > tr > *,
+    table.rows-and-columns.is-column-settling > * > tr > .column-drag-cell,
+    .column-remove-zone {
+        transition: none;
+    }
+}
+
+/* "Saved for this table", shown after columns change, which flies
+   into the "Columns" button, see announceColumnsSaved() in table.js */
+.columns-saved-note {
+    position: fixed;
+    z-index: 1001;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    padding: 8px 14px;
+    border: 1px solid #9cbcef;
+    border-radius: 10px;
+    background: #f1f6fe;
+    box-shadow: 0 6px 24px rgba(20, 40, 80, 0.18);
+    color: #1949b8;
+    font-size: 0.875rem;
+    line-height: 1.3;
+    text-align: center;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(6px);
+    transform-origin: center;
+    transition:
+        opacity 0.2s,
+        transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.columns-saved-note span {
+    color: #4a6585;
+    font-size: 0.75rem;
+}
+.columns-saved-note.is-shown {
+    opacity: 1;
+    transform: none;
+}
+.columns-saved-note.is-flying {
+    transition:
+        transform 0.42s cubic-bezier(0.5, 0, 0.75, 0.2),
+        opacity 0.42s cubic-bezier(0.7, 0, 1, 0.5);
+}
+.columns-saved-note.is-leaving {
+    opacity: 0;
+}
+/* The button the note flew into */
+@keyframes columns-button-saved {
+    0% {
+        box-shadow: 0 0 0 0 rgba(26, 86, 219, 0.45);
+        transform: scale(1);
+    }
+    35% {
+        transform: scale(1.06);
+    }
+    100% {
+        box-shadow: 0 0 0 10px rgba(26, 86, 219, 0);
+        transform: scale(1);
+    }
+}
+.columns-button.is-just-saved {
+    animation: columns-button-saved 0.9s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+    .columns-saved-note,
+    .columns-saved-note.is-flying {
+        transition: opacity 0.2s;
+        transform: none;
+    }
+    .columns-button.is-just-saved {
+        animation: none;
+        outline: 2px solid #1a56db;
+        outline-offset: 2px;
+    }
+}

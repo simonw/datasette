@@ -1,0 +1,317 @@
+/* column-chooser */
+column-chooser {
+    display: contents;
+    --ink: #0f0f0f;
+    --paper: #eef6ff;
+    --muted: #6b6b6b;
+    --rule: #d8e6f5;
+    --accent: #1a56db;
+    --accent-light: #e8effd;
+    --card: #ffffff;
+}
+
+column-chooser * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+column-chooser dialog.datasette-modal {
+    width: 100%;
+    max-width: 420px;
+    max-height: min(640px, calc(100vh - 32px));
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+column-chooser dialog.datasette-modal[open] {
+    height: min(640px, calc(100vh - 32px));
+}
+
+column-chooser .modal-header {
+    padding: 20px 24px 16px;
+    justify-content: space-between;
+}
+
+column-chooser .list-toolbar {
+    padding: 6px 24px;
+    border-bottom: 1px solid var(--rule);
+    display: flex;
+    gap: 12px;
+    flex-shrink: 0;
+}
+
+column-chooser .list-toolbar button {
+    background: var(--accent-light);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    font-family: inherit;
+    font-size: 0.75rem;
+    color: var(--accent);
+    cursor: pointer;
+    padding: 3px 10px;
+    transition:
+        background 0.12s,
+        color 0.12s;
+}
+
+/* Apart from the other two, at the right */
+column-chooser .list-toolbar button.reset-columns {
+    margin-left: auto;
+}
+
+column-chooser .list-toolbar button:hover {
+    background: var(--accent);
+    color: white;
+}
+
+column-chooser .list-wrap {
+    flex: 1;
+    padding: 0;
+    overflow-x: hidden;
+    position: relative;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+}
+
+column-chooser .list-wrap::before,
+column-chooser .list-wrap::after {
+    content: "";
+    position: sticky;
+    display: block;
+    left: 0;
+    right: 0;
+    height: 20px;
+    pointer-events: none;
+    z-index: 5;
+    transition: opacity 0.2s;
+}
+
+column-chooser .list-wrap::before {
+    top: 0;
+    background: linear-gradient(
+        to bottom,
+        rgba(255, 255, 255, 0.9),
+        transparent
+    );
+}
+
+column-chooser .list-wrap::after {
+    bottom: 0;
+    background: linear-gradient(to top, rgba(255, 255, 255, 0.9), transparent);
+    margin-top: -20px;
+}
+
+column-chooser .drag-list {
+    list-style: none;
+    padding: 4px 0;
+}
+
+column-chooser .drag-item {
+    display: flex;
+    align-items: center;
+    background: white;
+    border-bottom: 1px solid var(--rule);
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    position: relative;
+    transition: background 0.08s;
+}
+
+column-chooser .drag-item:last-child {
+    border-bottom: none;
+}
+
+column-chooser .drag-handle {
+    width: 48px;
+    height: 48px;
+    flex-shrink: 0;
+}
+
+column-chooser .drag-item-content {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    cursor: pointer;
+}
+
+column-chooser .drag-item-check {
+    display: flex;
+    align-items: center;
+    width: 32px;
+    height: 48px;
+    flex-shrink: 0;
+}
+
+column-chooser .drag-item-check input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+
+column-chooser .drag-item-label {
+    flex: 1;
+    font-size: 0.9rem;
+    line-height: 48px;
+    padding-right: 16px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: default;
+}
+
+/* A relationship column: "people" then a muted "via movie_actors" */
+column-chooser .drag-item-label:has(+ .drag-item-via) {
+    flex: 0 1 auto;
+    padding-right: 0.5em;
+}
+
+column-chooser .drag-item-via {
+    flex: 1;
+    min-width: 0;
+    color: #6b6b6b;
+    font-size: 0.8125rem;
+    line-height: 48px;
+    padding-right: 16px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: default;
+}
+
+/* Primary keys: always shown, so the checkbox is ticked and cannot change */
+column-chooser .drag-item-check input[type="checkbox"]:disabled {
+    cursor: default;
+    opacity: 0.55;
+}
+
+column-chooser .drag-item:has(input:disabled) .drag-item-content {
+    cursor: default;
+}
+
+/* A column's actions: the same as its heading's menu */
+column-chooser .drag-item {
+    flex-wrap: wrap;
+}
+
+column-chooser .drag-item-actions-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 48px;
+    flex-shrink: 0;
+    margin-right: 6px;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+column-chooser .drag-item-actions-toggle:hover,
+column-chooser .drag-item-actions-toggle[aria-expanded="true"] {
+    color: var(--accent);
+}
+
+column-chooser .drag-item-actions-toggle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -6px;
+    border-radius: 6px;
+}
+
+column-chooser .drag-item.is-expanded {
+    background: var(--paper);
+}
+
+column-chooser .drag-item-actions {
+    flex: 0 0 100%;
+    padding: 0 16px 10px 80px;
+}
+
+column-chooser .drag-item-actions[hidden] {
+    display: none;
+}
+
+column-chooser .drag-item-actions-type {
+    color: var(--muted);
+    font-family: ui-monospace, monospace;
+    font-size: 0.75rem;
+    margin-bottom: 6px;
+}
+
+column-chooser .drag-item-actions-description,
+column-chooser .drag-item-actions-none {
+    color: var(--muted);
+    font-size: 0.8125rem;
+    margin-bottom: 6px;
+}
+
+column-chooser .drag-item-actions ul {
+    list-style: none;
+}
+
+column-chooser .drag-item-actions a,
+column-chooser .drag-item-actions button {
+    display: block;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    font-size: 0.875rem;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+column-chooser .drag-item-actions a:hover,
+column-chooser .drag-item-actions button:hover {
+    background: var(--accent-light);
+}
+
+column-chooser .drag-reorder-ghost .drag-item-actions {
+    display: none;
+}
+
+@media (max-width: 576px) {
+    column-chooser .drag-item-actions {
+        padding-left: 48px;
+    }
+}
+
+column-chooser .drag-reorder-ghost .drag-item {
+    border-bottom: none;
+}
+
+column-chooser .modal-btn-primary {
+    color: white;
+}
+
+column-chooser .modal-btn-primary:hover {
+    background: #1448c0;
+}
+
+column-chooser .list-wrap::-webkit-scrollbar {
+    width: 5px;
+}
+
+column-chooser .list-wrap::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+column-chooser .list-wrap::-webkit-scrollbar-thumb {
+    background: var(--rule);
+    border-radius: 99px;
+}
+
+column-chooser input,
+column-chooser textarea {
+    -webkit-user-select: auto;
+    user-select: auto;
+}

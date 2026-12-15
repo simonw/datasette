@@ -3809,11 +3809,20 @@ function bindTableCreateDataDrop(state) {
   });
 }
 
-function openTableCreateDialog(button, manager) {
+async function openTableCreateDialog(button, manager) {
   var data = databaseCreateTableData();
   if (!data) {
     return;
   }
+  if (
+    !(await DatasetteModal.loadStyles(
+      "drag-reorder",
+      "edit-tools-table",
+      "edit-tools-create",
+      "edit-tools-import",
+    ))
+  )
+    return;
   var state = ensureTableCreateDialog(manager);
   if (!state) {
     return;
@@ -3842,7 +3851,7 @@ async function openTableCreateDialogWithFile(button, manager, file) {
   if (!tableCreateCanInsertRows()) {
     return;
   }
-  var state = openTableCreateDialog(button, manager);
+  var state = await openTableCreateDialog(button, manager);
   if (!state) {
     return;
   }
@@ -3871,7 +3880,7 @@ async function openTableCreateDialogWithFiles(button, manager, files) {
   if (!tableCreateCanInsertRows()) {
     return;
   }
-  var state = openTableCreateDialog(button, manager);
+  var state = await openTableCreateDialog(button, manager);
   if (!state) {
     return;
   }
@@ -5083,11 +5092,19 @@ function bindTableAlterDialogFooter(state, modal) {
   });
 }
 
-function openTableAlterDialog(button, manager) {
+async function openTableAlterDialog(button, manager) {
   var data = tableAlterData();
   if (!data) {
     return;
   }
+  if (
+    !(await DatasetteModal.loadStyles(
+      "drag-reorder",
+      "edit-tools-table",
+      "edit-tools-alter",
+    ))
+  )
+    return;
   var state = ensureTableAlterDialog(manager);
   if (!state) {
     return;

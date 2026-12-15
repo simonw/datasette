@@ -1,0 +1,587 @@
+/* Export dialog, opened by the "Export data" quiet button. One row per
+   format: its name and description, then a group of Copy / View /
+   Download / Copy URL actions that wraps below the name on narrow screens. */
+dialog.export-dialog {
+    width: min(660px, calc(100vw - 32px));
+}
+
+.export-dialog .modal-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+}
+
+/* The body scrolls instead: without this the clamped scope box, which hides
+   its overflow, would be squashed when the list is taller than the dialog */
+.export-dialog .modal-body > * {
+    flex-shrink: 0;
+}
+
+/* Which rows the export covers, e.g. "Filtered rows where state = "CA"" */
+.export-dialog .export-scope {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 6px;
+    background: var(--paper);
+    color: var(--ink);
+    font-size: 0.875rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+    /* Long filters or query parameters: the full text is in the title */
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+}
+
+/* Past the first page: the exports start from this page's rows */
+.export-dialog .export-page-note {
+    margin: 0;
+    padding: 8px 12px;
+    border-radius: 6px;
+    background: #fef3c7;
+    color: #92400e;
+    font-size: 0.85rem;
+    line-height: 1.4;
+}
+
+.export-dialog .export-option-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.15rem 0.5rem;
+}
+
+/* How many rows each format returns: amber when it is not every row */
+.export-dialog .export-rows {
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--paper);
+    color: var(--muted);
+    font-size: 0.72rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.export-dialog .export-rows[data-partial="true"] {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+/* Two boxes: TSV and CSV with the options they share, then the rest */
+.export-dialog .export-options {
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+}
+
+/* Keeps the options strip inside the rounded corners */
+.export-dialog .export-option-group {
+    overflow: hidden;
+}
+
+.export-dialog .export-options > li + li,
+.export-dialog .export-option + .export-option {
+    border-top: 1px solid var(--rule);
+}
+
+.export-dialog .export-option {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    padding: 0.6rem 0.75rem;
+}
+
+.export-dialog .export-option-text {
+    display: flex;
+    flex: 1 1 12rem;
+    flex-direction: column;
+    gap: 0.1rem;
+    min-width: 0;
+}
+
+.export-dialog .export-option-name {
+    color: var(--ink);
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+.export-dialog .export-option-description {
+    color: var(--muted);
+    font-size: 0.8rem;
+}
+
+.export-dialog .export-actions {
+    display: inline-flex;
+    flex-shrink: 0;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    background: var(--card);
+    overflow: hidden;
+}
+
+.export-dialog .export-action {
+    display: inline-grid;
+    place-items: center;
+    box-sizing: border-box;
+    min-height: 1.75rem;
+    margin: 0;
+    padding: 0.2rem 0.6rem;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--accent);
+    font: 500 0.8rem/1.2 system-ui, -apple-system, sans-serif;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.12s, color 0.12s;
+}
+
+.export-dialog .export-action[hidden] {
+    display: none;
+}
+
+/* Dividers between the visible actions: Copy, first, can be hidden */
+.export-dialog .export-action:not([hidden]) ~ .export-action:not([hidden]) {
+    border-left: 1px solid var(--rule);
+}
+
+/* Too narrow for four actions in a row (a 320px phone, or large text): two
+   by two instead, with the gaps showing through as the dividers */
+.export-dialog .export-options {
+    container: export-options / inline-size;
+}
+
+@container export-options (max-width: 18rem) {
+    .export-dialog .export-actions {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 1px;
+        background: var(--rule);
+    }
+    .export-dialog .export-action {
+        background: var(--card);
+        padding-inline: 0.3rem;
+    }
+    .export-dialog .export-action:not([hidden]) ~ .export-action:not([hidden]) {
+        border-left: 0;
+    }
+}
+
+.export-dialog .export-action:hover,
+.export-dialog .export-action:focus-visible {
+    background: var(--paper);
+    color: #1949b8;
+}
+
+.export-dialog .export-action:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+
+/* State labels added by export-dialog.js share one grid cell, so a
+   button keeps its width as "Copy" becomes "Copying…" and "Copied". */
+.export-dialog .export-action-label {
+    grid-area: 1 / 1;
+    visibility: hidden;
+}
+
+.export-dialog .export-action[data-state="idle"] > [data-state="idle"],
+.export-dialog .export-action[data-state="busy"] > [data-state="busy"],
+.export-dialog .export-action[data-state="done"] > [data-state="done"],
+.export-dialog .export-action[data-state="error"] > [data-state="error"] {
+    visibility: visible;
+}
+
+.export-dialog .export-action[data-state="busy"] {
+    color: var(--muted);
+    cursor: progress;
+}
+
+.export-dialog .export-action[data-state="done"] {
+    color: #1a7f37;
+}
+
+.export-dialog .export-action[data-state="error"] {
+    color: #b91c1c;
+}
+
+/* Why an action failed: stays until that action is tried again */
+.export-dialog .export-option-error {
+    flex: 1 0 100%;
+    margin: 0;
+    color: #b91c1c;
+    font-size: 0.8rem;
+    overflow-wrap: anywhere;
+}
+
+/* Expand labels and Include all rows, under TSV and CSV: they apply to both */
+.export-dialog .export-csv-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.1rem;
+    padding: 0.5rem 0.75rem;
+    border-top: 1px solid var(--rule);
+    background: var(--paper);
+}
+
+.export-dialog .export-csv-options label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    color: var(--ink);
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.export-dialog .export-csv-options[hidden],
+.export-dialog .export-csv-options label[hidden] {
+    display: none;
+}
+
+.export-dialog .export-csv-options input {
+    margin: 0;
+    accent-color: var(--accent);
+}
+
+.export-dialog .export-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+@media (max-width: 576px) {
+    .export-dialog .export-actions {
+        flex: 1 0 100%;
+    }
+    .export-dialog .export-action {
+        flex: 1 1 auto;
+        padding-inline: 0.3rem;
+    }
+}
+
+@media (pointer: coarse) {
+    .export-dialog .export-action {
+        min-height: 2.25rem;
+    }
+    .export-dialog .export-csv-options label {
+        min-height: 2.25rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .export-dialog .export-action {
+        transition: none;
+    }
+}
+
+/* Above-table panels ======================================================= */
+
+/* Tabs for the panels that JavaScript plugins add with
+   makeAboveTablePanelConfigs(). datasette-manager.js builds them as a
+   WAI-ARIA tablist, so the selected state is styled from aria-selected.
+
+   The selected tab is marked by a thick underline and bolder text as well as
+   by colour. Unselected tabs have no bottom border at all rather than a
+   transparent one, because forced-colors mode would paint a transparent
+   border and make every tab look selected. */
+.above-table-panel .tab-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 4px;
+    margin: 4px 0 20px;
+    border-bottom: 1px solid var(--rule, #d8e6f5);
+}
+
+.above-table-panel .tab-controls [role="tab"] {
+    appearance: none;
+    margin: 0;
+    padding: 8px 12px 11px;
+    border: 0;
+    border-radius: 4px 4px 0 0;
+    background: transparent;
+    color: #4a4a4a;
+    font-family: inherit;
+    font-size: 0.875rem;
+    font-weight: 400;
+    line-height: 1.2;
+    cursor: pointer;
+}
+
+.above-table-panel .tab-controls [role="tab"]:hover {
+    background: #e8effd;
+    color: #1949b8;
+}
+
+.above-table-panel .tab-controls [role="tab"][aria-selected="true"] {
+    padding-bottom: 8px;
+    border-bottom: 3px solid var(--accent, #1a56db);
+    color: var(--ink, #0f0f0f);
+    font-weight: 600;
+}
+
+.above-table-panel .tab-controls [role="tab"]:focus-visible,
+.above-table-panel .tab-contents > [role="tabpanel"]:focus-visible {
+    outline: 2px solid var(--accent, #1a56db);
+    outline-offset: 2px;
+}
+
+.above-table-panel .tab-contents > [role="tabpanel"][hidden] {
+    display: none;
+}
+
+@media (pointer: coarse) {
+    .above-table-panel .tab-controls [role="tab"] {
+        min-height: 44px;
+    }
+}
+
+@media (forced-colors: active) {
+    .above-table-panel .tab-controls [role="tab"][aria-selected="true"] {
+        border-bottom-color: Highlight;
+    }
+}
+
+/* Many-to-many relationships: extra columns at the end of the table, and a
+   section on the row page. These are not real columns of the table. */
+table.rows-and-columns th.relationship-col {
+    background: #d3e3f6;
+    border-left: 1px dashed var(--rule);
+    font-weight: 600;
+}
+table.rows-and-columns th.relationship-col .m2m-via {
+    /* #5c5c5c is 5.1:1 on the #d3e3f6 heading, where the --muted grey of
+       the row page would be 4.1:1 */
+    color: #5c5c5c;
+    font-size: 0.75rem;
+    font-weight: 400;
+}
+/* "via <junction>" links to the junction table. A quiet link, so the
+   heading does not read as two competing links: the same grey in every
+   state, visited too, underlined only on hover and focus. These out-rank
+   the heading link and global link colours */
+table.rows-and-columns th.relationship-col a.m2m-via:is(:link, :visited),
+.row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited) {
+    text-decoration: none;
+    border-radius: 2px;
+}
+table.rows-and-columns th.relationship-col a.m2m-via:is(:link, :visited),
+table.rows-and-columns th.relationship-col a.m2m-via:is(:link, :visited):is(:hover, :focus, :active) {
+    color: #5c5c5c;
+}
+.row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited),
+.row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited):is(:hover, :focus, :active) {
+    color: #6b6b6b;
+}
+table.rows-and-columns th.relationship-col a.m2m-via:is(:link, :visited):is(:hover, :focus-visible),
+.row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited):is(:hover, :focus-visible) {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+table.rows-and-columns th.relationship-col a.m2m-via:focus-visible,
+.row-m2m-relationship h3 a.row-m2m-via:focus-visible {
+    outline: 2px solid var(--m2m-ink);
+    outline-offset: 2px;
+}
+@media (forced-colors: active) {
+    table.rows-and-columns th.relationship-col a.m2m-via:focus-visible,
+    .row-m2m-relationship h3 a.row-m2m-via:focus-visible {
+        outline-color: Highlight;
+    }
+}
+table.rows-and-columns td.relationship-col {
+    border-left: 1px dashed var(--rule);
+    white-space: normal;
+    min-width: 8rem;
+}
+.m2m-items {
+    /* Block level, so the "N total" link and the edit button that follow
+       always start on a new line */
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    margin-bottom: 0.25rem;
+    max-width: 100%;
+    min-width: 0;
+}
+/* No gap below the pills unless the "N total" link follows them */
+.m2m-items:last-child {
+    margin-bottom: 0;
+}
+@media (max-width: 576px) {
+    /* Stacked cards: line up with the other fields of the card */
+    table.rows-and-columns td.relationship-col {
+        border-left: 0;
+    }
+    table.rows-and-columns td.relationship-col .m2m-items {
+        margin-top: 0.2rem;
+    }
+}
+a:is(.m2m-item, .fk-item):is(:link, :visited) {
+    text-decoration: none;
+    vertical-align: top;
+}
+/* A foreign key pill sits inline beside its id, outside a flex list.
+   Keep its padding and border inside the available width. */
+a.fk-item {
+    box-sizing: border-box;
+}
+/* Pills look the same whether or not the linked row has been visited: these
+   out-rank the visited link colours for table cells and row fields */
+table.rows-and-columns td a:is(.m2m-item, .fk-item):is(:link, :visited),
+.row-field-value a:is(.m2m-item, .fk-item):is(:link, :visited),
+.row-m2m a.m2m-item:is(:link, :visited),
+.m2m-item-split > a.m2m-item-label:is(:link, :visited),
+table.rows-and-columns td .m2m-item-split > a.m2m-item-label:is(:link, :visited),
+.row-m2m .m2m-item-split > a.m2m-item-label:is(:link, :visited) {
+    color: var(--m2m-ink);
+    text-decoration: none;
+}
+a:is(.m2m-item, .fk-item):hover {
+    border-color: #7fa8dc;
+    text-decoration: none;
+}
+/* A split pill, for one link that has values in the junction table's extra
+   columns: "Guido Lee 175 | Lead". The left half links to the related row,
+   the right half to the junction row. The values are cut first, so the
+   label keeps as much room as it can */
+.m2m-item-split {
+    display: inline-flex;
+    max-width: min(24rem, 100%);
+    min-width: 0;
+    border: 1px solid var(--m2m-rule);
+    border-radius: 999px;
+    /* Clips the two halves to the rounded outline */
+    overflow: hidden;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    white-space: nowrap;
+    vertical-align: top;
+}
+.m2m-item-split > .m2m-item-label,
+.m2m-item-split > .m2m-item-extra {
+    display: block;
+    padding: 0 0.45rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-decoration: none;
+}
+.m2m-item-split > .m2m-item-label {
+    flex: 0 1 auto;
+    min-width: 2.5em;
+    max-width: 16rem;
+    background: var(--m2m-paper);
+}
+.m2m-item-split > .m2m-item-extra {
+    /* Grows into the room the label leaves, from nothing, so the label is
+       only cut when it does not fit on its own. Shrinking this half from
+       its full width instead, however much faster than the label, takes a
+       fraction of a pixel from the label too - enough for its ellipsis to
+       turn "v0.1.2" into "v0.…" */
+    flex: 1 1 0;
+    background: #f8fbff;
+    border-left: 1px solid var(--m2m-rule);
+    /* The values, then "+N" for the extra columns that are not shown. The
+       values column can shrink to an ellipsis, so its minimum does not
+       count towards the min-content width, but "+N" never shrinks: that
+       min-content width is this half's minimum */
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-columns: minmax(1.2em, max-content);
+    grid-auto-columns: max-content;
+    align-items: baseline;
+    min-width: min-content;
+}
+.m2m-item-split > .m2m-item-extra > .m2m-item-values {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.m2m-item-split > .m2m-item-extra > .m2m-item-more {
+    font-weight: 300;
+}
+/* Separated from the values like they are from each other. Generated, so
+   copying the pill copies "Editor · Editing+1" without a stray dot */
+.m2m-item-split > .m2m-item-extra > .m2m-item-values + .m2m-item-more::before {
+    content: "·";
+    margin: 0 0.3em;
+    font-weight: 400;
+}
+/* Just "+N", for a link with no values to show: still a comfortable target */
+.m2m-item-split > .m2m-item-extra.m2m-item-extra-more {
+    grid-template-columns: max-content;
+    justify-content: center;
+    min-width: 2.75em;
+    box-sizing: border-box;
+}
+/* The label is #1e4f8f, like plain pills: 7.4:1 on #eef5fd. #4a6585 is
+   5.8:1 on #f8fbff, and 4.9:1 on the #dbe9fb hover background. These
+   out-rank the visited link colours for table cells and row fields, as for
+   plain pills */
+.m2m-item-split > .m2m-item-extra,
+table.rows-and-columns td .m2m-item-split > a.m2m-item-extra:is(:link, :visited),
+.row-m2m .m2m-item-split > a.m2m-item-extra:is(:link, :visited) {
+    color: #4a6585;
+    text-decoration: none;
+}
+/* Each half highlights on its own */
+.m2m-item-split > a.m2m-item-label:is(:link, :visited):is(:hover, :focus-visible),
+.m2m-item-split > a.m2m-item-extra:is(:link, :visited):is(:hover, :focus-visible),
+table.rows-and-columns td .m2m-item-split > a:is(.m2m-item-label, .m2m-item-extra):is(:link, :visited):is(:hover, :focus-visible),
+.row-m2m .m2m-item-split > a:is(.m2m-item-label, .m2m-item-extra):is(:link, :visited):is(:hover, :focus-visible) {
+    background: #dbe9fb;
+    text-decoration: underline;
+}
+/* Inside the half, since the pill clips anything outside its outline */
+.m2m-item-split > a:focus-visible {
+    outline: 2px solid var(--m2m-ink);
+    outline-offset: -2px;
+}
+.m2m-item-split > .m2m-item-label:focus-visible {
+    border-radius: 999px 0 0 999px;
+}
+.m2m-item-split > .m2m-item-extra:focus-visible {
+    border-radius: 0 999px 999px 0;
+}
+@media (max-width: 576px) {
+    /* One size for every pill on a phone, plain or split, in every
+       relationship: a little taller, so each half of a split pill is an
+       easier tap target. A plain pill's border is its own and a split
+       pill's is around both halves, so they come out the same height */
+    a:is(.m2m-item, .fk-item):is(:link, :visited),
+    .m2m-items .m2m-item-split > .m2m-item-label,
+    .m2m-items .m2m-item-split > .m2m-item-extra {
+        padding-top: 0.2rem;
+        padding-bottom: 0.2rem;
+    }
+}
+@media (forced-colors: active) {
+    .m2m-item-split > .m2m-item-extra {
+        border-left-color: CanvasText;
+    }
+    .m2m-item-split > a:focus-visible {
+        outline-color: Highlight;
+    }
+}
+a.m2m-total:is(:link, :visited) {
+    color: var(--muted, #6b6b6b);
+    font-size: 0.75rem;
+    white-space: nowrap;
+}
+.m2m-timed-out,
+.m2m-none {
+    color: #6b6b6b;
+    font-size: 0.8125rem;
+    font-style: italic;
+}

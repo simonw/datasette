@@ -1,0 +1,522 @@
+dialog.table-alter-dialog {
+    width: min(980px, calc(100vw - 32px));
+    max-height: min(780px, calc(100vh - 32px));
+}
+
+:where(dialog).table-alter-dialog .modal-title {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-form {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+    flex-direction: column;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-error {
+    border-left: 4px solid #b91c1c;
+    border-radius: 4px;
+    background: #fff1f1;
+    color: #7f1d1d;
+    font-size: 0.9rem;
+    margin: 12px 24px 0;
+    padding: 10px 12px;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-error:focus {
+    outline: 3px solid rgba(185, 28, 28, 0.18);
+    outline-offset: 2px;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-fields {
+    display: grid;
+    gap: 18px;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-table-options {
+    border-top: 1px solid var(--rule);
+    padding-top: 12px;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-table-options > summary {
+    color: var(--ink);
+    cursor: pointer;
+    font-weight: 600;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-table-options > summary:focus {
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+    outline-offset: 3px;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-table-name-field {
+    display: grid;
+    gap: 4px;
+    margin-top: 10px;
+    max-width: 24rem;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-fields[hidden],
+:where(dialog).table-alter-dialog .modal-footer [hidden] {
+    display: none;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-review {
+    display: grid;
+    gap: 12px;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-review[hidden] {
+    display: none;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-review-title {
+    color: var(--ink);
+    font-size: 1rem;
+    line-height: 1.35;
+    margin: 0;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-review-title:focus {
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+    outline-offset: 2px;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-review-intro {
+    color: var(--muted);
+    font-size: 0.9rem;
+    margin: 0;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-review-warning {
+    border-left: 4px solid #b91c1c;
+    border-radius: 4px;
+    background: #fff1f1;
+    color: #7f1d1d;
+    font-size: 0.9rem;
+    margin: 0;
+    padding: 10px 12px;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-review-list {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding-left: 1.4rem;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-review-list li {
+    color: var(--ink);
+    line-height: 1.4;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-review-damaging {
+    font-weight: 600;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-review-name {
+    background: #eef6ff;
+    border: 1px solid #c9ddf2;
+    border-radius: 4px;
+    color: var(--ink);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.85em;
+    padding: 1px 4px;
+    white-space: nowrap;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-columns {
+    display: grid;
+    gap: 10px;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-column-list {
+    display: grid;
+    gap: 8px;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-column-headings,
+:where(dialog.table-alter-dialog) .table-alter-column-main {
+    display: grid;
+    grid-template-columns: 24px minmax(140px, 1.2fr) minmax(7.5rem, 0.7fr) 32px;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-column-row {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-column-headings {
+    color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.72rem;
+    padding: 0 1px;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-column-label {
+    border: 0;
+    clip: rect(0 0 0 0);
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    padding: 0;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-input {
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 46px;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    padding: 8px 10px;
+    color: var(--ink);
+    background: #fff;
+    font: inherit;
+    line-height: 1.35;
+}
+
+:where(dialog.table-alter-dialog) select.table-alter-input {
+    height: 46px;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-input-placeholder {
+    color: var(--muted);
+}
+
+:where(dialog.table-alter-dialog) .table-alter-default-expr option,
+:where(dialog.table-alter-dialog) .table-alter-custom-column-type option,
+:where(dialog.table-alter-dialog) .table-alter-foreign-key-target option {
+    color: var(--ink);
+}
+
+:where(dialog.table-alter-dialog) .table-alter-default-expr option[value=""],
+:where(dialog.table-alter-dialog) .table-alter-custom-column-type option[value=""],
+:where(dialog.table-alter-dialog) .table-alter-foreign-key-target option[value=""] {
+    color: var(--muted);
+}
+
+:where(dialog.table-alter-dialog) .table-alter-input:focus {
+    border-color: var(--accent);
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+}
+
+:where(dialog.table-alter-dialog) .table-alter-column-details {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 12px 16px;
+    padding: 12px;
+    border-left: 3px solid var(--rule);
+    background: #f8fafc;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-column-details[hidden] {
+    display: none;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-detail-field {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-detail-label {
+    color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.72rem;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-detail-check {
+    display: inline-flex;
+    align-items: flex-start;
+    gap: 8px;
+    color: var(--ink);
+    font-size: 0.85rem;
+    line-height: 1.35;
+    min-width: 0;
+    white-space: normal;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-not-null,
+:where(dialog.table-alter-dialog) .table-alter-primary-key,
+:where(dialog.table-alter-dialog) .table-alter-foreign-key-field,
+:where(dialog.table-alter-dialog) .table-alter-default-options {
+    grid-column: 1 / -1;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-detail-check input {
+    flex: 0 0 auto;
+    margin: 0.15rem 0 0;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-detail-check span {
+    min-width: 0;
+    overflow-wrap: break-word;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-drag-handle {
+    height: 32px;
+    position: relative;
+    width: 24px;
+}
+
+/* A larger target for fingers, reaching into the space around the handle */
+:where(dialog.table-alter-dialog) .table-alter-drag-handle::before {
+    content: "";
+    position: absolute;
+    inset: -6px -4px -6px -14px;
+}
+
+/* The copy of a column row that follows the pointer while it is dragged */
+:where(dialog.table-alter-dialog) .drag-reorder-ghost {
+    box-sizing: content-box;
+    margin: -6px;
+    padding: 6px;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-more-options {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.85rem;
+    justify-self: start;
+    padding: 0;
+    grid-column: 2 / -1;
+    text-align: left;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-more-options:hover,
+:where(dialog.table-alter-dialog) .table-alter-more-options:focus {
+    text-decoration: underline;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-more-options:focus {
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+    outline-offset: 2px;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-more-options:disabled {
+    color: var(--muted);
+    cursor: default;
+    text-decoration: none;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-icon-button {
+    appearance: none;
+    border: 1px solid rgba(74, 85, 104, 0.24);
+    background: transparent;
+    color: #4a5568;
+    border-radius: 4px;
+    cursor: pointer;
+    display: inline-grid;
+    place-items: center;
+    height: 32px;
+    width: 32px;
+    padding: 0;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-icon-button:hover,
+:where(dialog.table-alter-dialog) .table-alter-icon-button:focus {
+    background: rgba(74, 85, 104, 0.07);
+}
+
+:where(dialog.table-alter-dialog) .table-alter-icon-button:focus {
+    outline: 3px solid #b3d4ff;
+    outline-offset: 1px;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-icon-button svg {
+    display: block;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-add-column {
+    appearance: none;
+    justify-self: start;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    background: #fff;
+    color: var(--accent);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font: inherit;
+    font-size: 0.85rem;
+    padding: 7px 10px;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-add-column svg {
+    display: block;
+    flex: 0 0 auto;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-add-column:hover,
+:where(dialog.table-alter-dialog) .table-alter-add-column:focus {
+    background: #f8fafc;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-add-column:focus {
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+    outline-offset: 1px;
+}
+
+:where(dialog).table-alter-dialog .modal-btn-danger {
+    background: #b91c1c;
+    color: #fff;
+    margin-right: auto;
+}
+
+:where(dialog).table-alter-dialog .table-alter-drop-confirm {
+    margin-right: 0;
+}
+
+:where(dialog).table-alter-dialog .modal-btn-danger:hover {
+    background: #991b1b;
+}
+
+:where(dialog).table-alter-dialog .modal-btn-danger:disabled,
+:where(dialog).table-alter-dialog .modal-btn-danger:disabled:hover {
+    background: #d98c8c;
+    color: #fff;
+}
+
+:where(dialog).table-alter-dialog .modal-btn-primary:disabled,
+:where(dialog).table-alter-dialog .modal-btn-primary:disabled:hover {
+    background: #a0aec0;
+    color: #fff;
+}
+
+:where(dialog).table-alter-dialog .modal-btn:disabled,
+:where(dialog.table-alter-dialog) .table-alter-add-column:disabled,
+:where(dialog.table-alter-dialog) .table-alter-icon-button:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+@media (max-width: 900px) {
+    dialog.table-alter-dialog {
+        width: 95vw;
+        max-height: 85vh;
+        border-radius: 0.5rem;
+    }
+
+    :where(dialog).table-alter-dialog .modal-header,
+    :where(dialog.table-alter-dialog) .table-alter-fields,
+    :where(dialog.table-alter-dialog) .table-alter-review {
+        padding-left: 18px;
+        padding-right: 18px;
+    }
+
+    :where(dialog.table-alter-dialog) .table-alter-error {
+        margin-left: 18px;
+        margin-right: 18px;
+    }
+
+    :where(dialog.table-alter-dialog) .table-alter-column-headings {
+        display: none;
+    }
+
+    :where(dialog.table-alter-dialog) .table-alter-column-row {
+        padding-bottom: 8px;
+        border-bottom: 1px solid var(--rule);
+    }
+
+    :where(dialog.table-alter-dialog) .drag-reorder-ghost .table-alter-column-row {
+        padding-bottom: 0;
+        border-bottom: 0;
+    }
+
+    :where(dialog.table-alter-dialog) .table-alter-column-main {
+        grid-template-columns: 24px minmax(0, 1fr) minmax(7.5rem, 0.8fr) 32px;
+    }
+
+    :where(dialog.table-alter-dialog) .table-alter-column-details {
+        grid-template-columns: 1fr;
+    }
+
+    :where(dialog.table-alter-dialog) .table-alter-default-grid {
+        grid-template-columns: 1fr;
+    }
+
+    :where(dialog).table-alter-dialog .modal-footer {
+        padding-left: 18px;
+        padding-right: 18px;
+    }
+}
+
+/* Relationships added or removed in the alter table dialog, applied with
+   the dialog's other changes */
+.m2m-schema-badge {
+    display: inline-block;
+    margin-left: 0.25rem;
+    padding: 0 0.4rem;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    line-height: 1.6;
+    text-transform: uppercase;
+    white-space: nowrap;
+    vertical-align: 1px;
+}
+.m2m-schema-item-new {
+    border-style: dashed;
+    border-color: var(--accent);
+    background: #fff;
+}
+.m2m-schema-item-new .m2m-schema-badge {
+    background: var(--accent);
+    color: #fff;
+}
+.m2m-schema-item-removed {
+    border-style: dashed;
+    border-color: #e2bcbc;
+    background: #fff;
+}
+.m2m-schema-item-removed .m2m-schema-item-main {
+    color: #6b7280;
+}
+.m2m-schema-item-removed .m2m-schema-item-main .m2m-schema-pill,
+.m2m-schema-item-removed .m2m-schema-item-main .m2m-schema-code {
+    text-decoration: line-through;
+    text-decoration-color: rgba(185, 28, 28, 0.6);
+}
+.m2m-schema-item-removed .m2m-schema-badge {
+    background: #fde8e8;
+    color: #9b1c1c;
+}
+.m2m-schema-undo {
+    color: var(--accent);
+    padding: 5px 10px;
+}
+:where(dialog.table-alter-dialog) .table-alter-review-m2m {
+    overflow-wrap: anywhere;
+}
+:where(dialog.table-alter-dialog) .table-alter-review-m2m .table-alter-review-name {
+    white-space: normal;
+}
+:where(dialog.table-alter-dialog) .table-alter-review-m2m .m2m-schema-confirm {
+    margin-top: 6px;
+    font-weight: normal;
+}
+:where(dialog.table-alter-dialog) .table-alter-review-note {
+    color: var(--muted);
+    font-size: 0.85rem;
+    font-weight: normal;
+    line-height: 1.4;
+    margin: 4px 0 0;
+}

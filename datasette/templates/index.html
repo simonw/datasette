@@ -1,5 +1,9 @@
 {% extends "base.html" %}
 
+{% block page_css %}
+    <link rel="stylesheet" href="{{ static('catalog.css') }}">
+{% endblock %}
+
 {% block title %}{{ metadata.title or "Datasette" }}: {% for database in databases %}{{ database.name }}{% if not loop.last %}, {% endif %}{% endfor %}{% endblock %}
 
 {% block extra_head %}

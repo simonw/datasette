@@ -1,0 +1,315 @@
+/* Row page: one field per line, name on the left and value on the right.
+   Stacks name above value on narrow screens. See _row_fields.html. */
+.row-heading-label {
+    display: block;
+    margin-top: 0.15rem;
+    font-size: 1.05rem;
+    font-weight: 500;
+    color: #536978;
+}
+
+/* Row actions menu and Export data button side by side */
+.row-page-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0 0 1rem;
+}
+/* Flex all the way down so the menu trigger is never laid out on a text
+   line (which browsers snap to whole pixels differently from flex items)
+   and lines up exactly with the Export data button beside it */
+.row-page-actions .page-action-menu,
+.row-page-actions .actions-menu-links,
+.row-page-actions .datasette-menu-trigger {
+    display: flex;
+}
+.row-page-actions .page-action-menu {
+    margin-bottom: 0;
+}
+
+/* After a row's many-to-many relationships: the tables that have no rows
+   pointing at it */
+.row-m2m-empty-references {
+    margin: 0;
+    padding: 0.5rem 0 0;
+    border-top: 1px solid #d8e6f5;
+    color: #6b6b6b;
+    font-size: 0.8125rem;
+    line-height: 1.7;
+}
+
+.row-fields {
+    --rule: #d8e6f5;
+    --muted: #6b6b6b;
+    --link: #276890;
+    --link-visited: #4B2F78;
+    --accent: #1a56db;
+    box-sizing: border-box;
+    max-width: 60rem;
+    margin: 0 0 1.5rem;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: #fff;
+    box-shadow: 0 1px 2px rgba(15, 40, 70, 0.04);
+    font-variant-numeric: tabular-nums;
+}
+.row-field {
+    display: grid;
+    grid-template-columns: minmax(8rem, 14rem) minmax(0, 1fr);
+    gap: 0.25rem 1.25rem;
+    padding: 0.55rem 0.85rem;
+    border-top: 1px solid var(--rule);
+}
+.row-field:first-child {
+    border-top: none;
+}
+.row-field:hover {
+    background: rgba(0, 110, 255, 0.03);
+}
+.row-field dt {
+    margin: 0;
+    min-width: 0;
+}
+.row-field-name {
+    display: block;
+    font-weight: 600;
+    font-size: 0.875rem;
+    color: #536978;
+    overflow-wrap: break-word;
+}
+.row-field-description {
+    display: block;
+    margin-top: 0.1rem;
+    font-size: 0.75rem;
+    color: var(--muted);
+}
+.row-field dd {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    margin: 0;
+    min-width: 0;
+}
+.row-field-value,
+.row-field-long {
+    flex: 1 1 auto;
+    min-width: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.row-field[data-is-pk] .row-field-value {
+    font-weight: 600;
+}
+.row-field-value em {
+    color: var(--muted);
+    font-size: 0.8125em;
+    font-style: normal;
+}
+.row-field-value a:link {
+    color: var(--link);
+    text-decoration: none;
+}
+.row-field-value a:visited {
+    color: var(--link-visited);
+    text-decoration: none;
+}
+.row-field-value a:hover {
+    text-decoration: underline;
+}
+.row-field-empty {
+    flex: 1 1 auto;
+    color: var(--muted);
+    font-size: 0.8125rem;
+    font-style: italic;
+    user-select: none;
+    -webkit-user-select: none;
+}
+/* Generated content is never included when the page is copied */
+.row-field-empty::before {
+    content: attr(data-label);
+}
+
+/* Long values show the first few lines, with a toggle to reveal the rest */
+.row-field-long:not(.is-expanded) > .row-field-value {
+    max-height: 6lh;
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(#000 calc(100% - 2lh), transparent);
+    mask-image: linear-gradient(#000 calc(100% - 2lh), transparent);
+}
+/* row-fields.js adds .fits when the whole value is visible within the clamp */
+.row-field-long.fits > .row-field-value {
+    -webkit-mask-image: none;
+    mask-image: none;
+}
+.row-field-long.fits > .row-field-expand {
+    display: none;
+}
+/* row-fields.js adds .is-rich when the value holds more than text, such as a
+   map drawn by a plugin: show all of it, and drop the toggle */
+.row-field-long.is-rich {
+    white-space: normal;
+}
+.row-field-long.is-rich > .row-field-value {
+    max-height: none;
+    overflow: visible;
+    -webkit-mask-image: none;
+    mask-image: none;
+}
+.row-field-long.is-rich > .row-field-expand {
+    display: none;
+}
+.row-field-expand {
+    margin-top: 0.35rem;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--link);
+    font: inherit;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+.row-field-expand:hover {
+    text-decoration: underline;
+}
+/* Generated content, like the null labels, so it is never copied */
+.row-field-expand {
+    user-select: none;
+    -webkit-user-select: none;
+}
+.row-field-expand::before {
+    content: attr(data-label);
+}
+
+/* Copy button, plus the JSON toggle row-fields.js adds beneath it */
+.row-field-actions {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    margin: -0.2rem -0.3rem -0.2rem 0;
+}
+.row-field-json {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+    transition: opacity 0.12s, background-color 0.12s, color 0.12s;
+}
+/* Quiet until the field is hovered or the button focused */
+.row-field datasette-copy-button > button,
+.row-field-json {
+    opacity: 0.35;
+}
+.row-field:hover datasette-copy-button > button,
+.row-field datasette-copy-button > button:focus-visible,
+.row-field datasette-copy-button[copied] > button,
+.row-field:hover .row-field-json,
+.row-field-json:focus-visible,
+.row-field-json[aria-pressed="true"] {
+    opacity: 1;
+}
+.row-field-json:hover,
+.row-field-json[aria-pressed="true"] {
+    background: #eef6ff;
+    border-color: var(--rule);
+    color: var(--accent);
+}
+.row-field-json:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+.row-field-value.is-json-pretty {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.8125rem;
+    overflow-wrap: anywhere;
+}
+
+@media (hover: none) {
+    .row-field datasette-copy-button > button,
+    .row-field-json {
+        opacity: 0.7;
+    }
+}
+
+/* Narrow screens: match the stacked cards of the table page exactly (see
+   the max-width: 576px block under Overrides), with the copy button tucked
+   into the label line so values get the same width as on the table page. */
+@media (max-width: 576px) {
+    .row-fields {
+        max-width: none;
+        margin-bottom: 0.75rem;
+        overflow: hidden;
+        color: #0f0f0f;
+        font-size: 0.9375rem;
+        line-height: 1.4;
+    }
+    .row-field {
+        display: block;
+        position: relative;
+        padding: 0.45rem 0.75rem 0.5rem;
+    }
+    .row-field:hover {
+        background: none;
+    }
+    .row-field:first-child {
+        background: #eef6ff;
+    }
+    .row-field dt {
+        margin: 0 0 1px;
+        padding-right: 1.75rem;
+    }
+    .row-field-name {
+        font-size: 0.75rem;
+        line-height: 1.4;
+    }
+    .row-field dd {
+        display: block;
+    }
+    /* Side by side in the label line, rather than stacked */
+    .row-field-actions {
+        position: absolute;
+        top: 0.2rem;
+        right: 0.35rem;
+        flex-direction: row;
+        margin: 0;
+    }
+    .row-field:has(.row-field-json) dt {
+        padding-right: 3.75rem;
+    }
+}
+
+.row-m2m {
+    max-width: 60rem;
+    margin: 0 0 1.5rem;
+}
+.row-m2m h2 {
+    margin: 0 0 0.5rem;
+    font-size: 1.05rem;
+}
+.row-m2m-relationship {
+    padding: 0.4rem 0;
+    border-top: 1px solid #d8e6f5;
+}
+.row-m2m-relationship h3 {
+    margin: 0 0 0.35rem;
+    font-size: 0.9375rem;
+}
+.row-m2m-via {
+    color: #6b6b6b;
+    font-size: 0.8125rem;
+    font-weight: 400;
+}
+.row-m2m-total {
+    font-size: 0.8125rem;
+    font-weight: 400;
+}

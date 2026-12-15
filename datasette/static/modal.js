@@ -66,6 +66,37 @@
       this._escapeTimer = null;
     }
 
+    // A template holds the link at its place in the cascade, before
+    // plugin styles. Concurrent opens share a request. Leave the template
+    // in place after a failure so another click can try again.
+    static async loadStyles(...names) {
+      const loads = names.map((name) => {
+        const slot = document.getElementById(name + "-css");
+        if (!slot) return true;
+        if (!slot.loading) {
+          slot.loading = new Promise((resolve) => {
+            const link = slot.content.firstElementChild.cloneNode();
+            link.onload = () => {
+              slot.remove();
+              resolve(true);
+            };
+            link.onerror = () => {
+              link.remove();
+              slot.loading = null;
+              resolve(false);
+            };
+            slot.before(link);
+          });
+        }
+        return slot.loading;
+      });
+      if ((await Promise.all(loads)).every(Boolean)) return true;
+      DatasetteModal.alert({
+        message: "Could not load the dialog styles. Please try again.",
+      });
+      return false;
+    }
+
     static create() {
       const modal = document.createElement("datasette-modal");
       modal.appendChild(document.createElement("dialog"));

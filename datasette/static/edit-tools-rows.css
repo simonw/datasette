@@ -1,0 +1,951 @@
+dialog.row-edit-dialog {
+    width: min(720px, calc(100vw - 32px));
+    max-height: min(780px, calc(100vh - 32px));
+}
+
+.row-edit-dialog .modal-title {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.row-edit-dialog .modal-title .row-dialog-action {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
+.row-edit-dialog .modal-title .row-dialog-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.row-edit-form {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+    flex-direction: column;
+}
+
+.row-edit-summary,
+.row-edit-loading,
+.row-edit-error {
+    margin: 0;
+    padding: 12px 24px 0;
+}
+
+.row-edit-summary,
+.row-edit-loading {
+    color: var(--muted);
+    font-size: 0.9rem;
+}
+
+.row-edit-error {
+    border-left: 4px solid #b91c1c;
+    border-radius: 4px;
+    background: #fff1f1;
+    color: #7f1d1d;
+    font-size: 0.9rem;
+    margin: 12px 24px 0;
+    padding: 10px 12px;
+}
+
+.row-edit-error:focus {
+    outline: 3px solid rgba(185, 28, 28, 0.18);
+    outline-offset: 2px;
+}
+
+.row-edit-fields {
+    display: grid;
+    gap: 14px;
+}
+
+.row-edit-fields[hidden],
+.row-edit-bulk[hidden] {
+    display: none;
+}
+
+.row-edit-field {
+    display: grid;
+    grid-template-columns: minmax(120px, 180px) minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+}
+
+.row-edit-label {
+    padding-top: 8px;
+    color: var(--ink);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.82rem;
+    overflow-wrap: anywhere;
+}
+
+.row-edit-control-wrap {
+    display: grid;
+    gap: 5px;
+}
+
+.row-edit-input,
+.m2m-editor-input,
+.m2m-editor-filter-input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    padding: 8px 10px;
+    color: var(--ink);
+    background: #fff;
+    font: inherit;
+}
+
+textarea.row-edit-input {
+    resize: vertical;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.82rem;
+    line-height: 1.45;
+}
+
+.row-edit-input:focus,
+.m2m-editor-input:focus,
+.m2m-editor-filter-input:focus {
+    border-color: var(--accent);
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+}
+
+.row-edit-input[aria-invalid="true"] {
+    border-color: #b42318;
+    background: #fff8f7;
+}
+
+.row-edit-input[aria-invalid="true"]:focus {
+    border-color: #b42318;
+    outline-color: rgba(180, 35, 24, 0.16);
+}
+
+.row-edit-input[readonly] {
+    color: var(--muted);
+    background: var(--paper);
+}
+
+.row-edit-binary-control {
+    display: grid;
+    gap: 8px;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    padding: 10px;
+    background: #fff;
+}
+
+.row-edit-binary-control:focus {
+    border-color: var(--accent);
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+}
+
+.row-edit-binary-preview[hidden] {
+    display: none;
+}
+
+.row-edit-binary-preview img {
+    display: block;
+    max-width: min(240px, 100%);
+    max-height: 180px;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    background: var(--paper);
+}
+
+.row-edit-binary-status {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+}
+
+.row-edit-binary-size {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.86rem;
+}
+
+.row-edit-binary-name {
+    color: var(--muted);
+    font-size: 0.82rem;
+    overflow-wrap: anywhere;
+}
+
+.row-edit-binary-name[hidden] {
+    display: none;
+}
+
+.row-edit-binary-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.row-edit-binary-file-button,
+.row-edit-binary-clear {
+    appearance: none;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    background: #fff;
+    color: var(--accent);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.78rem;
+    line-height: 1.2;
+    padding: 6px 8px;
+}
+
+.row-edit-binary-file-button:hover,
+.row-edit-binary-file-button:focus-within,
+.row-edit-binary-clear:hover,
+.row-edit-binary-clear:focus {
+    background: #f8fafc;
+}
+
+.row-edit-binary-file-button:focus-within,
+.row-edit-binary-clear:focus {
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+    outline-offset: 1px;
+}
+
+.row-edit-binary-file-button input[type="file"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    overflow: hidden;
+}
+
+.row-edit-binary-clear[hidden] {
+    display: none;
+}
+
+.row-edit-binary-drop-target {
+    border: 1px dashed var(--rule);
+    border-radius: 4px;
+    padding: 7px 8px;
+    color: var(--muted);
+    font-size: 0.78rem;
+}
+
+.row-edit-binary-dragover .row-edit-binary-drop-target {
+    border-color: var(--accent);
+    background: var(--paper);
+    color: var(--ink);
+}
+
+.row-edit-default {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 7.25rem;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    padding: 7px 8px 7px 10px;
+    background: var(--paper);
+    color: var(--ink);
+}
+
+.row-edit-default[hidden],
+.row-edit-custom-value[hidden] {
+    display: none;
+}
+
+.row-edit-default-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.row-edit-default-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.82rem;
+}
+
+.row-edit-custom-value {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 7.25rem;
+    gap: 8px;
+    align-items: center;
+    min-height: 45px;
+    padding-right: 8px;
+}
+
+.row-edit-default-button {
+    appearance: none;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    background: #fff;
+    color: var(--accent);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.78rem;
+    line-height: 1.2;
+    padding: 6px 8px;
+    white-space: nowrap;
+    width: 100%;
+    align-self: center;
+}
+
+.row-edit-default-button:hover,
+.row-edit-default-button:focus {
+    background: #f8fafc;
+}
+
+.row-edit-default-button:focus {
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+    outline-offset: 1px;
+}
+
+.row-edit-field-meta {
+    color: var(--muted);
+    font-size: 0.78rem;
+}
+
+.row-edit-field-validation-error {
+    color: #b42318;
+    display: block;
+    margin-top: 2px;
+}
+
+.row-edit-field-validation-error[hidden] {
+    display: none;
+}
+
+.row-edit-field-meta-autocomplete {
+    line-height: 1.2;
+    min-height: 1.2em;
+}
+
+.row-edit-fk-pk {
+    color: var(--ink);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.row-edit-fk-link {
+    overflow-wrap: anywhere;
+}
+
+.row-edit-empty {
+    color: var(--muted);
+    font-size: 0.9rem;
+    margin: 0;
+}
+
+.row-edit-bulk {
+    display: grid;
+    gap: 8px;
+}
+
+.row-edit-bulk-editor {
+    display: grid;
+    gap: 8px;
+}
+
+.row-edit-bulk-editor[hidden] {
+    display: none;
+}
+
+.row-edit-bulk-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: flex-start;
+}
+
+.row-edit-bulk-actions .modal-btn {
+    padding-left: 12px;
+    padding-right: 12px;
+}
+
+.row-edit-bulk-conflict {
+    display: grid;
+    grid-template-columns: minmax(120px, 180px) minmax(0, 1fr);
+    gap: 8px 12px;
+    align-items: start;
+}
+
+.row-edit-bulk-conflict[hidden] {
+    display: none;
+}
+
+.row-edit-bulk-conflict-label {
+    color: var(--ink);
+    font-size: 0.82rem;
+    padding-top: 8px;
+}
+
+.row-edit-bulk-conflict-control {
+    display: grid;
+    gap: 4px;
+}
+
+.row-edit-bulk-conflict-help {
+    color: var(--muted);
+    font-size: 0.78rem;
+    margin: 0;
+}
+
+.row-edit-copy-template-label-narrow {
+    display: none;
+}
+
+.row-edit-bulk-template-note {
+    color: var(--muted);
+    font-size: 0.82rem;
+}
+
+.row-edit-bulk-template-note-narrow {
+    display: none;
+}
+
+.row-edit-bulk-textarea {
+    /* About two thirds of the editor, the drop zone below has the rest */
+    min-height: 10.5rem;
+    resize: vertical;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.82rem;
+    line-height: 1.45;
+}
+
+.row-edit-bulk-note {
+    color: var(--muted);
+    font-size: 0.82rem;
+    margin: 0;
+}
+
+.row-edit-bulk-note label,
+.row-edit-bulk-note .button-as-link {
+    font: inherit;
+}
+
+@media (max-width: 640px) {
+    .row-edit-copy-template-label-wide {
+        display: none;
+    }
+
+    .row-edit-copy-template-label-narrow {
+        display: inline;
+    }
+
+    .row-edit-bulk-template-note-wide {
+        display: none;
+    }
+
+    .row-edit-bulk-template-note-narrow {
+        display: inline;
+    }
+}
+
+.row-edit-bulk-preview {
+    display: grid;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.row-edit-bulk-preview[hidden] {
+    display: none;
+}
+
+.row-edit-bulk-preview-summary {
+    color: var(--ink);
+    font-size: 0.9rem;
+    font-weight: 600;
+    margin: 0;
+}
+
+.row-edit-bulk-preview-table-wrap {
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    max-height: 18rem;
+    overflow: auto;
+    background: #fff;
+}
+
+.row-edit-bulk-preview-table {
+    border-collapse: collapse;
+    font-size: 0.78rem;
+    min-width: 100%;
+    width: max-content;
+}
+
+.row-edit-bulk-preview-table th,
+.row-edit-bulk-preview-table td {
+    border-bottom: 1px solid var(--rule);
+    border-right: 1px solid var(--rule);
+    max-width: 18rem;
+    overflow-wrap: anywhere;
+    padding: 6px 8px;
+    text-align: left;
+    vertical-align: top;
+    white-space: normal;
+}
+
+.row-edit-bulk-preview-table th {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-weight: 600;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+}
+
+.row-edit-bulk-preview-table tr:last-child td {
+    border-bottom: none;
+}
+
+.row-edit-bulk-preview-table th:last-child,
+.row-edit-bulk-preview-table td:last-child {
+    border-right: none;
+}
+
+.row-edit-bulk-preview-null,
+.row-edit-bulk-preview-auto {
+    color: var(--muted);
+    font-style: italic;
+}
+
+.row-edit-bulk-progress {
+    display: grid;
+    gap: 6px;
+}
+
+.row-edit-bulk-progress[hidden] {
+    display: none;
+}
+
+.row-edit-bulk-progress-bar {
+    width: 100%;
+}
+
+.row-edit-bulk-progress-status {
+    color: var(--ink);
+    font-size: 0.9rem;
+    margin: 0;
+}
+
+.row-edit-mode-link {
+    color: var(--accent);
+    font-size: 0.9rem;
+    margin-right: auto;
+}
+
+.row-edit-mode-link[hidden] {
+    display: none;
+}
+
+.row-edit-dialog .modal-btn:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+    dialog.row-edit-dialog {
+        width: 95vw;
+        max-height: 85vh;
+        border-radius: 0.5rem;
+    }
+
+    .row-edit-dialog .modal-header,
+    .row-edit-summary,
+    .row-edit-loading,
+    .row-edit-fields,
+    .row-edit-bulk {
+        padding-left: 18px;
+        padding-right: 18px;
+    }
+
+    .row-edit-error {
+        margin-left: 18px;
+        margin-right: 18px;
+    }
+
+    .row-edit-field {
+        grid-template-columns: 1fr;
+        gap: 5px;
+    }
+
+    .row-edit-label {
+        padding-top: 0;
+    }
+
+    .row-edit-bulk-conflict {
+        grid-template-columns: 1fr;
+        gap: 5px;
+    }
+
+    .row-edit-bulk-conflict-label {
+        padding-top: 0;
+    }
+
+    .row-edit-dialog .modal-footer {
+        padding-left: 18px;
+        padding-right: 18px;
+        flex-wrap: wrap;
+        row-gap: 14px;
+    }
+
+    /* Two rows: the insert buttons, then the mode link and Cancel */
+    .row-edit-dialog .modal-footer .modal-btn {
+        white-space: nowrap;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-save-add-another {
+        order: 1;
+        flex: 1 1 0;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-save {
+        order: 2;
+        flex: 1 1 0;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-mode-link {
+        order: 3;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-cancel {
+        order: 4;
+    }
+}
+
+@media (pointer: coarse) {
+    textarea.row-edit-input,
+    .row-edit-bulk-textarea {
+        font-size: 16px;
+    }
+}
+
+/* Editing many-to-many links in the row edit and insert dialogs */
+.m2m-editor {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+}
+/* While the row is being saved */
+.m2m-editor-busy {
+    opacity: 0.7;
+    cursor: progress;
+}
+.m2m-editor datasette-autocomplete,
+.m2m-editor datasette-autocomplete input[type="text"].m2m-editor-input {
+    max-width: none;
+}
+.m2m-editor-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+    min-width: 0;
+}
+.m2m-editor-summary {
+    color: var(--muted);
+    font-size: 0.8rem;
+}
+.m2m-editor-filter-input {
+    width: 11rem;
+    max-width: 100%;
+    padding: 4px 8px;
+    font-size: 0.85rem;
+}
+.m2m-editor-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0;
+    padding: 2px;
+    list-style: none;
+    max-height: 15rem;
+    overflow-y: auto;
+}
+/* An open form is not squeezed into the scrolling list */
+.m2m-editor-chips:has(.m2m-chip-form) {
+    max-height: none;
+}
+.m2m-chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+    padding-left: 0.6rem;
+    border: 1px solid var(--m2m-rule);
+    border-radius: 999px;
+    background: var(--m2m-paper);
+    color: var(--m2m-ink);
+    font-size: 0.85rem;
+    line-height: 1.4;
+}
+.m2m-chip:not(:has(.m2m-chip-button)) {
+    padding-right: 0.6rem;
+}
+.m2m-chip-label {
+    min-width: 0;
+    padding: 2px 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+/* The junction table's extra columns, after the label: "Ada · Lead" */
+.m2m-chip-extra {
+    color: var(--m2m-ink);
+    opacity: 0.8;
+}
+.m2m-chip-removed .m2m-chip-extra {
+    color: inherit;
+}
+.m2m-chip-label a:is(:link, :visited, :hover, :focus, :active) {
+    color: inherit;
+    text-decoration: none;
+}
+.m2m-chip-label a:hover {
+    text-decoration: underline;
+}
+/* Clicking the values opens the form, like the edit button */
+.m2m-chip-extra-editable {
+    cursor: pointer;
+}
+.m2m-chip-extra-editable:hover {
+    text-decoration: underline dotted;
+}
+/* Linked, with staged changes to its extra columns */
+.m2m-chip-edited {
+    border-style: dashed;
+    border-color: var(--m2m-ink);
+}
+.m2m-chip-edited .m2m-chip-badge {
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    background: var(--m2m-rule);
+    color: var(--m2m-ink);
+    opacity: 1;
+}
+.m2m-chip-editing {
+    box-shadow: 0 0 0 2px var(--m2m-rule);
+}
+.m2m-chip-button.m2m-chip-edit {
+    font-size: 0.85rem;
+}
+/* The form for one link's extra columns, directly after its chip */
+.m2m-chip-form {
+    flex: 1 1 100%;
+    box-sizing: border-box;
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+    margin: 0 0 4px;
+    padding: 10px 12px;
+    border: 1px solid var(--m2m-rule);
+    border-radius: 8px;
+    background: var(--m2m-paper);
+    color: var(--ink);
+}
+.m2m-chip-form-invalid {
+    border-color: #e2bcbc;
+}
+.m2m-chip-form-heading {
+    margin: 0;
+    color: var(--m2m-ink);
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+.m2m-chip-form .row-edit-field {
+    grid-template-columns: minmax(70px, 120px) minmax(0, 1fr);
+    gap: 8px;
+}
+.m2m-chip-form .row-edit-input {
+    background: #fff;
+}
+.m2m-chip-form-buttons {
+    display: flex;
+    gap: 8px;
+}
+.m2m-chip-form-buttons button {
+    appearance: none;
+    padding: 4px 14px;
+    border: 1px solid var(--m2m-rule);
+    border-radius: 5px;
+    background: #fff;
+    color: var(--m2m-ink);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.85rem;
+}
+.m2m-chip-form-buttons .m2m-chip-form-done {
+    border-color: var(--m2m-ink);
+    background: var(--m2m-ink);
+    color: #fff;
+}
+@media (max-width: 576px) {
+    .m2m-chip-form .row-edit-field {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2px;
+    }
+}
+/* Staged additions: white with a dashed accent border and a filled
+   "new" badge, so they stand apart from the light blue linked chips */
+.m2m-chip-new {
+    border-style: dashed;
+    border-color: var(--accent);
+    background: #fff;
+    color: #1a3f9e;
+}
+.m2m-chip-new .m2m-chip-badge {
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fff;
+    opacity: 1;
+}
+.m2m-chip-removed {
+    border-style: dashed;
+    border-color: #e2bcbc;
+    background: #fff;
+    color: #7a7a7a;
+}
+.m2m-chip-badge {
+    flex: none;
+    margin-left: 0.35rem;
+    font-size: 0.68rem;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    opacity: 0.85;
+}
+.m2m-chip-button {
+    appearance: none;
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 1.6rem;
+    height: 1.6rem;
+    margin: 0 0 0 0.1rem;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    font-size: 1rem;
+    line-height: 1;
+}
+.m2m-chip-button:hover {
+    background: rgba(0, 0, 0, 0.07);
+}
+.m2m-chip-button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+.m2m-chip-flash {
+    animation: m2m-chip-flash 1.2s ease-out;
+}
+@keyframes m2m-chip-flash {
+    from { box-shadow: 0 0 0 3px rgba(26, 86, 219, 0.5); }
+    to { box-shadow: 0 0 0 3px rgba(26, 86, 219, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .m2m-chip-flash {
+        animation: none;
+        outline: 2px solid var(--accent);
+    }
+}
+button.m2m-editor-more {
+    justify-self: start;
+    font-size: 0.85rem;
+}
+/* The button-as-link hover and focus colour is meant for the dark header and
+   footer; on the white dialog it would be near-white */
+button.m2m-editor-more.button-as-link:is(:hover, :focus, :active) {
+    color: var(--m2m-ink);
+    text-decoration: underline;
+}
+button.m2m-editor-more.button-as-link:focus-visible {
+    outline: 2px solid var(--m2m-ink);
+    outline-offset: 2px;
+    border-radius: 2px;
+}
+@media (forced-colors: active) {
+    button.m2m-editor-more.button-as-link:focus-visible {
+        outline-color: Highlight;
+    }
+}
+.m2m-editor-message,
+.m2m-editor-note {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.8rem;
+}
+.m2m-editor-note a:is(:link, :visited, :hover, :focus, :active) {
+    color: var(--m2m-ink);
+}
+.m2m-editor-filter[hidden],
+.m2m-editor-chips[hidden],
+button.m2m-editor-more[hidden],
+.m2m-editor-message[hidden],
+.m2m-editor-note[hidden] {
+    display: none;
+}
+.m2m-editor-input-error {
+    margin: -4px 0 0;
+    font-size: 0.8rem;
+}
+.m2m-editor-input[aria-invalid="true"] {
+    border-color: #b42318;
+}
+.m2m-editor-message-error {
+    color: #b42318;
+}
+.m2m-editor-message-deletes {
+    padding-left: 8px;
+    border-left: 3px solid #e2bcbc;
+    color: var(--ink);
+}
+.row-edit-m2m-heading {
+    margin: 4px 0 0;
+    padding-top: 12px;
+    border-top: 1px solid var(--rule);
+    color: var(--ink);
+    font-size: 0.9rem;
+}
+.row-edit-m2m-label {
+    display: flex;
+    flex-direction: column;
+}
+.row-edit-m2m-via {
+    color: var(--muted);
+    font-size: 0.72rem;
+}
+
+/* The file that rows are being inserted from, in place of the textarea */
+.row-edit-bulk-file {
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    background: var(--paper);
+    color: var(--ink);
+    font-size: 0.9rem;
+    margin: 0;
+    overflow-wrap: anywhere;
+    padding: 12px;
+}
+
+.row-edit-bulk-file[hidden],
+.row-edit-bulk-textarea[hidden] {
+    display: none;
+}
+
+.row-edit-bulk-file .button-as-link {
+    font: inherit;
+    margin-left: 0.5em;
+}

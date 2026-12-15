@@ -1,0 +1,755 @@
+.download-sqlite {
+    margin: 1.25rem 0 0;
+}
+
+.download-sqlite-size {
+    color: #6b6b6b;
+    font-size: 0.8125rem;
+    transition: color 0.12s;
+}
+
+.download-sqlite .quiet-button:hover .download-sqlite-size,
+.download-sqlite .quiet-button:focus-visible .download-sqlite-size {
+    color: currentColor;
+}
+
+/* Homepage: a catalog of every table, view and query in the instance */
+.homepage {
+    --ink: #0f0f0f;
+    --paper: #eef6ff;
+    --muted: #6b6b6b;
+    --rule: #d8e6f5;
+    --accent: #1a56db;
+    --accent-light: #e8effd;
+    --card: #ffffff;
+    --shadow: rgba(30, 64, 110, 0.08);
+    max-width: 60rem;
+    color: var(--ink);
+}
+.homepage .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
+.homepage-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    margin-top: 1rem;
+}
+.homepage-header h1 {
+    margin: 0;
+    font-size: 2rem;
+}
+.homepage-header .page-action-menu {
+    margin: 0;
+}
+.homepage .metadata-description {
+    margin-top: 0.5rem;
+    max-width: 44rem;
+}
+.homepage-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0;
+    margin: 0.5rem 0 1rem;
+    color: var(--muted);
+    font-size: 0.9375rem;
+    font-variant-numeric: tabular-nums;
+}
+.homepage-summary span + span::before {
+    content: "·";
+    margin: 0 0.5em;
+}
+
+/* Search */
+.homepage-search {
+    position: relative;
+    display: flex;
+    gap: 0.5rem;
+    margin: 0 0 1rem;
+}
+.homepage-search-icon {
+    position: absolute;
+    left: 0.85rem;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--muted);
+    pointer-events: none;
+}
+.homepage-search input[type="search"] {
+    flex: 1;
+    min-width: 0;
+    box-sizing: border-box;
+    height: 2.75rem;
+    padding: 0 0.85rem 0 2.6rem;
+    border: 1px solid #bfccd9;
+    border-radius: 0.5rem;
+    background: var(--card);
+    font: inherit;
+    font-size: 1rem;
+    box-shadow: 0 1px 2px var(--shadow);
+}
+.homepage-search input[type="search"]:focus {
+    border-color: var(--accent);
+    outline: 3px solid rgba(26, 86, 219, 0.2);
+    outline-offset: 0;
+}
+.homepage-search-button {
+    flex: none;
+    height: 2.75rem;
+    padding: 0 1.1rem;
+    border: 0;
+    border-radius: 0.5rem;
+    background: var(--accent);
+    color: #fff;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+.homepage-search-button:hover {
+    background: #1949b8;
+}
+.homepage-sections:empty {
+    display: none;
+}
+.homepage-sections {
+    margin: 0 0 1rem;
+}
+
+/* Database filter */
+.homepage-databases {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0 0 1.25rem;
+    font-size: 0.875rem;
+}
+.homepage-database {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    min-height: 1.875rem;
+    padding: 0.15rem 0.65rem;
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    background: var(--card);
+    color: var(--ink);
+    text-decoration: none;
+}
+.homepage-database:hover {
+    border-color: var(--accent);
+    background: var(--accent-light);
+}
+.homepage-database.selected {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: #fff;
+}
+.homepage-database-count {
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+}
+.homepage-database.selected .homepage-database-count {
+    color: rgba(255, 255, 255, 0.8);
+}
+:where(span).db-swatch {
+    width: 0.6rem;
+    height: 0.6rem;
+    border-radius: 2px;
+    background: var(--db-color, #999);
+}
+.homepage-database-about {
+    margin: 0 0 1.5rem;
+    padding: 0.1rem 0 0.1rem 0.9rem;
+    border-left: 3px solid var(--db-color, var(--rule));
+    max-width: 44rem;
+}
+.homepage-database-about h2 {
+    margin: 0 0 0.25rem;
+    font-size: 1.125rem;
+}
+.homepage-database-about-name {
+    margin-left: 0.35rem;
+    color: var(--muted);
+    font-size: 0.875rem;
+    font-weight: 400;
+}
+.homepage-database-about .metadata-description {
+    margin: 0 0 0.35rem;
+}
+.homepage-database-about p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.875rem;
+}
+
+/* Section headings */
+.homepage-queries h2,
+.homepage-tables h2 {
+    margin: 0 0 0.6rem;
+    font-size: 1.125rem;
+}
+.homepage-queries {
+    margin-bottom: 1.5rem;
+}
+
+/* Small tags */
+:where(span).db-tag,
+.type-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0 0.4rem;
+    border-radius: 4px;
+    font-size: 0.75rem;
+    font-weight: 500;
+    line-height: 1.25rem;
+    white-space: nowrap;
+}
+:where(span).db-tag {
+    color: var(--muted);
+    background: #f3f5f8;
+}
+:where(span).db-tag::before {
+    content: "";
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 2px;
+    background: var(--db-color, #999);
+}
+.type-tag-view {
+    color: #6b3fa0;
+    background: #f3ecfb;
+}
+.type-tag-write {
+    color: #9a3412;
+    background: #fff1e6;
+}
+
+/* Queries */
+:where(.homepage) .query-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+    gap: 0.6rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+:where(.homepage) .query-card {
+    padding: 0.75rem 0.9rem;
+    border: 1px solid var(--rule);
+    border-radius: 0.5rem;
+    background: var(--card);
+}
+:where(.homepage) .query-card-name {
+    font-weight: 600;
+}
+:where(.homepage) .query-card-description,
+:where(.homepage) .query-card-params {
+    margin: 0.35rem 0 0;
+    color: var(--muted);
+    font-size: 0.875rem;
+}
+:where(.homepage) .query-card-sql {
+    display: block;
+    margin-top: 0.35rem;
+    color: var(--muted);
+    font-size: 0.8125rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Tables and views: a column of cards, one per table, each a single link
+   to its table. One column, so the order reads straight down the page.
+   _catalog_cards.html, used by the homepage and database page. */
+ul.catalog-list {
+    display: grid;
+    gap: 0.6rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.catalog-item {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: 0.7rem 0.85rem 0.75rem;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: var(--card);
+    box-shadow: 0 1px 2px rgba(15, 40, 70, 0.04);
+}
+.catalog-item:hover {
+    border-color: #a9c1ec;
+}
+.catalog-item-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.15rem 0.5rem;
+}
+.catalog-item-name {
+    font-size: 1rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+/* The whole card is the link */
+.catalog-item-name::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+}
+.catalog-item-name:focus-visible {
+    outline: none;
+}
+.catalog-item-name:focus-visible::after {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+.type-tag-hidden {
+    color: #4b5563;
+    background: #eef0f3;
+}
+.catalog-item-count {
+    margin-left: auto;
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.catalog-item-description {
+    margin: 0.25rem 0 0;
+    font-size: 0.875rem;
+}
+.catalog-item-columns {
+    margin: 0.4rem 0 0;
+    color: #536978;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.8125rem;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+}
+.catalog-column-more {
+    color: var(--muted);
+    font-family: system-ui, -apple-system, sans-serif;
+    white-space: nowrap;
+}
+/* "+N more" as a button: shows the rest of the columns in the card. It
+   sits above the card's own link. */
+button.catalog-column-more {
+    position: relative;
+    z-index: 1;
+    margin: 0;
+    padding: 0 0.15rem;
+    border: 0;
+    border-radius: 3px;
+    background: none;
+    color: var(--accent);
+    font-size: inherit;
+    line-height: inherit;
+    cursor: pointer;
+}
+button.catalog-column-more:hover {
+    text-decoration: underline;
+}
+button.catalog-column-more:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+.catalog-item-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    margin: 0.45rem 0 0;
+    color: var(--muted);
+    font-size: 0.8125rem;
+}
+.catalog-item-meta > span + span::before {
+    content: "·";
+    margin: 0 0.45em;
+}
+.catalog-item-meta .db-tag {
+    padding: 0;
+    background: none;
+    font-size: inherit;
+    font-weight: 400;
+    line-height: inherit;
+}
+/* Above the card's own link, so the linked tables can be followed */
+.catalog-item-links {
+    position: relative;
+    z-index: 1;
+}
+.homepage .catalog-item-links a,
+.homepage .catalog-item-links a:visited {
+    color: #1d4f7a;
+    text-decoration: none;
+}
+.homepage .catalog-item-links a:hover,
+.homepage .catalog-item-links a:focus-visible {
+    color: var(--accent);
+    text-decoration: underline;
+}
+.homepage-empty,
+.homepage-more {
+    color: var(--muted);
+}
+.homepage-more {
+    margin: 0.5rem 0 0;
+    font-size: 0.875rem;
+}
+@media (max-width: 600px) {
+    .homepage-search-button {
+        display: none;
+    }
+}
+.homepage a.homepage-database,
+.homepage a.homepage-database:visited,
+.homepage a.homepage-database:hover {
+    color: var(--ink);
+    text-decoration: none;
+}
+.homepage a.homepage-database.selected {
+    color: #fff;
+}
+.homepage a.catalog-item-name,
+.homepage a.catalog-item-name:visited,
+.homepage a.query-card-name,
+.homepage a.query-card-name:visited {
+    color: #1d4f7a;
+    text-decoration: none;
+}
+.homepage a.catalog-item-name:hover,
+.homepage a.catalog-item-name:focus-visible,
+.homepage a.query-card-name:hover,
+.homepage a.query-card-name:focus-visible {
+    color: var(--accent);
+    text-decoration: underline;
+}
+.catalog-column-match {
+    /* The negative margin keeps the highlight from pushing the comma away */
+    margin: 0 -0.2rem;
+    padding: 0.05rem 0.2rem;
+    border-radius: 3px;
+    background: #fff3b0;
+    color: var(--ink);
+}
+.homepage a.homepage-database.empty,
+.homepage span.homepage-database.empty {
+    opacity: 0.5;
+}
+
+/* Homepage: recently visited, from localStorage */
+.homepage-recent {
+    margin: 0 0 1.25rem;
+}
+.homepage-recent-header {
+    display: flex;
+    align-items: baseline;
+    gap: 0.75rem;
+    margin: 0 0 0.5rem;
+}
+.homepage-recent-header h2 {
+    margin: 0;
+    font-size: 1.125rem;
+}
+.homepage-recent-clear {
+    color: var(--muted);
+    font-size: 0.8125rem;
+}
+.recent-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+.recent-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    max-width: 100%;
+    padding: 0.3rem 0.65rem;
+    border: 1px solid var(--rule);
+    border-radius: 0.5rem;
+    background: var(--card);
+}
+.homepage a.recent-item-name,
+.homepage a.recent-item-name:visited {
+    color: #1d4f7a;
+    font-weight: 600;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+}
+.homepage a.recent-item-name:hover {
+    color: var(--accent);
+    text-decoration: underline;
+}
+.type-tag-query {
+    color: #0f6b4f;
+    background: #e6f6ef;
+}
+.type-tag-database {
+    color: #4b5563;
+    background: #eef0f3;
+}
+
+/* Database filter: labelled row of rectangular chips */
+.homepage-databases-label {
+    margin-right: 0.25rem;
+    color: var(--muted);
+    font-weight: 600;
+}
+.homepage-database {
+    border-radius: 0.4rem;
+}
+.homepage-database.selected,
+.homepage a.homepage-database.selected {
+    border-color: var(--accent);
+    background: var(--accent-light);
+    color: var(--ink);
+    box-shadow: inset 0 0 0 1px var(--accent);
+}
+.homepage-database.selected .homepage-database-count {
+    color: var(--muted);
+}
+
+/* Section header with a link on the right */
+.homepage-section-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.25rem 1rem;
+    margin: 0 0 0.6rem;
+}
+.homepage-section-header h2 {
+    margin: 0;
+}
+/* Chip links: "Open database", "3 queries", "Schema" */
+.homepage a.homepage-section-link,
+.homepage a.homepage-database-open {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-height: 1.75rem;
+    padding: 0.1rem 0.6rem;
+    border: 1px solid var(--rule);
+    border-radius: 0.4rem;
+    background: var(--card);
+    color: var(--ink);
+    font-size: 0.8125rem;
+    text-decoration: none;
+    white-space: nowrap;
+}
+/* Sits in the row of database chips, so matches their size */
+.homepage a.homepage-database-open {
+    min-height: 1.875rem;
+    padding: 0.15rem 0.65rem;
+    font-size: inherit;
+}
+.homepage a.homepage-section-link:hover,
+.homepage a.homepage-section-link:focus-visible,
+.homepage a.homepage-database-open:hover,
+.homepage a.homepage-database-open:focus-visible {
+    border-color: var(--accent);
+    background: var(--accent-light);
+}
+
+/* Queries: compact rows */
+ul.query-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border: 1px solid var(--rule);
+    border-radius: 0.5rem;
+    background: var(--card);
+    overflow: hidden;
+}
+:where(.homepage) .query-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.15rem 0.5rem;
+    padding: 0.5rem 0.9rem;
+}
+:where(.homepage) .query-row + .query-row {
+    border-top: 1px solid var(--rule);
+}
+.homepage a.query-row-name,
+.homepage a.query-row-name:visited {
+    color: #1d4f7a;
+    font-weight: 600;
+    text-decoration: none;
+}
+.homepage a.query-row-name:hover {
+    color: var(--accent);
+    text-decoration: underline;
+}
+:where(.homepage) .query-row-detail {
+    flex: 1 1 16rem;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 0.875rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+:where(.homepage) .query-row-detail code {
+    font-size: 0.8125rem;
+}
+.type-tag-mine {
+    color: #1e40af;
+    background: #e8effd;
+}
+.homepage-database.selected,
+.homepage a.homepage-database.selected {
+    border-color: #a9c1ec;
+    background: var(--accent-light);
+    box-shadow: none;
+    font-weight: 600;
+}
+.homepage-recent-header {
+    justify-content: space-between;
+}
+.homepage .homepage-recent-clear {
+    padding: 0.1rem 0.4rem;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.8125rem;
+    text-decoration: none;
+    cursor: pointer;
+}
+.homepage .homepage-recent-clear:hover,
+.homepage .homepage-recent-clear:focus-visible {
+    background: #eef0f3;
+    color: var(--ink);
+}
+
+/* While searching, results sit directly under the search box */
+.homepage-searching .homepage-sections,
+.homepage-searching .homepage-recent,
+.homepage-searching .homepage-databases {
+    display: none;
+}
+.homepage-searching .homepage-queries {
+    margin-top: 1.5rem;
+}
+
+/* Plugin sections: optional heading drawn by core, styled like Recently visited */
+.homepage-section + .homepage-section {
+    margin-top: 1.25rem;
+}
+.homepage-section-heading {
+    margin: 0 0 0.5rem;
+}
+.homepage-section-heading h2 {
+    margin: 0;
+    font-size: 1.125rem;
+}
+.homepage-tables {
+    scroll-margin-top: 1rem;
+}
+
+/* Keyboard-highlighted search result */
+.catalog-item.is-active,
+:where(.homepage) .query-row.is-active {
+    background: #eef4ff;
+    box-shadow: inset 3px 0 0 var(--accent);
+}
+.catalog-item.is-active,
+:where(.homepage) .query-row.is-active,
+.catalog-item.is-active:hover {
+    position: relative;
+    background: #dfe9fd;
+    box-shadow: none;
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+    border-radius: 0.4rem;
+}
+.catalog-item.is-active {
+    border-radius: 8px;
+}
+.homepage .is-active a.catalog-item-name,
+.homepage .is-active a.query-row-name {
+    color: var(--accent);
+    text-decoration: underline;
+}
+
+/* Search results contributed by plugins through jump_items_sql */
+.homepage-other {
+    margin-top: 1.5rem;
+}
+.homepage-other h2 {
+    margin: 0 0 0.6rem;
+    font-size: 1.125rem;
+}
+.type-tag-other {
+    color: #4b5563;
+    background: #eef0f3;
+}
+/* Homepage actions sit below the title rather than beside it */
+.homepage-header {
+    display: block;
+}
+.homepage-header .page-action-menu {
+    margin-top: 0.5rem;
+    margin-bottom: 0.5em;
+}
+.homepage-recent[hidden] {
+    display: none;
+}
+
+/* Query list (/-/queries): the homepage's search, chips and query rows */
+:where(.homepage) .query-list-filters {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+    margin: 0 0 1rem;
+}
+:where(.homepage) .query-list-filters .homepage-databases {
+    flex-wrap: wrap;
+    margin: 0;
+}
+:where(.homepage) .query-list-facets .homepage-databases-label + .homepage-database {
+    margin-left: 0;
+}
+:where(.homepage) .query-list-facets .homepage-database + .homepage-databases-label {
+    margin-left: 0.75rem;
+}
+.homepage-searching.query-list-page .homepage-databases {
+    display: inline-flex;
+}
+:where(.homepage) .query-list-heading-db {
+    vertical-align: middle;
+    font-size: 0.875rem;
+}
+.type-tag-private {
+    color: #8a3b52;
+    background: #f7edf0;
+}
+.type-tag-trusted {
+    color: #1f7a4d;
+    background: #e7f5ec;
+}
+:where(.homepage) .query-row-owner {
+    font-family: ui-monospace, monospace;
+    font-size: 0.8125rem;
+}
+:where(.homepage) .query-list-page .homepage-queries,
+.homepage-searching.query-list-page .homepage-queries {
+    margin-top: 0;
+}

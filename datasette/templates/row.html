@@ -1,5 +1,15 @@
 {% extends "base.html" %}
 
+{% block page_css %}
+    <link rel="stylesheet" href="{{ static('row.css') }}">
+    <link rel="stylesheet" href="{{ static('data.css') }}">
+{% if row_mutation_ui %}
+    <template id="edit-tools-row-common-css"><link rel="stylesheet" href="{{ static('edit-tools-row-common.css') }}"></template>
+    <template id="edit-tools-rows-css"><link rel="stylesheet" href="{{ static('edit-tools-rows.css') }}"></template>
+    <template id="edit-tools-delete-css"><link rel="stylesheet" href="{{ static('edit-tools-delete.css') }}"></template>
+{% endif %}
+{% endblock %}
+
 {% block title %}{{ database }}: {{ table }}{% endblock %}
 
 {% block extra_head %}

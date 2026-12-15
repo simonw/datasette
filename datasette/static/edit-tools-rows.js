@@ -3494,6 +3494,13 @@ async function openRowEditDialog(button, manager) {
   if (!row || !row.getAttribute("data-row")) {
     return;
   }
+  if (
+    !(await DatasetteModal.loadStyles(
+      "edit-tools-row-common",
+      "edit-tools-rows",
+    ))
+  )
+    return;
   var state = ensureRowEditDialog(manager);
   if (!state) {
     return;
@@ -3563,12 +3570,20 @@ async function openRowEditDialog(button, manager) {
   }
 }
 
-function openRowInsertDialog(button, manager) {
+async function openRowInsertDialog(button, manager) {
   var context = rowDialogContextFromPage(button, manager);
   var insertData = context.insertData();
   if (!insertData) {
     return;
   }
+  if (
+    !(await DatasetteModal.loadStyles(
+      "edit-tools-row-common",
+      "edit-tools-rows",
+      "edit-tools-import",
+    ))
+  )
+    return;
   var state = ensureRowEditDialog(manager);
   if (!state) {
     return;
@@ -3622,7 +3637,7 @@ function openRowInsertDialog(button, manager) {
 // page, see edit-tools-loader.js. button is the "Insert row" button,
 // which focus returns to.
 async function openRowInsertDialogWithFile(button, manager, file) {
-  var state = openRowInsertDialog(button, manager);
+  var state = await openRowInsertDialog(button, manager);
   if (!state) {
     return;
   }

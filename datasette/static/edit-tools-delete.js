@@ -273,11 +273,18 @@ function setRowDeleteDialogTitle(title, rowId, tableName) {
   title.appendChild(document.createTextNode("?"));
 }
 
-function openRowDeleteDialog(button, manager) {
+async function openRowDeleteDialog(button, manager) {
   var row = rowElementForActionButton(button);
   if (!row || !row.getAttribute("data-row")) {
     return;
   }
+  if (
+    !(await DatasetteModal.loadStyles(
+      "edit-tools-row-common",
+      "edit-tools-delete",
+    ))
+  )
+    return;
   var state = ensureRowDeleteDialog(manager);
   if (!state) {
     return;

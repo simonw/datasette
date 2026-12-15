@@ -1,0 +1,651 @@
+/* Tables ==================================================================
+   Rows-and-columns tables (table, row and query pages) share the design
+   language of the filter panel and modal dialogs:
+   - Tokens: --ink, --paper, --muted, --rule and --accent from
+     dialog.datasette-modal and .filters, plus Datasette's link colours and
+     the column menu's slate.
+   - The filter panel's 8px radius and 1px --rule border for the card.
+   - The modal header band: --paper background separated by a --rule line.
+
+   Layout:
+   - The table sizes to its content (max-content) and scrolls sideways inside
+     the card instead of squeezing columns, so wrappable text such as a JSON
+     array does not collapse into a tall narrow strip.
+   - Every cell is capped at a readable measure and long unbroken values
+     (URLs, hashes) wrap inside it.
+   - Numbers are right aligned with tabular figures; headers of numeric
+     columns follow them, and numeric cells reserve the gear's width so the
+     label still ends exactly where the digits end.
+   - Soft edge shadows appear only when there is more table to scroll to.
+   - table-layout.js clamps long values to a short preview and adds the
+     freeze pin (see "Long values" and "Freeze" below).
+
+   Below 577px the rows become stacked cards: see the max-width: 576px block
+   under Overrides. */
+table.rows-and-columns {
+    border-collapse: collapse;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+}
+table.rows-and-columns td {
+    vertical-align: top;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+/* Primary key: the row's identity. */
+table.rows-and-columns td.type-pk {
+    font-weight: 600;
+}
+/* Foreign key ids and similar asides. */
+table.rows-and-columns td em {
+    color: var(--muted);
+    font-size: 0.8125em;
+    font-style: normal;
+}
+/* The link for a row with an empty string primary key - a link like any
+   other, in italics to show that "empty" is not the value. */
+table.rows-and-columns td em.row-link-empty {
+    color: inherit;
+    font-size: inherit;
+    font-style: italic;
+}
+/* Links keep Datasette's colour and its no-underline table style, with an
+   underline on hover. */
+table.rows-and-columns td a:link {
+    color: var(--link);
+    text-decoration: none;
+}
+table.rows-and-columns td a:visited {
+    color: var(--link-visited);
+    text-decoration: none;
+}
+.rows-and-columns td ol,
+.rows-and-columns td ul {
+    list-style: initial;
+    list-style-position: inside;
+}
+
+@media (min-width: 577px) {
+    :where(div).table-wrapper:has(> table.rows-and-columns) {
+        box-sizing: border-box;
+        width: fit-content;
+        max-width: 100%;
+        margin: 0 0 1rem;
+        overscroll-behavior-inline: contain;
+        border: 1px solid var(--rule);
+        border-radius: 8px;
+        /* Scroll shadows: the two white covers travel with the content
+           (local), the two shadows stay pinned to the edges (scroll), so a
+           shadow only shows on a side that has more table to reveal. */
+        background:
+            linear-gradient(to right, var(--card) 30%, rgba(255, 255, 255, 0)) left center / 48px 100% no-repeat local,
+            linear-gradient(to left, var(--card) 30%, rgba(255, 255, 255, 0)) right center / 48px 100% no-repeat local,
+            linear-gradient(to right, var(--shadow), rgba(30, 64, 110, 0)) left center / 14px 100% no-repeat scroll,
+            linear-gradient(to left, var(--shadow), rgba(30, 64, 110, 0)) right center / 14px 100% no-repeat scroll,
+            var(--card);
+        box-shadow: 0 1px 2px rgba(15, 40, 70, 0.04);
+    }
+
+    :where(div).table-wrapper:has(> table.rows-and-columns):focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+    }
+
+    table.rows-and-columns {
+        width: max-content;
+        min-width: 100%;
+        font-size: 0.875rem;
+        line-height: 1.45;
+    }
+
+    /* Header band */
+
+    table.rows-and-columns th {
+        padding: 0.45rem 0.5rem 0.45rem 0.75rem;
+        border-bottom: 1px solid var(--rule);
+        background: rgba(238, 246, 255, 0.88);
+        color: var(--ink);
+        font-size: 0.8125rem;
+        font-weight: 600;
+        line-height: 1.3;
+        text-align: left;
+        vertical-align: middle;
+        white-space: nowrap;
+    }
+
+    /* The narrower right padding leaves room for the column menu's gear,
+       which only table pages have. */
+    table.rows-and-columns th:last-child,
+    body:not(.table) table.rows-and-columns th {
+        padding-right: 0.75rem;
+    }
+
+    table.rows-and-columns th a:is(:link, :visited) {
+        color: inherit;
+        text-decoration: none;
+        border-radius: 3px;
+    }
+
+    table.rows-and-columns th a:hover {
+        color: var(--accent);
+        text-decoration: underline;
+        text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent);
+        text-underline-offset: 3px;
+    }
+
+    table.rows-and-columns th a:focus-visible {
+        color: var(--accent);
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+    }
+
+    table.rows-and-columns th button.column-menu-trigger {
+        width: 22px;
+        min-height: 22px;
+        margin: -3px 0 -3px 3px;
+        color: var(--slate);
+        border-radius: 5px;
+    }
+
+    table.rows-and-columns th button.column-menu-trigger svg {
+        width: 15px;
+        height: 15px;
+        opacity: 1;
+    }
+
+    table.rows-and-columns th button.column-menu-trigger:hover,
+    table.rows-and-columns th button.column-menu-trigger[aria-expanded="true"] {
+        background: var(--rule);
+        color: var(--ink);
+    }
+
+    /* Body cells */
+
+    table.rows-and-columns td {
+        max-width: var(--cell-measure);
+        padding: 0.5rem 0.75rem;
+        border: 0;
+        border-top: 1px solid var(--rule);
+    }
+
+    table.rows-and-columns tbody tr:first-child td {
+        border-top: 0;
+    }
+
+    table.rows-and-columns tbody tr:hover td {
+        background: var(--row-hover);
+    }
+
+    /* Numbers: right aligned on tabular figures. Foreign key cells are
+       type-int too but show a label link, so they stay left aligned. */
+    table.rows-and-columns td:is(.type-int, .type-float):not(:has(a)) {
+        text-align: right;
+    }
+
+    /* On table pages the extra right padding reserves the header gear's
+       width (header padding + the word space before the gear + gear margin
+       and width), so a numeric header label ends exactly where digits end. */
+    body.table table.rows-and-columns td:is(.type-int, .type-float):not(:has(a)) {
+        --gear-space: calc(0.5rem + 0.28 * 0.8125rem + 25px);
+        padding-right: var(--gear-space);
+    }
+
+    /* The last header cell has wider right padding; match it. */
+    body.table table.rows-and-columns td:is(.type-int, .type-float):not(:has(a)):last-child {
+        padding-right: calc(var(--gear-space) + 0.25rem);
+    }
+
+    /* Numeric headers follow their digits. Primary keys stay left aligned,
+       as do foreign key columns showing labels: the server sets
+       data-has-fks when a column's cells on this page link to other rows. */
+    table.rows-and-columns th:is(
+        [data-column-type*="int"],
+        [data-column-type*="real"],
+        [data-column-type*="floa"],
+        [data-column-type*="doub"],
+        [data-column-type*="dec"],
+        [data-column-type="numeric"]
+    ):not([data-is-pk="1"], [data-has-fks="1"]) {
+        text-align: right;
+    }
+
+    table.rows-and-columns td a:hover {
+        text-decoration: underline;
+        text-decoration-thickness: 1px;
+        text-underline-offset: 2px;
+    }
+
+    table.rows-and-columns td a:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+        border-radius: 2px;
+    }
+}
+
+/* Long values (all widths)
+   table-layout.js wraps any cell whose value would run past the preview in
+   .long-value > .long-value-text + button.long-value-toggle. Collapsed, the
+   value is a preview of --long-value-lines lines (3) with line breaks folded
+   into spaces (a README's blank lines would otherwise use up the preview),
+   its last line fading out under a small "expand" pill, so the row stays a
+   predictable height. Values that fit the preview once folded keep their
+   line breaks instead (.keeps-breaks). Expanded, the value shows in full
+   with its original line breaks, and the pill floats to its top right as
+   "collapse", on the line the reader clicked from. */
+
+/* Registered so that --long-value-line: 1lh resolves on .long-value (the
+   text's line height) and is inherited as that length. Unregistered, it
+   would be re-resolved against the pill's own, smaller line height. */
+@property --long-value-line {
+    syntax: "<length>";
+    inherits: true;
+    initial-value: 0px;
+}
+
+table.rows-and-columns {
+    --long-value-lines: 3; /* table-layout.js reads this too */
+}
+
+table.rows-and-columns .long-value {
+    --long-value-line: 1lh;
+    --long-value-pill-height: 1.25rem;
+    --long-value-fade-clear: 5.5rem; /* the pill's width plus a gap; text fades out over the next 4rem */
+    position: relative;
+    display: flow-root; /* contains the floated "collapse" pill */
+}
+
+table.rows-and-columns .long-value-text {
+    white-space: pre-wrap;
+}
+
+table.rows-and-columns .long-value:not(.is-expanded) > .long-value-text {
+    max-height: calc(var(--long-value-lines) * 1lh);
+    overflow: hidden;
+    white-space: normal;
+    /* Room for focus rings on links at either end of a line. */
+    padding-inline: 3px;
+    margin-inline: -3px;
+    /* Fully visible except the end of the last line, which fades out
+       behind the pill. */
+    -webkit-mask:
+        linear-gradient(#000 0 0) left top / 100% calc(100% - 1lh) no-repeat,
+        linear-gradient(to left, transparent var(--long-value-fade-clear), #000 calc(var(--long-value-fade-clear) + 4rem)) left bottom / 100% 1lh no-repeat;
+    mask:
+        linear-gradient(#000 0 0) left top / 100% calc(100% - 1lh) no-repeat,
+        linear-gradient(to left, transparent var(--long-value-fade-clear), #000 calc(var(--long-value-fade-clear) + 4rem)) left bottom / 100% 1lh no-repeat;
+}
+
+table.rows-and-columns .long-value.keeps-breaks:not(.is-expanded) > .long-value-text {
+    white-space: pre-wrap;
+}
+
+table.rows-and-columns .long-value-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    height: var(--long-value-pill-height);
+    padding: 0 0.4rem 0 0.5rem;
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    background: var(--paper);
+    color: var(--accent);
+    font: 600 0.75rem/1 system-ui, -apple-system, sans-serif;
+    white-space: nowrap;
+    cursor: pointer;
+    /* Keep "expand" / "collapse" out of copied text. */
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+/* Collapsed: centred on the preview's last line, over the fade. */
+table.rows-and-columns .long-value:not(.is-expanded) > .long-value-toggle {
+    position: absolute;
+    right: 0;
+    bottom: calc((var(--long-value-line) - var(--long-value-pill-height)) / 2);
+}
+
+/* Expanded: floated to the top right, centred on the first line. */
+table.rows-and-columns .long-value.is-expanded > .long-value-toggle {
+    float: right;
+    margin: calc((var(--long-value-line) - var(--long-value-pill-height)) / 2) 0 0.25rem 0.75rem;
+}
+
+table.rows-and-columns .long-value-toggle svg {
+    transition: transform 0.15s;
+}
+
+table.rows-and-columns .long-value.is-expanded > .long-value-toggle svg {
+    transform: rotate(180deg);
+}
+
+table.rows-and-columns .long-value-toggle:hover {
+    border-color: #bfccd9;
+    background: var(--rule);
+}
+
+table.rows-and-columns .long-value-toggle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    table.rows-and-columns .long-value-toggle svg {
+        transition: none;
+    }
+}
+
+/* A larger touch target on the stacked mobile cards. */
+@media (max-width: 576px) {
+    table.rows-and-columns .long-value {
+        --long-value-pill-height: 1.75rem;
+        --long-value-fade-clear: 6.5rem;
+    }
+
+    table.rows-and-columns .long-value-toggle {
+        padding: 0 0.6rem 0 0.75rem;
+        font-size: 0.8125rem;
+    }
+}
+
+/* Freeze
+   table-layout.js adds button.freeze-toggle (a pin) to the primary key
+   header, or to the first header when there is no key column (query
+   results, views). Pressed, it sets data-freeze="N" on the table (N = how
+   many leading Link and key columns to freeze, up to 4; 0 freezes only the
+   header row),
+   --freeze-left-2..4 on the table and --freeze-width / --freeze-top on the
+   wrapper. The card then becomes a scroll box the height of the window, with
+   the header row stuck to its top and the key columns stuck to its left.
+   Shadows appear on the frozen edges only once content has scrolled under
+   them (.is-scrolled-x/y). Not applied to the stacked mobile cards. */
+@media (min-width: 577px) {
+    /* The pin matches the gear. */
+    table.rows-and-columns th .freeze-toggle {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 22px;
+        min-height: 22px;
+        margin: -3px 0 -3px 2px;
+        padding: 0;
+        vertical-align: middle;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--slate);
+        cursor: pointer;
+    }
+
+    table.rows-and-columns th .freeze-toggle svg {
+        display: block;
+        transform: rotate(45deg);
+        transition: transform 0.15s ease;
+    }
+
+    table.rows-and-columns th .freeze-toggle:hover {
+        background: var(--rule);
+        color: var(--ink);
+    }
+
+    table.rows-and-columns th :is(.freeze-toggle, .column-expand-toggle):focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+    }
+
+    /* Expand-all: the same pill as the cells' "expand", reading "expand all"
+       or "collapse all", so it is clearly part of that feature rather than a
+       sort control. White, to stand out on the header band. */
+    table.rows-and-columns th .column-expand-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.2rem;
+        height: 1.25rem;
+        margin: -2px 0 -2px 6px;
+        padding: 0 0.4rem 0 0.5rem;
+        vertical-align: middle;
+        border: 1px solid var(--rule);
+        border-radius: 999px;
+        background: var(--card);
+        color: var(--accent);
+        font: 600 0.75rem/1 system-ui, -apple-system, sans-serif;
+        white-space: nowrap;
+        cursor: pointer;
+        -webkit-user-select: none;
+        user-select: none;
+    }
+
+    table.rows-and-columns th .column-expand-toggle svg {
+        display: block;
+        transition: transform 0.15s;
+    }
+
+    table.rows-and-columns th .column-expand-toggle[data-state="all"] svg {
+        transform: rotate(180deg);
+    }
+
+    table.rows-and-columns th .column-expand-toggle:hover {
+        border-color: #bfccd9;
+        background: var(--rule);
+    }
+
+    /* Pinned: upright, filled, in the accent colour on the accent tint used
+       by Datasette's selected menu items. */
+    table.rows-and-columns th .freeze-toggle[aria-pressed="true"] {
+        background: #e8effd;
+        color: var(--accent);
+    }
+
+    table.rows-and-columns th .freeze-toggle[aria-pressed="true"] svg {
+        transform: none;
+    }
+
+    table.rows-and-columns th .freeze-toggle[aria-pressed="true"] .freeze-toggle-head {
+        fill: currentColor;
+    }
+
+    /* The card becomes the scroll box. */
+    :where(div).table-wrapper:has(> table.rows-and-columns[data-freeze]) {
+        max-height: calc(100dvh - 1rem);
+        overflow: auto;
+        overscroll-behavior: contain;
+        /* Keyboard focus scrolls cells clear of the frozen parts. */
+        scroll-padding: var(--freeze-top, 0px) 0 0 var(--freeze-width, 0px);
+    }
+
+    /* Collapsed borders stay behind when cells stick; separate ones travel
+       with them. The table only uses top/bottom rules, so it looks the same
+       either way. */
+    table.rows-and-columns[data-freeze] {
+        border-collapse: separate;
+        border-spacing: 0;
+    }
+
+    table.rows-and-columns[data-freeze] thead tr {
+        --freeze-cell-bg: #f0f7ff; /* the header band, made opaque */
+        --freeze-z: 3;
+    }
+
+    table.rows-and-columns[data-freeze] tbody tr {
+        --freeze-cell-bg: var(--card);
+        --freeze-z: 1;
+    }
+
+    table.rows-and-columns[data-freeze] tbody tr:hover {
+        --freeze-cell-bg: #f3f8ff; /* --row-hover over white, made opaque */
+    }
+
+    table.rows-and-columns[data-freeze] thead th {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        background: var(--freeze-cell-bg);
+    }
+
+    table.rows-and-columns:is([data-freeze="1"], [data-freeze="2"], [data-freeze="3"], [data-freeze="4"]) :is(th, td):nth-child(1),
+    table.rows-and-columns:is([data-freeze="2"], [data-freeze="3"], [data-freeze="4"]) :is(th, td):nth-child(2),
+    table.rows-and-columns:is([data-freeze="3"], [data-freeze="4"]) :is(th, td):nth-child(3),
+    table.rows-and-columns[data-freeze="4"] :is(th, td):nth-child(4) {
+        position: sticky;
+        left: 0;
+        z-index: var(--freeze-z);
+        background: var(--freeze-cell-bg);
+    }
+
+    table.rows-and-columns[data-freeze] :is(th, td):nth-child(2) {
+        left: var(--freeze-left-2, 0px);
+    }
+
+    table.rows-and-columns[data-freeze] :is(th, td):nth-child(3) {
+        left: var(--freeze-left-3, 0px);
+    }
+
+    table.rows-and-columns[data-freeze] :is(th, td):nth-child(4) {
+        left: var(--freeze-left-4, 0px);
+    }
+
+    /* A hairline on the frozen edge. */
+    table.rows-and-columns[data-freeze="1"] :is(th, td):nth-child(1),
+    table.rows-and-columns[data-freeze="2"] :is(th, td):nth-child(2),
+    table.rows-and-columns[data-freeze="3"] :is(th, td):nth-child(3),
+    table.rows-and-columns[data-freeze="4"] :is(th, td):nth-child(4) {
+        box-shadow: inset -1px 0 0 var(--rule);
+    }
+
+    /* Soft shadows once content has scrolled under a frozen edge. They are
+       gradients on pseudo-elements, not box-shadows, so they run unbroken
+       across cell boundaries. Sticky cells contain them. */
+    :where(div).table-wrapper.is-scrolled-x > table.rows-and-columns[data-freeze="1"] :is(th, td):nth-child(1)::before,
+    :where(div).table-wrapper.is-scrolled-x > table.rows-and-columns[data-freeze="2"] :is(th, td):nth-child(2)::before,
+    :where(div).table-wrapper.is-scrolled-x > table.rows-and-columns[data-freeze="3"] :is(th, td):nth-child(3)::before,
+    :where(div).table-wrapper.is-scrolled-x > table.rows-and-columns[data-freeze="4"] :is(th, td):nth-child(4)::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 100%;
+        width: 8px;
+        background: linear-gradient(to right, rgba(30, 64, 110, 0.13), rgba(30, 64, 110, 0));
+        pointer-events: none;
+    }
+
+    :where(div).table-wrapper.is-scrolled-y > table.rows-and-columns[data-freeze] thead th:not(.column-drag-cell)::after {
+        content: "";
+        position: absolute;
+        top: 100%;
+        left: 0;
+        right: 0;
+        height: 8px;
+        background: linear-gradient(rgba(30, 64, 110, 0.13), rgba(30, 64, 110, 0));
+        pointer-events: none;
+    }
+}
+
+@media (min-width: 577px) and (prefers-reduced-motion: reduce) {
+    table.rows-and-columns th :is(.freeze-toggle, .column-expand-toggle) svg {
+        transition: none;
+    }
+}
+
+@media (max-width: 576px) {
+    table.rows-and-columns th :is(.freeze-toggle, .column-expand-toggle) {
+        display: none;
+    }
+}
+/* Below a query's results when they stopped at max_returned_rows */
+.query-truncated {
+    margin: 0.75rem 0 0;
+    color: var(--muted);
+    font-size: 0.875rem;
+}
+
+@media only screen and (max-width: 576px) {
+    /* Force table to not be like tables anymore */
+    table.rows-and-columns,
+    .rows-and-columns thead,
+    .rows-and-columns tbody,
+    .rows-and-columns th,
+    .rows-and-columns td,
+    .rows-and-columns tr {
+        display: block;
+    }
+
+    /* Hide table headers (but not display: none;, for accessibility) */
+    .rows-and-columns thead tr {
+        position: absolute;
+        top: -9999px;
+        left: -9999px;
+    }
+
+    /* Each row is a card in the same tokens as the desktop table. It opens
+       with its first field on a --paper band, like a modal header; labels
+       sit above values in the column menu's slate. */
+    table.rows-and-columns {
+        font-size: 0.9375rem;
+        line-height: 1.4;
+    }
+
+    table.rows-and-columns tr {
+        margin: 0 0 0.75rem;
+        padding: 0;
+        overflow: hidden;
+        border: 1px solid var(--rule);
+        border-radius: 8px;
+        background: var(--card);
+        box-shadow: 0 1px 2px rgba(15, 40, 70, 0.04);
+    }
+
+    table.rows-and-columns td {
+        /* Behave like a "row" */
+        padding: 0.45rem 0.75rem 0.5rem;
+        border: 0;
+        border-top: 1px solid var(--rule);
+    }
+
+    table.rows-and-columns td:first-child {
+        border-top: 0;
+        background: var(--paper);
+    }
+
+    table.rows-and-columns td:before {
+        display: block;
+        margin: 0 0 1px;
+        color: var(--slate);
+        font-size: 0.75rem;
+        font-weight: 600;
+        line-height: 1.4;
+    }
+
+    button.table-insert-row,
+    button.column-actions-mobile {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 0.5rem 1rem;
+        margin-bottom: 1em;
+        font-size: 0.9rem;
+        line-height: 1.2;
+        font-family: inherit;
+        background: white;
+        border: 1px solid #ccc;
+        border-radius: 5px;
+        cursor: pointer;
+        vertical-align: top;
+        box-sizing: border-box;
+        min-height: 2.5rem;
+    }
+
+    button.column-actions-mobile {
+        gap: 0.55rem;
+    }
+
+    button.column-actions-mobile svg {
+        display: block;
+        width: 16px;
+        height: 16px;
+        flex-shrink: 0;
+    }
+
+    button.column-actions-mobile span {
+        line-height: 1.2;
+    }
+}

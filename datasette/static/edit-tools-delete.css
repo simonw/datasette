@@ -1,0 +1,281 @@
+dialog.row-delete-dialog {
+    width: min(440px, calc(100vw - 32px));
+}
+
+.row-delete-dialog .modal-header {
+    justify-content: flex-start;
+}
+
+/* The title is a question that wraps like a sentence */
+.row-delete-dialog .modal-title {
+    min-width: 0;
+    max-width: 100%;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.row-delete-message,
+.row-delete-error {
+    margin: 0;
+    padding: 16px 24px 0;
+}
+
+.row-delete-message {
+    color: var(--ink);
+    font-size: 0.95rem;
+}
+
+.row-delete-message p {
+    margin: 0;
+}
+
+/* The row's label, above the warning. Very long labels are cut to three
+   lines. */
+.row-delete-message .row-delete-label {
+    display: -webkit-box;
+    margin-bottom: 0.4rem;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.row-delete-message .row-delete-label[hidden],
+.row-delete-message .row-delete-references[hidden],
+.row-delete-options-intro[hidden],
+.row-delete-links-option[hidden] {
+    display: none;
+}
+
+.row-delete-error {
+    color: #b91c1c;
+    font-size: 0.9rem;
+}
+
+.row-delete-dialog .modal-footer {
+    flex-wrap: wrap;
+    padding: 18px 20px 14px;
+}
+
+/* The Delete button says what will be deleted, "Delete row and 17 linked
+   rows", so it can be long: it wraps, and on a phone the buttons share
+   the row or stack, each the full width */
+.row-delete-dialog .row-delete-confirm {
+    max-width: 100%;
+    white-space: normal;
+}
+
+.row-delete-dialog .modal-btn-danger {
+    background: #b91c1c;
+    color: #fff;
+}
+
+/* Everything between the title and the buttons scrolls as one column:
+   the message, what links to the row, the warnings and the options, so
+   the buttons always stay in view below it. The space under the last
+   line is padding, so it scrolls into view with the content, and the
+   backgrounds draw a shadow at an edge while there is more to scroll to. */
+.row-delete-body {
+    flex: 1 1 auto;
+    min-height: 5rem;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding-bottom: 18px;
+    background:
+        linear-gradient(#fff 50%, rgba(255, 255, 255, 0)) top / 100% 28px no-repeat local,
+        linear-gradient(rgba(255, 255, 255, 0), #fff 50%) bottom / 100% 28px no-repeat local,
+        radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, 0.18), transparent) top / 100% 14px no-repeat scroll,
+        radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, 0.18), transparent) bottom / 100% 14px no-repeat scroll;
+    background-color: var(--card, #fff);
+}
+
+/* What links to the row, loaded when the dialog opens */
+.row-delete-message .row-delete-references,
+.row-delete-message .row-delete-linked {
+    margin: 0 0 0.6rem;
+}
+
+.row-delete-message .row-delete-checking {
+    color: var(--muted);
+}
+
+/* "Linked to 19 rows via 6 tables", which opens to a line per
+   relationship */
+.row-delete-message .row-delete-linked-summary {
+    padding: 2px 8px;
+    border-left: 3px solid var(--m2m-rule);
+    background: var(--m2m-paper);
+    color: var(--m2m-ink);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.row-delete-message .row-delete-linked-summary:hover {
+    background: #e1edfb;
+}
+
+.row-delete-message .row-delete-linked[open] .row-delete-linked-summary {
+    margin-bottom: 2px;
+}
+
+.row-delete-message .row-delete-linked .row-delete-list {
+    margin: 0;
+}
+
+.row-delete-message .row-delete-intro {
+    margin: 0 0 0.25rem;
+}
+
+.row-delete-message .row-delete-list {
+    margin: 0 0 0.6rem;
+    padding: 0;
+    list-style: none;
+}
+
+.row-delete-message .row-delete-links li {
+    margin: 0 0 2px;
+    padding: 1px 8px;
+    border-left: 3px solid var(--m2m-rule);
+    background: var(--m2m-paper);
+    color: var(--m2m-ink);
+    overflow-wrap: anywhere;
+}
+
+.row-delete-message .row-delete-links-left li {
+    border-left-color: #e2bcbc;
+    background: #fff;
+    color: var(--ink);
+}
+
+.row-delete-message .row-delete-warning,
+.row-delete-message .row-delete-warnings li {
+    padding-left: 8px;
+    border-left: 3px solid #e2bcbc;
+    overflow-wrap: anywhere;
+}
+
+.row-delete-message .row-delete-warnings li {
+    margin: 0 0 0.25rem;
+}
+
+/* The options, below a rule, in the same scrolling column as the message */
+.row-delete-options:has(> :not([hidden])) {
+    margin-top: 16px;
+    border-top: 1px solid var(--rule);
+}
+
+/* What leaving a checkbox unticked does, said once for all of them */
+.row-delete-options-intro {
+    margin: 0;
+    padding: 12px 24px 0;
+    color: var(--muted);
+    font-size: 0.9rem;
+}
+
+.row-delete-links-option {
+    margin: 0;
+    padding: 12px 24px 0;
+    font-size: 0.95rem;
+}
+
+.row-delete-links-choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.row-delete-links-choice input {
+    flex-shrink: 0;
+    width: 1.1rem;
+    height: 1.1rem;
+    margin: 0.15rem 0 0;
+}
+
+.row-delete-links-note {
+    margin: 0.3rem 0 0 calc(1.1rem + 8px);
+    color: var(--muted);
+    font-size: 0.9rem;
+}
+
+/* Rows of a junction table that hold data of their own, such as reviews:
+   keep them and clear their foreign key, delete them, or leave them. The
+   legend floats so it lays out like a block, not in the border. */
+.row-delete-data-option {
+    min-width: 0;
+    margin: 12px 0 0;
+    padding-top: 0;
+    border: 0;
+}
+
+.row-delete-data-legend {
+    float: left;
+    width: 100%;
+    margin: 0 0 0.15rem;
+    padding: 0;
+    overflow-wrap: anywhere;
+}
+
+.row-delete-radio-choice {
+    clear: both;
+    margin-top: 0.3rem;
+    font-weight: normal;
+}
+
+.row-delete-options code,
+.row-delete-message .row-delete-warnings code {
+    padding: 0 3px;
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    font-size: 0.85em;
+    overflow-wrap: anywhere;
+}
+
+.row-delete-dialog .modal-btn-danger:hover {
+    background: #991b1b;
+}
+
+.row-delete-dialog .modal-btn-danger:disabled,
+.row-delete-dialog .modal-btn-danger:disabled:hover,
+.row-delete-dialog .modal-btn-danger[aria-disabled="true"],
+.row-delete-dialog .modal-btn-danger[aria-disabled="true"]:hover {
+    background: #d98c8c;
+    color: #fff;
+}
+
+/* Waiting for the references lookup: focusable, but does nothing yet */
+.row-delete-dialog .modal-btn-danger[aria-disabled="true"] {
+    cursor: progress;
+}
+
+@media (max-width: 640px) {
+    /* Nearly the screen's full height: the body scrolls, and the more of
+       it that shows, the less there is to scroll past to reach the
+       options */
+    dialog.row-delete-dialog {
+        width: 95vw;
+        max-height: calc(100dvh - 24px);
+        border-radius: 0.5rem;
+    }
+
+    .row-delete-dialog .modal-header,
+    .row-delete-message,
+    .row-delete-options-intro,
+    .row-delete-links-option,
+    .row-delete-error {
+        padding-left: 18px;
+        padding-right: 18px;
+    }
+
+    .row-delete-dialog .modal-footer {
+        padding-left: 18px;
+        padding-right: 18px;
+    }
+
+    .row-delete-dialog .modal-footer .modal-btn {
+        flex: 1 1 auto;
+    }
+}

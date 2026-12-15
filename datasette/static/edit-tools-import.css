@@ -1,0 +1,111 @@
+/* Under the textarea of the create table from data and insert multiple
+   rows dialogs, see dataDropZoneHtml() in edit-tools.js */
+.data-drop-zone {
+    box-sizing: border-box;
+    min-height: 5.5rem;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 8px;
+    padding: 14px 16px;
+    border: 2px dashed #a9c3ea;
+    border-radius: 8px;
+    background: var(--paper);
+    text-align: center;
+    transition: border-color 0.12s, background-color 0.12s;
+}
+.data-drop-zone.is-drop-target {
+    border-color: var(--accent);
+    background: #dcebff;
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+}
+.data-drop-zone-main {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    margin: 0;
+    color: var(--ink);
+    font-size: 0.95rem;
+}
+.data-drop-zone-icon {
+    flex: none;
+    color: var(--accent);
+}
+.data-drop-zone .data-drop-zone-open {
+    padding: 6px 12px;
+    background: var(--card);
+}
+/* Only where a file can be dropped onto the page, see bindPageFileDrop()
+   in edit-tools-loader.js */
+.data-drop-zone-tip {
+    display: none;
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.78rem;
+}
+.datasette-page-file-drop .data-drop-zone-tip {
+    display: block;
+}
+.data-drop-zone-tip svg {
+    vertical-align: -2px;
+    margin-right: 4px;
+}
+/* Too narrow to drag a file onto the page */
+@media (max-width: 576px) {
+    .datasette-page-file-drop .data-drop-zone-tip {
+        display: none;
+    }
+}
+
+/* The progress of an import of CSV or TSV, see edit-tools-import.js */
+.import-progress {
+    display: grid;
+    gap: 6px;
+}
+
+.import-progress[hidden],
+.import-progress-question[hidden],
+.import-progress-detail[hidden] {
+    display: none;
+}
+
+.import-progress-bar {
+    width: 100%;
+}
+
+.import-progress-status {
+    color: var(--ink);
+    font-size: 0.9rem;
+    font-variant-numeric: tabular-nums;
+    margin: 0;
+}
+
+.import-progress-question {
+    border: 1px solid var(--rule);
+    border-left: 4px solid #b45309;
+    border-radius: 5px;
+    display: grid;
+    gap: 8px;
+    margin-top: 6px;
+    padding: 10px 12px;
+}
+
+.import-progress-message,
+.import-progress-detail {
+    color: var(--ink);
+    font-size: 0.9rem;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.import-progress-detail {
+    color: var(--muted);
+}
+
+.import-progress-choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}

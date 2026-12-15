@@ -1,6 +1,16 @@
 {% extends "base.html" %}
 {% import "_catalog_cards.html" as catalog_cards with context %}
 
+{% block page_css %}
+    <link rel="stylesheet" href="{{ static('catalog.css') }}">
+{% if database_page_data.createTable %}
+    <template id="drag-reorder-css"><link rel="stylesheet" href="{{ static('drag-reorder.css') }}"></template>
+    <template id="edit-tools-table-css"><link rel="stylesheet" href="{{ static('edit-tools-table.css') }}"></template>
+    <template id="edit-tools-create-css"><link rel="stylesheet" href="{{ static('edit-tools-create.css') }}"></template>
+    <template id="edit-tools-import-css"><link rel="stylesheet" href="{{ static('edit-tools-import.css') }}"></template>
+{% endif %}
+{% endblock %}
+
 {% block title %}{{ database }}{% endblock %}
 
 {% block extra_head %}

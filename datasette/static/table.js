@@ -286,13 +286,14 @@ function ensureSetColumnTypeDialog() {
   return setColumnTypeDialogState;
 }
 
-function openSetColumnTypeDialog(th) {
+async function openSetColumnTypeDialog(th) {
   var column = th.dataset.column;
   var columnConfig = getSetColumnTypeConfig(column);
   if (!columnConfig) {
     return;
   }
 
+  if (!(await DatasetteModal.loadStyles("set-column-type"))) return;
   var state = ensureSetColumnTypeDialog();
   if (!state) {
     return;

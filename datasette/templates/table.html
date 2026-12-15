@@ -1,5 +1,36 @@
 {% extends "base.html" %}
 
+{% block page_css %}
+    <link rel="stylesheet" href="{{ static('results.css') }}">
+    <link rel="stylesheet" href="{{ static('table.css') }}">
+    <link rel="stylesheet" href="{{ static('data.css') }}">
+    <template id="drag-reorder-css"><link rel="stylesheet" href="{{ static('drag-reorder.css') }}"></template>
+    <template id="column-chooser-css"><link rel="stylesheet" href="{{ static('column-chooser.css') }}"></template>
+{% if set_column_type_ui %}
+    <template id="set-column-type-css"><link rel="stylesheet" href="{{ static('set-column-type.css') }}"></template>
+{% endif %}
+{% if set_label_column_ui %}
+    <template id="set-label-column-css"><link rel="stylesheet" href="{{ static('set-label-column.css') }}"></template>
+{% endif %}
+{% if table_alter_ui %}
+    <template id="edit-tools-table-css"><link rel="stylesheet" href="{{ static('edit-tools-table.css') }}"></template>
+    <template id="edit-tools-alter-css"><link rel="stylesheet" href="{{ static('edit-tools-alter.css') }}"></template>
+{% endif %}
+{% if table_insert_ui or row_mutation_ui %}
+    <template id="edit-tools-row-common-css"><link rel="stylesheet" href="{{ static('edit-tools-row-common.css') }}"></template>
+    <template id="edit-tools-rows-css"><link rel="stylesheet" href="{{ static('edit-tools-rows.css') }}"></template>
+{% endif %}
+{% if table_insert_ui %}
+    <template id="edit-tools-import-css"><link rel="stylesheet" href="{{ static('edit-tools-import.css') }}"></template>
+{% endif %}
+{% if row_mutation_ui %}
+    <template id="edit-tools-delete-css"><link rel="stylesheet" href="{{ static('edit-tools-delete.css') }}"></template>
+{% endif %}
+{% if table_page_data.executeSql %}
+    <template id="column-stats-css"><link rel="stylesheet" href="{{ static('column-stats.css') }}"></template>
+{% endif %}
+{% endblock %}
+
 {% block title %}{{ database }}: {{ table }}: {% if count_truncated %}{{ "{:,}".format(count - 1) }}+ rows{% elif count or count == 0 %}{{ "{:,}".format(count) }} row{% if count == 1 %}{% else %}s{% endif %}{% endif %}{% if human_description_en %} {{ human_description_en }}{% endif %}{% endblock %}
 
 {% block extra_head %}

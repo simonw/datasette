@@ -2001,12 +2001,14 @@ limit ${sqlNumber(limit)}`;
   }
 
   // _column_stats_loader.html defines a stand-in DatasetteColumnStats whose
-  // open() imports this file and then calls the real open() set here.
+  // open() waits for both this script and its stylesheet. Keep that
+  // wrapper for later clicks too, in case the stylesheet is still loading.
   window.DatasetteColumnStats = Object.assign(
     window.DatasetteColumnStats || {},
     {
       isAvailable: isAvailable,
-      open: open,
+      open: window.DatasetteColumnStats?.open || open,
+      show: open,
       sql: {
         source: sourceSql,
         querySource: querySourceSql,

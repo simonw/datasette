@@ -18,14 +18,14 @@ def query_actions(datasette, actor, database, query_name, request):
             return []
 
         # Editing a trusted query also needs trust-query
-        can_edit = not query.is_trusted or await datasette.permission(
+        can_edit = not query.is_trusted or await datasette.allowed_check(
             action="trust-query",
             resource=DatabaseResource(database),
             actor=actor,
         )
 
         links = []
-        if can_edit and await datasette.permission(
+        if can_edit and await datasette.allowed_check(
             action="update-query",
             resource=QueryResource(database, query_name),
             actor=actor,
@@ -39,7 +39,7 @@ def query_actions(datasette, actor, database, query_name, request):
                     ),
                 }
             )
-        if await datasette.permission(
+        if await datasette.allowed_check(
             action="delete-query",
             resource=QueryResource(database, query_name),
             actor=actor,

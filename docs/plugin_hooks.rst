@@ -1783,7 +1783,7 @@ Datasette calls this hook once per request, after sending a 2xx or 3xx response,
         }
         print("Used", used)
 
-Checks can repeat, including cache hits. :ref:`datasette_permission` and :ref:`datasette_permission_many` distinguish checking access from using it. The existing ``allowed()``, ``allowed_many()`` and ``ensure_permission()`` methods count successful decisions as used, so this data can include permissions that only affected the UI. Prerequisites are included. Denied and skipped checks, checks for other actors and the results of bulk resource listings are excluded.
+Checks can repeat, including cache hits. :ref:`datasette_allowed_check` and :ref:`datasette_allowed_check_many` distinguish checking access from using it. The existing ``allowed()``, ``allowed_many()`` and ``ensure_permission()`` methods count successful decisions as used, so this data can include permissions that only affected the UI. Prerequisites are included. Denied and skipped checks, checks for other actors and the results of bulk resource listings are excluded.
 
 .. _plugin_hook_register_magic_parameters:
 

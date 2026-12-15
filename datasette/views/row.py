@@ -532,7 +532,7 @@ class RowView(BaseView):
 
             row_action_permissions = {}
             if is_table and db.is_mutable:
-                row_action_permissions = await self.ds.permission_many(
+                row_action_permissions = await self.ds.allowed_check_many(
                     actions=["update-row", "delete-row"],
                     resource=TableResource(database=database, table=table),
                     actor=request.actor,
@@ -1199,7 +1199,7 @@ async def _references_to_clear(datasette, request, resolved, clear_references, l
     available = {}
     for (other_table, other_column), detail in details.items():
         if other_table not in can_view:
-            can_view[other_table] = await datasette.permission(
+            can_view[other_table] = await datasette.allowed_check(
                 action="view-table",
                 resource=TableResource(database=db.name, table=other_table),
                 actor=request.actor,

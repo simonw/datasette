@@ -813,7 +813,7 @@ async def _check_permission_for_actor(ds, action, parent, child, actor):
         return error_body(f"Invalid action configuration: {action}", 500), 500
 
     # Simulating a check does not exercise the permission being tested.
-    allowed = await ds.permission(action=action, resource=resource_obj, actor=actor)
+    allowed = await ds.allowed_check(action=action, resource=resource_obj, actor=actor)
 
     from datasette.utils.actions_sql import explain_permission_for_resource
 

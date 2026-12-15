@@ -189,23 +189,23 @@ async def test_relationships_beyond_the_limit_cost_nothing(monkeypatch):
     # tables beyond the limit
     counts = {}
     original_allowed = Datasette.allowed
-    original_permission_many = Datasette.permission_many
+    original_allowed_check_many = Datasette.allowed_check_many
     original_displayed = datasette.m2m._displayed_from_relation
 
     async def allowed(self, *args, **kwargs):
         counts["allowed"] = counts.get("allowed", 0) + 1
         return await original_allowed(self, *args, **kwargs)
 
-    async def permission_many(self, *args, **kwargs):
-        counts["permission_many"] = counts.get("permission_many", 0) + 1
-        return await original_permission_many(self, *args, **kwargs)
+    async def allowed_check_many(self, *args, **kwargs):
+        counts["allowed_check_many"] = counts.get("allowed_check_many", 0) + 1
+        return await original_allowed_check_many(self, *args, **kwargs)
 
     async def displayed(*args, **kwargs):
         counts["displayed"] = counts.get("displayed", 0) + 1
         return await original_displayed(*args, **kwargs)
 
     monkeypatch.setattr(Datasette, "allowed", allowed)
-    monkeypatch.setattr(Datasette, "permission_many", permission_many)
+    monkeypatch.setattr(Datasette, "allowed_check_many", allowed_check_many)
     monkeypatch.setattr(datasette.m2m, "_displayed_from_relation", displayed)
 
     async def measure(count, path):

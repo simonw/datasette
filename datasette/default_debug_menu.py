@@ -63,7 +63,7 @@ DEBUG_MENU_ITEMS = (
 @hookimpl
 def jump_items_sql(datasette, actor, request):
     async def inner():
-        if not await datasette.permission(action="debug-menu", actor=actor):
+        if not await datasette.allowed_check(action="debug-menu", actor=actor):
             return []
 
         return [

@@ -18,7 +18,7 @@ async def test_decision_and_boolean_compatibility():
     actor = {"id": "reader"}
     table = TableResource("demo", "items")
     kwargs = {"resource": table, "actor": actor}
-    decision = await ds.permission(action="view-table", **kwargs)
+    decision = await ds.allowed_check(action="view-table", **kwargs)
     assert isinstance(decision, PermissionDecision)
     assert decision and decision.allowed is True
     assert (decision.action, decision.resource, decision.actor) == (
@@ -31,7 +31,7 @@ async def test_decision_and_boolean_compatibility():
     assert decision.used() is None
     decision.used()
     assert logged.used
-    denied = await ds.permission(action="delete-row", **kwargs)
+    denied = await ds.allowed_check(action="delete-row", **kwargs)
     assert not denied and denied.allowed is False
     denied.used()
     assert not ds._permission_checks[-1].used
@@ -45,12 +45,12 @@ async def test_decision_and_boolean_compatibility():
         await ds.ensure_permission(action="delete-row", **kwargs)
     assert not ds._permission_checks[-1].used
     with pytest.raises(ValueError, match="Unknown action"):
-        await ds.permission(action="unknown")
+        await ds.allowed_check(action="unknown")
 
 
-async def test_permission_many_returns_grants_and_denials(bare_ds):
+async def test_allowed_check_many_returns_grants_and_denials(bare_ds):
     await bare_ds.invoke_startup()
-    decisions = await bare_ds.permission_many(
+    decisions = await bare_ds.allowed_check_many(
         actions=["view-table", "delete-row"],
         resource=TableResource("demo", "items"),
         actor={"id": "reader"},
@@ -72,13 +72,13 @@ async def test_cached_decisions_have_independent_usage_and_transitive_prerequisi
     kwargs = {"actor": {"id": "root"}, "resource": DatabaseResource("demo")}
     token = _permission_check_cache.set({})
     try:
-        batch = await ds.permission_many(
+        batch = await ds.allowed_check_many(
             actions=["trust-query", "create-view"], **kwargs
         )
         assert set(batch) == {"trust-query", "create-view"}
         first = list(ds._permission_checks)
         assert not any(check.used for check in first)
-        later = await ds.permission(action="trust-query", **kwargs)
+        later = await ds.allowed_check(action="trust-query", **kwargs)
         later.used()
         assert not any(check.used for check in first)
         assert {c.action for c in ds._permission_checks if c.used} == {
@@ -107,10 +107,10 @@ async def test_request_hook_isolation_and_success():
         actor = request.actor
         await ds.allowed(action="view-instance", actor=None)
         await ds.allowed(action="view-instance", actor={"id": "another"})
-        await ds.permission(
+        await ds.allowed_check(
             action="view-database", actor=actor, resource=DatabaseResource("demo")
         )
-        decisions = await ds.permission_many(
+        decisions = await ds.allowed_check_many(
             actions=["view-table", "delete-row"],
             actor=actor,
             resource=TableResource("demo", actor["id"]),
@@ -198,7 +198,7 @@ async def test_cached_derived_table_marks_source_used():
     token = _permission_check_cache.set({})
     try:
         table = TableResource("demo", "search")
-        assert await ds.permission(action="view-table", resource=table)
+        assert await ds.allowed_check(action="view-table", resource=table)
         assert not any(c.used for c in ds._permission_checks)
         assert await ds.allowed(action="view-table", resource=table)
         assert {c.child for c in ds._permission_checks if c.used} == {"search", "docs"}

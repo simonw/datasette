@@ -1790,10 +1790,10 @@ class Datasette:
         if request:
             actor = request.actor
         # Top-level link
-        if await self.permission(action="view-instance", actor=actor):
+        if await self.allowed_check(action="view-instance", actor=actor):
             crumbs.append({"href": self.urls.instance(), "label": "home"})
         # Database link
-        if database and await self.permission(
+        if database and await self.allowed_check(
             action="view-database",
             resource=DatabaseResource(database=database),
             actor=actor,
@@ -1807,7 +1807,7 @@ class Datasette:
         # Table link
         if table:
             assert database, "table= requires database="
-            if await self.permission(
+            if await self.allowed_check(
                 action="view-table",
                 resource=TableResource(database=database, table=table),
                 actor=actor,
@@ -1889,7 +1889,7 @@ class Datasette:
             return False, False
 
         # Check if anonymous user can see it (for "private" flag)
-        if not await self.permission(action=action, resource=resource, actor=None):
+        if not await self.allowed_check(action=action, resource=resource, actor=None):
             # Actor can see it but anonymous cannot - it's private
             return True, True
 
@@ -2219,7 +2219,7 @@ ORDER BY allowed.parent, allowed.child
             _limit=limit,
         )
 
-    async def permission(
+    async def allowed_check(
         self,
         *,
         action: str,
@@ -2227,12 +2227,12 @@ ORDER BY allowed.parent, allowed.child
         actor: dict | None = None,
     ) -> PermissionDecision:
         """Check a permission without recording usage until decision.used() is called."""
-        decisions = await self.permission_many(
+        decisions = await self.allowed_check_many(
             actions=[action], resource=resource, actor=actor
         )
         return decisions[action]
 
-    async def permission_many(
+    async def allowed_check_many(
         self,
         *,
         actions: Sequence[str],
@@ -2274,7 +2274,9 @@ ORDER BY allowed.parent, allowed.child
             # For global actions, resource can be omitted:
             can_debug = await datasette.allowed(action="permissions-debug", actor=actor)
         """
-        decision = await self.permission(action=action, resource=resource, actor=actor)
+        decision = await self.allowed_check(
+            action=action, resource=resource, actor=actor
+        )
         decision.used()
         return decision.allowed
 
@@ -2303,7 +2305,7 @@ ORDER BY allowed.parent, allowed.child
             )
             # {"edit-schema": True, "drop-table": True, "insert-row": False}
         """
-        decisions = await self.permission_many(
+        decisions = await self.allowed_check_many(
             actions=actions, resource=resource, actor=actor
         )
         for decision in decisions.values():

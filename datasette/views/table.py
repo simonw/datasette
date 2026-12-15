@@ -481,7 +481,7 @@ async def _foreign_key_autocomplete_urls(
             other_column = other_pks[0]
         if len(other_pks) != 1 or other_column != other_pks[0]:
             continue
-        if not await datasette.permission(
+        if not await datasette.allowed_check(
             actor=request.actor,
             action="view-table",
             resource=TableResource(database=database_name, table=fk["other_table"]),
@@ -530,14 +530,14 @@ async def _table_insert_ui(
     if is_view or not db.is_mutable:
         return None
 
-    if not await datasette.permission(
+    if not await datasette.allowed_check(
         action="insert-row",
         resource=TableResource(database=database_name, table=table_name),
         actor=request.actor,
     ):
         return None
 
-    can_update = await datasette.permission(
+    can_update = await datasette.allowed_check(
         action="update-row",
         resource=TableResource(database=database_name, table=table_name),
         actor=request.actor,
@@ -607,7 +607,7 @@ async def _execute_sql_ui(
     # URLs JavaScript can use to run read-only SQL against this database, used
     # by the column statistics dialog. Only provided if the actor is allowed
     # to execute arbitrary SQL.
-    if not await datasette.permission(
+    if not await datasette.allowed_check(
         action="execute-sql",
         resource=DatabaseResource(database=database_name),
         actor=request.actor,
@@ -654,7 +654,7 @@ async def _table_alter_ui(
     if is_view or not db.is_mutable:
         return None
 
-    if not await datasette.permission(
+    if not await datasette.allowed_check(
         action="alter-table",
         resource=TableResource(database=database_name, table=table_name),
         actor=request.actor,
@@ -713,7 +713,7 @@ async def _table_alter_ui(
             urllib.parse.quote(table_name, safe=""),
         ),
     }
-    can_set_column_type = await datasette.permission(
+    can_set_column_type = await datasette.allowed_check(
         action="set-column-type",
         resource=TableResource(database=database_name, table=table_name),
         actor=request.actor,
@@ -722,7 +722,7 @@ async def _table_alter_ui(
         data["customColumnTypes"] = _custom_column_type_options_for_create_table(
             datasette
         )
-    can_drop_table = await datasette.permission(
+    can_drop_table = await datasette.allowed_check(
         action="drop-table",
         resource=TableResource(database=database_name, table=table_name),
         actor=request.actor,
@@ -792,7 +792,7 @@ async def display_columns_and_rows(
         table_label = await db.table_label(table_name)
     row_action_permissions = {}
     if link_column and request is not None and db.is_mutable:
-        row_action_permissions = await datasette.permission_many(
+        row_action_permissions = await datasette.allowed_check_many(
             actions=["update-row", "delete-row"],
             resource=TableResource(database=database_name, table=table_name),
             actor=request.actor,
@@ -2592,7 +2592,7 @@ async def table_view_traced(datasette, request):
             alternate_url_json=alternate_url_json,
             is_sortable=any(c["sortable"] for c in data["display_columns"]),
             allow_execute_sql=bool(
-                await datasette.permission(
+                await datasette.allowed_check(
                     action="execute-sql",
                     resource=DatabaseResource(database=resolved.db.name),
                     actor=request.actor,
@@ -3423,7 +3423,7 @@ async def table_view_data(
         data["table_alter_ui"] = table_alter_ui
         row_mutation_ui = False
         if not is_view and db.is_mutable:
-            row_action_permissions = await datasette.permission_many(
+            row_action_permissions = await datasette.allowed_check_many(
                 actions=["update-row", "delete-row"],
                 resource=TableResource(database=database_name, table=table_name),
                 actor=request.actor,

@@ -617,10 +617,10 @@ The method returns ``True`` if the permission is granted, ``False`` if denied.
 
 Results are cached for the duration of the current request, so checking the same ``(actor, action, resource)`` combination twice within one request only does the underlying permission resolution work once.
 
-.. _datasette_permission:
+.. _datasette_allowed_check:
 
-await .permission(\*, action, resource, actor=None)
----------------------------------------------------
+await .allowed_check(\*, action, resource, actor=None)
+------------------------------------------------------
 
 Accepts the same arguments as :ref:`datasette_allowed` and returns a ``PermissionDecision`` from ``datasette.permissions``. Test it in an ``if`` statement or read its boolean ``.allowed`` attribute. If you exercise the permission, call ``.used()`` during the same request.
 
@@ -628,7 +628,7 @@ Accepts the same arguments as :ref:`datasette_allowed` and returns a ``Permissio
 
     from datasette.resources import TableResource
 
-    can_view = await datasette.permission(
+    can_view = await datasette.allowed_check(
         action="view-table",
         resource=TableResource(
             database="fixtures", table="places"
@@ -639,9 +639,9 @@ Accepts the same arguments as :ref:`datasette_allowed` and returns a ``Permissio
         result["rows"] = await fetch_rows()
         can_view.used()
 
-If you are deciding whether to show a link or a button, you can test the decision and leave it unmarked. Calling ``.used()`` is synchronous, marks successful prerequisites too, and has no effect on a denied or already used decision. Each call to ``.permission()`` creates a separate decision even if the underlying permission result was cached.
+If you are deciding whether to show a link or a button, you can test the decision and leave it unmarked. Calling ``.used()`` is synchronous, marks successful prerequisites too, and has no effect on a denied or already used decision. Each call to ``.allowed_check()`` creates a separate decision even if the underlying permission result was cached.
 
-Use :ref:`datasette_permission_many` to check several actions at once. :ref:`datasette_allowed`, :ref:`datasette_allowed_many` and :ref:`datasette_ensure_permission` automatically mark successful checks as used. You can inspect the distinction on ``/-/permissions`` and in the :ref:`plugin_hook_request_permission_checks` hook.
+Use :ref:`datasette_allowed_check_many` to check several actions at once. :ref:`datasette_allowed`, :ref:`datasette_allowed_many` and :ref:`datasette_ensure_permission` automatically mark successful checks as used. You can inspect the distinction on ``/-/permissions`` and in the :ref:`plugin_hook_request_permission_checks` hook.
 
 .. _datasette_allowed_many:
 
@@ -674,16 +674,16 @@ Example usage:
     )
     # {"insert-row": True, "delete-row": True, "drop-table": False}
 
-Each result is stored in the per-request permission check cache, so subsequent ``datasette.allowed()`` calls for the same checks within the same request are served from that cache. Every successful check counts as used. Use :ref:`datasette_permission_many` to record usage selectively.
+Each result is stored in the per-request permission check cache, so subsequent ``datasette.allowed()`` calls for the same checks within the same request are served from that cache. Every successful check counts as used. Use :ref:`datasette_allowed_check_many` to record usage selectively.
 
 Actions for which no plugin provides any permission rules are resolved to ``False`` directly, without being included in the SQL query at all.
 
-.. _datasette_permission_many:
+.. _datasette_allowed_check_many:
 
-await .permission_many(\*, actions, resource=None, actor=None)
---------------------------------------------------------------
+await .allowed_check_many(\*, actions, resource=None, actor=None)
+-----------------------------------------------------------------
 
-Accepts the same arguments as :ref:`datasette_allowed_many` and returns a dictionary mapping each requested action name to a :ref:`PermissionDecision <datasette_permission>`. Call ``.used()`` on the decisions you act on. This also marks their successful prerequisites.
+Accepts the same arguments as :ref:`datasette_allowed_many` and returns a dictionary mapping each requested action name to a :ref:`PermissionDecision <datasette_allowed_check>`. Call ``.used()`` on the decisions you act on. This also marks their successful prerequisites.
 
 For example, a plugin can fetch rows and tell the client whether to show a delete button. Only the permission to view the table was exercised.
 
@@ -691,7 +691,7 @@ For example, a plugin can fetch rows and tell the client whether to show a delet
 
     from datasette.resources import TableResource
 
-    decisions = await datasette.permission_many(
+    decisions = await datasette.allowed_check_many(
         actions=["view-table", "delete-row"],
         resource=TableResource("fixtures", "places"),
         actor=request.actor,

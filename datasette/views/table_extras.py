@@ -583,7 +583,7 @@ class ActionsExtra(Extra):
 async def precompute_table_action_permissions(
     datasette, actor, database_name, table_name
 ):
-    await datasette.permission_many(
+    await datasette.allowed_check_many(
         actions=[
             name
             for name, action in datasette.actions.items()
@@ -595,7 +595,7 @@ async def precompute_table_action_permissions(
 
 
 async def precompute_database_action_permissions(datasette, actor, database_name):
-    await datasette.permission_many(
+    await datasette.allowed_check_many(
         actions=[
             name
             for name, action in datasette.actions.items()
@@ -953,7 +953,7 @@ class SetColumnTypeUiExtra(Extra):
         if context.is_view:
             return None
 
-        if not await context.datasette.permission(
+        if not await context.datasette.allowed_check(
             action="set-column-type",
             resource=TableResource(
                 database=context.database_name, table=context.table_name
@@ -1035,7 +1035,7 @@ class SetLabelColumnUiExtra(Extra):
         if context.is_view:
             return None
         datasette = context.datasette
-        if not await datasette.permission(
+        if not await datasette.allowed_check(
             action="set-label-column",
             resource=TableResource(
                 database=context.database_name, table=context.table_name
@@ -1637,7 +1637,7 @@ async def reference_clear_details(datasette, db, table, actor):
             reason = CANNOT_CLEAR_IMMUTABLE
         else:
             if other_table not in can_update:
-                can_update[other_table] = await datasette.permission(
+                can_update[other_table] = await datasette.allowed_check(
                     action="update-row",
                     resource=TableResource(database=db.name, table=other_table),
                     actor=actor,

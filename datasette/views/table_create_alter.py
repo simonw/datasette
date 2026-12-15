@@ -384,7 +384,7 @@ async def _create_table_ui_context(
         "columnTypes": CREATE_TABLE_COLUMN_TYPES,
         "defaultExpressions": default_expression_options(),
         "canInsertRows": bool(
-            await datasette.permission(
+            await datasette.allowed_check(
                 action="insert-row",
                 resource=DatabaseResource(database=database_name),
                 actor=request.actor,
@@ -392,7 +392,7 @@ async def _create_table_ui_context(
         ),
         # For offering to drop a table after importing data into it failed
         "canDropTable": bool(
-            await datasette.permission(
+            await datasette.allowed_check(
                 action="drop-table",
                 resource=TableResource(database=database_name, table="__new_table__"),
                 actor=request.actor,
@@ -400,7 +400,7 @@ async def _create_table_ui_context(
         ),
         "maxPostBodyBytes": datasette.setting("max_post_body_bytes"),
     }
-    can_set_column_type = await datasette.permission(
+    can_set_column_type = await datasette.allowed_check(
         action="set-column-type",
         resource=TableResource(database=database_name, table="__new_table__"),
         actor=request.actor,
@@ -1300,7 +1300,7 @@ class DatabaseForeignKeyTargetsView(BaseView):
         # Either permission suffices. Prefer the more specific table permission.
         can_alter_table = None
         if table_name and await db.table_exists(table_name):
-            can_alter_table = await self.ds.permission(
+            can_alter_table = await self.ds.allowed_check(
                 action="alter-table",
                 resource=TableResource(database=database_name, table=table_name),
                 actor=request.actor,

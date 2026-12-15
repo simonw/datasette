@@ -16,8 +16,8 @@ async def test_permission_activity_filters(bare_ds, result, expected):
     ds.root_enabled = True
     await ds.invoke_startup()
     actor = {"id": "reader"}
-    await ds.permission(action="view-instance", actor=actor)
-    decision = await ds.permission(action="view-instance", actor=actor)
+    await ds.allowed_check(action="view-instance", actor=actor)
+    decision = await ds.allowed_check(action="view-instance", actor=actor)
     decision.used()
     await ds.allowed(action="permissions-debug", actor=actor)
 

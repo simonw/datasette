@@ -153,7 +153,7 @@ class DatabaseView(View):
         # Resolve the registered database-level actions for this database in
         # one batched query, seeding the request permission cache so allowed()
         # calls made inside plugin hooks below are served from the cache.
-        database_action_permissions = await datasette.permission_many(
+        database_action_permissions = await datasette.allowed_check_many(
             actions=[
                 name
                 for name, action in datasette.actions.items()
@@ -977,12 +977,12 @@ class QueryView(View):
                 if it_can_render:
                     renderers[key] = datasette.urls.modify(request, format=key)
 
-            allow_execute_sql = await datasette.permission(
+            allow_execute_sql = await datasette.allowed_check(
                 action="execute-sql",
                 resource=DatabaseResource(database=database),
                 actor=request.actor,
             )
-            allow_store_query = await datasette.permission(
+            allow_store_query = await datasette.allowed_check(
                 action="store-query",
                 resource=DatabaseResource(database=database),
                 actor=request.actor,

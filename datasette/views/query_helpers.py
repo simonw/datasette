@@ -270,7 +270,7 @@ async def _analysis_rows_with_permissions(
         if isinstance(decision, RequireWriteSqlPermissions):
             row["allowed"] = True
             for permission in decision.permissions:
-                if not await datasette.permission(
+                if not await datasette.allowed_check(
                     action=permission.action,
                     resource=permission.resource,
                     actor=actor,
@@ -370,7 +370,7 @@ async def _ensure_stored_query_execution_permissions(
 
 
 async def _can_trust_queries(datasette, db, actor, *, for_display=False):
-    decision = await datasette.permission(
+    decision = await datasette.allowed_check(
         action="trust-query",
         resource=DatabaseResource(db.name),
         actor=actor,

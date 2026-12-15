@@ -168,7 +168,7 @@ debugPost.addEventListener('submit', function(ev) {
 
 <h2 id="recent-checks">Recent permission checks</h2>
 
-<p>Successful checks with <code>allowed()</code> and <code>allowed_many()</code> count as <strong>Used</strong>. Grants from <code>permission()</code> and <code>permission_many()</code> stay <strong>Checked only</strong> until the caller marks them with <code>.used()</code>.</p>
+<p>Successful checks with <code>allowed()</code> and <code>allowed_many()</code> count as <strong>Used</strong>. Grants from <code>allowed_check()</code> and <code>allowed_check_many()</code> stay <strong>Checked only</strong> until the caller marks them with <code>.used()</code>.</p>
 
 <nav class="activity-filter" aria-label="Filter by actor">
     {% for key, label in [("all", "All actors"), ("exclude-yours", "Exclude yours"), ("only-yours", "Only yours")] %}

@@ -1237,7 +1237,7 @@ Permission activity
 
 The **Activity** tab at ``/-/permissions`` shows the last 200 checks in this Datasette process, most recent first. You can filter by actor and result together. For example, choose **Exclude yours** and **Used** to see which permissions other actors used.
 
-* **Used** (``?result=used``) means the check passed and the caller recorded use. Successful checks with ``datasette.allowed()``, ``datasette.allowed_many()`` and ``datasette.ensure_permission()`` count automatically. With :ref:`datasette_permission` and :ref:`datasette_permission_many`, the caller marks individual decisions with ``.used()``. A recorded use does not guarantee that the operation succeeded.
+* **Used** (``?result=used``) means the check passed and the caller recorded use. Successful checks with ``datasette.allowed()``, ``datasette.allowed_many()`` and ``datasette.ensure_permission()`` count automatically. With :ref:`datasette_allowed_check` and :ref:`datasette_allowed_check_many`, the caller marks individual decisions with ``.used()``. A recorded use does not guarantee that the operation succeeded.
 * **Checked only** (``?result=checked``) means the permission was granted but no use was recorded. For example, rendering a table can check whether to show a delete button without deleting a row.
 * **Denied** (``?result=denied``) means the permission check failed.
 

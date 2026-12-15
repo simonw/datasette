@@ -112,6 +112,15 @@ def checks_for(ds, action, table):
     ]
 
 
+async def test_table_html_reuses_the_action_batches(ds):
+    response = await ds.client.get("/data/items", actor=ROOT)
+    assert response.status_code == 200
+    # The row buttons, edit dialogs and action menu share the same previews.
+    for action in ("update-row", "delete-row", "drop-table"):
+        assert checks_for(ds, action, "items") == [(True, False)]
+    assert checks_for(ds, "execute-sql", None) == [(True, False)]
+
+
 @pytest.mark.parametrize(
     "body, expected",
     (

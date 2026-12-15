@@ -185,12 +185,17 @@ def test_foreign_key_pills_match_plain_m2m_pills(page, m2m_pill_server, width):
     # The same person appears as a related row and as a foreign key on
     # both the table and row pages of the junction table.
     page.goto(f"{m2m_pill_server}pills/movies")
-    expected = pill_style(page.locator('a.m2m-item[href="/pills/people/2"]'))
+    *expected_style, expected_height = pill_style(
+        page.locator('a.m2m-item[href="/pills/people/2"]')
+    )
     for path in ("movie_actors", "movie_actors/1,2"):
         page.goto(f"{m2m_pill_server}pills/{path}")
         link = page.locator('a.fk-item[href="/pills/people/2"]')
         assert link.inner_text() == "Grace Hopper"
-        assert pill_style(link) == expected
+        *style, height = pill_style(link)
+        assert style == expected_style
+        # Firefox can report slightly different subpixel heights for identical pills.
+        assert height == pytest.approx(expected_height, abs=0.01)
 
 
 @pytest.mark.playwright

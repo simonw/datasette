@@ -9742,6 +9742,71 @@ dialog.extract-dialog {
     overflow-wrap: anywhere;
 }
 
+/* Keep the dialog sized to the form even when there are many groups. */
+@media (min-width: 721px) {
+    .extract-dialog .extract-preview:has(.extract-groups) {
+        contain: size;
+    }
+}
+
+.extract-dialog .extract-groups {
+    margin: auto 0;
+    padding: 2px 0;
+}
+
+.extract-dialog .extract-group {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 10px;
+    align-items: center;
+    width: 100%;
+    margin-top: 10px;
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    padding: 11px 13px;
+    background: var(--card);
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.extract-dialog .extract-group:hover,
+.extract-dialog .extract-group:focus-visible {
+    border-color: var(--accent);
+    background: var(--paper);
+}
+
+.extract-dialog .extract-group-key,
+.extract-dialog .extract-group-columns {
+    font: 0.8rem/1.5 ui-monospace, monospace;
+    overflow-wrap: anywhere;
+}
+
+.extract-dialog .extract-group-key {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-weight: 600;
+}
+
+.extract-dialog .extract-group-icon {
+    color: var(--extract-new);
+    line-height: 0;
+}
+
+.extract-dialog .extract-group-action {
+    color: var(--accent);
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.extract-dialog .extract-group-columns {
+    grid-column: 1 / -1;
+    margin-left: 19px;
+    color: var(--muted);
+}
+
 .extract-dialog .extract-diagram {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -10170,6 +10235,7 @@ dialog.extract-dialog {
 }
 
 .extract-dialog .extract-suggestion:focus-visible,
+.extract-dialog .extract-group:focus-visible,
 .extract-dialog .extract-existing-clear:focus-visible {
     outline: 3px solid rgba(26, 86, 219, 0.3);
     outline-offset: 1px;

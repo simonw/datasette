@@ -157,6 +157,10 @@ function ensureExtractDialog() {
     targets: null,
     columnKinds: null,
     targetsRequest: null,
+    // Groups of source columns offered before any have been selected
+    suggestedGroups: [],
+    sampledRows: 0,
+    groupKey: null,
     // Until the user types a name of their own, both follow the selection
     tableEdited: false,
     fkEdited: false,
@@ -241,6 +245,30 @@ function extractSelectedRows(state) {
   ).filter(function (row) {
     return row.querySelector(".extract-column-checkbox").checked;
   });
+}
+
+function extractCheckColumn(row, checked) {
+  row.querySelector(".extract-column-checkbox").checked = checked;
+  row.classList.toggle("extract-column-selected", checked);
+  row.querySelector(".extract-column-rename-wrap").hidden = !checked;
+}
+
+// Select all the columns together, so this only requests one preview.
+function extractChooseGroup(state, group) {
+  state.columnList
+    .querySelectorAll(".extract-column-row")
+    .forEach(function (row) {
+      if (group.columns.includes(row.dataset.column)) {
+        extractCheckColumn(row, true);
+      }
+    });
+  state.groupKey = group.pk;
+  extractSyncPrimaryKey(state);
+  state.pkSelect.value = group.pk;
+  extractSyncNames(state);
+  extractRenderSuggestions(state);
+  extractSchedulePreview(state, true);
+  state.pkSelect.focus({ preventScroll: true });
 }
 
 // The existing tables that the selected columns could be extracted into.
@@ -377,8 +405,13 @@ function extractSyncNames(state) {
   var selected = extractSelectedRows(state).map(function (row) {
     return row.dataset.column;
   });
+  if (!selected.includes(state.groupKey)) {
+    state.groupKey = null;
+  }
   if (state.mode === "new" && !state.tableEdited) {
-    state.tableInput.value = selected.join("_");
+    state.tableInput.value = state.groupKey
+      ? state.groupKey.replace(/_id$/i, "") || state.groupKey
+      : selected.join("_");
   }
   if (!state.fkEdited) {
     var table = extractTableName(state);
@@ -532,8 +565,12 @@ async function extractLoadTargets(state) {
   state.targets = null;
   state.columnKinds = null;
   var data = null;
+  var url = state.data.path;
+  if (!extractSelectedRows(state).length) {
+    url += "?suggest=1";
+  }
   try {
-    data = await extractFetchJson(state.data.path, controller.signal);
+    data = await extractFetchJson(url, controller.signal);
   } catch (error) {
     if (error && error.name === "AbortError") {
       return;
@@ -547,6 +584,14 @@ async function extractLoadTargets(state) {
   state.targets = (data && data.tables) || [];
   state.columnKinds = (data && data.column_kinds) || {};
   extractRenderSuggestions(state);
+  if (data && data.suggested_groups && data.suggested_groups.length) {
+    state.suggestedGroups = data.suggested_groups;
+    state.sampledRows = data.sampled_rows;
+    // The user may already be previewing a selection.
+    if (!extractSelectedRows(state).length) {
+      extractRenderEmpty(state);
+    }
+  }
 }
 
 async function extractFetchJson(url, signal) {
@@ -629,8 +674,7 @@ function extractBuildColumnRow(state, column, index) {
     renameWrap,
   );
   checkbox.addEventListener("change", function () {
-    row.classList.toggle("extract-column-selected", checkbox.checked);
-    renameWrap.hidden = !checkbox.checked;
+    extractCheckColumn(row, checkbox.checked);
     extractRenderSuggestions(state);
     extractSyncMappings(state);
     extractSyncPrimaryKey(state);
@@ -800,6 +844,9 @@ function extractSchedulePreview(state, immediate) {
   }
   state.previewPending = true;
   state.labelSelect.disabled = true;
+  if (state.preview.querySelector(".extract-groups")) {
+    extractRenderMessage(state, "Loading preview…", "");
+  }
   state.preview.classList.add("extract-preview-stale");
   extractUpdateSaveButton(state);
   state.previewTimer = window.setTimeout(
@@ -864,6 +911,7 @@ async function extractLoadPreview(state) {
       },
     ];
   }
+  var firstGroupPreview = state.groupKey && !state.previewResult;
   state.previewResult = result;
   extractUpdateLabelColumn(state, result);
   state.preview.classList.remove("extract-preview-stale");
@@ -879,6 +927,15 @@ async function extractLoadPreview(state) {
     extractRenderPreview(state, result);
   }
   extractUpdateSaveButton(state);
+  // The key and label controls can shrink the column list. Scroll it only
+  // after laying out the first preview, leaving the dialog itself in place.
+  if (firstGroupPreview) {
+    var first = state.columnList.querySelector(".extract-column-selected");
+    if (first) {
+      state.columnList.scrollTop =
+        first.offsetTop - state.columnList.firstElementChild.offsetTop;
+    }
+  }
 }
 
 function extractRenderMessage(state, title, text) {
@@ -894,6 +951,61 @@ function extractRenderMessage(state, title, text) {
 
 function extractRenderEmpty(state) {
   state.preview.classList.remove("extract-preview-stale");
+  if (state.suggestedGroups.length) {
+    var groups = _E(
+      "div",
+      { class: "extract-groups" },
+      _E("h3", {
+        class: "extract-groups-title extract-preview-empty-title",
+        text: "Suggested groups",
+      }),
+      _E("p", {
+        class: "extract-groups-note extract-preview-empty-text",
+        text:
+          "Based on a sample of " +
+          extractPlural(state.sampledRows, "row", "rows") +
+          ".",
+      }),
+    );
+    state.suggestedGroups.forEach(function (group) {
+      var columns = group.columns.filter(function (name) {
+        return name !== group.pk;
+      });
+      var button = _E(
+        "button",
+        {
+          type: "button",
+          class: "extract-group",
+          dataset: { pk: group.pk },
+          attrs: {
+            "aria-label":
+              "Preview " +
+              group.columns.join(", ") +
+              " with " +
+              group.pk +
+              " as the primary key",
+          },
+        },
+        _E(
+          "span",
+          { class: "extract-group-key" },
+          extractIcon(EXTRACT_KEY_ICON, "extract-group-icon"),
+          group.pk,
+        ),
+        _E("span", { class: "extract-group-action", text: "Preview →" }),
+        _E("span", {
+          class: "extract-group-columns",
+          text: columns.join(", "),
+        }),
+      );
+      button.addEventListener("click", function () {
+        extractChooseGroup(state, group);
+      });
+      groups.appendChild(button);
+    });
+    state.preview.replaceChildren(groups);
+    return;
+  }
   extractRenderMessage(
     state,
     "Pick the columns to extract",
@@ -1412,6 +1524,8 @@ function openExtractColumnsDialog(button, manager, options) {
   state.existing = null;
   state.targets = null;
   state.columnKinds = null;
+  state.suggestedGroups = [];
+  state.groupKey = null;
   state.fkInput.value = "";
   extractClearError(state);
   extractShowProblems(state, []);
@@ -1426,10 +1540,7 @@ function openExtractColumnsDialog(button, manager, options) {
     return row.dataset.column === preselect;
   });
   if (selected && !selected.classList.contains("extract-column-disabled")) {
-    var checkbox = selected.querySelector(".extract-column-checkbox");
-    checkbox.checked = true;
-    selected.classList.add("extract-column-selected");
-    selected.querySelector(".extract-column-rename-wrap").hidden = false;
+    extractCheckColumn(selected, true);
     focusTarget = state.tableInput;
   }
   extractSetMode(state, "new");

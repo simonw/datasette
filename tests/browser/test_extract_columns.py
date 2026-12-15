@@ -57,6 +57,45 @@ def test_api_explorer_checks_extraction_destination(page, datasette_server):
 
 
 @pytest.mark.playwright
+def test_extract_suggested_group(page, datasette_server, tmp_path):
+    from playwright.sync_api import expect
+
+    with closing(sqlite3.connect(tmp_path / "data.db")) as conn:
+        conn.executescript("""
+            alter table projects add column author_id integer;
+            alter table projects add column author_name text;
+            update projects set author_id=42, author_name='Kim';
+            insert into projects (title, author_id, author_name)
+            values ('Second', 42, 'Kim'), ('Third', 19, 'Lee');
+        """)
+    posts = []
+
+    def collect(request):
+        if request.method == "POST" and "/-/extract-columns" in request.url:
+            posts.append(request.post_data_json)
+
+    page.on("request", collect)
+    page.goto(f"{datasette_server}data/projects")
+    page.locator("details.actions-menu-links summary").click()
+    page.locator('button[data-table-action="extract-columns"]').click()
+    dialog = page.locator("#extract-columns-dialog")
+    button = dialog.locator('.extract-group[data-pk="author_id"]')
+    expect(button).to_contain_text("author_name")
+    expect(dialog.locator(".extract-save")).to_be_disabled()
+    assert not posts
+    button.click()
+    expect(dialog.locator(".extract-stat-value")).to_have_text(["3", "2"])
+    expect(dialog.locator(".extract-primary-key")).to_have_value("author_id")
+    expect(dialog.locator(".extract-fk-column")).to_have_value("author_id")
+    expect(dialog.locator(".extract-table-name")).to_have_value("author")
+    assert len(posts) == 1 and not posts[0].get("confirm")
+    assert posts[0]["columns"] == ["author_id", "author_name"]
+    assert posts[0]["pk"] == "author_id"
+    expect(dialog.locator('li[data-column="author_id"]')).to_be_in_viewport()
+    expect(dialog.locator('li[data-column="author_name"]')).to_be_in_viewport()
+
+
+@pytest.mark.playwright
 def test_extract_columns_flow(page, datasette_server):
     from playwright.sync_api import expect
 

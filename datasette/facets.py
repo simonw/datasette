@@ -1,4 +1,5 @@
 import json
+import string
 import time
 import urllib
 
@@ -86,6 +87,30 @@ def load_facet_configs(request, table_config):
                     {"source": "request", "config": facet_config}
                 )
     return facet_configs
+
+
+def _facet_column(config):
+    # Both ?_facet=state and ?_facet={"column":"state"} select the same column.
+    column = config.get("column") or config.get("simple")
+    if not isinstance(column, str):
+        raise BadRequest("Missing facet column")
+    return column
+
+
+def validate_facet_columns(request, table_columns, use_rowid):
+    # Facets use the full query, including columns hidden by _col and _nocol.
+    # SQLite matches identifiers case-insensitively for ASCII letters only.
+    lower = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+    columns = {name.translate(lower) for name in table_columns}
+    if use_rowid:
+        columns.add("rowid")
+    configs = load_facet_configs(request, None)
+    # Other facets, such as _facet_m2m, need not refer to a column.
+    for kind in ("column", "date", "array"):
+        for item in configs.get(kind, ()):
+            column = _facet_column(item["config"])
+            if column.translate(lower) not in columns:
+                raise BadRequest(f"Invalid facet column: {column}")
 
 
 @hookimpl
@@ -218,7 +243,7 @@ class ColumnFacet(Facet):
         columns = await self.get_columns(self.sql, self.params)
         facet_size = self.get_facet_size()
         suggested_facets = []
-        already_enabled = [c["config"]["simple"] for c in self.get_configs()]
+        already_enabled = [_facet_column(c["config"]) for c in self.get_configs()]
         for column in columns:
             if self.suggest_time_exceeded():
                 break
@@ -281,9 +306,8 @@ class ColumnFacet(Facet):
 
         facet_size = self.get_facet_size()
         for source_and_config in self.get_configs():
-            config = source_and_config["config"]
             source = source_and_config["source"]
-            column = config.get("column") or config["simple"]
+            column = _facet_column(source_and_config["config"])
             facet_sql = """
                 select {col} as value, count(*) as count from (
                     {sql}
@@ -372,7 +396,7 @@ class ArrayFacet(Facet):
     async def suggest(self):
         columns = await self.get_columns(self.sql, self.params)
         suggested_facets = []
-        already_enabled = [c["config"]["simple"] for c in self.get_configs()]
+        already_enabled = [_facet_column(c["config"]) for c in self.get_configs()]
         for column in columns:
             if self.suggest_time_exceeded():
                 break
@@ -444,9 +468,8 @@ class ArrayFacet(Facet):
 
         facet_size = self.get_facet_size()
         for source_and_config in self.get_configs():
-            config = source_and_config["config"]
             source = source_and_config["source"]
-            column = config.get("column") or config["simple"]
+            column = _facet_column(source_and_config["config"])
             # https://github.com/simonw/datasette/issues/448
             facet_sql = f"""
                 with inner as ({self.sql}),
@@ -527,7 +550,7 @@ class DateFacet(Facet):
 
     async def suggest(self):
         columns = await self.get_columns(self.sql, self.params)
-        already_enabled = [c["config"]["simple"] for c in self.get_configs()]
+        already_enabled = [_facet_column(c["config"]) for c in self.get_configs()]
         suggested_facets = []
         for column in columns:
             if self.suggest_time_exceeded():
@@ -573,9 +596,8 @@ class DateFacet(Facet):
         args = dict(self.get_querystring_pairs())
         facet_size = self.get_facet_size()
         for source_and_config in self.get_configs():
-            config = source_and_config["config"]
             source = source_and_config["source"]
-            column = config.get("column") or config["simple"]
+            column = _facet_column(source_and_config["config"])
             # TODO: does this query break if inner sql produces value or count columns?
             facet_sql = """
                 select date({col}) as value, count(*) as count from (

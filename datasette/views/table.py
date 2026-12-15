@@ -20,6 +20,7 @@ from datasette.events import (
     UpsertRowsEvent,
 )
 from datasette.extras import ExtraScope, extra_names_from_request
+from datasette.facets import validate_facet_columns
 from datasette.filters import Filters, column_type_has_no_affinity
 from datasette.labels import LabelTemplateError, label_info
 from datasette.m2m import M2M_PREFIX, through_redirect_query_string
@@ -3284,8 +3285,6 @@ async def table_view_data(
         # Extras declared by the output renderer for this format. Any that
         # are not available for tables are skipped when extras are resolved.
         extras.update(renderer_extras)
-    if any(k for k in request.args if k == "_facet" or k.startswith("_facet_")):
-        extras.add("facet_results")
     if request.args.get("_shape") == "object":
         extras.add("primary_keys")
     if "count" in extras:
@@ -3298,6 +3297,10 @@ async def table_view_data(
         arg.startswith("_facet") for arg in request.args
     ):
         raise BadRequest("_facet= is not allowed")
+    if any(k == "_facet" or k.startswith("_facet_") for k in request.args):
+        extras.add("facet_results")
+        if not nofacet:
+            validate_facet_columns(request, table_columns, use_rowid)
 
     for key, values in TABLE_EXTRA_BUNDLES.items():
         if f"_{key}" in extras:

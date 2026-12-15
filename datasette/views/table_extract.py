@@ -68,10 +68,14 @@ class ExtractRequest(BaseModel):
     confirm: bool = False
 
 
-class ExtractProblems(Exception):
-    def __init__(self, problems):
-        self.problems = problems
-        super().__init__(" ".join(problem["message"] for problem in problems))
+class ExtractError(Exception):
+    """An expected refusal that rolls back the extraction."""
+
+    def __init__(self, errors):
+        if isinstance(errors, str):
+            errors = [errors]
+        super().__init__(" ".join(errors))
+        self.errors = errors
 
 
 def _q(identifier):
@@ -274,6 +278,8 @@ def extract_plan(conn, table_name, extract_request):
         new_names[name] = new_name
         if not new_name:
             problem("rename", f"The new name for {name} cannot be blank")
+        elif "\x00" in new_name:
+            problem("rename", "Column names cannot contain null characters")
         elif pk is None and new_name.lower() == LOOKUP_PK:
             problem(
                 "rename",
@@ -295,7 +301,7 @@ def extract_plan(conn, table_name, extract_request):
     else:
         if not table:
             problem("table", "The new table needs a name")
-        elif not TABLE_NAME_RE.match(table):
+        elif "\x00" in table or not TABLE_NAME_RE.match(table):
             problem("table", "Invalid table name")
         elif (
             conn.execute(
@@ -331,6 +337,8 @@ def extract_plan(conn, table_name, extract_request):
     remaining = {name.lower() for name in by_name if name not in columns}
     if not fk_column:
         problem("fk_column", "The foreign key column needs a name")
+    elif "\x00" in fk_column:
+        problem("fk_column", "Column names cannot contain null characters")
     elif fk_column.lower() in remaining:
         problem(
             "fk_column",
@@ -401,7 +409,7 @@ def _check_incoming_foreign_keys(conn, table_name, plan, pk):
                 and column is not None
                 and column.lower() in removed
             ):
-                raise ValueError(
+                raise ExtractError(
                     f"Extracting {column} would break a foreign key referencing "
                     f"{table_name}. No changes were made."
                 )
@@ -433,7 +441,7 @@ def _extraction_verifier(conn, table_name, plan):
     used = {name.lower() for name in [*names, fk]}
     rowid = next((r for r in ("rowid", "_rowid_", "oid") if r not in used), None)
     if rowid is None:
-        raise ValueError(
+        raise ExtractError(
             "Cannot verify extraction because all rowid aliases are in use"
         )
     try:
@@ -441,7 +449,7 @@ def _extraction_verifier(conn, table_name, plan):
     except sqlite3.OperationalError as e:
         if "no such column" not in str(e):
             raise
-        raise ValueError("Cannot extract columns from a WITHOUT ROWID table") from e
+        raise ExtractError("Cannot extract columns from a WITHOUT ROWID table") from e
 
     # INSERT OR IGNORE can silently discard values. Even if every foreign
     # key resolves, a collation or a change of affinity can lose information.
@@ -482,7 +490,7 @@ def _extraction_verifier(conn, table_name, plan):
                 f"(select count(*) from {_q(replacement)})"
             ).fetchone()[0]
         ):
-            raise ValueError(
+            raise ExtractError(
                 f"Extraction would lose or change values in {source}. "
                 "Check the column types, collations and destination constraints. "
                 "No changes were made."
@@ -504,7 +512,7 @@ def _extract_with_pk(conn, table_name, plan, pk, before_swap):
     if conn.execute(
         f"select 1 from {_q(table_name)} where {_q(pk)} is null and ({populated}) limit 1"
     ).fetchone():
-        raise ValueError(
+        raise ExtractError(
             f"Cannot use {pk} as the primary key. A row has a null {pk} and "
             "other values to extract. No changes were made."
         )
@@ -528,7 +536,7 @@ def _extract_with_pk(conn, table_name, plan, pk, before_swap):
     except sqlite3.IntegrityError as e:
         if "UNIQUE constraint failed" not in str(e):
             raise
-        raise ValueError(
+        raise ExtractError(
             f"Cannot use {pk} as the primary key. Rows with the same {pk} "
             "have conflicting values in the other selected columns. No changes were made."
         ) from e
@@ -768,11 +776,9 @@ class TableExtractView(BaseView):
             plan = extract_plan(conn, table_name, extract_request)
             if plan["table_exists"] != bool(existing):
                 # The table was created or dropped since the permission check
-                raise ExtractProblems(
-                    [{"field": "table", "message": "The database changed: try again"}]
-                )
+                raise ExtractError("The database changed: try again")
             if plan["problems"]:
-                raise ExtractProblems(plan["problems"])
+                raise ExtractError([problem["message"] for problem in plan["problems"]])
             _check_incoming_foreign_keys(conn, table_name, plan, extract_request.pk)
             views = _working_views(conn)
             before_schema = _table_schema_from_conn(conn, table_name)
@@ -811,7 +817,7 @@ class TableExtractView(BaseView):
                     if index.name not in indexes_before:
                         conn.execute(f"drop index {_q(index.name)}")
             if views and views - _working_views(conn):
-                raise ValueError(
+                raise ExtractError(
                     "Extracting these columns would break a view that depends "
                     "on this table. No changes were made."
                 )
@@ -834,10 +840,17 @@ class TableExtractView(BaseView):
                 row_count,
                 rows_added,
             ) = await db.execute_write_fn(extract, request=request)
-        except ExtractProblems as e:
-            return Response.error([problem["message"] for problem in e.problems], 400)
-        except Exception as e:  # noqa: BLE001
-            # TODO: narrow to expected write errors so Datasette bugs surface as 500s
+        except ExtractError as e:
+            return Response.error(e.errors, 400)
+        except (
+            sqlite3.IntegrityError,
+            sqlite3.OperationalError,
+            sqlite3.DataError,
+            sqlite_utils.db.AlterError,
+            sqlite_utils.db.InvalidColumns,
+            sqlite_utils.db.TransformError,
+            sqlite_utils.db.TransactionError,
+        ) as e:
             return Response.error([str(e)], 400)
 
         lookup_table = plan["table"]

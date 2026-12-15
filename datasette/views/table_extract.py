@@ -195,7 +195,7 @@ def extract_targets(conn, source_table):
 
 # The empty dialog only needs plausible suggestions. Keep this independent
 # of table size and leave the full check to the existing extraction path.
-GROUP_SAMPLE_ROWS = 256
+GROUP_SAMPLE_ROWS = 2000
 GROUP_MAX_COLUMNS = 24
 GROUP_TIME_LIMIT_MS = 50
 

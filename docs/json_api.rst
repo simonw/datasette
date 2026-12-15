@@ -4078,7 +4078,7 @@ The preview includes ``can_set_label_column`` for the requested destination. It 
 
 Pass ``?suggest=1`` on a ``GET`` request to look for groups of columns to extract. If you can create and populate tables, the response includes ``sampled_rows`` and ``suggested_groups``. Each group contains a list of ``columns`` and a suggested primary key in ``pk``. For example, the dialog might suggest ``user_id``, ``user_login`` and ``user_name`` together when repeated user IDs have consistent logins and names.
 
-Suggestions use up to 256 rows and look for columns near a name ending in ``_id``. A later row may contain a conflicting value. Choosing a suggestion opens the regular preview. Confirmation checks the whole table and rolls back the extraction if the specified key has conflicting values.
+Suggestions use up to 2,000 rows and look for columns near a name ending in ``_id``. A later row may contain a conflicting value. Choosing a suggestion opens the regular preview. Confirmation checks the whole table and rolls back the extraction if the specified key has conflicting values.
 
 A ``GET`` to the same URL lists the existing tables that the actor could extract columns into. Each has its ``columns`` and the ``unique_keys`` that values could be matched against, as lists of column names. ``column_kinds`` gives the kind of value each column of this table holds, for comparing with the ``kind`` of those columns, and ``can_create_table`` shows whether the actor has both ``create-table`` and ``insert-row`` on the database.
 

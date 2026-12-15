@@ -70,6 +70,22 @@ async def test_menu_checks_are_speculative(ds, path, expected, menu_check):
         )
 
 
+@pytest.mark.parametrize(
+    "path, action",
+    (("/.json", "view-instance"), ("/data/items.json?_extra=private", "view-table")),
+)
+@pytest.mark.parametrize("actor", (None, ROOT))
+async def test_visibility_only_checks_anonymous_access_once(ds, path, action, actor):
+    response = await ds.client.get(path, actor=actor)
+    assert response.status_code == 200
+    assert response.json()["private"] is False
+    checks = [(c.actor, c.used) for c in ds._permission_checks if c.action == action]
+    expected = [(actor, True)]
+    if actor is not None:
+        expected.append((None, False))
+    assert checks == expected
+
+
 @pytest.mark.parametrize("return_row", (False, True))
 async def test_returning_the_updated_row_uses_view_table(ds, return_row):
     response = await ds.client.post(

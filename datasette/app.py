@@ -1933,8 +1933,10 @@ class Datasette:
         if not await self.allowed(action=action, resource=resource, actor=actor):
             return False, False
 
-        # Check if anonymous user can see it (for "private" flag)
-        if not await self.allowed_check(action=action, resource=resource, actor=None):
+        # For anonymous requests we just checked public access.
+        if actor is not None and not await self.allowed_check(
+            action=action, resource=resource, actor=None
+        ):
             # Actor can see it but anonymous cannot - it's private
             return True, True
 
@@ -2055,8 +2057,8 @@ class Datasette:
         )
         actor_allowed = dict(zip(sources, actor_verdicts))
 
-        anonymous_allowed = {}
-        if include_is_private:
+        anonymous_allowed = actor_allowed
+        if include_is_private and actor is not None:
             anonymous_verdicts = await asyncio.gather(
                 *(
                     self._allowed_derived_table_source(

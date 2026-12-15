@@ -1202,8 +1202,6 @@
         _E("a", {
           class: "bu-history-table-link",
           href: data.audit_log_url,
-          target: "_blank",
-          rel: "noopener",
           text: "Browse audit log →",
         }),
       );
@@ -1268,8 +1266,6 @@
             _E("a", {
               class: "bu-history-backup-link",
               href: entry.undo_table_url,
-              target: "_blank",
-              rel: "noopener",
               text: entry.undo_table,
               attrs: { title: "Inspect backup table (" + formatRemainingTime(entry.expires_at) + ")" },
             }),
@@ -1328,8 +1324,6 @@
             _E("a", {
               class: "bu-history-backup-link",
               href: entry.undo_table_url,
-              target: "_blank",
-              rel: "noopener",
               text: entry.undo_table,
             }),
           );
@@ -2860,8 +2854,6 @@
         backupLink = _E("a", {
           class: "bu-status-link",
           href: result.undo_table_url,
-          target: "_blank",
-          rel: "noopener",
           text: "Backup: " + result.undo_table,
           attrs: { title: "Inspect backup table (expires in 1 hour)" },
         });
@@ -2920,8 +2912,6 @@
         _E("a", {
           class: "bu-status-link",
           href: result.audit_log_url,
-          target: "_blank",
-          rel: "noopener",
           text: "Audit log",
         }),
       );
@@ -3666,8 +3656,6 @@
         backupLink = _E("a", {
           class: "bu-status-link",
           href: result.undo_table_url,
-          target: "_blank",
-          rel: "noopener",
           text: "Backup: " + result.undo_table,
           attrs: { title: "Inspect backup table (expires in 1 hour)" },
         });
@@ -3715,8 +3703,6 @@
         _E("a", {
           class: "bu-status-link",
           href: result.audit_log_url,
-          target: "_blank",
-          rel: "noopener",
           text: "Audit log",
         }),
       );
@@ -4073,8 +4059,6 @@
         _E("a", {
           class: "bu-history-backup-link",
           href: entry.undo_table_url,
-          target: "_blank",
-          rel: "noopener",
           text: "Inspect backup: " + entry.undo_table,
         }),
       );
@@ -4084,8 +4068,6 @@
         _E("a", {
           class: "bu-history-table-link",
           href: entry.audit_log_url,
-          target: "_blank",
-          rel: "noopener",
           text: "Browse audit log →",
         }),
       );
@@ -4285,8 +4267,6 @@
           _E("a", {
             class: "bu-status-link",
             href: entry.audit_log_url,
-            target: "_blank",
-            rel: "noopener",
             text: "Audit log",
           }),
         );

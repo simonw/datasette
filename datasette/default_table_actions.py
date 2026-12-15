@@ -1,10 +1,12 @@
 from datasette import hookimpl
 from datasette.resources import TableResource
-from datasette.views.table_extract import can_create_extracted_table
 
 
 @hookimpl
 def table_actions(datasette, actor, database, table, request):
+    # The extract view itself imports the plugin registry during startup.
+    from datasette.views.table_extract import can_create_extracted_table
+
     async def inner():
         db = datasette.get_database(database)
         resource = TableResource(database=database, table=table)

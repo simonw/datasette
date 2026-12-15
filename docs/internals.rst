@@ -641,7 +641,7 @@ Accepts the same arguments as :ref:`datasette_allowed` and returns a ``Permissio
 
 If you are deciding whether to show a link or a button, you can test the decision and leave it unmarked. Calling ``.used()`` is synchronous, marks successful prerequisites too, and has no effect on a denied or already used decision. Each call to ``.permission()`` creates a separate decision even if the underlying permission result was cached.
 
-Use :ref:`datasette_permission_many` to check several actions at once. :ref:`datasette_allowed`, :ref:`datasette_allowed_many` and :ref:`datasette_ensure_permission` automatically mark successful checks as used. You can inspect the distinction on ``/-/permissions`` and in the :ref:`plugin_hook_permission_checks` hook.
+Use :ref:`datasette_permission_many` to check several actions at once. :ref:`datasette_allowed`, :ref:`datasette_allowed_many` and :ref:`datasette_ensure_permission` automatically mark successful checks as used. You can inspect the distinction on ``/-/permissions`` and in the :ref:`plugin_hook_request_permission_checks` hook.
 
 .. _datasette_allowed_many:
 

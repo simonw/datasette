@@ -152,7 +152,7 @@ class Resource(ABC):
 
 @dataclass
 class PermissionCheck:
-    """One permission check in the debug history and permission_checks hook."""
+    """One permission check in the debug history and request_permission_checks hook."""
 
     when: str
     actor: dict[str, Any] | None

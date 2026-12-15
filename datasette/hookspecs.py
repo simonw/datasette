@@ -142,8 +142,8 @@ def permission_resources_sql(datasette, actor, action):
 
 
 @hookspec
-def permission_checks(datasette, request, checks):
-    """Observe successful permission checks for this request's actor after a successful response."""
+def request_permission_checks(datasette, request, checks):
+    """Observe the actor's successful checks once per request after a 2xx or 3xx response."""
 
 
 @hookspec

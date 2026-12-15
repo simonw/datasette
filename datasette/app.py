@@ -3728,7 +3728,7 @@ class DatasetteRouter:
         checks = []
         recording = (
             (self.ds, request.actor, checks)
-            if pm.hook.permission_checks.get_hookimpls()
+            if pm.hook.request_permission_checks.get_hookimpls()
             else None
         )
         recording_token = _request_permission_checks.set(recording)
@@ -3765,18 +3765,18 @@ class DatasetteRouter:
         # a response that has already been sent if an observer fails.
         if checks and response_status is not None and 200 <= response_status < 400:
             try:
-                results = pm.hook.permission_checks(
+                results = pm.hook.request_permission_checks(
                     datasette=self.ds, request=request, checks=tuple(checks)
                 )
             except Exception:
-                logger.exception("Error in permission_checks hook")
+                logger.exception("Error in request_permission_checks hook")
                 return
             # Await every observer even if an earlier one failed.
             for result in results:
                 try:
                     await await_me_maybe(result)
                 except Exception:
-                    logger.exception("Error in permission_checks hook")
+                    logger.exception("Error in request_permission_checks hook")
 
     async def handle_401(self, request, send, exception):
         # A presented bearer token was recognized by a handler but rejected.

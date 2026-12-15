@@ -125,7 +125,7 @@ async def test_request_hook_isolation_and_success():
             return [("^/observe$", view)]
 
         @hookimpl
-        async def permission_checks(self, datasette, request, checks):
+        async def request_permission_checks(self, datasette, request, checks):
             assert datasette is ds
             assert all(c.actor == request.actor and c.result for c in checks)
             observed.setdefault(request.actor["id"], []).append(
@@ -164,13 +164,13 @@ async def test_failing_async_observer_does_not_skip_other_observers(bare_ds, cap
 
     class FailingObserver:
         @hookimpl(tryfirst=True)
-        async def permission_checks(self, checks):
+        async def request_permission_checks(self, checks):
             calls.append("first")
             raise RuntimeError("observer failed")
 
     class OtherObserver:
         @hookimpl
-        async def permission_checks(self, checks):
+        async def request_permission_checks(self, checks):
             calls.append("second")
 
     first, second = FailingObserver(), OtherObserver()

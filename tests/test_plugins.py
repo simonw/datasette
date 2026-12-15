@@ -51,9 +51,9 @@ def test_hook_jump_items_sql():
     assert "jump_items_sql" in dir(pm.hook)
 
 
-def test_hook_permission_checks():
+def test_hook_request_permission_checks():
     # Request isolation and successful responses are tested in test_permission_decisions.py.
-    assert "permission_checks" in dir(pm.hook)
+    assert "request_permission_checks" in dir(pm.hook)
 
 
 def test_hook_shutdown():

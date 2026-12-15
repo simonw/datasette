@@ -1134,16 +1134,7 @@ async def _m2m_to_delete(datasette, request, resolved, delete_m2m):
                 ", ".join(not_editable), JUNCTION_REPEATABLE_DESCRIPTION, table
             )
         )
-    denied = [
-        d
-        for d in found
-        if not d.can_remove
-        or not await datasette.allowed(
-            action="delete-row",
-            resource=TableResource(database=db.name, table=d.relation.junction),
-            actor=request.actor,
-        )
-    ]
+    denied = [d for d in found if not d.can_remove]
     if denied:
         raise _BodyError(
             "Permission denied: need delete-row on {}".format(
@@ -1158,6 +1149,7 @@ async def _m2m_to_delete(datasette, request, resolved, delete_m2m):
             near_value = resolved.row[relation.table_column]
         except (KeyError, IndexError):
             raise _BodyError(f"Row has no {relation.table_column} column to link with")
+        item.junction_checks["delete-row"].used()
         links.append((item.name, relation, near_value))
     return links
 

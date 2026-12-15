@@ -85,32 +85,104 @@ async def test_returning_the_updated_row_uses_view_table(ds, return_row):
     assert used(ds) == expected
 
 
+@pytest_asyncio.fixture
+async def tagged_ds(ds):
+    await ds.get_database("data").execute_write_script("""
+        create table tags (id integer primary key, name text);
+        insert into tags values (1, 'red'), (2, 'green');
+        create table item_tags (
+            item integer references items(id), tag integer references tags(id),
+            note text, primary key (item, tag)
+        );
+        insert into item_tags values (1, 1, null);
+        create table other_tags (
+            item integer references items(id), tag integer references tags(id),
+            primary key (item, tag)
+        );
+        insert into other_tags values (1, 2);
+    """)
+    return ds
+
+
+def checks_for(ds, action, table):
+    return [
+        (c.result, c.used)
+        for c in ds._permission_checks
+        if c.action == action and c.child == table
+    ]
+
+
 @pytest.mark.parametrize(
-    "item, expected",
+    "body, expected",
     (
-        (1, {("insert-row", "item_tags")}),
+        ({"add": [2]}, {("insert-row", "item_tags")}),
+        ({"remove": [1]}, {("delete-row", "item_tags")}),
         (
-            {"create": {"name": "blue"}},
+            {"update": [{"value": 1, "through": {"note": "first"}}]},
+            {("update-row", "item_tags")},
+        ),
+        (
+            {"add": [{"create": {"name": "blue"}}]},
             {("insert-row", "item_tags"), ("insert-row", "tags")},
         ),
     ),
 )
-async def test_linking_rows_only_uses_the_requested_write(ds, item, expected):
-    await ds.get_database("data").execute_write_script("""
-        create table tags (id integer primary key, name text);
-        insert into tags values (1, 'red');
-        create table item_tags (
-            item integer references items(id), tag integer references tags(id),
-            primary key (item, tag)
-        );
-    """)
-    response = await ds.client.post(
-        "/data/items/1/-/m2m/item_tags", actor=ROOT, json={"add": [item]}
+async def test_linking_rows_only_uses_the_requested_write(tagged_ds, body, expected):
+    response = await tagged_ds.client.post(
+        "/data/items/1/-/m2m/item_tags", actor=ROOT, json=body
     )
     assert response.status_code == 200
     assert {
-        (action, table) for action, table in used(ds) if action != "view-table"
+        (action, table) for action, table in used(tagged_ds) if action != "view-table"
     } == expected
+    for action, table in expected:
+        assert checks_for(tagged_ds, action, table) == [(True, True)]
+
+
+@pytest.mark.parametrize(
+    "path, body, denied",
+    (
+        ("m2m/item_tags", {"add": [2], "remove": [1]}, ("delete-row", "item_tags")),
+        (
+            "m2m/item_tags",
+            {"add": [{"create": {"name": "blue"}}]},
+            ("insert-row", "tags"),
+        ),
+        (
+            "update",
+            {"m2m": {"item_tags": {"add": [2]}, "other_tags": {"add": [1]}}},
+            ("insert-row", "other_tags"),
+        ),
+    ),
+)
+async def test_denied_link_change_does_not_mark_other_changes_used(
+    tagged_ds, path, body, denied
+):
+    actor = dict(
+        ROOT, _r={"a": ["view-table"], "r": {"data": {"item_tags": ["insert-row"]}}}
+    )
+    response = await tagged_ds.client.post(
+        f"/data/items/1/-/{path}", actor=actor, json=body
+    )
+    assert response.status_code == 403
+    assert checks_for(tagged_ds, "insert-row", "item_tags") == [(True, False)]
+    assert checks_for(tagged_ds, *denied) == [(False, False)]
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+async def test_delete_m2m_reuses_checks_after_all_relations_pass(tagged_ds, allowed):
+    actor = ROOT
+    if not allowed:
+        tables = {"items": ["delete-row"], "item_tags": ["delete-row"]}
+        actor = dict(ROOT, _r={"a": ["view-table"], "r": {"data": tables}})
+    response = await tagged_ds.client.post(
+        "/data/items/1/-/delete",
+        actor=actor,
+        json={"delete_m2m": ["item_tags", "other_tags"]},
+    )
+    assert response.status_code == (200 if allowed else 403)
+    assert checks_for(tagged_ds, "delete-row", "item_tags") == [(True, allowed)]
+    assert checks_for(tagged_ds, "delete-row", "other_tags") == [(allowed, allowed)]
 
 
 async def test_foreign_key_targets_uses_the_narrower_permission(ds):

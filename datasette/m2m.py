@@ -29,6 +29,7 @@ from typing import Any, NamedTuple
 import sqlite_utils
 
 from datasette.database import QueryInterrupted
+from datasette.permissions import PermissionDecision
 from datasette.resources import TableResource
 from datasette.utils import (
     encode_key_value,
@@ -865,6 +866,14 @@ class DisplayedM2M:
     pill_columns_more: int = 0
     # Why the pill_columns configuration for this relationship was not used
     pill_columns_error: str | None = None
+    # Keep the request's checks for writes. Only the boolean flags above
+    # matter when comparing two displayed relationships.
+    junction_checks: dict[str, PermissionDecision] = field(
+        default_factory=dict, repr=False, compare=False
+    )
+    create_check: PermissionDecision | None = field(
+        default=None, repr=False, compare=False
+    )
 
     @property
     def name(self):
@@ -1469,16 +1478,13 @@ async def _displayed_from_relation(
     extra_columns = await junction_extra_columns(db, relation)
     unique_pair = await junction_pair_is_unique(db, relation)
     kind = await junction_kind(db, relation.junction)
-    can_add = can_remove = can_update = False
+    permissions = {}
     if db.is_mutable and (configured or links_editable_by_default(kind)):
         permissions = await datasette.allowed_check_many(
             actions=["insert-row", "delete-row", "update-row"],
             resource=TableResource(database=db.name, table=relation.junction),
             actor=actor,
         )
-        can_add = bool(permissions.get("insert-row"))
-        can_remove = bool(permissions.get("delete-row"))
-        can_update = bool(permissions.get("update-row"))
     table_label = await db.table_label(relation.other_table)
     pill_columns, pill_columns_more, pill_columns_error = pill_columns_for(
         relation, extra_columns, pill_config
@@ -1486,9 +1492,9 @@ async def _displayed_from_relation(
     create_label_column, create_reason = await other_table_create_rule(
         db, relation, table_label
     )
-    can_create = False
-    if can_add and create_label_column:
-        can_create = await datasette.allowed_check(
+    create_check = None
+    if permissions.get("insert-row") and create_label_column:
+        create_check = await datasette.allowed_check(
             action="insert-row",
             resource=TableResource(database=db.name, table=relation.other_table),
             actor=actor,
@@ -1501,9 +1507,10 @@ async def _displayed_from_relation(
         reverse_name=reverse_name,
         other_column_is_pk=other_pks == [relation.other_column],
         other_column_typed=(other_column_type or "").strip().upper() in ("", "BLOB"),
-        can_add=can_add,
-        can_remove=can_remove,
-        can_update=can_update,
+        junction_checks=permissions,
+        can_add=bool(permissions.get("insert-row")),
+        can_remove=bool(permissions.get("delete-row")),
+        can_update=bool(permissions.get("update-row")),
         extra_columns=extra_columns,
         extra_column_infos=await _extra_column_infos(
             datasette, request, db, relation, extra_columns
@@ -1513,7 +1520,8 @@ async def _displayed_from_relation(
         configured=configured,
         create_label_column=create_label_column,
         create_reason=create_reason,
-        can_create=bool(can_create),
+        create_check=create_check,
+        can_create=bool(create_check),
         pill_columns=pill_columns,
         pill_columns_more=pill_columns_more,
         pill_columns_error=pill_columns_error,

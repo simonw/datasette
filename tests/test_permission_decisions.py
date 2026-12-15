@@ -225,6 +225,9 @@ async def test_request_hook_error_responses(
         assert observed == (
             [(expected_status, expected_checks)] if expected_checks else []
         )
+        assert [r.status_code for r in bare_ds._permission_requests] == (
+            [expected_status] if expected_checks else []
+        )
     finally:
         bare_ds.pm.unregister(plugin)
 
@@ -257,9 +260,12 @@ async def test_request_hook_waits_for_complete_stream(bare_ds):
         with pytest.raises(ValueError, match="stream failed"):
             await bare_ds.client.get("/observe-stream?fail=1")
         assert not observed
+        failed = bare_ds._permission_requests[-1]
+        assert failed.status_code == 206 and failed.complete is False
         response = await bare_ds.client.get("/observe-stream")
         assert response.text == "firstlast"
         assert observed == [(206, ["view-instance"])]
+        assert [r.complete for r in bare_ds._permission_requests] == [False, True]
     finally:
         bare_ds.pm.unregister(plugin)
 

@@ -21,7 +21,12 @@ _permission_check_cache: contextvars.ContextVar[dict | None] = contextvars.Conte
     "permission_check_cache", default=None
 )
 
-# Kept separate from the bounded, process-local history on the debug page.
+# The debugger includes checks for other actors, even without a hook installed.
+_debug_permission_request = contextvars.ContextVar(
+    "debug_permission_request", default=None
+)
+
+# The hook only sees checks for the request actor, without the debug limit.
 _request_permission_checks = contextvars.ContextVar(
     "request_permission_checks", default=None
 )
@@ -161,6 +166,27 @@ class PermissionCheck:
     child: str | None
     result: bool
     used: bool = False
+
+
+@dataclass
+class _PermissionRequest:
+    """One entry in the process-local permission debugger, without the ASGI request."""
+
+    method: str
+    path: str
+    actor_id: str | None = None
+    status_code: int | None = None
+    # None while running, then True for a complete response or False on abort.
+    complete: bool | None = None
+    checks: list[PermissionCheck] = field(default_factory=list)
+    truncated: int = 0
+
+    def add(self, check):
+        # A single large request must not crowd other requests out of the history.
+        if len(self.checks) < 200:
+            self.checks.append(check)
+        else:
+            self.truncated += 1
 
 
 @dataclass(frozen=True)

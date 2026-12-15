@@ -37,7 +37,84 @@
     color: #536978;
     font-variant-numeric: tabular-nums;
 }
-.check-result {
+.activity-controls, .permission-history {
+    max-width: 76rem;
+}
+.activity-controls, .request-info, .request-results {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+.activity-controls {
+    justify-content: space-between;
+    margin: 1.25rem 0 0.8rem;
+}
+.activity-controls .activity-filter {
+    margin: 0;
+}
+.permission-request {
+    margin: 0 0 0.6rem;
+    border: 1px solid #d8e3ed;
+    border-radius: 8px;
+}
+.permission-request summary {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    cursor: pointer;
+    padding: 0.85rem 1rem;
+    border-radius: 8px;
+    list-style: none;
+}
+.permission-request summary::-webkit-details-marker {
+    display: none;
+}
+.permission-request summary::before {
+    content: "";
+    width: 0.42rem;
+    height: 0.42rem;
+    border: solid #536978;
+    border-width: 0 2px 2px 0;
+    transform: rotate(-45deg);
+    flex-shrink: 0;
+}
+.permission-request[open] summary::before {
+    transform: rotate(45deg);
+}
+.permission-request summary:hover, .permission-request[open] summary {
+    background: #f4f8fc;
+}
+.request-info {
+    flex: 1;
+    min-width: 0;
+    color: #536978;
+    font-size: 0.875rem;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+.request-info > strong {
+    font-size: 1rem;
+    color: #132d46;
+}
+.request-info code {
+    font-weight: 600;
+    color: #132d46;
+}
+.request-results {
+    margin-left: auto;
+    gap: 0.35rem;
+}
+.permission-history .permission-request > .table-wrapper {
+    margin: 0;
+    width: 100%;
+    max-height: 55vh;
+    overflow: auto;
+    border: 0;
+    border-radius: 0 0 8px 8px;
+    box-shadow: none;
+}
+.check-result, .request-results span, .request-status {
     display: inline-block;
     padding: 0.15rem 0.5rem;
     border-radius: 4px;
@@ -56,6 +133,16 @@
 .check-result-false {
     background: #fce8e6;
     color: #9e231a;
+}
+.check-repeats {
+    margin-left: 0.5em;
+    color: #536978;
+    font-variant-numeric: tabular-nums;
+}
+@media (max-width: 860px) {
+    .request-results {
+        flex-basis: 100%;
+    }
 }
 @media (max-width: 576px) {
     .activity-filter a {
@@ -168,7 +255,23 @@ debugPost.addEventListener('submit', function(ev) {
 
 <h2 id="recent-checks">Recent permission checks</h2>
 
-<p>Successful checks with <code>allowed()</code> and <code>allowed_many()</code> count as <strong>Used</strong>. Grants from <code>allowed_check()</code> and <code>allowed_check_many()</code> stay <strong>Checked only</strong> until the caller marks them with <code>.used()</code>.</p>
+<p>{% if request_groups is none %}The last 200 individual checks in this process, including checks made by this page.{% else %}The last 50 requests with permission checks in this process, newest first. Refreshing this page leaves the list unchanged.{% endif %}</p>
+
+<div class="activity-controls">
+    <nav class="activity-filter" aria-label="Group checks">
+        <a href="{{ urls.modify(request, remove=['group']) }}"{% if request_groups is not none %} aria-current="true"{% endif %}>By request</a>
+        <a href="{{ urls.modify(request, replace={'group': 'flat'}) }}"{% if request_groups is none %} aria-current="true"{% endif %}>Flat list</a>
+    </nav>
+    {% if request_groups is not none %}
+    <div class="activity-filter">
+        {% if collapse_duplicates %}
+        <a href="{{ urls.modify(request, remove=['collapse']) }}" aria-current="true">✓ Collapse duplicates</a>
+        {% else %}
+        <a href="{{ urls.modify(request, replace={'collapse': '1'}) }}">Collapse duplicates</a>
+        {% endif %}
+    </div>
+    {% endif %}
+</div>
 
 <nav class="activity-filter" aria-label="Filter by actor">
     {% for key, label in [("all", "All actors"), ("exclude-yours", "Exclude yours"), ("only-yours", "Only yours")] %}
@@ -181,9 +284,9 @@ debugPost.addEventListener('submit', function(ev) {
     {% endfor %}
 </nav>
 
-{% if permission_checks %}
-<div class="table-wrapper" role="region" aria-labelledby="recent-checks" tabindex="0">
-<table class="rows-and-columns permission-checks-table" id="permission-checks-table" aria-labelledby="recent-checks">
+{% macro check_table(rows, label, flat=false) %}
+<div class="table-wrapper" role="region" aria-labelledby="{{ label }}" tabindex="0">
+<table class="rows-and-columns permission-checks-table"{% if flat %} id="permission-checks-table"{% endif %} aria-labelledby="{{ label }}">
     <thead>
         <tr>
             {% for label in ("When", "Action", "Parent", "Child", "Actor", "Result") %}
@@ -192,10 +295,11 @@ debugPost.addEventListener('submit', function(ev) {
         </tr>
     </thead>
     <tbody>
-        {% for check in permission_checks %}
+        {% for row in rows %}
+        {% set check = row if flat else row[0] %}
             <tr>
                 <td data-label="When"><time datetime="{{ check.when }}"><span style="font-size: 0.8em">{{ check.when.split('T', 1)[0] }}</span><br>{{ check.when.split('T', 1)[1].split('+', 1)[0].split('-', 1)[0].split('Z', 1)[0] }}</time></td>
-                <td data-label="Action"><code>{{ check.action }}</code></td>
+                <td data-label="Action"><code>{{ check.action }}</code>{% if not flat and row[1] > 1 %}<span class="check-repeats" title="Identical checks in this request">×{{ row[1] }}</span>{% endif %}</td>
                 <td data-label="Parent">{{ check.parent or '—' }}</td>
                 <td data-label="Child">{{ check.child or '—' }}</td>
                 <td data-label="Actor">{% if check.actor %}<code>{{ check.actor|tojson }}</code>{% else %}<span class="check-actor-anon">anonymous</span>{% endif %}</td>
@@ -205,8 +309,43 @@ debugPost.addEventListener('submit', function(ev) {
     </tbody>
 </table>
 </div>
+{% endmacro %}
+
+{% if request_groups is none and permission_checks %}
+{{ check_table(permission_checks, "recent-checks", true) }}
+{% elif request_groups %}
+<div class="permission-history">
+{% for group in request_groups %}
+    <details class="permission-request"{% if loop.first %} open{% endif %}>
+        <summary id="request-{{ loop.index }}">
+            <span class="request-info">
+                {% if group.method %}
+                <strong><code>{{ group.method }} {{ group.path }}</code></strong>
+                {% if group.status_code is not none %}
+                <span class="request-status {{ 'check-result-false' if group.status_code >= 400 else 'check-result-used' }}">{{ group.status_code }}</span>
+                {% endif %}
+                {% if not group.complete %}<span class="request-status check-result-false">Incomplete</span>{% endif %}
+                <time datetime="{{ group.when }}" title="{{ group.when }}">{{ group.when[11:19] }} UTC</time>
+                <span>{{ group.actor_id if group.actor_id is not none else "anonymous" }}</span>
+                {% else %}
+                <strong>Outside requests</strong>
+                {% endif %}
+                <span class="request-results">
+                    {% for key, text in (("used", "used"), ("checked", "checked only"), ("denied", "denied")) %}
+                    {% if group.counts[key] %}<span class="check-result-{{ 'false' if key == 'denied' else key }}">{{ group.counts[key] }} {{ text }}</span>{% endif %}
+                    {% endfor %}
+                    {% if group.truncated %}<span class="check-result-checked">{{ group.truncated }} omitted</span>{% endif %}
+                </span>
+            </span>
+        </summary>
+        {{ check_table(group.rows, "request-" ~ loop.index) }}
+    </details>
+{% endfor %}
+</div>
 {% else %}
 <p class="no-results">No recent permission checks match these filters. <a href="{{ urls.path('-/permissions') }}">Show all checks</a></p>
 {% endif %}
+
+<p>Successful checks with <code>allowed()</code> and <code>allowed_many()</code> count as <strong>Used</strong>. Grants from <code>allowed_check()</code> and <code>allowed_check_many()</code> stay <strong>Checked only</strong> until the caller marks them with <code>.used()</code>.</p>
 
 {% endblock %}

@@ -50,7 +50,13 @@ from .csrf import CrossOriginProtectionMiddleware
 from .database import Database, QueryInterrupted, _schema_checks
 from .events import Event
 from .labels import LabelTemplateError, resolve_label
-from .permissions import PermissionCheck, PermissionDecision, _request_permission_checks
+from .permissions import (
+    PermissionCheck,
+    PermissionDecision,
+    _debug_permission_request,
+    _PermissionRequest,
+    _request_permission_checks,
+)
 from .plugins import DEFAULT_PLUGINS, get_plugins, pm
 from .renderer import json_renderer
 from .resources import DatabaseResource, TableResource
@@ -728,7 +734,10 @@ class Datasette:
         environment.filters["to_css_class"] = to_css_class
         environment.filters["key_value_display"] = key_value_display
         self._register_renderers()
+        # The flat log and request groups share the same mutable check objects.
         self._permission_checks = collections.deque(maxlen=200)
+        self._permission_requests = collections.deque(maxlen=50)
+        self._permission_checks_outside_requests = collections.deque(maxlen=200)
         self._root_token = secrets.token_hex(32)
         self.root_enabled = False
         self.default_deny = default_deny
@@ -2468,6 +2477,12 @@ ORDER BY allowed.parent, allowed.child
         when = datetime.datetime.now(datetime.UTC).isoformat()
         checks = {}
         recording = _request_permission_checks.get()
+        debug = _debug_permission_request.get()
+        # A background task can inherit the context and outlive the response.
+        if debug and debug[0] is self and debug[1].complete is None:
+            log_check = debug[1].add
+        else:
+            log_check = self._permission_checks_outside_requests.append
         for name in reversed(expanded):
             check = PermissionCheck(
                 when=when,
@@ -2478,6 +2493,7 @@ ORDER BY allowed.parent, allowed.child
                 result=final[name],
             )
             self._permission_checks.append(check)
+            log_check(check)
             checks[name] = check
             if recording and not skip:
                 ds, request_actor, collected = recording
@@ -3648,14 +3664,31 @@ class DatasetteRouter:
         # Each database is asked whether its schema has changed at most
         # once per request - see Database._get_schema_cache()
         schema_checks_token = _schema_checks.set({})
+        activity = _PermissionRequest(scope["method"], path)
+        debug_token = _debug_permission_request.set((self.ds, activity))
         try:
-            return await self.route_path(scope, receive, send, path)
+            return await self.route_path(scope, receive, send, activity)
         finally:
+            _debug_permission_request.reset(debug_token)
             _schema_checks.reset(schema_checks_token)
             _permission_check_cache.reset(cache_token)
+            if activity.complete is None:
+                self._finish_permission_request(activity, complete=False)
 
-    async def route_path(self, scope, receive, send, path):
+    def _finish_permission_request(self, activity, *, complete):
+        activity.complete = complete
+        # Refreshing the debugger should not evict the history being inspected.
+        if activity.checks and not (
+            complete
+            and activity.method == "GET"
+            and activity.status_code == 200
+            and activity.path == self.ds.urls.path("-/permissions")
+        ):
+            self.ds._permission_requests.append(activity)
+
+    async def route_path(self, scope, receive, send, activity):
         # Strip off base_url if present before routing
+        path = activity.path
         base_url = self.ds.setting("base_url")
         if base_url != "/" and path.startswith(base_url):
             path = "/" + path[len(base_url) :]
@@ -3668,13 +3701,10 @@ class DatasetteRouter:
         match, view = resolve_routes(self.routes, path)
         is_static = view is favicon or getattr(view, "_datasette_static", False)
         original_send = send
-        response_status = None
-        response_complete = False
 
         async def send(message):
-            nonlocal response_status, response_complete
             if message["type"] == "http.response.start":
-                response_status = message["status"]
+                activity.status_code = message["status"]
             if message["type"] == "http.response.start" and not (
                 is_static and message["status"] in (200, 304)
             ):
@@ -3718,7 +3748,7 @@ class DatasetteRouter:
                 message = dict(message, headers=headers)
             await original_send(message)
             if message["type"] == "http.response.body" and not message.get("more_body"):
-                response_complete = True
+                self._finish_permission_request(activity, complete=True)
 
         # Populate request_messages if ds_messages cookie is present
         try:
@@ -3760,6 +3790,7 @@ class DatasetteRouter:
         scope_modifications["actor"] = actor or default_actor
         scope = dict(scope, **scope_modifications)
         request.scope = scope
+        activity.actor_id = (request.actor or {}).get("id")
 
         checks = []
         recording = (
@@ -3788,7 +3819,7 @@ class DatasetteRouter:
             except Exception as exception:
                 # Once a response has started, let the server drop the
                 # connection rather than sending a second response.
-                if response_status is not None:
+                if activity.status_code is not None:
                     raise
                 if isinstance(exception, NotFound):
                     return await self.handle_404(request, send, exception)
@@ -3806,8 +3837,10 @@ class DatasetteRouter:
             _request_permission_checks.reset(recording_token)
             # Error handlers can send their own responses. A failed stream
             # can have a status code without ever sending the final chunk.
-            if checks and response_complete and response_status is not None:
-                await self._notify_permission_checks(request, checks, response_status)
+            if checks and activity.complete and activity.status_code is not None:
+                await self._notify_permission_checks(
+                    request, checks, activity.status_code
+                )
 
     async def _notify_permission_checks(self, request, checks, status_code):
         # The response has already been sent. Log observer failures and

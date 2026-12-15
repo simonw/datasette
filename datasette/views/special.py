@@ -338,6 +338,25 @@ class LogoutView(BaseView):
         return response
 
 
+def _permission_rows(checks, collapse):
+    """Count identical checks within one request, keeping the most recent time."""
+    if not collapse:
+        return [(check, 1) for check in checks]
+    rows = {}
+    for check in checks:
+        key = (
+            json.dumps(check.actor, sort_keys=True, default=repr),
+            check.action,
+            check.parent,
+            check.child,
+            check.result,
+            check.used,
+        )
+        first, count = rows.get(key, (check, 0))
+        rows[key] = (first, count + 1)
+    return list(rows.values())
+
+
 @dataclass
 class PermissionsDebugContext(Context):
     "The permissions playground at ``/-/permissions``, which lists recent permission checks and has a form for testing a permission check against any actor."
@@ -347,7 +366,17 @@ class PermissionsDebugContext(Context):
 
     permission_checks: list = field(
         metadata={
-            "help": "Recent permission checks, most recent first. Each has ``when``, ``actor``, ``action``, ``parent``, ``child``, ``result`` and ``used`` attributes. ``result`` records whether the check passed and ``used`` records whether the caller used that permission"
+            "help": "Recent permission checks matching the filters, before collapsing duplicates. Each has ``when``, ``actor``, ``action``, ``parent``, ``child``, ``result`` and ``used`` attributes. ``result`` records whether the check passed and ``used`` records whether the caller used that permission"
+        }
+    )
+    request_groups: list[dict] | None = field(
+        metadata={
+            "help": "Requests with matching checks, newest first, or ``None`` for the flat list. Each group has request metadata, result counts and ``rows`` of (check, count) pairs. Checks outside requests have no request metadata."
+        }
+    )
+    collapse_duplicates: bool = field(
+        metadata={
+            "help": "Whether identical checks within each request are shown once with a count"
         }
     )
     filter: str = field(
@@ -389,33 +418,67 @@ class PermissionsDebugView(BaseView):
         if filter_ not in ("exclude-yours", "only-yours"):
             filter_ = "all"
         actor_id = (request.actor or {}).get("id")
-        checks = {"all": [], "used": [], "checked": [], "denied": []}
-        for check in reversed(self.ds._permission_checks):
-            yours = (check.actor or {}).get("id") == actor_id
-            if (filter_ == "exclude-yours" and yours) or (
-                filter_ == "only-yours" and not yours
-            ):
-                continue
-            checks["all"].append(check)
-            if check.used:
-                checks["used"].append(check)
-            elif check.result:
-                checks["checked"].append(check)
-            else:
-                checks["denied"].append(check)
+        counts = dict.fromkeys(("all", "used", "checked", "denied"), 0)
         result_filter = request.args.get("result")
-        if result_filter not in checks:
+        if result_filter not in counts:
             result_filter = "all"
+        grouped = request.args.get("group") != "flat"
+        collapse = grouped and request.args.get("collapse") == "1"
+        if grouped:
+            histories = [(r, r.checks) for r in reversed(self.ds._permission_requests)]
+            histories.append((None, self.ds._permission_checks_outside_requests))
+        else:
+            histories = [(None, self.ds._permission_checks)]
+
+        groups = []
+        checks = []
+        for activity, history in histories:
+            matched = []
+            totals = {"used": 0, "checked": 0, "denied": 0}
+            for check in reversed(history):
+                # One request can check several actors, e.g. a simulation.
+                yours = (check.actor or {}).get("id") == actor_id
+                if (filter_ == "exclude-yours" and yours) or (
+                    filter_ == "only-yours" and not yours
+                ):
+                    continue
+                result = (
+                    "used" if check.used else "checked" if check.result else "denied"
+                )
+                counts["all"] += 1
+                counts[result] += 1
+                if result_filter in ("all", result):
+                    matched.append(check)
+                    totals[result] += 1
+            checks.extend(matched)
+            if grouped and matched:
+                groups.append(
+                    {
+                        "method": activity.method if activity else None,
+                        "path": activity.path if activity else None,
+                        "actor_id": activity.actor_id if activity else None,
+                        "status_code": activity.status_code if activity else None,
+                        "when": history[0].when,
+                        "complete": activity.complete if activity else None,
+                        "truncated": activity.truncated if activity else 0,
+                        "counts": totals,
+                        "rows": _permission_rows(
+                            matched, collapse and activity is not None
+                        ),
+                    }
+                )
         return await self.render(
             ["debug_permissions_playground.html"],
             request,
             PermissionsDebugContext(
                 # A list, so checks performed while the template renders
                 # do not change it
-                permission_checks=checks[result_filter],
+                permission_checks=checks,
+                request_groups=groups if grouped else None,
+                collapse_duplicates=collapse,
                 filter=filter_,
                 result_filter=result_filter,
-                result_counts={key: len(group) for key, group in checks.items()},
+                result_counts=counts,
                 has_debug_permission=True,
                 permissions=[
                     {

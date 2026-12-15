@@ -13,6 +13,7 @@ GET lists the existing tables that columns could be extracted into.
 
 import json
 import logging
+import math
 
 import sqlite_utils
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
@@ -20,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from datasette.database import QueryInterrupted
 from datasette.events import AlterTableEvent, CreateTableEvent, InsertRowsEvent
 from datasette.resources import DatabaseResource, TableResource
-from datasette.utils import confirm_from_json, table_column_details
+from datasette.utils import confirm_from_json, sqlite_timelimit, table_column_details
 from datasette.utils.asgi import NotFound, PayloadTooLarge, Response
 from datasette.utils.sqlite import check_structured_write_table, sqlite3
 
@@ -190,6 +191,152 @@ def extract_targets(conn, source_table):
             }
         )
     return targets
+
+
+# The empty dialog only needs plausible suggestions. Keep this independent
+# of table size and leave the full check to the existing extraction path.
+GROUP_SAMPLE_ROWS = 256
+GROUP_MAX_COLUMNS = 24
+GROUP_TIME_LIMIT_MS = 50
+
+
+def _group_candidates(columns, foreign_keys):
+    """Find ID columns with nearby attributes before reading any rows."""
+    names = []
+    for column in columns:
+        skip = (
+            column.pk_position
+            or column.hidden
+            or column.name.lower() in foreign_keys
+            or (column.type or "").upper() == "BLOB"
+        )
+        names.append(None if skip else column.name)
+    for i, pk in enumerate(names):
+        if not pk or not pk.lower().endswith("_id") or len(pk) <= 3:
+            continue
+        stem = pk.lower()[:-3]
+        attributes = {}
+        for name in names[max(0, i - 4) : i + 5]:
+            if not name or name.lower().endswith("_id"):
+                continue
+            # A shared word is stronger evidence than proximity alone.
+            related = f"_{stem}_" in f"_{name.lower()}_"
+            if related or name.lower().split("_")[-1] in ("name", "title", "label"):
+                attributes[name] = related
+        if attributes:
+            yield pk, attributes
+
+
+def _matching_attributes(values, pk, attributes):
+    """Compare each repeated ID with its first occurrence, using exact values."""
+    ids = values[pk]
+    first = {}
+    repeats = []
+    missing = []
+    for i, key in enumerate(ids):
+        if key is None:
+            missing.append(i)
+        elif type(key) not in (int, str) or key == "":
+            return []
+        else:
+            original = first.setdefault(key, i)
+            if original != i:
+                repeats.append((original, i))
+    # High-cardinality IDs may repeat just a handful of times in a sample.
+    # Require three repeated rows, or 10% of the populated rows for tiny tables.
+    minimum = min(3, math.ceil((len(ids) - len(missing)) / 10))
+    if len(first) < 2 or len(repeats) < minimum:
+        return []
+
+    keep = []
+    varying = False
+    for name, related in attributes.items():
+        cells = values[name]
+        if any(isinstance(v, bytes) for v in cells):
+            continue
+        if any(cells[i] is not None for i in missing):
+            continue
+        if any(
+            type(cells[i]) is not type(cells[j]) or cells[i] != cells[j]
+            for i, j in repeats
+        ):
+            continue
+        distinct = {cells[i] for i in first.values()} - {None, ""}
+        # Unrelated names need stronger evidence: one distinct label per ID.
+        if not distinct or (not related and len(distinct) != len(first)):
+            continue
+        varying |= len(distinct) > 1
+        keep.append(name)
+    # A related constant may accompany a useful label, never suggest it alone.
+    return keep if varying else []
+
+
+def suggest_extract_groups(conn, table, time_limit_ms=GROUP_TIME_LIMIT_MS):
+    """Read one bounded projection, returning column names and no sample values."""
+    try:
+        with sqlite_timelimit(conn, time_limit_ms):
+            check_structured_write_table(conn, table)
+            columns = table_column_details(conn, table)
+            if (
+                any(c.generated for c in columns)
+                or conn.execute(
+                    "select 1 from sqlite_master where type = 'trigger' "
+                    "and tbl_name = ? collate nocase limit 1",
+                    [table],
+                ).fetchone()
+            ):
+                return [], 0
+            foreign_keys = {
+                row[3].lower()
+                for row in conn.execute(f"pragma foreign_key_list({_q(table)})")
+            }
+            candidates = []
+            selected = set()
+            for pk, attributes in _group_candidates(columns, foreign_keys):
+                names = selected | {pk, *attributes}
+                if len(names) > GROUP_MAX_COLUMNS:
+                    break
+                selected = names
+                candidates.append((pk, attributes))
+            if not candidates:
+                return [], 0
+            projection = [c.name for c in columns if c.name in selected]
+            used = {c.name.lower() for c in columns}
+            rowid = next(
+                (r for r in ("rowid", "_rowid_", "oid") if r not in used), None
+            )
+            if not rowid:
+                return [], 0
+            # Pass an unusable BLOB sentinel in place of long values. Truncation
+            # could otherwise turn two different labels into a false match.
+            sql_columns = ", ".join(
+                f"case when length(cast({q} as blob)) > 512 then x'' else {q} end"
+                for q in map(_q, projection)
+            )
+            rows = conn.execute(
+                f"select {sql_columns} from {_q(table)} as src order by src.{rowid} limit ?",
+                [GROUP_SAMPLE_ROWS],
+            ).fetchall()
+    except (ValueError, sqlite3.OperationalError):
+        # A timeout or an unsupported table should not break the dialog.
+        return [], 0
+    if not rows:
+        return [], 0
+
+    values = dict(zip(projection, zip(*rows)))
+    groups = []
+    for pk, attributes in candidates:
+        matches = _matching_attributes(values, pk, attributes)
+        if matches:
+            groups.append(
+                {
+                    "pk": pk,
+                    "columns": [n for n in projection if n == pk or n in matches],
+                }
+            )
+            if len(groups) == 3:
+                break
+    return groups, len(rows)
 
 
 def extract_plan(conn, table_name, extract_request):
@@ -675,16 +822,23 @@ class TableExtractView(BaseView):
         source_kinds = await db.execute_fn(
             lambda conn: _column_kinds(conn, resolved.table)
         )
-        return Response.json(
-            {
-                "ok": True,
-                "column_kinds": source_kinds,
-                "can_create_table": await can_create_extracted_table(
-                    self.ds, request.actor, db.name
-                ),
-                "tables": tables,
-            }
-        )
+        can_create = await can_create_extracted_table(self.ds, request.actor, db.name)
+        data = {
+            "ok": True,
+            "column_kinds": source_kinds,
+            "can_create_table": can_create,
+            "tables": tables,
+        }
+        if request.args.get("suggest") == "1" and can_create:
+            groups, sampled_rows = await db.execute_fn(
+                lambda conn: suggest_extract_groups(
+                    conn,
+                    resolved.table,
+                    self.ds.capped_time_limit_ms(GROUP_TIME_LIMIT_MS),
+                )
+            )
+            data.update(suggested_groups=groups, sampled_rows=sampled_rows)
+        return Response.json(data)
 
     async def post(self, request):
         # The body is read first so that an oversized one is reported as such

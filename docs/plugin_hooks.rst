@@ -2742,3 +2742,22 @@ Tokens can then be created and verified using :ref:`datasette.create_token() <da
     actor = await datasette.verify_token(token)
 
 If no handlers are registered, ``create_token()`` raises ``RuntimeError``. If the requested ``handler`` name is not found, it raises ``ValueError``.
+
+Token handlers can optionally implement ``async def token_url(self, datasette, request, actor)`` to link the **Token** badge in ``/-/permissions`` to a token detail page. The ``actor`` argument is the actor dictionary recorded for the request or check. The person viewing the debugger is ``request.actor``. Return ``None`` if your handler does not recognize the actor or the viewer cannot inspect the token.
+
+This example offers an owner a link for tokens whose ``verify_token()`` result includes ``"token": "database"`` and an integer ``token_id``.
+
+.. code-block:: python
+
+    async def token_url(self, datasette, request, actor):
+        if actor.get("token") != "database":
+            return None
+        owner_id = actor.get("id")
+        if owner_id is None or owner_id != (request.actor or {}).get("id"):
+            return None
+        token_id = actor.get("token_id")
+        if type(token_id) is int:
+            return datasette.urls.path(f"/-/my-tokens/{token_id}")
+        return None
+
+The default implementation returns ``None``. Datasette tries handlers that override it in registration hook order until one returns a URL. It caches the result, including ``None``, for each distinct token actor during that page render. The token detail page must check access independently. A check can come from the permissions simulator, where the actor dictionary is supplied by the user.

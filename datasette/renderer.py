@@ -281,7 +281,10 @@ async def json_renderer(
         data = error_body(f"Invalid _shape: {shape}", status_code)
 
     # Handle _nl option for _shape=array
-    nl = args.get("_nl", "")
+    try:
+        nl = value_as_boolean(args.get("_nl", "0"))
+    except ValueAsBooleanError:
+        nl = False
     if nl and shape == "array":
         body = "\n".join(json.dumps(item, cls=CustomJSONEncoder) for item in data)
         content_type = "text/plain"

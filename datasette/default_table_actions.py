@@ -1,5 +1,6 @@
 from datasette import hookimpl
 from datasette.resources import TableResource
+from datasette.views.table_extract import can_create_extracted_table
 
 
 @hookimpl
@@ -22,6 +23,18 @@ def table_actions(datasette, actor, database, table, request):
                     },
                 }
             )
+            if await can_create_extracted_table(datasette, actor, database):
+                actions.append(
+                    {
+                        "type": "button",
+                        "label": "Extract columns",
+                        "description": "Move columns into another table, linked by a foreign key.",
+                        "attrs": {
+                            "aria-label": f"Extract columns from {table}",
+                            "data-table-action": "extract-columns",
+                        },
+                    }
+                )
         # The label is saved in the internal database, so it can be set for
         # an immutable database too
         if await datasette.allowed_check(

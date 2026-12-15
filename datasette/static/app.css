@@ -286,8 +286,7 @@ em {
     --modal-animation-duration: 0.2s;
 }
 
-/* Many-to-many pills, and the many-to-many UI that matches them: text,
-   background and border */
+/* Relationship pills and the many-to-many UI that matches them */
 :root {
     --m2m-ink: #1e4f8f;
     --m2m-paper: #eef5fd;
@@ -3254,6 +3253,108 @@ column-chooser .drag-item-via {
     cursor: default;
 }
 
+/* Primary keys: always shown, so the checkbox is ticked and cannot change */
+column-chooser .drag-item-check input[type="checkbox"]:disabled {
+    cursor: default;
+    opacity: 0.55;
+}
+
+column-chooser .drag-item:has(input:disabled) .drag-item-content {
+    cursor: default;
+}
+
+/* A column's actions: the same as its heading's menu */
+column-chooser .drag-item {
+    flex-wrap: wrap;
+}
+
+column-chooser .drag-item-actions-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 48px;
+    flex-shrink: 0;
+    margin-right: 6px;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+column-chooser .drag-item-actions-toggle:hover,
+column-chooser .drag-item-actions-toggle[aria-expanded="true"] {
+    color: var(--accent);
+}
+
+column-chooser .drag-item-actions-toggle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -6px;
+    border-radius: 6px;
+}
+
+column-chooser .drag-item.is-expanded {
+    background: var(--paper);
+}
+
+column-chooser .drag-item-actions {
+    flex: 0 0 100%;
+    padding: 0 16px 10px 80px;
+}
+
+column-chooser .drag-item-actions[hidden] {
+    display: none;
+}
+
+column-chooser .drag-item-actions-type {
+    color: var(--muted);
+    font-family: ui-monospace, monospace;
+    font-size: 0.75rem;
+    margin-bottom: 6px;
+}
+
+column-chooser .drag-item-actions-description,
+column-chooser .drag-item-actions-none {
+    color: var(--muted);
+    font-size: 0.8125rem;
+    margin-bottom: 6px;
+}
+
+column-chooser .drag-item-actions ul {
+    list-style: none;
+}
+
+column-chooser .drag-item-actions a,
+column-chooser .drag-item-actions button {
+    display: block;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    font-size: 0.875rem;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+column-chooser .drag-item-actions a:hover,
+column-chooser .drag-item-actions button:hover {
+    background: var(--accent-light);
+}
+
+column-chooser .drag-reorder-ghost .drag-item-actions {
+    display: none;
+}
+
+@media (max-width: 576px) {
+    column-chooser .drag-item-actions {
+        padding-left: 48px;
+    }
+}
+
 column-chooser .drag-reorder-ghost .drag-item {
     border-bottom: none;
 }
@@ -3283,145 +3384,6 @@ column-chooser input,
 column-chooser textarea {
     -webkit-user-select: auto;
     user-select: auto;
-}
-
-dialog.mobile-column-actions-dialog {
-    width: min(420px, calc(100vw - 32px));
-    max-height: min(640px, calc(100vh - 32px));
-}
-
-.mobile-column-actions-dialog .modal-header {
-    padding: 20px 24px 16px;
-    justify-content: space-between;
-}
-
-.mobile-column-actions-dialog .list-wrap {
-    flex: 1 1 auto;
-    padding: 0;
-    overflow-x: hidden;
-    position: relative;
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
-}
-
-.mobile-column-actions-dialog .list-wrap::before,
-.mobile-column-actions-dialog .list-wrap::after {
-    content: "";
-    position: sticky;
-    display: block;
-    left: 0;
-    right: 0;
-    height: 20px;
-    pointer-events: none;
-    z-index: 5;
-}
-
-.mobile-column-actions-dialog .list-wrap::before {
-    top: 0;
-    background: linear-gradient(to bottom, rgba(255,255,255,0.9), transparent);
-}
-
-.mobile-column-actions-dialog .list-wrap::after {
-    bottom: 0;
-    background: linear-gradient(to top, rgba(255,255,255,0.9), transparent);
-    margin-top: -20px;
-}
-
-.mobile-column-top-actions {
-    padding: 10px 24px 0;
-}
-
-.mobile-column-top-action {
-    display: inline-block;
-    text-decoration: none;
-}
-
-.mobile-column-section {
-    border-bottom: 1px solid var(--rule);
-}
-
-.mobile-column-actions-dialog .col-header {
-    width: 100%;
-    padding: 12px 24px;
-    font: inherit;
-    font-weight: 600;
-    border: 0;
-    background: none;
-    cursor: pointer;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    text-align: left;
-}
-
-.mobile-column-header-text {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-}
-
-.mobile-column-name {
-    color: var(--ink);
-}
-
-.mobile-column-meta {
-    color: var(--muted);
-    font-size: 0.78em;
-    font-family: ui-monospace, monospace;
-    font-weight: normal;
-}
-
-.mobile-column-chevron {
-    color: var(--muted);
-    transition: transform 0.2s ease-out;
-}
-
-.mobile-column-actions-dialog .col-header[aria-expanded="true"] .mobile-column-chevron {
-    transform: rotate(180deg);
-}
-
-.mobile-column-actions-dialog .col-actions[hidden] {
-    display: none;
-}
-
-.mobile-column-actions-dialog .col-actions ul,
-.mobile-column-actions-dialog .col-actions li {
-    margin: 0;
-    padding: 0;
-    list-style-type: none;
-}
-
-.mobile-column-actions-dialog .col-actions a,
-.mobile-column-actions-dialog .col-actions button {
-    display: block;
-    width: 100%;
-    padding: 10px 24px 10px 40px;
-    color: var(--ink);
-    text-align: left;
-    font: inherit;
-    text-decoration: none;
-    background: none;
-    border: 0;
-    border-top: 1px solid #f5f5f5;
-    cursor: pointer;
-}
-
-.mobile-column-actions-dialog .col-actions a:hover,
-.mobile-column-actions-dialog .col-actions button:hover {
-    background: var(--paper);
-}
-
-.mobile-column-actions-dialog .col-actions a:active,
-.mobile-column-actions-dialog .col-actions button:active {
-    background: #eee;
-}
-
-.mobile-column-description,
-.mobile-column-no-actions {
-    margin: 0;
-    padding: 0 24px 12px 24px;
-    color: var(--muted);
-    font-size: 0.85em;
 }
 
 dialog.set-column-type-dialog {
@@ -6164,38 +6126,6 @@ dialog.table-alter-dialog {
 }
 
 @media (max-width: 640px) {
-    dialog.mobile-column-actions-dialog {
-        width: 95vw;
-        max-height: 85vh;
-        border-radius: 0.5rem;
-    }
-
-    .mobile-column-actions-dialog .modal-header {
-        padding: 16px 18px 14px;
-    }
-
-    .mobile-column-top-actions {
-        padding-left: 18px;
-        padding-right: 18px;
-    }
-
-    .mobile-column-actions-dialog .col-header {
-        padding-left: 18px;
-        padding-right: 18px;
-    }
-
-    .mobile-column-actions-dialog .col-actions a,
-    .mobile-column-actions-dialog .col-actions button {
-        padding-left: 34px;
-        padding-right: 18px;
-    }
-
-    .mobile-column-description,
-    .mobile-column-no-actions {
-        padding-left: 18px;
-        padding-right: 18px;
-    }
-
     dialog.set-column-type-dialog {
         width: 95vw;
         max-height: 85vh;
@@ -8106,7 +8036,7 @@ table.rows-and-columns td.relationship-col {
         margin-top: 0.2rem;
     }
 }
-a.m2m-item:is(:link, :visited),
+a:is(.m2m-item, .fk-item):is(:link, :visited),
 .m2m-schema-pill {
     display: inline-block;
     padding: 0 0.45rem;
@@ -8122,14 +8052,19 @@ a.m2m-item:is(:link, :visited),
     overflow: hidden;
     text-overflow: ellipsis;
 }
-a.m2m-item:is(:link, :visited) {
+a:is(.m2m-item, .fk-item):is(:link, :visited) {
     text-decoration: none;
     vertical-align: top;
 }
+/* A foreign key pill sits inline beside its id, outside a flex list.
+   Keep its padding and border inside the available width. */
+a.fk-item {
+    box-sizing: border-box;
+}
 /* Pills look the same whether or not the linked row has been visited: these
    out-rank the visited link colours for table cells and row fields */
-table.rows-and-columns td a.m2m-item:is(:link, :visited),
-.row-field-value a.m2m-item:is(:link, :visited),
+table.rows-and-columns td a:is(.m2m-item, .fk-item):is(:link, :visited),
+.row-field-value a:is(.m2m-item, .fk-item):is(:link, :visited),
 .row-m2m a.m2m-item:is(:link, :visited),
 .m2m-item-split > a.m2m-item-label:is(:link, :visited),
 table.rows-and-columns td .m2m-item-split > a.m2m-item-label:is(:link, :visited),
@@ -8137,7 +8072,7 @@ table.rows-and-columns td .m2m-item-split > a.m2m-item-label:is(:link, :visited)
     color: var(--m2m-ink);
     text-decoration: none;
 }
-a.m2m-item:hover {
+a:is(.m2m-item, .fk-item):hover {
     border-color: #7fa8dc;
     text-decoration: none;
 }
@@ -8248,7 +8183,7 @@ table.rows-and-columns td .m2m-item-split > a:is(.m2m-item-label, .m2m-item-extr
        relationship: a little taller, so each half of a split pill is an
        easier tap target. A plain pill's border is its own and a split
        pill's is around both halves, so they come out the same height */
-    .m2m-items a.m2m-item:is(:link, :visited),
+    a:is(.m2m-item, .fk-item):is(:link, :visited),
     .m2m-items .m2m-item-split > .m2m-item-label,
     .m2m-items .m2m-item-split > .m2m-item-extra {
         padding-top: 0.2rem;
@@ -9518,4 +9453,779 @@ table.rows-and-columns.is-column-removing > thead > tr > th.column-drag-cell {
     .page-file-drop {
         animation: none;
     }
+}
+
+/* The extract columns dialog, see edit-tools-extract.js */
+dialog.extract-dialog {
+    --extract-new: #0f7a55;
+    --extract-new-paper: #e9f7f1;
+    --extract-new-rule: #b9e2d2;
+    --extract-gone: #a33a3a;
+    width: min(940px, calc(100vw - 32px));
+    max-height: min(760px, calc(100dvh - 32px));
+}
+
+.extract-dialog .extract-form {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    margin: 0;
+}
+
+.extract-dialog [hidden] {
+    display: none !important;
+}
+
+.extract-dialog .extract-error {
+    border-left: 4px solid #b91c1c;
+    border-radius: 4px;
+    background: #fff1f1;
+    color: #7f1d1d;
+    font-size: 0.9rem;
+    margin: 12px 24px 0;
+    padding: 10px 12px;
+}
+
+.extract-dialog .extract-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.extract-dialog .extract-config {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 18px 24px 22px;
+}
+
+.extract-dialog .extract-intro {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.85rem;
+    line-height: 1.5;
+}
+
+.extract-dialog code {
+    font-family: ui-monospace, monospace;
+    font-size: 0.92em;
+    color: var(--ink);
+    background: var(--paper);
+    border-radius: 3px;
+    padding: 1px 4px;
+}
+
+.extract-dialog .extract-columns {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+}
+
+.extract-dialog .extract-columns legend,
+.extract-dialog .extract-field label {
+    display: block;
+    padding: 0;
+    margin: 0 0 6px;
+    color: var(--ink);
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.extract-dialog .extract-column-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    max-height: 290px;
+    overflow-y: auto;
+}
+
+/* Let a long list shrink to make room for the key and label controls,
+   keeping at least three rows visible in the two-pane dialog. */
+@media (min-width: 721px) {
+    .extract-dialog .extract-columns:has(.extract-column-row:nth-child(4)) {
+        display: flex;
+        flex-direction: column;
+        min-height: 140px;
+    }
+}
+
+.extract-dialog .extract-column-row {
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid var(--rule);
+}
+
+.extract-dialog .extract-column-row:last-child {
+    border-bottom: 0;
+}
+
+.extract-dialog .extract-column-selected {
+    background: var(--paper);
+}
+
+.extract-dialog .extract-column-label {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 11px;
+    cursor: pointer;
+    font-size: 0.875rem;
+    color: var(--ink);
+}
+
+.extract-dialog .extract-column-label:hover {
+    background: var(--paper);
+}
+
+.extract-dialog .extract-column-checkbox {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--accent);
+}
+
+.extract-dialog .extract-column-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-family: ui-monospace, monospace;
+    font-size: 0.82rem;
+}
+
+.extract-dialog .extract-column-type,
+.extract-dialog .extract-column-note {
+    flex: none;
+    color: var(--muted);
+    font-size: 0.7rem;
+}
+
+.extract-dialog .extract-column-type {
+    margin-left: auto;
+    font-family: ui-monospace, monospace;
+}
+
+.extract-dialog .extract-column-note {
+    border: 1px solid var(--rule);
+    border-radius: 20px;
+    padding: 1px 7px;
+}
+
+.extract-dialog .extract-column-disabled .extract-column-label {
+    cursor: not-allowed;
+    background: none;
+}
+
+.extract-dialog .extract-column-disabled .extract-column-name {
+    color: var(--muted);
+}
+
+.extract-dialog .extract-column-rename-wrap {
+    display: flex;
+    flex: 0 1 46%;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    padding: 0 8px 0 0;
+}
+
+.extract-dialog .extract-column-rename-label {
+    color: var(--muted);
+    font-size: 0.75rem;
+}
+
+.extract-dialog .extract-input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    padding: 8px 10px;
+    color: var(--ink);
+    background: #fff;
+    font-family: ui-monospace, monospace;
+    font-size: 0.85rem;
+    line-height: 1.35;
+}
+
+.extract-dialog .extract-column-rename {
+    padding: 5px 8px;
+    font-size: 0.8rem;
+}
+
+.extract-dialog .extract-keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.extract-dialog .extract-keys .extract-field {
+    flex: 1 1 145px;
+    min-width: 0;
+}
+
+.extract-dialog .extract-input:focus {
+    border-color: var(--accent);
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+}
+
+.extract-dialog .extract-input-invalid,
+.extract-dialog .extract-input-invalid:focus {
+    border-color: #b91c1c;
+    outline-color: rgba(185, 28, 28, 0.14);
+}
+
+.extract-dialog .extract-help,
+.extract-dialog .extract-problem {
+    margin: 5px 0 0;
+    font-size: 0.75rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.extract-dialog .extract-help {
+    color: var(--muted);
+}
+
+.extract-dialog .extract-help:empty {
+    display: none;
+}
+
+.extract-dialog .extract-problem {
+    color: #9b1c1c;
+}
+
+/* The preview */
+.extract-dialog .extract-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 18px 24px 22px;
+    border-left: 1px solid var(--rule);
+    background: #f7fafd;
+    transition: opacity 0.12s;
+}
+
+.extract-dialog .extract-preview-stale > * {
+    opacity: 0.55;
+}
+
+.extract-dialog .extract-preview-empty {
+    margin: auto;
+    max-width: 280px;
+    padding: 24px 0;
+    text-align: center;
+}
+
+.extract-dialog .extract-preview-empty-title {
+    margin: 0 0 6px;
+    color: var(--ink);
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+.extract-dialog .extract-preview-empty-text {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.8rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.extract-dialog .extract-diagram {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: start;
+    gap: 10px;
+}
+
+.extract-dialog .extract-diagram-arrow {
+    display: flex;
+    align-items: center;
+    align-self: center;
+    color: var(--muted);
+}
+
+.extract-dialog .extract-diagram-arrow svg {
+    width: 16px;
+    height: 16px;
+}
+
+.extract-dialog .extract-card {
+    min-width: 0;
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    background: var(--card);
+    overflow: hidden;
+}
+
+.extract-dialog .extract-card-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--rule);
+    background: var(--paper);
+}
+
+.extract-dialog .extract-card-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ink);
+    font-family: ui-monospace, monospace;
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.extract-dialog .extract-card-badge {
+    flex: none;
+    margin-left: auto;
+    border-radius: 20px;
+    padding: 1px 7px;
+    background: var(--extract-new-paper);
+    color: var(--extract-new);
+    font-size: 0.65rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+}
+
+.extract-dialog .extract-card-columns {
+    list-style: none;
+    margin: 0;
+    padding: 5px 0;
+}
+
+.extract-dialog .extract-card-column {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    color: var(--ink);
+    font-family: ui-monospace, monospace;
+    font-size: 0.75rem;
+    line-height: 1.5;
+}
+
+.extract-dialog .extract-card-icon {
+    display: flex;
+    flex: none;
+    width: 12px;
+    color: var(--muted);
+}
+
+.extract-dialog .extract-card-column-fk .extract-card-column-name {
+    flex: 0 1 auto;
+    max-width: 68%;
+}
+
+.extract-dialog .extract-card-column-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.extract-dialog .extract-card-column-note {
+    flex: 1 1 0;
+    min-width: 0;
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.68rem;
+}
+
+.extract-dialog .extract-card-column-fk,
+.extract-dialog .extract-card-column-new {
+    background: var(--extract-new-paper);
+    color: var(--extract-new);
+}
+
+.extract-dialog .extract-card-column-fk .extract-card-icon {
+    color: var(--extract-new);
+}
+
+.extract-dialog .extract-card-column-fk .extract-card-column-name {
+    font-weight: 600;
+}
+
+.extract-dialog .extract-card-column-gone {
+    color: var(--extract-gone);
+}
+
+.extract-dialog .extract-card-column-gone .extract-card-column-name {
+    text-decoration: line-through;
+    opacity: 0.75;
+}
+
+.extract-dialog .extract-card-column-more {
+    color: var(--muted);
+    font-family: inherit;
+    font-size: 0.7rem;
+}
+
+.extract-dialog .extract-stats {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px 36px;
+}
+
+.extract-dialog .extract-stat {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.extract-dialog .extract-stat-value {
+    color: var(--ink);
+    font-size: 1.5rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+}
+
+.extract-dialog .extract-stat-label {
+    color: var(--muted);
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+}
+
+.extract-dialog .extract-note {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.8rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.extract-dialog .extract-sample-title {
+    margin: 0 0 6px;
+    color: var(--ink);
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.extract-dialog .extract-sample-scroll {
+    overflow-x: auto;
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    background: var(--card);
+}
+
+.extract-dialog .extract-sample-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.78rem;
+}
+
+.extract-dialog .extract-sample-table th,
+.extract-dialog .extract-sample-table td {
+    padding: 6px 10px;
+    border: 0;
+    border-bottom: 1px solid var(--rule);
+    text-align: left;
+    vertical-align: top;
+    color: var(--ink);
+    max-width: 260px;
+    overflow-wrap: break-word;
+}
+
+.extract-dialog .extract-sample-table th {
+    background: var(--paper);
+    font-family: ui-monospace, monospace;
+    font-size: 0.72rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.extract-dialog .extract-sample-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+.extract-dialog .extract-sample-table .extract-sample-count {
+    width: 1%;
+    color: var(--muted);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.extract-dialog .extract-sample-table td.extract-sample-null {
+    color: var(--muted);
+    font-style: italic;
+}
+
+.extract-dialog .extract-sample-more {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 0.75rem;
+}
+
+/* After the columns have been extracted */
+.extract-dialog .extract-done {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.extract-dialog .extract-done-body {
+    padding: 40px 24px 36px;
+    text-align: center;
+    outline: none;
+}
+
+.extract-dialog .extract-done-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    background: var(--extract-new-paper);
+    color: var(--extract-new);
+}
+
+.extract-dialog .extract-done-title {
+    margin: 16px 0 6px;
+    color: var(--ink);
+    font-size: 1.05rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.extract-dialog .extract-done-text {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.875rem;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+
+.extract-dialog .extract-done-warning {
+    margin: 12px 0 0;
+    color: #854d0e;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.extract-dialog a.modal-btn {
+    text-decoration: none;
+}
+
+.extract-dialog .modal-btn:disabled {
+    cursor: not-allowed;
+}
+
+.extract-dialog[aria-busy="true"] .modal-btn:disabled {
+    cursor: wait;
+}
+
+@media (max-width: 720px) {
+    .extract-dialog .extract-layout {
+        display: block;
+        overflow-y: auto;
+    }
+
+    .extract-dialog .extract-config,
+    .extract-dialog .extract-preview {
+        overflow: visible;
+        padding: 16px;
+    }
+
+    .extract-dialog .extract-preview {
+        border-left: 0;
+        border-top: 1px solid var(--rule);
+    }
+
+    .extract-dialog .extract-column-list {
+        max-height: 220px;
+    }
+
+    .extract-dialog .extract-input {
+        /* Stops iOS Safari zooming in on focus */
+        font-size: 16px;
+    }
+}
+
+/* The name in the new table takes the place of the column's type */
+.extract-dialog .extract-column-selected .extract-column-type {
+    display: none;
+}
+
+.extract-dialog .extract-column-selected .extract-column-label:hover {
+    background: none;
+}
+
+/* Extracting into a new table or an existing one */
+.extract-dialog fieldset.extract-field {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+}
+
+.extract-dialog .extract-field legend {
+    display: block;
+    padding: 0;
+    margin: 0 0 6px;
+    color: var(--ink);
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.extract-dialog .extract-existing {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 37px;
+    box-sizing: border-box;
+    border: 1px solid var(--accent);
+    border-radius: 5px;
+    padding: 5px 6px 5px 10px;
+    background: var(--paper);
+}
+
+.extract-dialog .extract-existing-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--ink);
+    font-family: ui-monospace, monospace;
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+
+.extract-dialog .extract-existing-note {
+    flex: none;
+    color: var(--muted);
+    font-size: 0.72rem;
+}
+
+.extract-dialog .extract-existing-clear {
+    flex: none;
+    margin-left: auto;
+    border: 0;
+    border-radius: 4px;
+    padding: 4px 8px;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    font-size: 0.75rem;
+    cursor: pointer;
+}
+
+.extract-dialog .extract-existing-clear:hover {
+    background: var(--rule);
+}
+
+.extract-dialog .extract-suggestions {
+    margin-top: 10px;
+}
+
+.extract-dialog .extract-suggestions-label {
+    margin: 0 0 6px;
+    color: var(--muted);
+    font-size: 0.75rem;
+}
+
+.extract-dialog .extract-suggestion-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 96px;
+    overflow-y: auto;
+}
+
+.extract-dialog .extract-suggestion {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    max-width: 100%;
+    border: 1px solid var(--rule);
+    border-radius: 20px;
+    padding: 4px 11px;
+    background: var(--card);
+    color: var(--ink);
+    font: inherit;
+    font-size: 0.78rem;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.extract-dialog .extract-suggestion:hover {
+    border-color: var(--accent);
+}
+
+.extract-dialog .extract-suggestion:focus-visible,
+.extract-dialog .extract-existing-clear:focus-visible {
+    outline: 3px solid rgba(26, 86, 219, 0.3);
+    outline-offset: 1px;
+}
+
+.extract-dialog .extract-suggestion[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: #fff;
+}
+
+.extract-dialog .extract-suggestion-table {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-family: ui-monospace, monospace;
+    font-weight: 600;
+}
+
+.extract-dialog .extract-suggestion-key {
+    flex: none;
+    font-size: 0.7rem;
+    opacity: 0.7;
+}
+
+.extract-dialog select.extract-input {
+    height: 37px;
+    font-family: ui-monospace, monospace;
+}
+
+.extract-dialog select.extract-column-map {
+    height: 29px;
+    padding: 3px 6px;
+    font-size: 0.8rem;
+}
+
+.extract-dialog .extract-card-badge-existing {
+    background: var(--rule);
+    color: var(--muted);
+}
+
+.extract-dialog .extract-sample-table .extract-sample-status {
+    width: 1%;
+    padding-right: 0;
+    white-space: nowrap;
+}
+
+.extract-dialog .extract-sample-badge {
+    border-radius: 20px;
+    padding: 1px 7px;
+    background: var(--paper);
+    color: var(--muted);
+    font-size: 0.68rem;
+}
+
+.extract-dialog .extract-sample-badge-new {
+    background: var(--extract-new-paper);
+    color: var(--extract-new);
+    font-weight: 600;
 }

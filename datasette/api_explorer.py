@@ -107,6 +107,8 @@ class Endpoint:
     json: dict | None = None
     # Filled in for the actor looking at the page
     allowed: bool = True
+    # Actions checked on another table, such as the destination of an extract
+    action_tables: dict[str, str] = field(default_factory=dict)
 
     def as_dict(self):
         data = {
@@ -119,6 +121,8 @@ class Endpoint:
             "allowed": self.allowed,
             "docs": self.docs,
         }
+        if self.action_tables:
+            data["action_tables"] = self.action_tables
         if self.json is not None:
             data["json"] = self.json
         return data
@@ -358,6 +362,7 @@ def table_endpoints(target):
     base = urls.table(database, table)
     pks = target.pks
     example_column = (target.value_columns or target.columns or ["column"])[0]
+    lookup_table = "new_lookup"
     if target.row_path is not None:
         row_base = urls.row(database, table, target.row_path)
         row_values = {
@@ -514,6 +519,34 @@ def table_endpoints(target):
                     "Columns of this table that could be foreign keys to other tables.",
                     ("alter-table",),
                     "json_api.html#tableforeignkeysuggestionsview",
+                ),
+                Endpoint(
+                    change,
+                    "GET",
+                    f"{base}/-/extract-columns",
+                    "Extraction targets",
+                    "Existing tables that can receive extracted columns.",
+                    ("view-table", "alter-table"),
+                    "json_api.html#tableextractview",
+                ),
+                Endpoint(
+                    change,
+                    "POST",
+                    f"{base}/-/extract-columns",
+                    "Extract columns",
+                    "Preview moving columns into a new table and leaving a foreign key. "
+                    "Set confirm to true to apply the change. For an existing destination, "
+                    "view-table replaces create-table. In both cases insert-row is "
+                    "checked on the destination.",
+                    ("view-table", "alter-table", "create-table", "insert-row"),
+                    "json_api.html#tableextractview",
+                    {
+                        "columns": [example_column],
+                        "table": lookup_table,
+                        "expected_table_exists": False,
+                        "confirm": False,
+                    },
+                    action_tables={"insert-row": lookup_table},
                 ),
             ]
         )
@@ -680,14 +713,22 @@ async def endpoints_for(datasette, target, actor):
         endpoints.extend(builder(target))
     allowed_cache = {}
     for endpoint in endpoints:
+        endpoint.allowed = True
         for action in endpoint.actions:
-            if action not in allowed_cache:
-                allowed_cache[action] = await datasette.allowed_check(
-                    action=action,
-                    resource=_resource_for(datasette, target, action),
-                    actor=actor,
+            table = endpoint.action_tables.get(action)
+            key = (action, table)
+            if key not in allowed_cache:
+                resource = (
+                    TableResource(database=target.database, table=table)
+                    if table
+                    else _resource_for(datasette, target, action)
                 )
-        endpoint.allowed = all(allowed_cache[action] for action in endpoint.actions)
+                allowed_cache[key] = await datasette.allowed_check(
+                    action=action, resource=resource, actor=actor
+                )
+            if not allowed_cache[key]:
+                endpoint.allowed = False
+                break
     return endpoints
 
 

@@ -249,12 +249,27 @@ async def test_table_shape_array_and_object(ds_client, path, expected):
     assert response.json() == expected
 
 
-async def test_table_shape_array_nl(ds_client):
+@pytest.mark.parametrize(
+    "nl,enabled",
+    (
+        ("on", True),
+        ("true", True),
+        ("1", True),
+        ("off", False),
+        ("false", False),
+        ("0", False),
+    ),
+)
+async def test_table_shape_array_nl(ds_client, nl, enabled):
     response = await ds_client.get(
-        "/fixtures/simple_primary_key.json?_shape=array&_nl=on"
+        f"/fixtures/simple_primary_key.json?_shape=array&_nl={nl}"
     )
-    lines = response.text.split("\n")
-    results = [json.loads(line) for line in lines]
+    if enabled:
+        assert response.headers["content-type"].startswith("text/plain")
+        results = [json.loads(line) for line in response.text.split("\n")]
+    else:
+        assert response.headers["content-type"].startswith("application/json")
+        results = response.json()
     assert results == [
         {"id": 1, "content": "hello"},
         {"id": 2, "content": "world"},

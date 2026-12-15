@@ -214,6 +214,15 @@ def test_database(ds, ds_base_url, format, expected):
     assert isinstance(actual, PrefixedUrlString)
 
 
+@pytest.mark.parametrize("base_url", ["/", "/prefix/"])
+@pytest.mark.parametrize("kwargs,extension", [({}, ""), ({"format": "json"}, ".json")])
+def test_database_query(ds, base_url, kwargs, extension):
+    ds._settings["base_url"] = base_url
+    actual = ds.urls.database_query("_memory", "select 'a+b&c'", **kwargs)
+    assert actual == f"{base_url}_memory/-/query{extension}?sql=select+%27a%2Bb%26c%27"
+    assert isinstance(actual, PrefixedUrlString)
+
+
 @pytest.mark.parametrize(
     "ds_base_url,name,format,expected",
     [

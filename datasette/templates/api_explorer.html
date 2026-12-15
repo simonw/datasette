@@ -179,7 +179,7 @@
     {% endif %}
     <ul class="endpoints">
       {% for endpoint in group.endpoints %}
-      <li data-actions="{{ endpoint.actions|join(" ") }}">
+      <li data-actions="{{ endpoint.actions|join(" ") }}"{% if endpoint.action_tables %} data-action-tables='{{ endpoint.action_tables|tojson }}'{% endif %}>
         <a class="endpoint-request" href="{{ api_path(endpoint) }}"><span class="endpoint-method mono">{{ endpoint.method }}</span> <span class="endpoint-path mono">{{ endpoint.path }}</span></a>
         <p class="endpoint-about"><strong>{{ endpoint.title }}.</strong> {{ endpoint.description }}
           {% if endpoint.actions %}Needs {% for action in endpoint.actions %}{% if not loop.first %} and {% endif %}<code>{{ action }}</code>{% endfor %}<span class="denied"{% if endpoint.allowed %} hidden{% endif %}>, which is not allowed {{ who }}</span>.{% endif %}
@@ -654,26 +654,40 @@
     allowedNote.hidden = true;
     if (sendAs === "you") return;
     var items = Array.prototype.slice.call(docs.querySelectorAll("li[data-actions]"));
-    var names = {};
-    items.forEach(function (item) {
-      item.dataset.actions.split(" ").forEach(function (name) {
-        if (name) names[name] = true;
+    // Most actions refer to the current page. Group the exceptions, such
+    // as insert-row on an extraction destination, by the table they use.
+    var groups = new Map();
+    var checks = items.map(function (item) {
+      var tables = JSON.parse(item.dataset.actionTables || "{}");
+      return item.dataset.actions.split(" ").filter(Boolean).map(function (name) {
+        var table = tables[name] || "";
+        if (!groups.has(table)) groups.set(table, new Set());
+        groups.get(table).add(name);
+        return {table: table, name: name};
       });
     });
-    if (!Object.keys(names).length) return;
-    var params = new URLSearchParams(docsUrl.split("?")[1] || "");
-    Object.keys(names).forEach(function (name) { params.append("action", name); });
     var who = sendAs === "token" && tokenInput.value.trim() ? "with this token" : "anonymously";
-    fetch(docs.dataset.explorer + ".json?" + params.toString(), applyIdentity({ headers: { Accept: "application/json" } }))
-      .then(function (response) { return response.json(); })
-      .then(function (data) {
+    var results = new Map();
+    var requests = [];
+    groups.forEach(function (names, table) {
+      var params = new URLSearchParams(docsUrl.split("?")[1] || "");
+      if (table) params.set("table", table);
+      names.forEach(function (name) { params.append("action", name); });
+      requests.push(fetch(docs.dataset.explorer + ".json?" + params.toString(), applyIdentity({ headers: { Accept: "application/json" } }))
+        .then(function (response) { return response.json(); })
+        .then(function (data) {
+          if (!data || !data.allowed) throw new Error("No answer");
+          results.set(table, data.allowed);
+        }));
+    });
+    Promise.all(requests)
+      .then(function () {
         if (requestId !== allowedRequest) return;
-        if (!data || !data.allowed) throw new Error("No answer");
-        items.forEach(function (item) {
+        items.forEach(function (item, index) {
           var denied = item.querySelector(".denied");
           if (!denied) return;
-          var allowed = item.dataset.actions.split(" ").every(function (name) {
-            return !name || data.allowed[name];
+          var allowed = checks[index].every(function (check) {
+            return results.get(check.table)[check.name];
           });
           denied.textContent = ", which is not allowed " + who;
           denied.hidden = allowed;

@@ -20,6 +20,7 @@ from datasette.events import (
     UpsertRowsEvent,
 )
 from datasette.extras import ExtraScope, extra_names_from_request
+from datasette.facets import validate_facet_columns
 from datasette.filters import Filters, column_type_has_no_affinity
 from datasette.labels import LabelTemplateError, label_info
 from datasette.m2m import M2M_PREFIX, through_redirect_query_string
@@ -83,6 +84,7 @@ from .table_create_alter import (
     default_expression_options,
     m2m_table_search_path,
 )
+from .table_extract import can_create_extracted_table
 from .table_extras import (
     TABLE_EXTRA_BUNDLES,
     TableExtraContext,
@@ -246,7 +248,7 @@ class TableContext(Context):
     )
     table_page_data: dict = field(
         metadata={
-            "help": "JSON data used by JavaScript on the table page. Includes ``database``, ``table`` and ``tableUrl``, plus optional ``foreignKeys`` mapping column names to autocomplete URLs, optional ``insertRow`` data, optional ``alterTable`` data and optional ``executeSql`` data with ``queryUrl`` and ``editorUrl`` keys, present if the current actor can execute custom SQL against this database. ``executeSql`` also has a ``columns`` list of every column in the table with its ``name`` and declared ``type``, and an optional ``filter`` key with the ``where`` clause, ``params`` and human readable ``description`` of the filters currently applied to the table."
+            "help": "JSON data used by JavaScript on the table page. Includes ``database``, ``table`` and ``tableUrl``, plus optional ``foreignKeys`` mapping column names to autocomplete URLs, optional ``insertRow`` data, optional ``alterTable`` data, optional ``extractColumns`` data and optional ``executeSql`` data with ``queryUrl`` and ``editorUrl`` keys, present if the current actor can execute custom SQL against this database. ``executeSql`` also has a ``columns`` list of every column in the table with its ``name`` and declared ``type``, and an optional ``filter`` key with the ``where`` clause, ``params`` and human readable ``description`` of the filters currently applied to the table."
         }
     )
     table_insert_ui: dict = field(
@@ -267,9 +269,13 @@ class TableContext(Context):
 
 
 LINK_WITH_LABEL = (
-    '<a href="{base_url}{database}/{table}/{link_id}">{label}</a>&nbsp;<em>{id}</em>'
+    '<a class="fk-item" href="{base_url}{database}/{table}/{link_id}" '
+    'title="{label}">{label}</a>&nbsp;<em>{id}</em>'
 )
-LINK_WITH_VALUE = '<a href="{base_url}{database}/{table}/{link_id}">{id}</a>'
+LINK_WITH_VALUE = (
+    '<a class="fk-item" href="{base_url}{database}/{table}/{link_id}" '
+    'title="{id_text}">{id}</a>'
+)
 
 
 class Row:
@@ -513,6 +519,22 @@ async def _table_page_data(
         data["insertRow"] = table_insert_ui
     if table_alter_ui:
         data["alterTable"] = table_alter_ui
+    if table_alter_ui and await can_create_extracted_table(
+        datasette, request.actor, database_name
+    ):
+        data["extractColumns"] = {
+            "path": f"{data['tableUrl']}/-/extract-columns",
+            "tableName": table_name,
+            "columns": [
+                {
+                    "name": column["name"],
+                    "type": column["sqlite_type"],
+                    "is_pk": column["is_pk"],
+                    "is_fk": bool(column["foreign_key"]),
+                }
+                for column in table_alter_ui["columns"]
+            ],
+        }
     if execute_sql_ui:
         data["executeSql"] = execute_sql_ui
     if not is_view:
@@ -967,16 +989,17 @@ async def display_columns_and_rows(
                     foreign_key_links.get(column) or column_to_foreign_key_table[column]
                 )
                 link_template = LINK_WITH_LABEL if (label != value) else LINK_WITH_VALUE
+                id_text = str(markupsafe.escape(key_value_display(value)))
                 display_value = markupsafe.Markup(
                     link_template.format(
                         database=tilde_encode(database_name),
                         base_url=base_url,
                         table=tilde_encode(other_table),
                         link_id=encode_key_value(value, column in typed_foreign_keys),
+                        id_text=id_text,
                         # A reference to an empty string primary key still
                         # needs something to click on
-                        id=str(markupsafe.escape(key_value_display(value)))
-                        or '<em class="row-link-empty">empty</em>',
+                        id=id_text or '<em class="row-link-empty">empty</em>',
                         label=str(markupsafe.escape(label)) or "-",
                     )
                 )
@@ -3263,8 +3286,6 @@ async def table_view_data(
         # Extras declared by the output renderer for this format. Any that
         # are not available for tables are skipped when extras are resolved.
         extras.update(renderer_extras)
-    if any(k for k in request.args if k == "_facet" or k.startswith("_facet_")):
-        extras.add("facet_results")
     if request.args.get("_shape") == "object":
         extras.add("primary_keys")
     if "count" in extras:
@@ -3277,6 +3298,10 @@ async def table_view_data(
         arg.startswith("_facet") for arg in request.args
     ):
         raise BadRequest("_facet= is not allowed")
+    if any(k == "_facet" or k.startswith("_facet_") for k in request.args):
+        extras.add("facet_results")
+        if not nofacet:
+            validate_facet_columns(request, table_columns, use_rowid)
 
     for key, values in TABLE_EXTRA_BUNDLES.items():
         if f"_{key}" in extras:

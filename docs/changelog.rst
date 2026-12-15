@@ -52,6 +52,11 @@ Other changes
 - Table and row pages now show foreign key links as pills, matching the links for many-to-many relationships. (:pr:`3217`)
 - Plugins can now :ref:`delete metadata <datasette_delete_metadata>` using ``delete_instance_metadata()``, ``delete_database_metadata()``, ``delete_resource_metadata()`` and ``delete_column_metadata()``. Pass a ``key`` to delete one entry or omit it to clear all metadata at that level. Thanks, `marcelod64 <https://github.com/marcelod6427>`__. (:issue:`3117`, :pr:`3146`)
 
+Security fix
+~~~~~~~~~~~~
+
+- Fixed a security issue where users with the :ref:`execute-write-sql <actions_execute_write_sql>` and :ref:`create-table <actions_create_table>` permissions could see the schemas of tables they did not have permission to view, including column names and types. This did not give them access to the rows in those tables. This affected the :ref:`write SQL interface <pages_execute_write>` introduced in :ref:`1.0a31 <v1_0_a31>`. Thanks for the report, `Ugur Celik <https://github.com/ucsurf>`__. `GHSA-422r-j4gc-jcrf <https://github.com/simonw/datasette/security/advisories/GHSA-422r-j4gc-jcrf>`__
+
 Bug fixes
 ~~~~~~~~~
 

@@ -208,9 +208,45 @@ def test_analyze_create_table_operation():
     assert not [
         operation
         for operation in analysis.operations
-        if operation.table in {"sqlite_master", "sqlite_schema"}
-        and not operation.internal
+        if operation.target_type == "schema" and not operation.internal
     ]
+
+
+@pytest.mark.parametrize(
+    "setup_sql,sql",
+    (
+        (None, "create table pets as select name from dogs"),
+        (None, "create temp table pets as select name from dogs"),
+        (None, "create table pets (id integer primary key autoincrement)"),
+        # A second AUTOINCREMENT table reuses the existing sqlite_sequence table.
+        (
+            "create table owners (id integer primary key autoincrement)",
+            "create table pets (id integer primary key autoincrement)",
+        ),
+    ),
+)
+def test_create_table_catalog_bookkeeping_is_internal(conn, setup_sql, sql):
+    if setup_sql:
+        conn.execute(setup_sql)
+    analysis = analyze_sql_tables(conn, sql)
+    catalog_operations = [
+        op for op in analysis.operations if op.target_type == "schema"
+    ]
+    assert any(op.operation == "read" for op in catalog_operations)
+    assert all(op.internal for op in catalog_operations)
+
+
+@pytest.mark.parametrize("column", ("name", "sql", "rowid"))
+def test_create_table_catalog_read_is_not_internal(conn, column):
+    # Analyze only. The statement would produce no rows or catalog values.
+    analysis = analyze_sql_tables(
+        conn,
+        f"create table empty as select 1 as n from sqlite_master where 0 and {column} is null",
+    )
+    assert any(
+        op.target_type == "schema" and op.operation == "read" and not op.internal
+        for op in analysis.operations
+    )
 
 
 def test_analyze_vacuum_operation():

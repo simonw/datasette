@@ -2707,6 +2707,47 @@ async def test_execute_write_rejects_sqlite_master_reads():
     assert (await db.execute("select value from log")).dicts() == []
 
 
+async def test_execute_write_create_table_checks_catalog_reads():
+    ds = Datasette(memory=True)
+    ds.root_enabled = True
+    db = ds.add_memory_database("create_table_catalog_reads", name="data")
+    await db.execute_write("create table items (name text)")
+    await ds.invoke_startup()
+    actor = {"id": "root"}
+    sql = "create table empty as select 1 as n from sqlite_master limit 0"
+    expected_message = "Unsupported SQL operation: read schema"
+    preview = await ds.client.get(
+        "/data/-/execute-write/analyze", actor=actor, params={"sql": sql}
+    )
+    assert preview.status_code == 200
+    data = preview.json()
+    assert data["ok"] is True
+    assert data["execute_disabled"] is True
+    assert data["execute_disabled_reason"] == expected_message
+    response = await ds.client.post(
+        "/data/-/execute-write", actor=actor, json={"sql": sql}
+    )
+    assert response.status_code == 403
+    assert response.json()["errors"] == [expected_message]
+    assert not await db.table_exists("empty")
+
+    # The same actor can preview and run a copy of a regular source table.
+    copy_sql = "create table copied as select name from items"
+    copy_preview = await ds.client.get(
+        "/data/-/execute-write/analyze", actor=actor, params={"sql": copy_sql}
+    )
+    assert copy_preview.status_code == 200
+    copy_data = copy_preview.json()
+    assert copy_data["ok"] is True
+    assert copy_data["execute_disabled"] is False
+    assert copy_data["execute_disabled_reason"] is None
+    allowed = await ds.client.post(
+        "/data/-/execute-write", actor=actor, json={"sql": copy_sql}
+    )
+    assert allowed.status_code == 200, allowed.text
+    assert await db.table_exists("copied")
+
+
 async def test_execute_write_create_table_as_select_requires_view_table_on_source():
     ds = Datasette(
         memory=True,

@@ -268,7 +268,6 @@ function extractChooseGroup(state, group) {
   extractSyncNames(state);
   extractRenderSuggestions(state);
   extractSchedulePreview(state, true);
-  state.pkSelect.focus({ preventScroll: true });
 }
 
 // The existing tables that the selected columns could be extracted into.

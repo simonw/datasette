@@ -86,6 +86,7 @@ def test_extract_suggested_group(page, datasette_server, tmp_path):
     button.click()
     expect(dialog.locator(".extract-stat-value")).to_have_text(["3", "2"])
     expect(dialog.locator(".extract-primary-key")).to_have_value("author_id")
+    expect(dialog.locator(".extract-primary-key")).not_to_be_focused()
     expect(dialog.locator(".extract-fk-column")).to_have_value("author_id")
     expect(dialog.locator(".extract-table-name")).to_have_value("author")
     assert len(posts) == 1 and not posts[0].get("confirm")

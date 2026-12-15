@@ -10,13 +10,14 @@
 // The URLs of those files, with their cache-busting hashes, are passed
 // using data-edit-tools-src (edit-tools.js) and data-edit-tools-NAME-src
 // (edit-tools-NAME.js) attributes on the <script> tag that loads this file,
-// see _edit_tools_loader.html.
+// see _edit_tools_loader.html. Dialog-specific stylesheets use
+// data-edit-tools-NAME-css and must finish loading before the dialog opens.
 //
 // A dialog can also use files that are not part of the editing tools, see
 // SHARED_FILES below.
 (function () {
   var currentScript = document.currentScript;
-  var scriptPromises = {};
+  var assetPromises = {};
   var pendingOpen = false;
 
   function tablePageData() {
@@ -35,7 +36,7 @@
 
   // Each action maps a button selector to the function that opens the
   // corresponding dialog, the files besides edit-tools.js that define
-  // it, and the shared files it uses.
+  // it, the shared files it uses, and an optional stylesheet.
   var ACTIONS = [
     {
       selector: 'button[data-database-action="create-table"]',
@@ -76,6 +77,7 @@
       selector: 'button[data-table-action="extract-columns"]',
       open: "openExtractColumnsDialog",
       files: ["extract"],
+      stylesheet: "extract",
       enabled: function () {
         return !!tablePageData().extractColumns;
       },
@@ -113,36 +115,41 @@
 
   // Fetches the file whose URL is in attribute, once. label names the file
   // in errors.
-  function loadScriptFrom(attribute, label) {
-    if (scriptPromises[attribute]) {
-      return scriptPromises[attribute];
+  function loadAssetFrom(attribute, label, stylesheet) {
+    if (assetPromises[attribute]) {
+      return assetPromises[attribute];
     }
     var src = currentScript && currentScript.getAttribute(attribute);
-    scriptPromises[attribute] = new Promise(function (resolve, reject) {
+    assetPromises[attribute] = new Promise(function (resolve, reject) {
       if (!src) {
         reject(new Error(label + " URL not configured"));
         return;
       }
-      var script = document.createElement("script");
-      script.src = src;
-      script.async = true;
-      script.onload = resolve;
-      script.onerror = function () {
-        script.remove();
+      var asset = document.createElement(stylesheet ? "link" : "script");
+      if (stylesheet) {
+        asset.rel = "stylesheet";
+        asset.href = src;
+      } else {
+        asset.src = src;
+        asset.async = true;
+      }
+      asset.onload = resolve;
+      asset.onerror = function () {
+        asset.remove();
         reject(new Error("Could not load " + src));
       };
-      document.head.appendChild(script);
+      document.head.appendChild(asset);
     }).catch(function (error) {
       // Allow a later click to retry
-      delete scriptPromises[attribute];
+      delete assetPromises[attribute];
       throw error;
     });
-    return scriptPromises[attribute];
+    return assetPromises[attribute];
   }
 
   // name is "" for edit-tools.js, or NAME for edit-tools-NAME.js
   function loadScript(name) {
-    return loadScriptFrom(
+    return loadAssetFrom(
       name ? "data-edit-tools-" + name + "-src" : "data-edit-tools-src",
       "edit-tools" + (name ? "-" + name : "") + ".js",
     );
@@ -158,7 +165,7 @@
     if (window[SHARED_FILES[name]]) {
       return Promise.resolve();
     }
-    return loadScriptFrom("data-" + name + "-src", name + ".js");
+    return loadAssetFrom("data-" + name + "-src", name + ".js");
   }
 
   function isLoaded(tools, action) {
@@ -172,12 +179,20 @@
   // Resolves to window.datasetteEditTools once all of the files action
   // needs have run, which adds action.open to it
   function loadEditTools(action) {
-    return Promise.all(
-      [""]
-        .concat(action.files)
-        .map(loadScript)
-        .concat((action.shared || []).map(loadSharedScript)),
-    ).then(function () {
+    var assets = [""]
+      .concat(action.files)
+      .map(loadScript)
+      .concat((action.shared || []).map(loadSharedScript));
+    if (action.stylesheet) {
+      assets.push(
+        loadAssetFrom(
+          "data-edit-tools-" + action.stylesheet + "-css",
+          "edit-tools-" + action.stylesheet + ".css",
+          true,
+        ),
+      );
+    }
+    return Promise.all(assets).then(function () {
       var tools = window.datasetteEditTools;
       if (!isLoaded(tools, action)) {
         throw new Error("edit-tools.js did not initialize");

@@ -350,7 +350,7 @@ def test_publish_cloudrun_apt_get_install(
         rm -rf /var/lib/apt/lists/*
 
     ENV DATASETTE_SECRET 'x-secret'
-    ENV SQLITE_EXTENSIONS '/usr/lib/x86_64-linux-gnu/mod_spatialite.so'
+    ENV DATASETTE_LOAD_EXTENSION 'spatialite'
     RUN pip install -U datasette==VERSION
     RUN datasette inspect test.db --inspect-file inspect-data.json
     ENV PORT 8001

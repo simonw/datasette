@@ -1,9 +1,10 @@
 import asyncio
+import json
 
 import pytest
 from bs4 import BeautifulSoup
 
-from datasette import Response, hookimpl
+from datasette import Response, TokenHandler, hookimpl
 from datasette.resources import TableResource
 
 
@@ -43,6 +44,129 @@ async def activity_page(ds, query=""):
     response = await ds.client.get("/-/permissions" + query, actor={"id": "root"})
     assert response.status_code == 200
     return BeautifulSoup(response.text, "html.parser")
+
+
+@pytest.mark.parametrize("view", ("", "&group=flat"))
+@pytest.mark.parametrize(
+    "actor, label",
+    (
+        ({"id": "<reader>", "profile": {"name": "<b>Alex</b>"}}, "<reader>"),
+        ({"id": 0}, "0"),
+        ({"role": "guest"}, "No ID"),
+        (None, "anonymous"),
+    ),
+)
+async def test_activity_actor_details(activity_ds, view, actor, label):
+    await activity_ds.client.get("/activity/1", actor=actor)
+    soup = await activity_page(activity_ds, "?filter=exclude-yours" + view)
+    cell = soup.select_one('td[data-label="Actor"]')
+    if actor is None:
+        assert cell.get_text(strip=True) == label
+        assert cell.details is None
+    else:
+        assert not cell.details.has_attr("open")
+        assert cell.details.summary.get_text(strip=True) == label
+        text = cell.details.pre.get_text()
+        assert '\n  "' in text
+        assert json.loads(text) == actor
+
+
+@pytest.mark.parametrize(
+    "actor, badges",
+    (
+        ({"id": "iris"}, []),
+        ({"id": "iris", "token": "dstok"}, ["Token"]),
+        ({"id": "iris", "token": "dsatok", "token_id": 17}, ["Token #17"]),
+    ),
+)
+async def test_activity_token_badges(activity_ds, actor, badges):
+    await activity_ds.client.get("/activity/1", actor=actor)
+    for view in ("", "&group=flat"):
+        soup = await activity_page(activity_ds, "?filter=exclude-yours" + view)
+        cell = soup.select_one('td[data-label="Actor"]')
+        assert json.loads(cell.pre.text) == actor
+        summaries = [cell.summary]
+        if not view:
+            summaries.append(soup.select_one(".permission-request > summary"))
+        for summary in summaries:
+            assert "iris" in summary.text
+            assert [
+                badge.get_text(strip=True)
+                for badge in summary.select("span.actor-token")
+            ] == badges
+            assert not summary.select("a.actor-token")
+
+
+@pytest.fixture
+def token_url_calls(activity_ds):
+    calls = []
+
+    class Handler(TokenHandler):
+        def __init__(self, name):
+            self.name = name
+
+        async def token_url(self, datasette, request, actor):
+            calls.append((self.name, request.actor, actor))
+            # The token marker need not match the handler's name.
+            if self.name != "other" and actor.get("token") == "demo":
+                return datasette.urls.path(f"/{self.name}/{actor['token_id']}")
+
+    class Plugin:
+        @hookimpl
+        def register_token_handler(self):
+            return [Handler("other"), Handler("first"), Handler("second")]
+
+    plugin = Plugin()
+    activity_ds.pm.register(plugin)
+    try:
+        yield calls
+    finally:
+        activity_ds.pm.unregister(plugin)
+
+
+async def test_activity_token_urls_cached_per_page(activity_ds, token_url_calls):
+    linked = {"id": "iris", "token": "demo", "token_id": 17}
+    unlinked = {"id": "iris", "token": "unknown", "token_id": 17}
+    for actor in (linked, linked, unlinked, {"id": "iris"}):
+        await activity_ds.client.get("/activity/1", actor=actor)
+    assert not token_url_calls
+
+    # Each request has four checks, plus its summary in the grouped view.
+    for query, badges in (("", 5), ("?group=flat", 4)):
+        token_url_calls.clear()
+        soup = await activity_page(activity_ds, query)
+        links = soup.select("a.actor-token")
+        assert len(links) == 2 * badges
+        assert all(link["href"] == "/first/17" for link in links)
+        assert len(soup.select("span.actor-token")) == badges
+        assert all(viewer == {"id": "root"} for _, viewer, _ in token_url_calls)
+        assert [name for name, _, a in token_url_calls if a == linked] == [
+            "other",
+            "first",
+        ]
+        assert [name for name, _, a in token_url_calls if a == unlinked] == [
+            "other",
+            "first",
+            "second",
+        ]
+        assert len(token_url_calls) == 5
+
+
+async def test_activity_request_and_simulated_token_links(activity_ds, token_url_calls):
+    response = await activity_ds.client.post(
+        "/-/permissions",
+        actor={"id": "root", "token": "demo", "token_id": 5},
+        data={
+            "actor": json.dumps({"id": "iris", "token": "demo", "token_id": 17}),
+            "permission": "view-instance",
+        },
+    )
+    assert response.status_code == 200
+    # The request actor's own checks are filtered out, but its header remains.
+    soup = await activity_page(activity_ds, "?filter=exclude-yours")
+    group = soup.select_one("details.permission-request")
+    assert group.summary.select_one("a.actor-token")["href"] == "/first/5"
+    assert group.tbody.select_one("a.actor-token")["href"] == "/first/17"
 
 
 async def test_activity_groups_concurrent_requests(activity_ds):

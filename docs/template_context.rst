@@ -1362,7 +1362,7 @@ The permissions playground at ``/-/permissions``, which lists recent permission 
 
 .. template-var:: permissions_debug.request_groups list[dict] | None
 
-    Requests with matching checks, newest first, or ``None`` for the flat list. Each group has request metadata, result counts and ``rows`` of (check, count) pairs. Checks outside requests have no request metadata.
+    Requests with matching checks, newest first, or ``None`` for the flat list. Each group has request metadata, including ``actor_id`` and the ``token_actor`` dictionary if a token was used, result counts and ``rows`` of (check, count) pairs. Checks outside requests have no request metadata.
 
 .. template-var:: permissions_debug.result_counts dict[str, int]
 
@@ -1375,6 +1375,10 @@ The permissions playground at ``/-/permissions``, which lists recent permission 
 .. template-var:: permissions_debug.select_templates list[str]
 
     The template names Datasette considered, with an asterisk next to the one that was used
+
+.. template-var:: permissions_debug.token_url Callable
+
+    Call ``token_url(actor)`` with an actor dictionary to get the URL of a token the current viewer can inspect, or ``None`` if no link is available
 
 Allowed resources page
 ~~~~~~~~~~~~~~~~~~~~~~

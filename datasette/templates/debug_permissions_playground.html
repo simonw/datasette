@@ -58,7 +58,7 @@
     border: 1px solid #d8e3ed;
     border-radius: 8px;
 }
-.permission-request summary {
+.permission-request > summary {
     display: flex;
     align-items: center;
     gap: 0.65rem;
@@ -67,10 +67,10 @@
     border-radius: 8px;
     list-style: none;
 }
-.permission-request summary::-webkit-details-marker {
+.permission-request > summary::-webkit-details-marker {
     display: none;
 }
-.permission-request summary::before {
+.permission-request > summary::before {
     content: "";
     width: 0.42rem;
     height: 0.42rem;
@@ -79,11 +79,65 @@
     transform: rotate(-45deg);
     flex-shrink: 0;
 }
-.permission-request[open] summary::before {
+.permission-request[open] > summary::before {
     transform: rotate(45deg);
 }
-.permission-request summary:hover, .permission-request[open] summary {
+.permission-request > summary:hover, .permission-request[open] > summary {
     background: #f4f8fc;
+}
+.check-actor {
+    min-width: min(22vw, 12rem);
+    white-space: normal;
+}
+.check-actor > summary {
+    width: fit-content;
+    cursor: pointer;
+    color: #276890;
+    font-weight: 600;
+}
+.check-actor > summary:hover {
+    text-decoration: underline;
+}
+.actor-token {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-left: 0.15rem;
+    vertical-align: middle;
+    padding: 0.15rem 0.45rem;
+    border-radius: 5px;
+    background: #eee9fc;
+    color: #593b91;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: nowrap;
+}
+.actor-token::before {
+    content: "";
+    width: 0.85rem;
+    height: 0.85rem;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23593b91' stroke-width='1.6' stroke-linecap='round'%3E%3Ccircle cx='10.75' cy='5.25' r='3.75'/%3E%3Cpath d='M8 8 2 14m1.5-1.5L5 14m.75-3.75 1.5 1.5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+a.actor-token:any-link, .permission-checks-table td a.actor-token:any-link {
+    color: #593b91;
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+}
+a.actor-token:hover, a.actor-token:focus-visible {
+    background: #dfd4fb;
+}
+.check-actor pre {
+    /* Opening the JSON should not move the summary or resize other columns. */
+    contain: inline-size;
+    margin-top: 0.4rem;
+    padding: 0.5rem 0.65rem;
+    border-radius: 5px;
+    background: #f4f8fc;
+    color: #132d46;
+    font-size: 0.8125rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
 }
 .request-info {
     flex: 1;
@@ -284,6 +338,16 @@ debugPost.addEventListener('submit', function(ev) {
     {% endfor %}
 </nav>
 
+{% macro token_badge(token_actor) -%}
+    {%- set href = token_url(token_actor) -%}
+    {%- set label = "Token" ~ (" #" ~ token_actor.token_id if token_actor.get("token_id") is not none else "") -%}
+    {%- if href -%}
+    <a class="actor-token" href="{{ href }}">{{ label }}</a>
+    {%- else -%}
+    <span class="actor-token">{{ label }}</span>
+    {%- endif -%}
+{%- endmacro %}
+
 {% macro check_table(rows, label, flat=false) %}
 <div class="table-wrapper" role="region" aria-labelledby="{{ label }}" tabindex="0">
 <table class="rows-and-columns permission-checks-table"{% if flat %} id="permission-checks-table"{% endif %} aria-labelledby="{{ label }}">
@@ -302,7 +366,16 @@ debugPost.addEventListener('submit', function(ev) {
                 <td data-label="Action"><code>{{ check.action }}</code>{% if not flat and row[1] > 1 %}<span class="check-repeats" title="Identical checks in this request">×{{ row[1] }}</span>{% endif %}</td>
                 <td data-label="Parent">{{ check.parent or '—' }}</td>
                 <td data-label="Child">{{ check.child or '—' }}</td>
-                <td data-label="Actor">{% if check.actor %}<code>{{ check.actor|tojson }}</code>{% else %}<span class="check-actor-anon">anonymous</span>{% endif %}</td>
+                <td data-label="Actor">
+                    {%- if check.actor -%}
+                    <details class="check-actor">
+                        <summary>{{ check.actor.id if check.actor.get("id") not in (none, "") else "No ID" }}{% if check.actor.get("token") %} {{ token_badge(check.actor) }}{% endif %}</summary>
+                        <pre><code>{{ check.actor|tojson(indent=2) }}</code></pre>
+                    </details>
+                    {%- else -%}
+                    <span class="check-actor-anon">anonymous</span>
+                    {%- endif -%}
+                </td>
                 <td data-label="Result">{% if check.used %}<span class="check-result check-result-true check-result-used">Used</span>{% elif check.result %}<span class="check-result check-result-true check-result-checked">Checked only</span>{% else %}<span class="check-result check-result-false">Denied</span>{% endif %}</td>
             </tr>
         {% endfor %}
@@ -326,7 +399,7 @@ debugPost.addEventListener('submit', function(ev) {
                 {% endif %}
                 {% if not group.complete %}<span class="request-status check-result-false">Incomplete</span>{% endif %}
                 <time datetime="{{ group.when }}" title="{{ group.when }}">{{ group.when[11:19] }} UTC</time>
-                <span>{{ group.actor_id if group.actor_id is not none else "anonymous" }}</span>
+                <span>{{ group.actor_id if group.actor_id is not none else "anonymous" }}{% if group.token_actor %} {{ token_badge(group.token_actor) }}{% endif %}</span>
                 {% else %}
                 <strong>Outside requests</strong>
                 {% endif %}

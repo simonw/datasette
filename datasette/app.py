@@ -3790,7 +3790,11 @@ class DatasetteRouter:
         scope_modifications["actor"] = actor or default_actor
         scope = dict(scope, **scope_modifications)
         request.scope = scope
-        activity.actor_id = (request.actor or {}).get("id")
+        # The request actor can differ from the actors checked by the view.
+        if request.actor:
+            activity.actor_id = request.actor.get("id")
+            if request.actor.get("token"):
+                activity.token_actor = request.actor
 
         checks = []
         recording = (

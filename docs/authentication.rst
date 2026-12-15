@@ -1239,6 +1239,8 @@ The **Activity** tab at ``/-/permissions`` shows the last 50 requests that made 
 
 You can filter by actor and result together. For example, choose **Exclude yours** and **Used** to see which permissions other actors used. Actor filters apply to each check, since a request can check permissions for several actors.
 
+Expand an ID in the **Actor** column to see the full actor JSON. A **Token** badge next to the ID indicates that a token acted on behalf of that actor. If the actor has a ``token_id``, the badge includes it. An underlined badge links to the token's details when the :ref:`token handler <plugin_hook_register_token_handler>` provides a URL for you.
+
 * **Used** (``?result=used``) means the check passed and the caller recorded use. Successful checks with ``datasette.allowed()``, ``datasette.allowed_many()`` and ``datasette.ensure_permission()`` count automatically. With :ref:`datasette_allowed_check` and :ref:`datasette_allowed_check_many`, the caller marks individual decisions with ``.used()``. A recorded use does not guarantee that the operation succeeded.
 * **Checked only** (``?result=checked``) means the permission was granted but no use was recorded. For example, rendering a table can check whether to show a delete button without deleting a row.
 * **Denied** (``?result=denied``) means the permission check failed.

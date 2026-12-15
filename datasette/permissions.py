@@ -175,6 +175,7 @@ class _PermissionRequest:
     method: str
     path: str
     actor_id: str | None = None
+    token_actor: dict | None = None
     status_code: int | None = None
     # None while running, then True for a complete response or False on abort.
     complete: bool | None = None

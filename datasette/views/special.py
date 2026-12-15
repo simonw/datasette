@@ -17,7 +17,7 @@ from datasette.events import CreateTokenEvent, LoginEvent, LogoutEvent
 from datasette.jump import JumpSQL, namespace_sql_params
 from datasette.plugins import pm
 from datasette.resources import DatabaseResource, QueryResource, TableResource
-from datasette.tokens import create_token_forbidden_reason
+from datasette.tokens import TokenHandler, create_token_forbidden_reason
 from datasette.utils import (
     UNSTABLE_API_MESSAGE,
     actor_matches_allow,
@@ -357,6 +357,32 @@ def _permission_rows(checks, collapse):
     return list(rows.values())
 
 
+def _token_url_for_request(datasette, request):
+    """Resolve token links once per actor, only for this viewer and page."""
+    handlers = [
+        handler
+        for handler in datasette._token_handlers()
+        if type(handler).token_url is not TokenHandler.token_url
+    ]
+    cache = {}
+
+    async def token_url(actor):
+        if not handlers or not actor or not actor.get("token"):
+            return None
+        # Handlers may use any actor field. Token IDs alone are not unique
+        # across handlers, and some token actors have no ID for the token.
+        key = json.dumps(actor, sort_keys=True, default=repr)
+        if key not in cache:
+            for handler in handlers:
+                url = await handler.token_url(datasette, request, actor)
+                if url is not None:
+                    break
+            cache[key] = url
+        return cache[key]
+
+    return token_url
+
+
 @dataclass
 class PermissionsDebugContext(Context):
     "The permissions playground at ``/-/permissions``, which lists recent permission checks and has a form for testing a permission check against any actor."
@@ -371,7 +397,12 @@ class PermissionsDebugContext(Context):
     )
     request_groups: list[dict] | None = field(
         metadata={
-            "help": "Requests with matching checks, newest first, or ``None`` for the flat list. Each group has request metadata, result counts and ``rows`` of (check, count) pairs. Checks outside requests have no request metadata."
+            "help": "Requests with matching checks, newest first, or ``None`` for the flat list. Each group has request metadata, including ``actor_id`` and the ``token_actor`` dictionary if a token was used, result counts and ``rows`` of (check, count) pairs. Checks outside requests have no request metadata."
+        }
+    )
+    token_url: Callable = field(
+        metadata={
+            "help": "Call ``token_url(actor)`` with an actor dictionary to get the URL of a token the current viewer can inspect, or ``None`` if no link is available"
         }
     )
     collapse_duplicates: bool = field(
@@ -457,6 +488,7 @@ class PermissionsDebugView(BaseView):
                         "method": activity.method if activity else None,
                         "path": activity.path if activity else None,
                         "actor_id": activity.actor_id if activity else None,
+                        "token_actor": activity.token_actor if activity else None,
                         "status_code": activity.status_code if activity else None,
                         "when": history[0].when,
                         "complete": activity.complete if activity else None,
@@ -475,6 +507,7 @@ class PermissionsDebugView(BaseView):
                 # do not change it
                 permission_checks=checks,
                 request_groups=groups if grouped else None,
+                token_url=_token_url_for_request(self.ds, request),
                 collapse_duplicates=collapse,
                 filter=filter_,
                 result_filter=result_filter,

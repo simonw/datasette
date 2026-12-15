@@ -2753,11 +2753,15 @@ This example offers an owner a link for tokens whose ``verify_token()`` result i
         if actor.get("token") != "database":
             return None
         owner_id = actor.get("id")
-        if owner_id is None or owner_id != (request.actor or {}).get("id"):
+        if owner_id is None or owner_id != (
+            request.actor or {}
+        ).get("id"):
             return None
         token_id = actor.get("token_id")
         if type(token_id) is int:
-            return datasette.urls.path(f"/-/my-tokens/{token_id}")
+            return datasette.urls.path(
+                f"/-/my-tokens/{token_id}"
+            )
         return None
 
 The default implementation returns ``None``. Datasette tries handlers that override it in registration hook order until one returns a URL. It caches the result, including ``None``, for each distinct token actor during that page render. The token detail page must check access independently. A check can come from the permissions simulator, where the actor dictionary is supplied by the user.

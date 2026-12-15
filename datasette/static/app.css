@@ -7896,6 +7896,11 @@ ul.query-list {
 
 /* Above-table panels ======================================================= */
 
+.above-table-panel .plugin-panels-disclosure > summary {
+    width: fit-content;
+    cursor: pointer;
+}
+
 /* Tabs for the panels that JavaScript plugins add with
    makeAboveTablePanelConfigs(). datasette-manager.js builds them as a
    WAI-ARIA tablist, so the selected state is styled from aria-selected.

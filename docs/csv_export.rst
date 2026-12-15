@@ -92,7 +92,7 @@ by Datasette.
     This removes the first row of the CSV file specifying the headings - only the row data will be returned.
 
 ``?_stream=on``
-    Stream all matching records, not just the first page of results. See below.
+    Use ``on``, ``true`` or ``1`` to stream all matching records. Use ``off``, ``false`` or ``0`` to return the current page. See below.
 
 ``?_dl=on``
     Causes Datasette to return a ``content-disposition: attachment; filename="filename.csv"`` header, or ``filename.tsv`` for TSV. This works for every other export format too.

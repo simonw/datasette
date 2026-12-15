@@ -63,13 +63,15 @@ def wait_for_server(process, url, timeout=30):
     )
 
 
-def start_datasette_server(tmp_path, data_permissions=None):
+def start_datasette_server(tmp_path, data_permissions=None, *, configure_data=None):
     fixtures_db_path = tmp_path / "fixtures.db"
     write_fixture_database(str(fixtures_db_path))
     data_db_path = tmp_path / "data.db"
     write_playwright_database(str(data_db_path))
     config_path = tmp_path / "datasette.json"
     write_playwright_config(config_path, data_permissions)
+    if configure_data is not None:
+        configure_data(data_db_path, config_path)
     plugins_dir = tmp_path / "plugins"
     write_playwright_plugin(plugins_dir)
     port = find_free_port()
@@ -126,43 +128,6 @@ def write_playwright_database(db_path):
             notes text,
             score integer default 5
         );
-        create table related_notes (
-            id integer primary key,
-            project_id integer references projects(id) default 7,
-            other_project_id integer references projects(id),
-            prior_id integer references related_notes(id),
-            title text not null
-        );
-        create table related_large_keys (
-            id integer primary key,
-            large_project_id references projects(id)
-        );
-        create table variant_parents (id integer primary key, name text, code unique);
-        create table variant_notes (
-            id integer primary key,
-            parent_code references variant_parents(code),
-            metadata blob default X'12'
-        );
-        insert into variant_parents values
-            (1, 'Integer', 1), (2, 'Text', '1'), (3, 'Real', 1.5),
-            (4, 'Blob', X'0A'), (5, 'Null', null), (6, 'Integral real', 2.0);
-        create table variant_pk_parents (code primary key, name text);
-        create table variant_pk_notes (
-            id integer primary key,
-            parent_code references variant_pk_parents(code)
-        );
-        insert into variant_pk_parents values
-            (1, 'Integer key'), ('1', 'Text key'), (2.0, 'Real key');
-        create table related_read_only (
-            project_id integer references projects(id)
-        );
-        create table note_tags (id integer primary key, label text);
-        create table related_note_tags (
-            note_id integer references related_notes(id),
-            tag_id integer references note_tags(id),
-            primary key (note_id, tag_id)
-        );
-        insert into note_tags values (1, 'Important');
         create table defaults_demo (
             id integer primary key,
             created_ms integer default (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
@@ -204,6 +169,8 @@ def write_playwright_database(db_path):
             city text
         );
         create table drop_demo (id integer primary key, name text);
+        create table logos (id integer primary key, name text unique);
+        insert into logos (name) values ('asset-other');
         insert into drop_demo (name) values ('one'), ('two');
         with recursive sequence(n) as (
             select 1 union all select n + 1 from sequence where n < 20
@@ -305,10 +272,6 @@ def write_playwright_config(config_path, data_permissions=None):
                                     "delete-row": True,
                                 },
                             },
-                            "related_read_only": {
-                                "permissions": {"insert-row": False},
-                            },
-                            "note_tags": {"label_column": "label"},
                             "defaults_demo": {
                                 "permissions": {
                                     "alter-table": True,

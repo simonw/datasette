@@ -199,6 +199,8 @@ makeColumnActions(columnDetails)
 
 This method, if present, will be called when Datasette is rendering the cog action menu icons that appear at the top of the table view. By default these include options like "Sort ascending/descending" and "Facet by this", but plugins can return additional actions to be included in this menu.
 
+The same actions are listed under each column in the "Choose columns" dialog opened by the Columns button, which is where they are found on small screens, where the table's headings are not shown.
+
 The method will be called with a ``columnDetails`` object with the following keys:
 
 ``columnName`` - string

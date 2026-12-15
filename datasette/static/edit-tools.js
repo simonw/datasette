@@ -4,6 +4,7 @@
 // fetches on demand, each time together with this one:
 //
 // - edit-tools-table.js: the create table and alter table dialogs
+// - edit-tools-extract.js: the extract columns dialog
 // - edit-tools-rows.js: the insert row and edit row dialogs
 // - edit-tools-links.js: the many-to-many link editor in those dialogs
 // - edit-tools-delete.js: the delete row dialog

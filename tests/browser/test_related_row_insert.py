@@ -1,15 +1,78 @@
+import json
 import re
 
 import pytest
 
-from .helpers import expect
+from datasette.utils.sqlite import sqlite3
+
+from .helpers import expect, start_datasette_server
+
+
+def configure_related_rows(db_path, config_path):
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.executescript("""
+        create table related_notes (
+            id integer primary key,
+            project_id integer references projects(id) default 7,
+            other_project_id integer references projects(id),
+            prior_id integer references related_notes(id),
+            title text not null
+        );
+        create table related_large_keys (
+            id integer primary key,
+            large_project_id references projects(id)
+        );
+        create table variant_parents (id integer primary key, name text, code unique);
+        create table variant_notes (
+            id integer primary key,
+            parent_code references variant_parents(code),
+            metadata blob default X'12'
+        );
+        insert into variant_parents values
+            (1, 'Integer', 1), (2, 'Text', '1'), (3, 'Real', 1.5),
+            (4, 'Blob', X'0A'), (5, 'Null', null), (6, 'Integral real', 2.0);
+        create table variant_pk_parents (code primary key, name text);
+        create table variant_pk_notes (
+            id integer primary key,
+            parent_code references variant_pk_parents(code)
+        );
+        insert into variant_pk_parents values
+            (1, 'Integer key'), ('1', 'Text key'), (2.0, 'Real key');
+        create table related_read_only (
+            project_id integer references projects(id)
+        );
+        create table note_tags (id integer primary key, label text);
+        create table related_note_tags (
+            note_id integer references related_notes(id),
+            tag_id integer references note_tags(id),
+            primary key (note_id, tag_id)
+        );
+        insert into note_tags values (1, 'Important');
+        """)
+    finally:
+        conn.close()
+
+    config = json.loads(config_path.read_text())
+    config["databases"]["data"]["tables"].update(
+        {
+            "related_read_only": {"permissions": {"insert-row": False}},
+            "note_tags": {"label_column": "label"},
+        }
+    )
+    config_path.write_text(json.dumps(config))
+
+
+@pytest.fixture
+def related_row_server(tmp_path):
+    yield from start_datasette_server(tmp_path, configure_data=configure_related_rows)
 
 
 @pytest.mark.playwright
 @pytest.mark.parametrize("width", (390, 1280))
-def test_insert_related_row(page, datasette_server, width):
+def test_insert_related_row(page, related_row_server, width):
     page.set_viewport_size({"width": width, "height": 844})
-    page.goto(f"{datasette_server}data/projects/1")
+    page.goto(f"{related_row_server}data/projects/1")
     reference = page.locator(
         '[data-referenced-by="related_notes"][data-referenced-by-column="project_id"]'
     )
@@ -44,7 +107,7 @@ def test_insert_related_row(page, datasette_server, width):
 
     reference.get_by_role("link", name="1 total").wait_for()
     assert button.evaluate("(button) => button === document.activeElement")
-    assert page.url == f"{datasette_server}data/projects/1"
+    assert page.url == f"{related_row_server}data/projects/1"
     assert page.evaluate("window.samePage") is True
     assert reference.locator(".m2m-item").inner_text() == "A related note"
     assert (
@@ -52,12 +115,12 @@ def test_insert_related_row(page, datasette_server, width):
         .get_attribute("href")
         .endswith("/data/related_notes/1")
     )
-    assert page.request.get(f"{datasette_server}data/related_note_tags/1,1.json").ok
+    assert page.request.get(f"{related_row_server}data/related_note_tags/1,1.json").ok
 
 
 @pytest.mark.playwright
-def test_insert_related_row_with_fk_changed(page, datasette_server):
-    page.goto(f"{datasette_server}data/projects/1")
+def test_insert_related_row_with_fk_changed(page, related_row_server):
+    page.goto(f"{related_row_server}data/projects/1")
     reference = page.locator('[data-referenced-by-column="other_project_id"]')
     reference.get_by_role("button", name="Insert related_notes row").click(timeout=3000)
     dialog = page.locator("#row-edit-dialog")
@@ -74,17 +137,19 @@ def test_insert_related_row_with_fk_changed(page, datasette_server):
         dialog.get_by_role("button", name="Insert row").click()
     dialog.wait_for(state="hidden")
     assert reference.get_by_role("link", name="0 total").is_visible()
-    saved = page.request.get(f"{datasette_server}data/related_notes/1.json").json()
+    saved = page.request.get(f"{related_row_server}data/related_notes/1.json").json()
     assert saved["row"]["other_project_id"] == 42
     assert saved["row"]["project_id"] == 7
 
 
 @pytest.mark.playwright
-def test_cancel_related_insert_while_loading_then_open_another(page, datasette_server):
+def test_cancel_related_insert_while_loading_then_open_another(
+    page, related_row_server
+):
     pending = []
     page.route("**/related_notes/-/insert.json", lambda route: pending.append(route))
 
-    page.goto(f"{datasette_server}data/projects/1")
+    page.goto(f"{related_row_server}data/projects/1")
     dialog = page.locator("#row-edit-dialog")
     first = page.locator('[data-referenced-by-column="project_id"] button')
     second = page.locator('[data-referenced-by-column="large_project_id"] button')
@@ -110,9 +175,9 @@ def test_cancel_related_insert_while_loading_then_open_another(page, datasette_s
 @pytest.mark.parametrize("next_column", ("project_id", "large_project_id"))
 @pytest.mark.parametrize("old_response_first", (True, False))
 def test_reopen_related_insert_before_close_event(
-    page, datasette_server, next_column, old_response_first
+    page, related_row_server, next_column, old_response_first
 ):
-    page.goto(f"{datasette_server}data/projects/1")
+    page.goto(f"{related_row_server}data/projects/1")
     original = page.locator('[data-referenced-by-column="project_id"] button')
     next_selector = f'[data-referenced-by-column="{next_column}"] button'
     dialog = page.locator("#row-edit-dialog")
@@ -188,12 +253,12 @@ def test_reopen_related_insert_before_close_event(
 
 
 @pytest.mark.playwright
-def test_insert_related_row_form_load_error(page, datasette_server):
+def test_insert_related_row_form_load_error(page, related_row_server):
     page.route(
         "**/related_notes/-/insert.json",
         lambda route: route.fulfill(status=403, json={"error": "Permission denied"}),
     )
-    page.goto(f"{datasette_server}data/projects/1")
+    page.goto(f"{related_row_server}data/projects/1")
     button = page.locator('[data-referenced-by-column="project_id"]').get_by_role(
         "button", name="Insert related_notes row"
     )
@@ -216,9 +281,9 @@ def test_insert_related_row_form_load_error(page, datasette_server):
     ((1, "integer"), (2, "text"), (3, "real"), (4, "blob"), (6, "real")),
 )
 def test_insert_related_row_preserves_fk_storage_type(
-    page, datasette_server, parent_id, storage_type
+    page, related_row_server, parent_id, storage_type
 ):
-    page.goto(f"{datasette_server}data/variant_parents/{parent_id}")
+    page.goto(f"{related_row_server}data/variant_parents/{parent_id}")
     reference = page.locator('[data-referenced-by-column="parent_code"]')
     reference.get_by_role("button", name="Insert variant_notes row").click()
     dialog = page.locator("#row-edit-dialog")
@@ -226,7 +291,7 @@ def test_insert_related_row_preserves_fk_storage_type(
     dialog.wait_for(state="hidden")
 
     response = page.request.get(
-        f"{datasette_server}data/-/query.json",
+        f"{related_row_server}data/-/query.json",
         params={
             "sql": "select p.id, typeof(n.parent_code) from variant_parents p "
             "join variant_notes n on p.code = +n.parent_code",
@@ -238,8 +303,8 @@ def test_insert_related_row_preserves_fk_storage_type(
 
 
 @pytest.mark.playwright
-def test_insert_dialog_prefilled_null_overrides_blob_default(page, datasette_server):
-    page.goto(f"{datasette_server}data/projects")
+def test_insert_dialog_prefilled_null_overrides_blob_default(page, related_row_server):
+    page.goto(f"{related_row_server}data/projects")
     page.evaluate("""
         () => window.datasetteEditTools.openRowInsertDialog(
             document.querySelector('button[data-table-action="insert-row"]'),
@@ -252,18 +317,18 @@ def test_insert_dialog_prefilled_null_overrides_blob_default(page, datasette_ser
         dialog.get_by_role("button", name="Insert row").click()
     page.wait_for_url("**/data/variant_notes/1")
     assert request.value.post_data_json["row"]["metadata"] is None
-    saved = page.request.get(f"{datasette_server}data/variant_notes/1.json").json()
+    saved = page.request.get(f"{related_row_server}data/variant_notes/1.json").json()
     assert saved["row"]["metadata"] is None
 
 
 @pytest.mark.playwright
-def test_insert_related_row_preserves_large_integer_fk(page, datasette_server):
+def test_insert_related_row_preserves_large_integer_fk(page, related_row_server):
     parent_id = 9007199254740993
     assert page.request.post(
-        f"{datasette_server}data/projects/-/insert",
+        f"{related_row_server}data/projects/-/insert",
         data={"row": {"id": parent_id, "title": "A large ID"}},
     ).ok
-    page.goto(f"{datasette_server}data/projects/{parent_id}")
+    page.goto(f"{related_row_server}data/projects/{parent_id}")
     reference = page.locator('[data-referenced-by-column="large_project_id"]')
     reference.get_by_role("button", name="Insert related_large_keys row").click()
     dialog = page.locator("#row-edit-dialog")
@@ -275,15 +340,17 @@ def test_insert_related_row_preserves_large_integer_fk(page, datasette_server):
 
     reference.get_by_role("link", name="1 total").wait_for()
     assert request.value.post_data_json["row"]["large_project_id"] == parent_id
-    saved = page.request.get(f"{datasette_server}data/related_large_keys/1.json").json()
+    saved = page.request.get(
+        f"{related_row_server}data/related_large_keys/1.json"
+    ).json()
     assert saved["row"]["large_project_id"] == parent_id
 
 
 @pytest.mark.playwright
-def test_insert_related_row_preserves_edited_large_integer_fk(page, datasette_server):
+def test_insert_related_row_preserves_edited_large_integer_fk(page, related_row_server):
     parent_id = 9007199254740993
     assert page.request.post(
-        f"{datasette_server}data/projects/-/insert",
+        f"{related_row_server}data/projects/-/insert",
         data={
             "rows": [
                 {"id": parent_id - 1, "title": "Adjacent ID"},
@@ -291,7 +358,7 @@ def test_insert_related_row_preserves_edited_large_integer_fk(page, datasette_se
             ]
         },
     ).ok
-    page.goto(f"{datasette_server}data/projects/1")
+    page.goto(f"{related_row_server}data/projects/1")
     reference = page.locator('[data-referenced-by-column="project_id"]')
     reference.get_by_role("button", name="Insert related_notes row").click()
     dialog = page.locator("#row-edit-dialog")
@@ -305,18 +372,18 @@ def test_insert_related_row_preserves_edited_large_integer_fk(page, datasette_se
 
     assert request.value.post_data_json["row"]["project_id"] == parent_id
     assert reference.get_by_role("link", name="0 total").is_visible()
-    saved = page.request.get(f"{datasette_server}data/related_notes/1.json").json()
+    saved = page.request.get(f"{related_row_server}data/related_notes/1.json").json()
     assert saved["row"]["project_id"] == parent_id
 
 
 @pytest.mark.playwright
 @pytest.mark.parametrize("choose", ("click", "keyboard"))
 def test_insert_related_row_autocomplete_preserves_large_integer_fk(
-    page, datasette_server, choose
+    page, related_row_server, choose
 ):
     parent_id = 9007199254740993
     assert page.request.post(
-        f"{datasette_server}data/projects/-/insert",
+        f"{related_row_server}data/projects/-/insert",
         data={
             "rows": [
                 {"id": parent_id - 1, "title": "Adjacent ID"},
@@ -324,7 +391,7 @@ def test_insert_related_row_autocomplete_preserves_large_integer_fk(
             ]
         },
     ).ok
-    page.goto(f"{datasette_server}data/projects/1")
+    page.goto(f"{related_row_server}data/projects/1")
     reference = page.locator('[data-referenced-by-column="project_id"]')
     reference.get_by_role("button", name="Insert related_notes row").click()
     dialog = page.locator("#row-edit-dialog")
@@ -346,7 +413,7 @@ def test_insert_related_row_autocomplete_preserves_large_integer_fk(
 
     assert request.value.post_data_json["row"]["project_id"] == parent_id
     assert selected == str(parent_id)
-    saved = page.request.get(f"{datasette_server}data/related_notes/1.json").json()
+    saved = page.request.get(f"{related_row_server}data/related_notes/1.json").json()
     assert saved["row"]["project_id"] == parent_id
 
 
@@ -360,9 +427,9 @@ def test_insert_related_row_autocomplete_preserves_large_integer_fk(
     ),
 )
 def test_insert_related_row_autocomplete_preserves_selected_storage_type(
-    page, datasette_server, source_path, label, storage_type
+    page, related_row_server, source_path, label, storage_type
 ):
-    page.goto(f"{datasette_server}data/variant_pk_parents/{source_path}")
+    page.goto(f"{related_row_server}data/variant_pk_parents/{source_path}")
     reference = page.locator('[data-referenced-by-column="parent_code"]')
     reference.get_by_role("button", name="Insert variant_pk_notes row").click()
     dialog = page.locator("#row-edit-dialog")
@@ -379,7 +446,7 @@ def test_insert_related_row_autocomplete_preserves_selected_storage_type(
         type(selected_key) is {"integer": int, "text": str, "real": float}[storage_type]
     )
     response = page.request.get(
-        f"{datasette_server}data/-/query.json",
+        f"{related_row_server}data/-/query.json",
         params={
             "sql": "select p.name, typeof(n.parent_code) from variant_pk_parents p "
             "join variant_pk_notes n on p.code = +n.parent_code",
@@ -391,8 +458,8 @@ def test_insert_related_row_autocomplete_preserves_selected_storage_type(
 
 
 @pytest.mark.playwright
-def test_insert_dialog_saved_callback_can_open_another_dialog(page, datasette_server):
-    page.goto(f"{datasette_server}data/projects")
+def test_insert_dialog_saved_callback_can_open_another_dialog(page, related_row_server):
+    page.goto(f"{related_row_server}data/projects")
     page.evaluate("""
         () => {
             const button = document.querySelector('button[data-table-action="insert-row"]');
@@ -415,14 +482,14 @@ def test_insert_dialog_saved_callback_can_open_another_dialog(page, datasette_se
     assert dialog.locator('[name="title"]').input_value() == "Second form"
     assert dialog.get_by_role("button", name="Insert row").is_enabled()
     assert page.evaluate("window.insertResult.rows[0].title") == "First form"
-    assert page.url == f"{datasette_server}data/projects"
+    assert page.url == f"{related_row_server}data/projects"
 
 
 @pytest.mark.playwright
 def test_insert_dialog_rapid_reopen_keeps_saved_callback_with_original_form(
-    page, datasette_server
+    page, related_row_server
 ):
-    page.goto(f"{datasette_server}data/projects")
+    page.goto(f"{related_row_server}data/projects")
     page.evaluate("""async () => {
         const button = document.querySelector('button[data-table-action="insert-row"]');
         const open = options => window.datasetteEditTools.openRowInsertDialog(
@@ -463,8 +530,8 @@ def test_insert_dialog_rapid_reopen_keeps_saved_callback_with_original_form(
 
 
 @pytest.mark.playwright
-def test_insert_dialog_saved_callback_for_bulk_rows(page, datasette_server):
-    page.goto(f"{datasette_server}data/projects")
+def test_insert_dialog_saved_callback_for_bulk_rows(page, related_row_server):
+    page.goto(f"{related_row_server}data/projects")
     page.evaluate("""
         () => window.datasetteEditTools.openRowInsertDialog(
             document.querySelector('button[data-table-action="insert-row"]'),
@@ -485,18 +552,18 @@ def test_insert_dialog_saved_callback_for_bulk_rows(page, datasette_server):
     dialog.get_by_role("button", name="Close", exact=True).click()
     dialog.wait_for(state="hidden")
     page.wait_for_function("window.bulkInsertResult !== undefined")
-    assert page.url == f"{datasette_server}data/projects"
+    assert page.url == f"{related_row_server}data/projects"
     result = page.evaluate("window.bulkInsertResult")
     assert result["status"] == "complete"
     assert result["rowsSent"] == 2
 
 
 @pytest.mark.playwright
-def test_insert_related_row_without_javascript(browser, datasette_server):
+def test_insert_related_row_without_javascript(browser, related_row_server):
     context = browser.new_context(java_script_enabled=False)
     try:
         page = context.new_page()
-        page.goto(f"{datasette_server}data/projects/1")
+        page.goto(f"{related_row_server}data/projects/1")
         assert page.get_by_role("button", name="Insert related_notes row").count() == 0
     finally:
         context.close()

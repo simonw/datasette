@@ -1156,11 +1156,12 @@ async def test_suggest_facets_off():
     ).json()["suggested_facets"] == []
 
 
-@pytest.mark.parametrize("nofacet", (True, False))
-async def test_nofacet(ds_client, nofacet):
+@pytest.mark.parametrize(
+    "value,nofacet", (("1", True), ("true", True), ("0", False), ("false", False))
+)
+async def test_nofacet(ds_client, value, nofacet):
     path = "/fixtures/facetable.json?_facet=state&_extra=suggested_facets"
-    if nofacet:
-        path += "&_nofacet=1"
+    path += f"&_nofacet={value}"
     response = await ds_client.get(path)
     if nofacet:
         assert response.json()["suggested_facets"] == []
@@ -1170,11 +1171,12 @@ async def test_nofacet(ds_client, nofacet):
         assert response.json()["facet_results"]["results"] != {}
 
 
-@pytest.mark.parametrize("nosuggest", (True, False))
-async def test_nosuggest(ds_client, nosuggest):
+@pytest.mark.parametrize(
+    "value,nosuggest", (("1", True), ("true", True), ("0", False), ("false", False))
+)
+async def test_nosuggest(ds_client, value, nosuggest):
     path = "/fixtures/facetable.json?_facet=state&_extra=suggested_facets"
-    if nosuggest:
-        path += "&_nosuggest=1"
+    path += f"&_nosuggest={value}"
     response = await ds_client.get(path)
     if nosuggest:
         assert response.json()["suggested_facets"] == []
@@ -1185,11 +1187,12 @@ async def test_nosuggest(ds_client, nosuggest):
         assert response.json()["facet_results"] != {}
 
 
-@pytest.mark.parametrize("nocount,expected_count", ((True, None), (False, 15)))
-async def test_nocount(ds_client, nocount, expected_count):
-    path = "/fixtures/facetable.json?_extra=count"
-    if nocount:
-        path += "&_nocount=1"
+@pytest.mark.parametrize(
+    "value,nocount,expected_count",
+    (("1", True, None), ("true", True, None), ("0", False, 15), ("false", False, 15)),
+)
+async def test_nocount(ds_client, value, nocount, expected_count):
+    path = f"/fixtures/facetable.json?_extra=count&_nocount={value}"
     response = await ds_client.get(path)
     assert response.json()["count"] == expected_count
 

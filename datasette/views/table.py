@@ -34,6 +34,7 @@ from datasette.utils import (
     InvalidSql,
     ValueAsBooleanError,
     WriteJsonValueError,
+    arg_as_boolean,
     await_me_maybe,
     compound_keys_after_sql,
     compound_keys_at_or_before_sql,
@@ -3012,9 +3013,9 @@ async def table_view_data(
 
     # TODO: This logic should turn into logic about which ?_extras get
     # executed instead:
-    nocount = request.args.get("_nocount")
-    nofacet = request.args.get("_nofacet")
-    nosuggest = request.args.get("_nosuggest")
+    nocount = arg_as_boolean(request.args, "_nocount")
+    nofacet = arg_as_boolean(request.args, "_nofacet")
+    nosuggest = arg_as_boolean(request.args, "_nosuggest")
     if request.args.get("_shape") in ("array", "object"):
         nocount = True
         nofacet = True

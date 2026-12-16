@@ -5,7 +5,11 @@ import io
 import markupsafe
 
 from datasette import hookimpl
-from datasette.utils import path_from_row_pks, row_has_null_primary_key
+from datasette.utils import (
+    arg_as_boolean,
+    path_from_row_pks,
+    row_has_null_primary_key,
+)
 from datasette.utils.asgi import Response
 from datasette.views.base import DatasetteError
 
@@ -90,7 +94,7 @@ def render_delimited(
                 yield ""
 
     # ?_trace=1 wraps the output in HTML so the trace can be shown below it
-    trace = request.args.get("_trace")
+    trace = arg_as_boolean(request.args, "_trace")
 
     async def body():
         buffer = io.StringIO()

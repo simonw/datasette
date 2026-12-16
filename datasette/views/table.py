@@ -2464,9 +2464,7 @@ async def table_view_traced(datasette, request):
         default_labels = True
 
     # ?_stream=1 for a format that can stream fetches the largest pages
-    stream = bool(
-        request.args.get("_stream") and datasette._renderer_can_stream.get(format_)
-    )
+    stream = stream_requested(datasette, request, format_)
     # ... until one of those pages takes too long
     stream_small_pages = False
 
@@ -2537,7 +2535,7 @@ async def table_view_traced(datasette, request):
             error=None,
             fetch_next_page=fetch_next_page,
         )
-        if stream_requested(datasette, request, format_):
+        if stream:
             # Every row is in this response, so there is no next page
             next_url = None
     elif format_ == "html":

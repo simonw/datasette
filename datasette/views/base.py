@@ -4,8 +4,10 @@ import dataclasses
 from datasette.extras import extra_names_from_request
 from datasette.renderer import RowStream
 from datasette.utils import (
+    ValueAsBooleanError,
     call_with_supported_arguments,
     request_wants_json,
+    value_as_boolean,
 )
 from datasette.utils.asgi import (
     BadRequest,
@@ -237,15 +239,12 @@ def stream_requested(datasette, request, format_):
     output renderer for this format can stream. Formats that cannot stream
     ignore ?_stream=.
     """
-    if not request.args.get("_stream"):
-        return False
     if not datasette._renderer_can_stream.get(format_):
         return False
-    if not datasette.setting("default_allow_stream"):
-        raise BadRequest("Streaming is disabled")
-    if request.args.get("_next"):
-        raise BadRequest("_next not allowed when streaming")
-    return True
+    try:
+        return value_as_boolean(request.args.get("_stream", "0"))
+    except ValueAsBooleanError:
+        return False
 
 
 class StreamSizeExceeded(Exception):
@@ -302,6 +301,11 @@ async def render_with_output_renderer(
     every row, see stream_requested().
     """
     streaming = stream_requested(datasette, request, format_)
+    if streaming:
+        if not datasette.setting("default_allow_stream"):
+            raise BadRequest("Streaming is disabled")
+        if request.args.get("_next"):
+            raise BadRequest("_next not allowed when streaming")
     result = call_with_supported_arguments(
         datasette.renderers[format_][0],
         datasette=datasette,

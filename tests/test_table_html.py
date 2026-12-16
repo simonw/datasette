@@ -336,6 +336,7 @@ async def test_sort_links(ds_client):
                 "class": ["col-pk1"],
                 "scope": "col",
                 "data-column": "pk1",
+                "data-col-value": "pk1",
                 "data-column-type": "varchar(30)",
                 "data-column-not-null": "0",
                 "data-is-pk": "1",
@@ -347,6 +348,7 @@ async def test_sort_links(ds_client):
                 "class": ["col-pk2"],
                 "scope": "col",
                 "data-column": "pk2",
+                "data-col-value": "pk2",
                 "data-column-type": "varchar(30)",
                 "data-column-not-null": "0",
                 "data-is-pk": "1",
@@ -358,6 +360,7 @@ async def test_sort_links(ds_client):
                 "class": ["col-content"],
                 "scope": "col",
                 "data-column": "content",
+                "data-col-value": "content",
                 "data-column-type": "text",
                 "data-column-not-null": "0",
                 "data-is-pk": "0",
@@ -369,6 +372,7 @@ async def test_sort_links(ds_client):
                 "class": ["col-sortable"],
                 "scope": "col",
                 "data-column": "sortable",
+                "data-col-value": "sortable",
                 "data-column-type": "integer",
                 "data-column-not-null": "0",
                 "data-is-pk": "0",
@@ -380,6 +384,7 @@ async def test_sort_links(ds_client):
                 "class": ["col-sortable_with_nulls"],
                 "scope": "col",
                 "data-column": "sortable_with_nulls",
+                "data-col-value": "sortable_with_nulls",
                 "data-column-type": "real",
                 "data-column-not-null": "0",
                 "data-is-pk": "0",
@@ -391,6 +396,7 @@ async def test_sort_links(ds_client):
                 "class": ["col-sortable_with_nulls_2"],
                 "scope": "col",
                 "data-column": "sortable_with_nulls_2",
+                "data-col-value": "sortable_with_nulls_2",
                 "data-column-type": "real",
                 "data-column-not-null": "0",
                 "data-is-pk": "0",
@@ -402,6 +408,7 @@ async def test_sort_links(ds_client):
                 "class": ["col-text"],
                 "scope": "col",
                 "data-column": "text",
+                "data-col-value": "text",
                 "data-column-type": "text",
                 "data-column-not-null": "0",
                 "data-is-pk": "0",
@@ -673,23 +680,25 @@ async def test_table_csv_json_export_interface(ds_client):
         format: (view["href"], download["href"], download["download"])
         for format, (view, download) in links.items()
     } == {
+        # View pretty-prints the JSON, Download does not
         "json": (
-            "/fixtures/simple_primary_key.json?id__gt=2",
+            "/fixtures/simple_primary_key.json?id__gt=2&_pretty=1",
             "/fixtures/simple_primary_key.json?id__gt=2",
             "simple_primary_key.json",
         ),
         "json-array": (
-            "/fixtures/simple_primary_key.json?id__gt=2&_shape=array",
+            "/fixtures/simple_primary_key.json?id__gt=2&_shape=array&_pretty=1",
             "/fixtures/simple_primary_key.json?id__gt=2&_shape=array",
             "simple_primary_key.json",
         ),
+        # ?_pretty=1 has no effect on newline-delimited JSON
         "json-nl": (
             "/fixtures/simple_primary_key.json?id__gt=2&_shape=array&_nl=on",
             "/fixtures/simple_primary_key.json?id__gt=2&_shape=array&_nl=on",
             "simple_primary_key.jsonl",
         ),
         "json-object": (
-            "/fixtures/simple_primary_key.json?id__gt=2&_shape=object",
+            "/fixtures/simple_primary_key.json?id__gt=2&_shape=object&_pretty=1",
             "/fixtures/simple_primary_key.json?id__gt=2&_shape=object",
             "simple_primary_key.json",
         ),
@@ -767,10 +776,13 @@ async def test_table_view_and_edit_sql_button(ds_client):
     response = await ds_client.get("/fixtures/simple_primary_key?id__gt=2")
     soup = Soup(response.text, "html.parser")
     tools = soup.select_one(".table-tools")
-    assert [el.text.strip() for el in tools.select(".quiet-button")] == [
+    assert [" ".join(el.text.split()) for el in tools.select(".quiet-button")] == [
         "View and edit SQL",
         "Export data",
+        # The count is hidden until the columns are not the default ones
+        "Columns 1 of 1",
     ]
+    assert tools.select_one(".columns-button-count").has_attr("hidden")
     link = tools.select_one("a.quiet-button.view-sql-button")
     assert link["href"].startswith("/fixtures/-/query?sql=select+id")
     assert link["title"].startswith("select id, content from simple_primary_key")
@@ -813,7 +825,9 @@ async def test_base_url_export_links_are_not_double_prefixed(ds_client_base_url_
         assert response.status_code == 200
         soup = Soup(response.text, "html.parser")
         hrefs = _export_urls(soup)
-        assert expected_json in hrefs
+        # View adds ?_pretty=1 to the JSON URL
+        sep = "&" if "?" in expected_json else "?"
+        assert f"{expected_json}{sep}_pretty=1" in hrefs
         assert expected_csv in hrefs
         assert expected_csv.replace(".csv", ".tsv") in hrefs
         assert not [href for href in hrefs if href.startswith("/prefix/prefix/")]
@@ -831,7 +845,7 @@ async def test_base_url_export_links_when_database_matches_prefix():
         )
         assert response.status_code == 200
         hrefs = _export_urls(Soup(response.text, "html.parser"))
-        assert "/data/data/simple_primary_key.json?id__gt=2" in hrefs
+        assert "/data/data/simple_primary_key.json?id__gt=2&_pretty=1" in hrefs
         assert "/data/data/simple_primary_key.csv" in hrefs
         assert "/data/data/simple_primary_key.tsv" in hrefs
         assert response.headers["link"] == (
@@ -848,10 +862,10 @@ async def test_csv_json_export_links_include_labels_if_foreign_keys(ds_client):
     expected = [
         "/fixtures/facetable.tsv",
         "/fixtures/facetable.csv",
-        "/fixtures/facetable.json?_labels=on",
-        "/fixtures/facetable.json?_labels=on&_shape=array",
+        "/fixtures/facetable.json?_labels=on&_pretty=1",
+        "/fixtures/facetable.json?_labels=on&_shape=array&_pretty=1",
         "/fixtures/facetable.json?_labels=on&_shape=array&_nl=on",
-        "/fixtures/facetable.json?_labels=on&_shape=object",
+        "/fixtures/facetable.json?_labels=on&_shape=object&_pretty=1",
         "/fixtures/facetable.testall?_labels=on",
         "/fixtures/facetable.testnone?_labels=on",
         "/fixtures/facetable.testresponse?_labels=on",
@@ -953,9 +967,9 @@ async def test_table_html_foreign_key_links(ds_client):
     assert actual == [
         [
             '<td class="col-pk type-pk"><a href="/fixtures/foreign_key_references/1">1</a></td>',
-            '<td class="col-foreign_key_with_label type-int"><a href="/fixtures/simple_primary_key/1">hello</a>\xa0<em>1</em></td>',
-            '<td class="col-foreign_key_with_blank_label type-int"><a href="/fixtures/simple_primary_key/3">-</a>\xa0<em>3</em></td>',
-            '<td class="col-foreign_key_with_no_label type-str"><a href="/fixtures/primary_key_multiple_columns/1">1</a></td>',
+            '<td class="col-foreign_key_with_label type-int"><a class="fk-item" href="/fixtures/simple_primary_key/1" title="hello">hello</a>\xa0<em>1</em></td>',
+            '<td class="col-foreign_key_with_blank_label type-int"><a class="fk-item" href="/fixtures/simple_primary_key/3" title="-">-</a>\xa0<em>3</em></td>',
+            '<td class="col-foreign_key_with_no_label type-str"><a class="fk-item" href="/fixtures/primary_key_multiple_columns/1" title="1">1</a></td>',
             '<td class="col-foreign_key_compound_pk1 type-str">a</td>',
             '<td class="col-foreign_key_compound_pk2 type-str">b</td>',
         ],
@@ -993,7 +1007,7 @@ async def test_table_html_foreign_key_to_missing_table_is_not_linked(referenced_
     cells = {td["class"][0]: str(td) for td in table.select("tbody tr")[0].select("td")}
     assert cells["col-author_id"] == (
         '<td class="col-author_id type-int">'
-        f'<a href="/data/{referenced_table}/1">Ada</a> <em>1</em></td>'
+        f'<a class="fk-item" href="/data/{referenced_table}/1" title="Ada">Ada</a> <em>1</em></td>'
     )
     assert cells["col-missing_id"] == '<td class="col-missing_id type-int">7</td>'
     # The JSON labels are left alone as well
@@ -1074,7 +1088,7 @@ async def test_table_html_foreign_key_custom_label_column(ds_client):
     expected = [
         [
             '<td class="col-pk type-pk"><a href="/fixtures/custom_foreign_key_label/1">1</a></td>',
-            '<td class="col-foreign_key_with_custom_label type-str"><a href="/fixtures/primary_key_multiple_columns_explicit_label/1">world2</a>\xa0<em>1</em></td>',
+            '<td class="col-foreign_key_with_custom_label type-str"><a class="fk-item" href="/fixtures/primary_key_multiple_columns_explicit_label/1" title="world2">world2</a>\xa0<em>1</em></td>',
         ]
     ]
     assert [
@@ -1101,7 +1115,8 @@ async def test_table_html_filter_form_column_options(
     form = Soup(response.text, "html.parser").find("form")
     column_options = [
         o.attrs.get("value") or o.string
-        for o in form.select("select[name=_filter_column] option")
+        # Many-to-many relationships are in an optgroup after the columns
+        for o in form.select("select[name=_filter_column] > option")
     ]
     assert column_options == expected_column_options
 
@@ -1149,20 +1164,15 @@ async def test_column_chooser_present(ds_client):
 @pytest.mark.parametrize(
     "path", ["/fixtures/facetable", "/fixtures/123_starts_with_digits"]
 )
-async def test_mobile_column_actions_present(ds_client, path):
+async def test_column_actions_are_in_the_columns_dialog(ds_client, path):
     response = await ds_client.get(path)
     assert response.status_code == 200
     soup = Soup(response.text, "html.parser")
-    button = soup.select_one("button.column-actions-mobile.small-screen-only")
-    assert button is not None
-    assert button.text.strip() == "Column actions"
-    assert button.find("svg") is not None
-    assert any(
-        "mobile-column-actions.js" in (script.get("src") or "")
-        for script in soup.find_all("script")
-    )
-    # mobile-column-actions.js builds its dialog from <th data-column> elements,
-    # so the thead must render even when the table has no rows.
+    # No separate button for small screens: the Columns dialog lists them
+    assert soup.select_one("button.column-actions-mobile") is None
+    assert soup.select_one("button.columns-button") is not None
+    # Its column actions are built from <th data-column> elements, so the
+    # thead must render even when the table has no rows.
     ths = soup.select("table.rows-and-columns thead th[data-column]")
     assert len(ths) >= 1
 
@@ -1302,10 +1312,13 @@ async def test_database_create_table_action_button_and_data():
             "createTable": {
                 "path": "/data/-/create",
                 "foreignKeyTargetsPath": "/data/-/foreign-key-targets",
+                "m2mTableSearchPath": "/-/jump.json?type=table&database=data",
                 "databaseName": "data",
                 "columnTypes": ["text", "integer", "float", "blob"],
                 "defaultExpressions": DEFAULT_EXPRESSION_OPTIONS,
                 "canInsertRows": False,
+                "canDropTable": False,
+                "maxPostBodyBytes": 10 * 1024 * 1024,
             },
         }
         assert "customColumnTypes" not in database_data_from_soup(soup)["createTable"]
@@ -1481,6 +1494,14 @@ async def test_table_alter_action_button_and_data():
         assert alter_data["columnTypes"] == ["text", "integer", "float", "blob"]
         assert alter_data["foreignKeyTargetsPath"] == (
             "/data/-/foreign-key-targets?table=items"
+        )
+        # The Relationships section searches the database's tables
+        assert alter_data["m2mTableSearchPath"] == (
+            "/-/jump.json?type=table&database=data"
+        )
+        assert any(
+            "autocomplete.js" in script.get("src", "")
+            for script in soup.find_all("script")
         )
         assert alter_data["defaultExpressions"] == DEFAULT_EXPRESSION_OPTIONS
         assert [option["name"] for option in alter_data["customColumnTypes"]] == [
@@ -2092,7 +2113,7 @@ async def test_table_fragment_custom_table_include():
         Soup(response.text, "html.parser").select_one("div.custom-table-row")
     ) == (
         '<div class="custom-table-row">'
-        '1 - 2 - <a href="/fixtures/simple_primary_key/1">hello</a> <em>1</em>'
+        '1 - 2 - <a class="fk-item" href="/fixtures/simple_primary_key/1" title="hello">hello</a> <em>1</em>'
         "</div>"
     )
 
@@ -2189,13 +2210,13 @@ async def test_compound_primary_key_with_foreign_key_references(ds_client):
     expected = [
         [
             '<td class="col-Link type-pk"><a href="/fixtures/searchable_tags/1,feline">1,feline</a></td>',
-            '<td class="col-searchable_id type-int"><a href="/fixtures/searchable/1">1</a></td>',
-            '<td class="col-tag type-str"><a href="/fixtures/tags/feline">feline</a></td>',
+            '<td class="col-searchable_id type-int"><a class="fk-item" href="/fixtures/searchable/1" title="1">1</a></td>',
+            '<td class="col-tag type-str"><a class="fk-item" href="/fixtures/tags/feline" title="feline">feline</a></td>',
         ],
         [
             '<td class="col-Link type-pk"><a href="/fixtures/searchable_tags/2,canine">2,canine</a></td>',
-            '<td class="col-searchable_id type-int"><a href="/fixtures/searchable/2">2</a></td>',
-            '<td class="col-tag type-str"><a href="/fixtures/tags/canine">canine</a></td>',
+            '<td class="col-searchable_id type-int"><a class="fk-item" href="/fixtures/searchable/2" title="2">2</a></td>',
+            '<td class="col-tag type-str"><a class="fk-item" href="/fixtures/tags/canine" title="canine">canine</a></td>',
         ],
     ]
     assert [
@@ -2403,7 +2424,7 @@ async def test_export_dialog_on_later_pages(
     dialog = soup.select_one("dialog#export-dialog")
     # Exports are of the rows on this page, so they keep the ?_next= cursor
     assert dialog.select_one('a[data-export-action="view"]')["href"] == (
-        f"/fixtures/facetable.json?_size={size}&_next={next_token}&_labels=on"
+        f"/fixtures/facetable.json?_size={size}&_next={next_token}&_labels=on&_pretty=1"
     )
     assert [
         (input["name"], input["value"])
@@ -2446,7 +2467,7 @@ async def test_export_dialog_keeps_blank_filter_values(ds_client):
         for input in dialog.select("form input[type=hidden]")
     ] == [("content", ""), ("_size", "max")]
     assert dialog.select_one('a[data-export-action="view"]')["href"] == (
-        "/fixtures/simple_primary_key.json?content="
+        "/fixtures/simple_primary_key.json?content=&_pretty=1"
     )
     assert _export_rows(dialog)["csv"] == ("All 1 row", False)
 
@@ -2501,7 +2522,7 @@ async def test_export_dialog_no_csv_without_rows(ds_client):
     dialog = soup.select_one("dialog#export-dialog")
     # JSON is still offered for an empty result, TSV and CSV are not
     assert dialog.select_one('a[data-export-action="view"]')["href"] == (
-        "/fixtures/simple_primary_key.json?id=999"
+        "/fixtures/simple_primary_key.json?id=999&_pretty=1"
     )
     assert dialog.select_one("form.export-csv-form") is None
 
@@ -2542,7 +2563,7 @@ async def test_row_export_dialog(ds_client):
     assert _export_urls(soup)[:3] == [
         "/fixtures/simple_primary_key/1.tsv",
         "/fixtures/simple_primary_key/1.csv",
-        "/fixtures/simple_primary_key/1.json",
+        "/fixtures/simple_primary_key/1.json?_pretty=1",
     ]
     assert dialog.select_one('a[data-export-action="download"]')["download"] == (
         "simple_primary_key.json"
@@ -2705,7 +2726,7 @@ async def test_custom_table_include():
         Soup(response.text, "html.parser").select_one("div.custom-table-row")
     ) == (
         '<div class="custom-table-row">'
-        '1 - 2 - <a href="/fixtures/simple_primary_key/1">hello</a> <em>1</em>'
+        '1 - 2 - <a class="fk-item" href="/fixtures/simple_primary_key/1" title="hello">hello</a> <em>1</em>'
         "</div>"
     )
 
@@ -2774,9 +2795,13 @@ async def test_metadata_sort(
     assert response.status_code == 200
     table = Soup(response.text, "html.parser").find("table")
     assert table["class"] == ["rows-and-columns"]
-    ths = table.find_all("th")
+    # Many-to-many columns are not real columns and have no sort link
+    ths = [th for th in table.find_all("th") if not th.has_attr("data-m2m")]
     assert [th.find("a").string.strip() for th in ths] == expected_headers
-    rows = [[str(td) for td in tr.select("td")] for tr in table.select("tbody tr")]
+    rows = [
+        [str(td) for td in tr.select("td:not([data-m2m])")]
+        for tr in table.select("tbody tr")
+    ]
     expected = [
         [
             f'<td class="col-{pk_col} type-pk"><a href="/fixtures/{table_name}/{pk}">{pk}</a></td>',
@@ -2789,7 +2814,10 @@ async def test_metadata_sort(
     response = await ds_client.get(f"/fixtures/{table_name}{reverse_querystring}")
     assert response.status_code == 200
     table = Soup(response.text, "html.parser").find("table")
-    rows = [[str(td) for td in tr.select("td")] for tr in table.select("tbody tr")]
+    rows = [
+        [str(td) for td in tr.select("td:not([data-m2m])")]
+        for tr in table.select("tbody tr")
+    ]
     assert list(reversed(expected)) == rows
 
 
@@ -3083,7 +3111,10 @@ async def test_foreign_keys_special_character_in_database_name(ds_on_disk_with_d
     # https://github.com/simonw/datasette/pull/2476
     client = ds_on_disk_with_dot.client
     response = await client.get("/fixtures~2Edot/complex_foreign_keys")
-    assert '<a href="/fixtures~2Edot/simple_primary_key/2">world</a>' in response.text
+    assert (
+        '<a class="fk-item" href="/fixtures~2Edot/simple_primary_key/2" title="world">world</a>'
+        in response.text
+    )
 
 
 async def test_search_box_shows_current_search(ds_client):
@@ -3221,3 +3252,17 @@ async def test_rows_with_null_primary_key_have_no_row_page():
         assert (await db.execute("select name from items")).first()[0] == "Null"
     finally:
         ds.close()
+
+
+async def test_m2m_table_search_path_uses_base_url():
+    from datasette.views.table_create_alter import m2m_table_search_path
+
+    ds = Datasette([], settings={"base_url": "/prefix/"})
+    db = ds.add_memory_database("test_m2m_table_search_path", name="my data")
+    await db.execute_write("create table if not exists t (id integer primary key)")
+    await ds.invoke_startup()
+    await ds._refresh_schemas()
+    path = m2m_table_search_path(ds, "my data")
+    assert path == "/prefix/-/jump.json?type=table&database=my+data"
+    response = await ds.client.get(path.removeprefix("/prefix"))
+    assert [match["name"] for match in response.json()["matches"]] == ["my data: t"]

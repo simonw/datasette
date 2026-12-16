@@ -57,4 +57,4 @@ jobs:
     - name: Install ${{ matrix.browser }}
       run: uv run --group dev --group playwright playwright install --with-deps ${{ matrix.browser }}
     - name: Run Playwright tests
-      run: uv run --group dev --group playwright pytest tests/test_playwright.py --playwright --browser ${{ matrix.browser }}
+      run: uv run --group dev --group playwright pytest tests/browser --playwright --browser ${{ matrix.browser }}

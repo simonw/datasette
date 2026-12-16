@@ -3,7 +3,10 @@ import math
 import re
 from typing import ClassVar
 
+from markupsafe import Markup, escape
+
 from datasette import hookimpl
+from datasette.m2m import m2m_value_labels, parse_m2m_key, resolve_m2m_relation
 from datasette.resources import DatabaseResource, TableResource
 from datasette.utils.asgi import BadRequest
 from datasette.views.base import DatasetteError
@@ -140,52 +143,179 @@ def search_filters(request, database, table, datasette):
 
 
 @hookimpl(specname="filters_from_request")
-def through_filters(request, database, table, datasette):
-    # ?_search= and _search_colname=
+def m2m_filters(request, database, table, datasette):
+    # ?_m2m.junction_table=value and ?_m2m.junction_table.column=value
     async def inner():
         where_clauses = []
         params = {}
         human_descriptions = []
-        extra_context = {}
 
-        # Support for ?_through={table, column, value}
         if "_through" in request.args:
-            for through in request.args.getlist("_through"):
-                through_data = json.loads(through)
-                through_table = through_data["table"]
-                other_column = through_data["column"]
-                value = through_data["value"]
-                await datasette.ensure_permission(
-                    action="view-table",
-                    resource=TableResource(database=database, table=through_table),
-                    actor=request.actor,
-                )
-                db = datasette.get_database(database)
-                outgoing_foreign_keys = await db.foreign_keys_for_table(through_table)
-                fk_to_us = next(
-                    (fk for fk in outgoing_foreign_keys if fk["other_table"] == table),
-                    None,
-                )
-                if fk_to_us is None:
-                    raise DatasetteError(
-                        "Invalid _through - could not find corresponding foreign key"
-                    )
-                param = f"p{len(params)}"
-                where_clauses.append(
-                    "{our_pk} in (select {our_column} from {through_table} where {other_column} = :{param})".format(
-                        through_table=escape_sqlite(through_table),
-                        our_pk=escape_sqlite(fk_to_us["other_column"]),
-                        our_column=escape_sqlite(fk_to_us["column"]),
-                        other_column=escape_sqlite(other_column),
-                        param=param,
-                    )
-                )
-                params[param] = value
-                human_descriptions.append(f'{through_table}.{other_column} = "{value}"')
+            # Removed in 1.0. The table page redirects it to ?_m2m. before
+            # filters run, but other views that use these filters, such as
+            # /-/count and /-/fragment, get here: without this it would be
+            # silently ignored and every row counted or returned
+            raise BadRequest(
+                "?_through= has been replaced by ?_m2m.<table>.<column>=<value>"
+            )
 
-        return FilterArguments(where_clauses, params, human_descriptions, extra_context)
+        for key in request.args:
+            parsed = parse_m2m_key(key)
+            if parsed is None:
+                continue
+            junction, far_column, lookup = parsed
+            relation = await resolve_m2m_relation(
+                datasette, request, database, table, junction, far_column
+            )
+            for value in request.args.getlist(key):
+                if lookup in ("in", "notin"):
+                    values = _split_m2m_values(value)
+                else:
+                    values = [value]
+                placeholders = []
+                for individual_value in values:
+                    param = f"m2m_{len(params)}"
+                    params[param] = individual_value
+                    placeholders.extend(
+                        relation.value_placeholders(param, individual_value)
+                    )
+                negate = lookup in ("not", "notin")
+                table_column = escape_sqlite(relation.table_column)
+                clause = "{table_column} {op} ({subquery})".format(
+                    table_column=table_column,
+                    op="not in" if negate else "in",
+                    subquery=relation.subquery(
+                        "in ({})".format(", ".join(placeholders))
+                    ),
+                )
+                if negate:
+                    # NULL NOT IN (non-empty list) is unknown, so those rows
+                    # would be dropped. They have no link to the value either.
+                    clause = f"({clause} or {table_column} is null)"
+                where_clauses.append(clause)
+                labels = await m2m_value_labels(
+                    datasette, request, database, relation, values
+                )
+                described = ", ".join(f'"{labels.get(v, v)}"' for v in values)
+                # The same words as the filter form: "subjects has "Dams""
+                verb = {
+                    "exact": "has",
+                    "not": "does not have",
+                    "in": "has any of",
+                    "notin": "has none of",
+                }[lookup]
+                if lookup in ("in", "notin"):
+                    described = f"[{described}]"
+                human_descriptions.append(
+                    HumanDescription(
+                        f"{relation.other_table} {verb} {described}",
+                        Markup("{} {} {}").format(
+                            relation.other_table, verb, filter_pills(values, labels)
+                        ),
+                    )
+                )
+
+        return FilterArguments(where_clauses, params, human_descriptions)
 
     return inner
+
+
+@hookimpl(specname="filters_from_request")
+def ref_filters(request, database, table, datasette):
+    # ?_ref.other_table.column=1 for rows that other_table points at, =0
+    # for rows it does not
+    async def inner():
+        from datasette.relationship_columns import (
+            parse_ref_filter_key,
+            table_relationships,
+        )
+
+        where_clauses = []
+        human_descriptions = []
+        for key in request.args:
+            parsed = parse_ref_filter_key(key)
+            if parsed is None:
+                continue
+            other_table, other_column = parsed
+            db = datasette.get_database(database)
+            relationships = await table_relationships(datasette, request, db, table)
+            fk = next(
+                (
+                    fk
+                    for fk in await relationships.available_incoming()
+                    if fk["other_table"] == other_table
+                    and fk["other_column"] == other_column
+                ),
+                None,
+            )
+            if fk is None:
+                raise BadRequest(
+                    f"Invalid {key}: {other_table}.{other_column} is not an "
+                    f"indexed foreign key to {table} that you can view"
+                )
+            pk = escape_sqlite(fk["column"] or (await db.primary_keys(table))[0])
+            # Not correlated, so it reads the same wherever the clause is
+            # used, and a table that points at itself is not ambiguous
+            subquery = "select {column} from {other} where {column} is not null".format(
+                column=escape_sqlite(other_column), other=escape_sqlite(other_table)
+            )
+            for value in request.args.getlist(key):
+                if value == "1":
+                    where_clauses.append(f"{pk} in ({subquery})")
+                    human_descriptions.append(f"{other_table} exist")
+                elif value == "0":
+                    where_clauses.append(f"{pk} not in ({subquery})")
+                    human_descriptions.append(f"no {other_table} exist")
+                else:
+                    raise BadRequest(
+                        f"Invalid {key}: use 1 for rows that have "
+                        f"{other_table}, 0 for rows that have none"
+                    )
+        return FilterArguments(where_clauses, {}, human_descriptions)
+
+    return inner
+
+
+def _split_m2m_values(value):
+    if value.startswith("["):
+        try:
+            values = json.loads(value)
+        except ValueError:
+            raise BadRequest("Invalid _m2m: value is not a valid JSON list")
+        if not isinstance(values, list) or not values:
+            raise BadRequest("Invalid _m2m: value must be a non-empty JSON list")
+        return [str(v) for v in values]
+    return [v.strip() for v in value.split(",")]
+
+
+class HumanDescription(str):
+    """
+    A description of a filter that also has an HTML version, ``.html``, in
+    which values that stand for rows of another table are pills.
+    """
+
+    def __new__(cls, text, html):
+        description = super().__new__(cls, text)
+        description.html = Markup(html)
+        return description
+
+
+def filter_pill(key, label=None):
+    """
+    A related row in a description of the filters, as a pill split into
+    its key and its label, or its key alone if it has no label
+    """
+    if label in (None, "") or str(label) == str(key):
+        return Markup('<span class="filter-pill">{}</span>').format(key)
+    return Markup(
+        '<span class="filter-pill filter-pill-split">'
+        '<span class="filter-pill-key">{} </span>'
+        '<span class="filter-pill-label">{}</span></span>'
+    ).format(key, label)
+
+
+def filter_pills(keys, labels):
+    return Markup(" ").join(filter_pill(key, labels.get(str(key))) for key in keys)
 
 
 class FilterArguments:
@@ -364,8 +494,15 @@ class InFilter(Filter):
         for i, individual_value in enumerate(values):
             param = f":p{param_counter + i}"
             params.append(param)
-            if looks_numeric(individual_value):
+            is_json_number = isinstance(
+                individual_value, (int, float)
+            ) and not isinstance(individual_value, bool)
+            if is_json_number or looks_numeric(individual_value):
                 params.append(f"cast({param} as numeric)")
+            if is_json_number:
+                # Numbers from a JSON array bind as numbers, so they also need
+                # a text alternative to match no-affinity columns storing text
+                params.append(f"cast({param} as text)")
         sql = f"{escape_sqlite(column)} {self.operator} ({', '.join(params)})"
         return sql, values
 
@@ -492,8 +629,25 @@ class Filters:
     )
     _filters_by_key: ClassVar[dict[str, Filter]] = {f.key: f for f in _filters}
 
+    # Lookups whose values are keys when the column is a foreign key
+    label_lookups: ClassVar[dict[str, str]] = {
+        "exact": "=",
+        "not": "!=",
+        "in": "in",
+        "notin": "not in",
+    }
+
     def __init__(self, pairs):
         self.pairs = pairs
+        # {column: {str(value): label}} for foreign key columns, set by the
+        # table page so that it can show labels for the keys in its filters
+        self.value_labels = {}
+
+    def label_values(self, lookup, value):
+        "The keys in the value of a lookup that label_lookups lists"
+        if lookup in ("in", "notin"):
+            return [str(v) for v in self._filters_by_key[lookup].split_value(value)]
+        return [value]
 
     def lookups(self):
         """Yields (lookup, display, no_argument) pairs"""
@@ -508,17 +662,63 @@ class Filters:
             filter = self._filters_by_key.get(lookup, None)
             if filter:
                 bits.append(filter.human_clause(column, value))
+        return self._join_description(bits, ", ", " and ", "where {}")
+
+    def human_description_html(self, extra=None):
+        """
+        human_description_en() as HTML, with a pill for each key of a
+        foreign key column in value_labels and for each related row in a
+        HumanDescription from a plugin. Those pills are split into a key
+        and a label; each value of an in or not in list of another column
+        is a plain pill.
+        """
+        bits = [getattr(bit, "html", None) or escape(bit) for bit in extra or []]
+        for column, lookup, value in self.selections():
+            filter = self._filters_by_key.get(lookup, None)
+            if not filter:
+                continue
+            labels = self.value_labels.get(column)
+            if labels is not None and lookup in self.label_lookups:
+                bits.append(
+                    Markup("{} {} {}").format(
+                        column,
+                        self.label_lookups[lookup],
+                        filter_pills(self.label_values(lookup, value), labels),
+                    )
+                )
+            elif lookup in ("in", "notin"):
+                bits.append(
+                    Markup("{} {} {}").format(
+                        column,
+                        self.label_lookups[lookup],
+                        filter_pills(
+                            [
+                                "null" if v is None else v
+                                for v in filter.split_value(value)
+                            ],
+                            {},
+                        ),
+                    )
+                )
+            else:
+                bits.append(escape(filter.human_clause(column, value)))
+        return self._join_description(
+            bits, Markup(", "), Markup(" and "), Markup("where {}")
+        )
+
+    @staticmethod
+    def _join_description(bits, comma, and_, where):
         # Comma separated, with an ' and ' at the end
         and_bits = []
         commas, tail = bits[:-1], bits[-1:]
         if commas:
-            and_bits.append(", ".join(commas))
+            and_bits.append(comma.join(commas))
         if tail:
             and_bits.append(tail[0])
-        s = " and ".join(and_bits)
+        s = and_.join(and_bits)
         if not s:
             return ""
-        return f"where {s}"
+        return where.format(s)
 
     def selections(self):
         """Yields (column, lookup, value) tuples"""

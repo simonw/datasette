@@ -45,9 +45,17 @@ from . import stored_queries, write_sql
 from .background_tasks import BackgroundTask, BackgroundTaskSupervisor
 from .column_types import SQLiteType
 from .context_debug import build_context_debug, context_as_json
+from .cors import parse_cors_config
 from .csrf import CrossOriginProtectionMiddleware
 from .database import Database, QueryInterrupted, _schema_checks
 from .events import Event
+from .labels import LabelTemplateError, resolve_label
+from .permissions import (
+    PermissionCheck,
+    PermissionDecision,
+    _permission_request,
+    _PermissionRequest,
+)
 from .plugins import DEFAULT_PLUGINS, get_plugins, pm
 from .renderer import json_renderer
 from .resources import DatabaseResource, TableResource
@@ -90,7 +98,7 @@ from .utils import (
     resolve_env_secrets,
     resolve_routes,
     row_sql_params_pks,
-    sha256_file,
+    sha256_file_cached,
     tilde_decode,
     tilde_encode,
     to_css_class,
@@ -126,6 +134,8 @@ from .views.database import (
 )
 from .views.execute_write import ExecuteWriteAnalyzeView, ExecuteWriteView
 from .views.index import IndexView
+from .views.m2m_schema import M2MRelationshipsView
+from .views.m2m_write import M2MWriteView
 from .views.row import RowDeleteView, RowUpdateView, RowView
 from .views.special import (
     AllowDebugView,
@@ -159,11 +169,13 @@ from .views.stored_queries import (
 )
 from .views.table import (
     TableAutocompleteView,
+    TableColumnValuesView,
     TableCountView,
     TableDropView,
     TableFragmentView,
     TableInsertView,
     TableSetColumnTypeView,
+    TableSetLabelColumnView,
     TableUpsertView,
     table_view,
 )
@@ -173,6 +185,7 @@ from .views.table_create_alter import (
     TableCreateView,
     TableForeignKeySuggestionsView,
 )
+from .views.table_extract import TableExtractView
 
 app_root = Path(__file__).parent.parent
 
@@ -192,18 +205,6 @@ class _DatasetteClientContext:
     def __exit__(self, exc_type, exc_val, exc_tb):
         _in_datasette_client.reset(self.token)
         return False
-
-
-@dataclasses.dataclass
-class PermissionCheck:
-    """Represents a logged permission check for debugging purposes."""
-
-    when: str
-    actor: dict[str, Any] | None
-    action: str
-    parent: str | None
-    child: str | None
-    result: bool
 
 
 # https://github.com/simonw/datasette/issues/283#issuecomment-781591015
@@ -239,6 +240,12 @@ SETTINGS = (
         "default_facet_size", 30, "Number of values to return for requested facets"
     ),
     Setting("facet_time_limit_ms", 200, "Time limit for calculating a requested facet"),
+    Setting(
+        "relationship_time_limit_ms",
+        500,
+        "Time limit for fetching the related rows shown on a table or row "
+        "page, shared by all of its relationships",
+    ),
     Setting(
         "facet_suggest_time_limit_ms",
         50,
@@ -393,9 +400,22 @@ async def favicon(request, send):
 
 
 ResolvedTable = collections.namedtuple("ResolvedTable", ("db", "table", "is_view"))
-ResolvedRow = collections.namedtuple(
-    "ResolvedRow", ("db", "table", "sql", "params", "pks", "pk_values", "row")
-)
+
+
+class ResolvedRow(
+    collections.namedtuple(
+        "ResolvedRow", ("db", "table", "sql", "params", "pks", "pk_values", "row")
+    )
+):
+    __slots__ = ()
+
+    @property
+    def row_pk_values(self):
+        """
+        The primary key values read from the row, in their SQLite types,
+        unlike pk_values which are decoded from the URL: [1] not ["1"].
+        """
+        return [self.row[pk] for pk in self.pks]
 
 
 def _to_string(value):
@@ -510,6 +530,9 @@ class Datasette:
         self.databases = collections.OrderedDict()
         self.actions = {}  # .invoke_startup() will populate this
         self._column_types = {}  # .invoke_startup() will populate this
+        # {(database, table): label_column} saved with set_label_column(),
+        # read from the internal database the first time it is needed
+        self._saved_label_columns = None
         self._setup_db_done = False
         self._suppress_background_tasks = False
         try:
@@ -545,7 +568,6 @@ class Datasette:
         self._internal_database.name = INTERNAL_DB_NAME
 
         self.cache_headers = cache_headers
-        self._static_asset_hashes = {}
         self.cors = cors
         config_files = []
         metadata_files = []
@@ -634,6 +656,13 @@ class Datasette:
                         )
 
         self.config = config
+        # A list of origins in the config file takes precedence over cors=True,
+        # so that a deployment that always passes --cors cannot widen it
+        self._cors_config = parse_cors_config(config.get("cors"))
+        if self._cors_config is not None:
+            self.cors = self._cors_config.allow_all
+            if self._cors_config.allow_all:
+                self._cors_config = None
         # CLI settings should overwrite datasette.json settings
         self._settings = {
             **DEFAULT_SETTINGS,
@@ -704,7 +733,10 @@ class Datasette:
         environment.filters["to_css_class"] = to_css_class
         environment.filters["key_value_display"] = key_value_display
         self._register_renderers()
+        # The flat log and request groups share the same mutable check objects.
         self._permission_checks = collections.deque(maxlen=200)
+        self._permission_requests = collections.deque(maxlen=50)
+        self._permission_checks_outside_requests = collections.deque(maxlen=200)
         self._root_token = secrets.token_hex(32)
         self.root_enabled = False
         self.default_deny = default_deny
@@ -778,7 +810,10 @@ class Datasette:
         ):
             return
         self._last_schema_refresh = time.monotonic()
-        if self._refresh_schemas_lock.locked():
+        # A refresh that is already running may have read the schema before
+        # the change that a forced refresh is for, so that one waits its
+        # turn instead of leaving it to the refresh in progress
+        if self._refresh_schemas_lock.locked() and not force:
             return
         async with self._refresh_schemas_lock:
             await self._refresh_schemas()
@@ -1066,6 +1101,26 @@ class Datasette:
     def setting(self, key):
         return self._settings.get(SETTING_ALIASES.get(key, key), None)
 
+    def add_cors_headers(self, request, headers):
+        """
+        Add CORS headers to the ``headers`` dictionary, modifying it in place,
+        if Datasette is configured to send them in response to ``request``.
+
+        With ``--cors`` these are the headers that ``add_cors_headers()`` adds.
+        With a list of origins in the ``cors:`` block of the configuration,
+        they are only added if the request's ``Origin`` header matches one of
+        them, and ``Access-Control-Allow-Origin`` is set to that origin.
+        """
+        if self.cors:
+            add_cors_headers(headers)
+            return
+        if self._cors_config is None:
+            return
+        origin = request.headers.get("origin")
+        if self._cors_config.origin_allowed(origin):
+            add_cors_headers(headers)
+            headers["Access-Control-Allow-Origin"] = origin
+
     def settings_dict(self):
         # Returns a fully resolved settings dictionary, useful for templates
         settings = {option.name: self.setting(option.name) for option in SETTINGS}
@@ -1189,6 +1244,50 @@ class Datasette:
                 ON CONFLICT(database_name, resource_name, column_name, key) DO UPDATE SET value = excluded.value;
             """,
             [database_name, resource_name, column_name, key, value],
+        )
+
+    async def delete_instance_metadata(self, key: str | None = None):
+        await self.get_internal_database().execute_write(
+            "DELETE FROM metadata_instance WHERE (? IS NULL OR key = ?)",
+            [key, key],
+        )
+
+    async def delete_database_metadata(
+        self, database_name: str, key: str | None = None
+    ):
+        await self.get_internal_database().execute_write(
+            """
+              DELETE FROM metadata_databases
+              WHERE database_name = ? AND (? IS NULL OR key = ?)
+            """,
+            [database_name, key, key],
+        )
+
+    async def delete_resource_metadata(
+        self, database_name: str, resource_name: str, key: str | None = None
+    ):
+        await self.get_internal_database().execute_write(
+            """
+              DELETE FROM metadata_resources
+              WHERE database_name = ? AND resource_name = ? AND (? IS NULL OR key = ?)
+            """,
+            [database_name, resource_name, key, key],
+        )
+
+    async def delete_column_metadata(
+        self,
+        database_name: str,
+        resource_name: str,
+        column_name: str,
+        key: str | None = None,
+    ):
+        await self.get_internal_database().execute_write(
+            """
+              DELETE FROM metadata_columns
+              WHERE database_name = ? AND resource_name = ? AND column_name = ?
+                AND (? IS NULL OR key = ?)
+            """,
+            [database_name, resource_name, column_name, key, key],
         )
 
     @staticmethod
@@ -1525,6 +1624,60 @@ class Datasette:
             [database, resource, column],
         )
 
+    async def _label_columns(self) -> dict:
+        if self._saved_label_columns is None:
+            rows = await self.get_internal_database().execute(
+                "SELECT database_name, resource_name, label_column FROM label_columns"
+            )
+            self._saved_label_columns = {
+                (database, table): label_column
+                for database, table, label_column in rows.rows
+            }
+        return self._saved_label_columns
+
+    async def get_label_column(self, database: str, table: str) -> str | None:
+        """
+        The label column or label template saved for a table with
+        ``set_label_column()``, or None. See ``Database.table_label()`` for
+        the label a table actually uses.
+        """
+        if not self.internal_db_created:
+            return None
+        return (await self._label_columns()).get((database, table))
+
+    async def set_label_column(
+        self, database: str, table: str, label_column: str | None
+    ) -> None:
+        """
+        Save the label for a table: a column name or a label template such
+        as ``"{app_label}: {model}"``. This takes
+        priority over the ``label_column`` table configuration. Pass None to
+        remove it. Raises ``LabelTemplateError`` if it cannot be used for
+        the table.
+        """
+        if not self.internal_db_created:
+            await self.refresh_schemas(force=True)
+        internal_db = self.get_internal_database()
+        if label_column is None:
+            await internal_db.execute_write(
+                "DELETE FROM label_columns "
+                "WHERE database_name = ? AND resource_name = ?",
+                [database, table],
+            )
+            (await self._label_columns()).pop((database, table), None)
+            return
+        db = self.get_database(database)
+        names = (await db.table_column_details(table)).names
+        if not names:
+            raise LabelTemplateError(f"Table not found: {table}")
+        spec = resolve_label(label_column, names, "saved").spec
+        await internal_db.execute_write(
+            "INSERT OR REPLACE INTO label_columns "
+            "(database_name, resource_name, label_column) VALUES (?, ?, ?)",
+            [database, table, spec],
+        )
+        (await self._label_columns())[(database, table)] = spec
+
     def capped_time_limit_ms(self, time_limit_ms):
         """
         Cap a time limit at the sql_time_limit_ms setting.
@@ -1600,15 +1753,7 @@ class Datasette:
         raise FileNotFoundError(f"No static mount found for {mount_name}")
 
     def _static_asset_hash(self, filepath):
-        filepath = Path(filepath)
-        if self.cache_headers:
-            cached = self._static_asset_hashes.get(filepath)
-            if cached:
-                return cached
-        digest = sha256_file(filepath)[:12]
-        if self.cache_headers:
-            self._static_asset_hashes[filepath] = digest
-        return digest
+        return sha256_file_cached(filepath)[:12]
 
     def static(self, path, plugin=None, mount=None):
         if plugin and mount:
@@ -1698,10 +1843,10 @@ class Datasette:
         if request:
             actor = request.actor
         # Top-level link
-        if await self.allowed(action="view-instance", actor=actor):
+        if await self.allowed_check(action="view-instance", actor=actor):
             crumbs.append({"href": self.urls.instance(), "label": "home"})
         # Database link
-        if database and await self.allowed(
+        if database and await self.allowed_check(
             action="view-database",
             resource=DatabaseResource(database=database),
             actor=actor,
@@ -1715,7 +1860,7 @@ class Datasette:
         # Table link
         if table:
             assert database, "table= requires database="
-            if await self.allowed(
+            if await self.allowed_check(
                 action="view-table",
                 resource=TableResource(database=database, table=table),
                 actor=actor,
@@ -1739,9 +1884,8 @@ class Datasette:
         return result
 
     async def track_event(self, event: Event):
-        assert isinstance(
-            event, self.event_classes
-        ), f"Invalid event type: {type(event)}"
+        if not isinstance(event, self.event_classes):
+            raise TypeError(f"Invalid event type: {type(event)}")
         for hook in pm.hook.track_event(datasette=self, event=event):
             await await_me_maybe(hook)
 
@@ -1797,8 +1941,10 @@ class Datasette:
         if not await self.allowed(action=action, resource=resource, actor=actor):
             return False, False
 
-        # Check if anonymous user can see it (for "private" flag)
-        if not await self.allowed(action=action, resource=resource, actor=None):
+        # For anonymous requests we just checked public access.
+        if actor is not None and not await self.allowed_check(
+            action=action, resource=resource, actor=None
+        ):
             # Actor can see it but anonymous cannot - it's private
             return True, True
 
@@ -1865,7 +2011,7 @@ class Datasette:
             return False
         # The source has no dependency in this map. Evaluate its own permission
         # and prerequisites without starting another dependency check.
-        verdicts = await self._allowed_many(
+        verdicts = await self._permission_decisions(
             actions=["view-table"],
             resource=TableResource(database, source),
             actor=actor,
@@ -1919,8 +2065,8 @@ class Datasette:
         )
         actor_allowed = dict(zip(sources, actor_verdicts))
 
-        anonymous_allowed = {}
-        if include_is_private:
+        anonymous_allowed = actor_allowed
+        if include_is_private and actor is not None:
             anonymous_verdicts = await asyncio.gather(
                 *(
                     self._allowed_derived_table_source(
@@ -1939,9 +2085,9 @@ class Datasette:
             [
                 database_name,
                 child,
-                int(actor_allowed[(database_name, source)]),
+                int(bool(actor_allowed[(database_name, source)])),
                 *(
-                    [int(anonymous_allowed[(database_name, source)])]
+                    [int(bool(anonymous_allowed[(database_name, source)]))]
                     if include_is_private
                     else []
                 ),
@@ -2128,6 +2274,35 @@ ORDER BY allowed.parent, allowed.child
             _limit=limit,
         )
 
+    async def allowed_check(
+        self,
+        *,
+        action: str,
+        resource: Resource = None,
+        actor: dict | None = None,
+    ) -> PermissionDecision:
+        """Check a permission without recording usage until decision.used() is called."""
+        decisions = await self.allowed_check_many(
+            actions=[action], resource=resource, actor=actor
+        )
+        return decisions[action]
+
+    async def allowed_check_many(
+        self,
+        *,
+        actions: Sequence[str],
+        resource: Resource = None,
+        actor: dict | None = None,
+    ) -> dict[str, PermissionDecision]:
+        """Check several actions on one resource, keyed by action name.
+
+        Call .used() on each decision you exercise. This also marks its
+        successful prerequisites, leaving unrelated grants unmarked.
+        """
+        return await self._permission_decisions(
+            actions=actions, resource=resource, actor=actor
+        )
+
     async def allowed(
         self,
         *,
@@ -2154,10 +2329,11 @@ ORDER BY allowed.parent, allowed.child
             # For global actions, resource can be omitted:
             can_debug = await datasette.allowed(action="permissions-debug", actor=actor)
         """
-        results = await self.allowed_many(
-            actions=[action], resource=resource, actor=actor
+        decision = await self.allowed_check(
+            action=action, resource=resource, actor=actor
         )
-        return results[action]
+        decision.used()
+        return decision.allowed
 
     async def allowed_many(
         self,
@@ -2184,11 +2360,16 @@ ORDER BY allowed.parent, allowed.child
             )
             # {"edit-schema": True, "drop-table": True, "insert-row": False}
         """
-        return await self._allowed_many(
-            actions=actions, resource=resource, actor=actor, check_derived=True
+        decisions = await self.allowed_check_many(
+            actions=actions, resource=resource, actor=actor
         )
+        for decision in decisions.values():
+            decision.used()
+        return {name: decision.allowed for name, decision in decisions.items()}
 
-    async def _allowed_many(self, *, actions, resource, actor, check_derived):
+    async def _permission_decisions(
+        self, *, actions, resource=None, actor=None, check_derived=True
+    ) -> dict[str, PermissionDecision]:
         """Evaluate permissions, optionally applying the one-hop source policy."""
         from datasette.permissions import (
             _permission_check_cache,
@@ -2224,12 +2405,15 @@ ORDER BY allowed.parent, allowed.child
         cache = None if skip else _permission_check_cache.get()
 
         final = {}
+        source_decision = None
         to_check = []
         for name in expanded:
             if cache is not None:
                 key = _permission_cache_key(actor, self.actions[name], parent, child)
                 if key in cache:
-                    final[name] = cache[key]
+                    final[name], cached_source = cache[key]
+                    if name == "view-table":
+                        source_decision = cached_source
                     continue
             to_check.append(name)
 
@@ -2261,9 +2445,10 @@ ORDER BY allowed.parent, allowed.child
                 None,
             )
             if source is not None:
-                raw["view-table"] = await self._allowed_derived_table_source(
+                source_decision = await self._allowed_derived_table_source(
                     parent, source, actor=actor, dependencies=dependencies
                 )
+                raw["view-table"] = bool(source_decision)
 
         def resolve(name):
             # final verdict = own rules AND verdict of also_requires chain
@@ -2284,24 +2469,49 @@ ORDER BY allowed.parent, allowed.child
             for name in to_check:
                 cache[
                     _permission_cache_key(actor, self.actions[name], parent, child)
-                ] = final[name]
+                ] = (final[name], source_decision if name == "view-table" else None)
 
         # Log every check (including cache hits) for the debug page,
         # dependencies before the actions that required them
         when = datetime.datetime.now(datetime.UTC).isoformat()
+        checks = {}
+        recording = _permission_request.get()
+        # A background task can inherit the context and outlive the response.
+        if recording and (
+            recording.datasette is not self or recording.debug.complete is not None
+        ):
+            recording = None
         for name in reversed(expanded):
-            self._permission_checks.append(
-                PermissionCheck(
-                    when=when,
-                    actor=actor,
-                    action=name,
-                    parent=parent,
-                    child=child,
-                    result=final[name],
-                )
+            check = PermissionCheck(
+                when=when,
+                actor=actor,
+                action=name,
+                parent=parent,
+                child=child,
+                result=final[name],
             )
+            self._permission_checks.append(check)
+            if recording:
+                recording.add(check, skip=skip)
+            else:
+                self._permission_checks_outside_requests.append(check)
+            checks[name] = check
 
-        return {name: final[name] for name in requested}
+        # Only mark prerequisites of a decision that was actually used. One
+        # batch can contain both speculative checks and required permissions.
+        decisions = {}
+        for name in requested:
+            related = []
+            dependency = name if final[name] and not skip else None
+            while dependency:
+                related.append(checks[dependency])
+                if dependency == "view-table" and source_decision:
+                    related.extend(source_decision._checks)
+                dependency = self.actions[dependency].also_requires
+            decisions[name] = PermissionDecision(
+                final[name], name, resource, actor, tuple(related)
+            )
+        return decisions
 
     async def ensure_permission(
         self,
@@ -2423,20 +2633,20 @@ ORDER BY allowed.parent, allowed.child
             return None
         other_table, other_column = target
         db = self.databases[database]
-        label_column = await db.label_column_for_table(other_table)
-        if not label_column:
+        label_sql = await db.label_sql_for_table(other_table)
+        if not label_sql:
             return other_table, None
         labels: dict[Any, Any] = {}
         distinct_values = list({value for value in values if value is not None})
         if not distinct_values:
             return other_table, labels
         sql = """
-            select {other_column}, {label_column}
+            select {other_column}, {label}
             from {other_table}
             where {other_column} in ({placeholders})
         """.format(
             other_column=escape_sqlite(other_column),
-            label_column=escape_sqlite(label_column),
+            label=label_sql,
             other_table=escape_sqlite(other_table),
             placeholders=", ".join(["?"] * len(distinct_values)),
         )
@@ -3070,7 +3280,7 @@ ORDER BY allowed.parent, allowed.child
         )
         add_route(
             ApiExplorerView.as_view(self),
-            r"/-/api$",
+            r"/-/api(\.(?P<format>json))?$",
         )
         add_route(
             JumpView.as_view(self),
@@ -3206,12 +3416,20 @@ ORDER BY allowed.parent, allowed.child
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/alter$",
         )
         add_route(
+            TableExtractView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/extract-columns$",
+        )
+        add_route(
             TableForeignKeySuggestionsView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/foreign-key-suggestions$",
         )
         add_route(
             TableSetColumnTypeView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/set-column-type$",
+        )
+        add_route(
+            TableSetLabelColumnView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/set-label-column$",
         )
         add_route(
             TableCountView.as_view(self),
@@ -3226,8 +3444,16 @@ ORDER BY allowed.parent, allowed.child
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/autocomplete$",
         )
         add_route(
+            TableColumnValuesView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/column-values$",
+        )
+        add_route(
             TableDropView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/drop$",
+        )
+        add_route(
+            M2MRelationshipsView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/m2m$",
         )
         add_route(
             TableSchemaView.as_view(self),
@@ -3240,6 +3466,10 @@ ORDER BY allowed.parent, allowed.child
         add_route(
             RowUpdateView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^/]+?)/(?P<pks>[^/]+?)/-/update$",
+        )
+        add_route(
+            M2MWriteView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^/]+?)/(?P<pks>[^/]+?)/-/m2m/(?P<m2m>[^/]+)$",
         )
         return [
             # Compile any strings to regular expressions
@@ -3431,14 +3661,32 @@ class DatasetteRouter:
         # Each database is asked whether its schema has changed at most
         # once per request - see Database._get_schema_cache()
         schema_checks_token = _schema_checks.set({})
+        recording = _PermissionRequest(self.ds, scope["method"], path)
+        recording_token = _permission_request.set(recording)
         try:
-            return await self.route_path(scope, receive, send, path)
+            return await self.route_path(scope, receive, send, recording)
         finally:
+            _permission_request.reset(recording_token)
             _schema_checks.reset(schema_checks_token)
             _permission_check_cache.reset(cache_token)
+            if recording.debug.complete is None:
+                self._finish_permission_request(recording.debug, complete=False)
 
-    async def route_path(self, scope, receive, send, path):
+    def _finish_permission_request(self, activity, *, complete):
+        activity.complete = complete
+        # Refreshing the debugger should not evict the history being inspected.
+        if activity.checks and not (
+            complete
+            and activity.method == "GET"
+            and activity.status_code == 200
+            and activity.path == self.ds.urls.path("-/permissions")
+        ):
+            self.ds._permission_requests.append(activity)
+
+    async def route_path(self, scope, receive, send, recording):
+        activity = recording.debug
         # Strip off base_url if present before routing
+        path = activity.path
         base_url = self.ds.setting("base_url")
         if base_url != "/" and path.startswith(base_url):
             path = "/" + path[len(base_url) :]
@@ -3453,6 +3701,8 @@ class DatasetteRouter:
         original_send = send
 
         async def send(message):
+            if message["type"] == "http.response.start":
+                activity.status_code = message["status"]
             if message["type"] == "http.response.start" and not (
                 is_static and message["status"] in (200, 304)
             ):
@@ -3484,13 +3734,19 @@ class DatasetteRouter:
                     if part.strip()
                 ]
                 if b"*" not in vary:
-                    for name in (b"Cookie", b"Authorization"):
+                    vary_names = [b"Cookie", b"Authorization"]
+                    if self.ds._cors_config is not None:
+                        # Access-Control-Allow-Origin depends on the Origin
+                        vary_names.append(b"Origin")
+                    for name in vary_names:
                         if name.lower() not in {part.lower() for part in vary}:
                             vary.append(name)
                 headers = [(k, v) for k, v in headers if k.lower() != b"vary"]
                 headers.append((b"vary", b", ".join(vary)))
                 message = dict(message, headers=headers)
             await original_send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body"):
+                self._finish_permission_request(activity, complete=True)
 
         # Populate request_messages if ds_messages cookie is present
         try:
@@ -3532,61 +3788,85 @@ class DatasetteRouter:
         scope_modifications["actor"] = actor or default_actor
         scope = dict(scope, **scope_modifications)
         request.scope = scope
+        # The request actor can differ from the actors checked by the view.
+        if request.actor:
+            activity.actor_id = request.actor.get("id")
+            if request.actor.get("token"):
+                activity.token_actor = request.actor
 
-        if match is None:
-            return await self.handle_404(request, send)
-
-        # Now the route is known, add it to the request span
-        span = request_span(scope)
-        if span is not None:
-            route = match.re.pattern
-            span.set_attribute(HTTP_ROUTE, route)
-            span.update_name(f"{clamp_http_method(request.method)} {route}")
-
-        new_scope = dict(scope, url_route={"kwargs": match.groupdict()})
-        request.scope = new_scope
-        response_started = False
-
-        async def tracking_send(message):
-            nonlocal response_started
-            if message["type"] == "http.response.start":
-                response_started = True
-            await send(message)
-
+        if pm.hook.request_permission_checks.get_hookimpls():
+            recording.hook_actor = request.actor
+            recording.hook_checks = []
         try:
-            response = await view(request, send)
-            if response:
-                self.ds._write_messages_to_response(request, response)
-                await response.asgi_send(tracking_send)
+            if match is None:
+                return await self.handle_404(request, send)
+
+            # Now the route is known, add it to the request span
+            span = request_span(scope)
+            if span is not None:
+                route = match.re.pattern
+                span.set_attribute(HTTP_ROUTE, route)
+                span.update_name(f"{clamp_http_method(request.method)} {route}")
+
+            request.scope = dict(scope, url_route={"kwargs": match.groupdict()})
+            try:
+                response = await view(request, send)
+                if response:
+                    self.ds._write_messages_to_response(request, response)
+                    await response.asgi_send(send)
+            except Exception as exception:
+                # Once a response has started, let the server drop the
+                # connection rather than sending a second response.
+                if activity.status_code is not None:
+                    raise
+                if isinstance(exception, NotFound):
+                    return await self.handle_404(request, send, exception)
+                if isinstance(exception, Forbidden):
+                    for custom_response in pm.hook.forbidden(
+                        datasette=self.ds, request=request, message=exception.args[0]
+                    ):
+                        custom_response = await await_me_maybe(custom_response)
+                        assert (
+                            custom_response
+                        ), "Default forbidden() hook should have been called"
+                        return await custom_response.asgi_send(send)
+                return await self.handle_exception(request, send, exception)
+        finally:
+            checks = recording.hook_checks
+            # Background tasks may still hold the context after the response.
+            recording.hook_checks = None
+            recording.hook_actor = None
+            # Error handlers can send their own responses. A failed stream
+            # can have a status code without ever sending the final chunk.
+            if checks and activity.complete and activity.status_code is not None:
+                await self._notify_permission_checks(
+                    request, checks, activity.status_code
+                )
+
+    async def _notify_permission_checks(self, request, checks, status_code):
+        # The response has already been sent. Log observer failures and
+        # continue awaiting the other observers.
+        try:
+            results = pm.hook.request_permission_checks(
+                datasette=self.ds,
+                request=request,
+                checks=tuple(checks),
+                status_code=status_code,
+            )
+        except Exception:
+            logger.exception("Error in request_permission_checks hook")
             return
-        except Exception as exception:
-            # This IS the top-level error handler - it must catch everything
-            if response_started:
-                # A streaming response failed part way through. It is too
-                # late to send an error page, so re-raise and let the server
-                # drop the connection: the client then sees a failed
-                # response, not a truncated one that looks complete.
-                raise
-            if isinstance(exception, NotFound):
-                return await self.handle_404(request, send, exception)
-            if isinstance(exception, Forbidden):
-                # Try the forbidden() plugin hook
-                for custom_response in pm.hook.forbidden(
-                    datasette=self.ds, request=request, message=exception.args[0]
-                ):
-                    custom_response = await await_me_maybe(custom_response)
-                    assert (
-                        custom_response
-                    ), "Default forbidden() hook should have been called"
-                    return await custom_response.asgi_send(send)
-            return await self.handle_exception(request, send, exception)
+        for result in results:
+            try:
+                await await_me_maybe(result)
+            except Exception:
+                logger.exception("Error in request_permission_checks hook")
 
     async def handle_401(self, request, send, exception):
         # A presented bearer token was recognized by a handler but rejected.
         # Bearer tokens are API credentials, so this is always JSON.
         headers = {"www-authenticate": 'Bearer error="invalid_token"'}
-        if self.ds.cors:
-            add_cors_headers(headers)
+        self.ds.add_cors_headers(request, headers)
         response = Response.error([str(exception)], 401, headers=headers)
         await response.asgi_send(send)
 

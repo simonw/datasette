@@ -2,18 +2,50 @@ import itertools
 from dataclasses import dataclass, field
 from typing import ClassVar
 
+from markupsafe import Markup
+
 from datasette.column_types import SQLiteType
 from datasette.database import QueryInterrupted
 from datasette.extras import Extra, ExtraExample, ExtraRegistry, ExtraScope, Provider
-from datasette.facets import start_suggest_deadline
+from datasette.facets import M2MFacet, start_suggest_deadline
+from datasette.incoming_columns import incoming_cells_for_rows
+from datasette.labels import label_info
+from datasette.m2m import (
+    M2M_PREFIX,
+    M2M_ROW_DEFAULT_SIZE,
+    M2M_TABLE_DEFAULT_SIZE,
+    M2MUnavailable,
+    detected_m2m_relations_for_table,
+    displayed_m2m_relations_for_table,
+    incoming_foreign_key_details,
+    m2m_data_for_rows,
+    m2m_display_available,
+    m2m_failed,
+    m2m_filter_ui,
+    m2m_full_from_request,
+    m2m_size_from_request,
+    m2m_through_for_rows,
+    row_paths_for_rows,
+)
+from datasette.m2m_html import m2m_cells_for_rows
 from datasette.plugins import pm
+from datasette.relationship_columns import (
+    REF_FILTER_PREFIX,
+    ref_filter_ui,
+    relationship_column_choices,
+    table_columns,
+    table_relationships,
+)
 from datasette.resources import DatabaseResource, TableResource
 from datasette.utils import (
     await_me_maybe,
     call_with_supported_arguments,
+    row_has_null_primary_key,
     table_xinfo_hidden,
     to_css_class,
+    untyped_columns,
 )
+from datasette.utils.asgi import BadRequest
 
 
 @dataclass(frozen=True)
@@ -57,6 +89,20 @@ class TableExtraContext:
     scope: ExtraScope = ExtraScope.TABLE
     # {column: other_table} for foreign keys to tables with no label column
     foreign_key_links: dict[str, str] = field(default_factory=dict)
+    # HTML pages precompute these. JSON extras check just what they need.
+    table_action_permissions: dict | None = None
+
+    async def table_action_allowed(self, action):
+        """Check a table permission for display only."""
+        if self.table_action_permissions is not None:
+            return bool(self.table_action_permissions.get(action))
+        return bool(
+            await self.datasette.allowed_check(
+                action=action,
+                resource=TableResource(self.database_name, self.table_name),
+                actor=self.request.actor,
+            )
+        )
 
 
 @dataclass(frozen=True)
@@ -76,6 +122,7 @@ class RowExtraContext:
     extras: set
     extra_registry: ExtraRegistry
     foreign_key_tables: object
+    incoming_foreign_keys: object
     is_view: bool = False
     scope: ExtraScope = ExtraScope.ROW
 
@@ -323,6 +370,65 @@ class HumanDescriptionEnExtra(Extra):
         return human_description_en
 
 
+class HumanDescriptionHtmlExtra(Extra):
+    name = "human_description_html"
+    description = (
+        "``human_description_en`` as HTML for the table page. Filter values "
+        "that are keys of rows in other tables are shown as their labels, in "
+        '``<span class="filter-pill">`` elements. Resolving this also sets '
+        "``filters.value_labels``, the labels for the keys in filters on "
+        "foreign key columns, which the filter form shows."
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+    public = False
+
+    async def resolve(self, context):
+        filters = context.filters
+        if not getattr(context, "is_view", False):
+            filters.value_labels = await filter_value_labels(
+                context.datasette,
+                context.request,
+                context.db,
+                context.table_name,
+                filters,
+            )
+        description = filters.human_description_html(
+            extra=context.extra_human_descriptions
+        )
+        if context.sort or context.sort_desc:
+            sorted_by = Markup("sorted by {}{}").format(
+                (context.sort or context.sort_desc),
+                " descending" if context.sort_desc else "",
+            )
+            description = Markup(" ").join(b for b in [description, sorted_by] if b)
+        return description
+
+
+async def filter_value_labels(datasette, request, db, table, filters):
+    """
+    ``{column: {str(key): label}}`` for the filters on foreign key columns
+    whose values are keys: =, !=, in and not in
+    """
+    foreign_key_columns = {
+        fk["column"] for fk in await db.foreign_keys_for_table(table)
+    }
+    value_labels = {}
+    for column, lookup, value in filters.selections():
+        if column not in foreign_key_columns or lookup not in filters.label_lookups:
+            continue
+        try:
+            keys = filters.label_values(lookup, value)
+        except BadRequest:
+            continue
+        expanded = await datasette.expand_foreign_keys(
+            request.actor, db.name, table, column, keys
+        )
+        value_labels.setdefault(column, {}).update(
+            {str(key): str(label) for (_, key), label in expanded.items()}
+        )
+    return value_labels
+
+
 class ColumnsExtra(Extra):
     description = "List of column names returned by this table, row or query."
     example = ExtraExample("/fixtures/facetable.json?_extra=columns")
@@ -365,6 +471,33 @@ class PrimaryKeysExtra(Extra):
 
     async def resolve(self, context):
         return context.pks
+
+
+class RowPathsExtra(Extra):
+    description = (
+        "The path of each row in ``rows``, in the same order: the part of "
+        "its row page URL after the table, such as ``3`` for "
+        "``/fixtures/facetable/3``. A path is the row's primary key values, "
+        "tilde-encoded and joined with commas, or its ``rowid`` for a table "
+        "with no primary key, and ``null`` for a row with a ``null`` primary "
+        "key, which has no row page. The whole extra is ``null`` for views."
+    )
+    example = ExtraExample("/fixtures/compound_primary_key.json?_extra=row_paths")
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+
+    async def resolve(self, context):
+        if context.is_view:
+            return None
+        typed_pks = untyped_columns(
+            await context.db.table_column_details(context.table_name)
+        )
+        return [
+            None if row_has_null_primary_key(row, context.pks) else row_path
+            for row, row_path in zip(
+                context.rows,
+                row_paths_for_rows(context.rows, context.pks, typed_pks),
+            )
+        ]
 
 
 def column_detail_as_json(column):
@@ -437,21 +570,6 @@ class ActionsExtra(Extra):
             else:
                 kwargs["table"] = context.table_name
                 method = pm.hook.table_actions
-                # Resolve the registered table-level actions for this table
-                # and the database-level actions for its database in two
-                # batched queries, seeding the request permission cache so
-                # that allowed() calls made inside the plugin hooks below
-                # are served from the cache
-                datasette = context.datasette
-                await precompute_table_action_permissions(
-                    datasette,
-                    context.request.actor,
-                    context.database_name,
-                    context.table_name,
-                )
-                await precompute_database_action_permissions(
-                    datasette, context.request.actor, context.database_name
-                )
             for hook in method(**kwargs):
                 extra_links = await await_me_maybe(hook)
                 if extra_links:
@@ -464,7 +582,7 @@ class ActionsExtra(Extra):
 async def precompute_table_action_permissions(
     datasette, actor, database_name, table_name
 ):
-    await datasette.allowed_many(
+    return await datasette.allowed_check_many(
         actions=[
             name
             for name, action in datasette.actions.items()
@@ -476,7 +594,7 @@ async def precompute_table_action_permissions(
 
 
 async def precompute_database_action_permissions(datasette, actor, database_name):
-    await datasette.allowed_many(
+    return await datasette.allowed_check_many(
         actions=[
             name
             for name, action in datasette.actions.items()
@@ -578,6 +696,7 @@ class DisplayColumnsAndRowsProvider(Provider):
             sortable_columns=context.sortable_columns,
             request=context.request,
             foreign_key_links=context.foreign_key_links,
+            row_action_permissions=context.table_action_permissions,
         )
         return {
             "columns": display_columns,
@@ -834,13 +953,7 @@ class SetColumnTypeUiExtra(Extra):
         if context.is_view:
             return None
 
-        if not await context.datasette.allowed(
-            action="set-column-type",
-            resource=TableResource(
-                database=context.database_name, table=context.table_name
-            ),
-            actor=context.request.actor,
-        ):
+        if not await context.table_action_allowed("set-column-type"):
             return None
 
         column_details = await context.datasette._get_resource_column_details(
@@ -872,6 +985,67 @@ class SetColumnTypeUiExtra(Extra):
         return {
             "path": f"{context.datasette.urls.table(context.database_name, context.table_name)}/-/set-column-type",
             "columns": columns,
+        }
+
+
+class SetLabelColumnUiExtra(Extra):
+    description = "Information needed to build an interface for setting the table's :ref:`label column <table_configuration_label_column>`, or ``None`` if unavailable."
+    docs_note = (
+        "``null`` unless the current actor is allowed to use the :ref:`set "
+        "label column API <TableSetLabelColumnView>` for this table."
+    )
+    example = ExtraExample(
+        value={
+            "path": "/fixtures/facetable/-/set-label-column",
+            "saved": None,
+            "configured": None,
+            "detected": "state",
+            "default": {
+                "label_column": "state",
+                "label_template": None,
+                "source": "detected",
+            },
+            "current": {
+                "label_column": "state",
+                "label_template": None,
+                "source": "detected",
+            },
+            "columns": ["pk", "created", "planet_int", "on_earth", "state"],
+        },
+        note=(
+            "Shape abbreviated to five columns, as seen by an actor with "
+            "``set-label-column`` permission. ``saved`` is the label column "
+            "or template saved with the API, ``configured`` is the "
+            "``label_column`` table configuration, ``detected`` is the label "
+            "column Datasette detects. ``default`` is the label the table "
+            "uses without a saved one, from its configuration if that can be "
+            "used, otherwise the detected label column. ``current`` is the "
+            "label in use."
+        ),
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+
+    async def resolve(self, context):
+        if context.is_view:
+            return None
+        datasette = context.datasette
+        if not await context.table_action_allowed("set-label-column"):
+            return None
+        db = datasette.get_database(context.database_name)
+        table = context.table_name
+        configured = (await datasette.table_config(db.name, table)).get("label_column")
+        return {
+            "path": f"{datasette.urls.table(db.name, table)}/-/set-label-column",
+            "saved": await datasette.get_label_column(db.name, table),
+            "configured": configured or None,
+            "detected": await db.detected_label_column(table),
+            "default": label_info(await db.table_label(table, ignore_saved=True)),
+            "current": label_info(await db.table_label(table)),
+            "columns": [
+                column.name
+                for column in await db.table_column_details(table)
+                if not column.hidden
+            ],
         }
 
 
@@ -1004,6 +1178,17 @@ class FormHiddenArgsExtra(Extra):
     async def resolve(self, context):
         form_hidden_args = []
         for key in context.request.args:
+            # ?_m2m. filters are rows in the filter form, see m2m_filters,
+            # unless relationships are not shown: then they are kept as they
+            # are
+            if key.startswith(M2M_PREFIX):
+                if not m2m_display_available():
+                    for value in context.request.args.getlist(key):
+                        form_hidden_args.append((key, value))
+                continue
+            # As are ?_ref. filters
+            if key.startswith(REF_FILTER_PREFIX):
+                continue
             if (
                 key.startswith("_")
                 and key not in ("_sort", "_sort_desc", "_search", "_next")
@@ -1022,6 +1207,59 @@ class FiltersExtra(Extra):
 
     async def resolve(self, context):
         return context.filters
+
+
+class M2MFiltersExtra(Extra):
+    name = "m2m_filters"
+    description = (
+        "Many-to-many relationships for the HTML filter form: ``relations`` "
+        "lists the relationships that can be chosen in its column select, "
+        "each with ``name``, ``value`` (``_m2m.NAME``), ``label``, "
+        "``junction``, ``table`` and ``autocomplete_url`` keys, ``rows`` has "
+        "one ``relation``, ``lookup``, ``value`` and ``label`` for each "
+        "``?_m2m.`` filter in the URL, and ``lookups`` lists the "
+        "``(lookup, display)`` operators. ``incoming`` lists the tables "
+        "with a foreign key to this one that can be chosen too, each with "
+        "``value`` (``_ref.TABLE.COLUMN``), ``label``, ``table`` and "
+        "``column``, ``incoming_rows`` has one ``relation`` and ``value`` "
+        "for each ``?_ref.`` filter in the URL and ``incoming_lookups`` "
+        "lists their operators."
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+    public = False
+
+    async def resolve(self, context):
+        # Without SQLite's JSON functions relationships are not shown, so
+        # the form has no "Related tables" group: form_hidden_args keeps any
+        # ?_m2m. filters in the URL
+        if getattr(context, "is_view", False) or not m2m_display_available():
+            return {"relations": [], "rows": [], "lookups": []}
+        try:
+            data = await m2m_filter_ui(
+                context.datasette,
+                context.request,
+                context.database_name,
+                context.table_name,
+            )
+            data.update(
+                await ref_filter_ui(
+                    context.datasette,
+                    context.request,
+                    context.datasette.get_database(context.database_name),
+                    context.table_name,
+                )
+            )
+            return data
+        except BadRequest:
+            raise
+        except Exception as e:  # noqa: BLE001
+            # The page renders without the "Related tables" group
+            return {
+                "relations": [],
+                "rows": [],
+                "lookups": [],
+                "error": m2m_failed(e),
+            }
 
 
 class CustomTableTemplatesExtra(Extra):
@@ -1063,7 +1301,14 @@ class SortedFacetResultsExtra(Extra):
                 if isinstance(fc, str):
                     metadata_facet_names.append(fc)
                 elif isinstance(fc, dict):
-                    metadata_facet_names.append(next(iter(fc.values())))
+                    facet_type, value = next(iter(fc.items()))
+                    if facet_type == "m2m" and isinstance(value, dict):
+                        # {"m2m": {"table": ..., "column": ...}}
+                        try:
+                            value = M2MFacet._config_name(value)
+                        except BadRequest:
+                            continue
+                    metadata_facet_names.append(value)
             metadata_order = {name: i for i, name in enumerate(metadata_facet_names)}
             metadata_facets = []
             request_facets = []
@@ -1175,7 +1420,7 @@ class PrivateExtra(Extra):
 
 
 class ExpandableColumnsExtra(Extra):
-    description = "List of foreign key columns that can be expanded with labels. Each item is a ``(foreign_key, label_column)`` pair where ``foreign_key`` is the SQLite foreign key dictionary and ``label_column`` is the label column in the referenced table, or ``None``."
+    description = "List of foreign key columns that can be expanded with labels. Each item is a ``(foreign_key, label_column)`` pair where ``foreign_key`` is the SQLite foreign key dictionary and ``label_column`` is the label column in the referenced table, its label template if the label combines several columns, or ``None``."
     docs_note = "See :ref:`expand_foreign_keys` for how to expand these labels."
     example = ExtraExample(
         "/fixtures/facetable.json?_extra=expandable_columns",
@@ -1191,8 +1436,8 @@ class ExpandableColumnsExtra(Extra):
         expandables = []
         db = context.datasette.databases[context.database_name]
         for fk in await db.foreign_keys_for_table(context.table_name):
-            label_column = await db.label_column_for_table(fk["other_table"])
-            expandables.append((fk, label_column))
+            label = await db.table_label(fk["other_table"])
+            expandables.append((fk, label.spec if label else None))
         return expandables
 
 
@@ -1209,7 +1454,7 @@ class ExpandedColumnsExtra(Extra):
 
 
 class ForeignKeyTablesExtra(Extra):
-    description = "List of tables that link to this row using foreign keys. Each item includes the foreign key fields plus ``count`` for matching rows and ``link`` for the filtered table URL."
+    description = "List of tables that link to this row using foreign keys. Each item includes the foreign key fields plus ``count`` for matching rows, ``count_capped`` and ``link`` for the filtered table URL. Each ``count`` stops at 10,000, with ``count_capped`` set to ``true`` if there are more. The counts are subject to the :ref:`setting_facet_time_limit_ms` time limit: if that is exceeded every ``count`` is ``null``."
     example = ExtraExample(
         "/fixtures/simple_primary_key/1.json?_extra=foreign_key_tables",
         note=(
@@ -1227,6 +1472,391 @@ class ForeignKeyTablesExtra(Extra):
             context.pk_values,
             actor=context.request.actor,
         )
+
+
+class ForeignKeyDetailsExtra(Extra):
+    description = (
+        "Details of each foreign key that references this row, one item for "
+        "each item in ``foreign_key_tables`` and in the same order, without "
+        "the counts. Each item has the foreign key fields, the "
+        "``reference`` name to pass to the row delete API's "
+        "``clear_references``, such as ``reviews.user_id``, which is not "
+        "tilde-encoded and is matched as a whole string, so pass it back "
+        "exactly as given, the foreign "
+        "key's ``on_delete`` action from the schema (``NO ACTION`` unless "
+        "one is declared), ``can_clear`` and ``cannot_clear_reason``: "
+        "``not nullable``, ``part of primary key``, ``permission`` (no "
+        "``update-row`` on that table) or ``immutable``, or ``null`` if it "
+        "can be cleared. ``junction`` is ``true`` if the other table is the "
+        "junction table of a many-to-many relationship of this table, through "
+        "that foreign key, whose links the row delete API's ``delete_m2m`` "
+        "can delete: a junction table whose links can be edited, or a "
+        "relationship listed in the ``m2m`` configuration. This does not depend on whether the ``m2m`` "
+        "configuration shows the relationship, or on SQLite's JSON functions. "
+        "Those items also have the relationship name for ``delete_m2m`` as "
+        "``m2m``, the related table as ``m2m_table``, the junction table's "
+        "foreign key to it as ``m2m_column``, ``junction_kind`` and "
+        "``can_remove``, whether the actor can delete the junction table's "
+        "rows. For other items ``junction`` is ``false`` and those keys are "
+        "``null``. ``junction_unknown`` is ``true`` for every item if "
+        "working out which tables are junction tables failed, in which case "
+        "the error is logged and every ``junction`` is ``false``, even for a "
+        "junction table, and ``false`` otherwise. Used by the row delete dialog, with ``foreign_key_tables``, "
+        "to say what refers to the row."
+    )
+    example = ExtraExample(
+        "/fixtures/simple_primary_key/1.json?_extra=foreign_key_details",
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.ROW}
+
+    async def resolve(self, context):
+        # Schema and permission checks only: no queries against the tables
+        foreign_keys = await context.incoming_foreign_keys(
+            context.database_name,
+            context.table_name,
+            context.pk_values,
+            actor=context.request.actor,
+        )
+        if not foreign_keys:
+            return []
+        details, _ = await reference_clear_details(
+            context.datasette, context.db, context.table_name, context.request.actor
+        )
+        junctions = await reference_junction_details(
+            context.datasette, context.request, context.db, context.table_name
+        )
+        junction_unknown = junctions is None
+        return [
+            {
+                **fk,
+                **details.get((fk["other_table"], fk["other_column"]), {}),
+                **(junctions or {}).get(
+                    (fk["other_table"], fk["other_column"]), NOT_A_JUNCTION
+                ),
+                "junction_unknown": junction_unknown,
+            }
+            for fk in foreign_keys
+        ]
+
+
+NOT_A_JUNCTION = {
+    "junction": False,
+    "m2m": None,
+    "m2m_table": None,
+    "m2m_column": None,
+    "junction_kind": None,
+    "can_remove": None,
+}
+
+
+async def reference_junction_details(datasette, request, db, table):
+    """
+    For each junction table foreign key that references ``table``, keyed by
+    ``(junction, near_column)``: the many-to-many relationship whose links
+    ``delete_m2m`` can delete with a row of ``table``. These are the
+    relationships that are shown for the table, plus those that are
+    detected but hidden by its ``m2m`` configuration, as long as links can
+    be removed through them (configured, or a junction table whose links can be
+    edited). The
+    schema is enough to find them: SQLite's JSON functions are not needed.
+    Returns None, having logged the error, if they could not be worked out.
+    """
+    try:
+        relations = list(
+            await displayed_m2m_relations_for_table(datasette, request, db.name, table)
+        )
+        relations += await detected_m2m_relations_for_table(
+            datasette, request, db.name, table
+        )
+    except Exception as e:  # noqa: BLE001
+        # Logged; the references are then listed without junction details,
+        # with junction_unknown set
+        m2m_failed(e, "find the junction tables that reference " + table)
+        return None
+    junctions = {}
+    for displayed in relations:
+        if not displayed.editable:
+            continue
+        relation = displayed.relation
+        key = (relation.junction, relation.near_column)
+        if key in junctions:
+            # Already found, with its displayed (possibly configured) details
+            continue
+        junctions[key] = {
+            "junction": True,
+            "m2m": displayed.name,
+            "m2m_table": relation.other_table,
+            "m2m_column": relation.far_column,
+            "junction_kind": displayed.junction_kind,
+            "can_remove": displayed.can_remove,
+        }
+    return junctions
+
+
+# Why a referencing column cannot be set to null, for clear_references
+CANNOT_CLEAR_PRIMARY_KEY = "part of primary key"
+CANNOT_CLEAR_NOT_NULL = "not nullable"
+CANNOT_CLEAR_PERMISSION = "permission"
+CANNOT_CLEAR_IMMUTABLE = "immutable"
+
+
+async def reference_clear_details(datasette, db, table, actor):
+    """
+    For each single-column foreign key that references ``table``, keyed by
+    ``(other_table, other_column)``: its ``reference`` name ("reviews.user_id",
+    as the row delete API's ``clear_references`` takes it), the referenced
+    ``column`` of ``table``, its ``on_delete`` action, and whether ``actor`` could clear
+    it, setting it to null, when the row is deleted: ``can_clear``, with
+    ``cannot_clear_reason`` saying why not.
+
+    Also return the per-table update decisions so the delete API can mark
+    just the requested reference changes as used.
+    """
+    fk_details = await incoming_foreign_key_details(db, table)
+    can_update = {}
+    details = {}
+    for (other_table, other_column), fk in fk_details.items():
+        reason = None
+        if fk["primary_key"]:
+            reason = CANNOT_CLEAR_PRIMARY_KEY
+        elif fk["notnull"]:
+            reason = CANNOT_CLEAR_NOT_NULL
+        elif not db.is_mutable:
+            reason = CANNOT_CLEAR_IMMUTABLE
+        else:
+            if other_table not in can_update:
+                can_update[other_table] = await datasette.allowed_check(
+                    action="update-row",
+                    resource=TableResource(database=db.name, table=other_table),
+                    actor=actor,
+                )
+            if not can_update[other_table]:
+                reason = CANNOT_CLEAR_PERMISSION
+        details[(other_table, other_column)] = {
+            "reference": f"{other_table}.{other_column}",
+            "column": fk["column"],
+            "on_delete": fk["on_delete"],
+            "can_clear": reason is None,
+            "cannot_clear_reason": reason,
+        }
+    return details, can_update
+
+
+class M2MExtra(Extra):
+    name = "m2m"
+    description = (
+        "Many-to-many relationships for the rows on this page, through "
+        "junction tables. Maps each relationship name to a description of "
+        "it, such as its ``junction`` table, related ``table``, "
+        "``extra_columns`` and the actor's ``can_add`` and "
+        "``can_remove`` permissions, plus ``rows`` mapping each row path to its "
+        "``total`` and up to ``?_m2m_size=`` related ``items``. Each item has "
+        "``links``, one for each junction table row, with its ``path``, "
+        "``url`` and the values of its extra columns as ``through``, text "
+        "cut to 100 characters unless ``?_m2m_truncate=0``. See the "
+        "many-to-many relationships section below."
+    )
+    example = ExtraExample(
+        "/fixtures/roadside_attractions.json?_extra=m2m&_size=1",
+    )
+    examples: ClassVar[dict[ExtraScope, ExtraExample | list[ExtraExample]]] = {
+        ExtraScope.ROW: ExtraExample(
+            "/fixtures/roadside_attractions/4.json?_extra=m2m"
+        ),
+    }
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE, ExtraScope.ROW}
+    expensive = True
+
+    async def resolve(self, context):
+        if getattr(context, "is_view", False):
+            return {}
+        default_size = (
+            M2M_ROW_DEFAULT_SIZE
+            if context.scope == ExtraScope.ROW
+            else M2M_TABLE_DEFAULT_SIZE
+        )
+        size = m2m_size_from_request(context.request, default_size)
+        full = m2m_full_from_request(context.request)
+        try:
+            # ?_col= and ?_nocol= choose the table page's columns
+            relationships = selected = None
+            if context.scope == ExtraScope.TABLE:
+                relationships = await table_relationships(
+                    context.datasette,
+                    context.request,
+                    context.db,
+                    context.table_name,
+                )
+                selected = await relationships.chosen_m2m()
+                if selected == []:
+                    return {}
+            data = await m2m_data_for_rows(
+                context.datasette,
+                context.request,
+                context.db,
+                context.table_name,
+                context.rows,
+                context.pks,
+                size,
+                displayed_relations=selected,
+                full=full,
+            )
+            return data
+        except BadRequest:
+            raise
+        except Exception as e:  # noqa: BLE001
+            # The page renders with no relationship columns, see m2m_error
+            return M2MUnavailable(m2m_failed(e))
+
+
+class M2MThroughExtra(Extra):
+    name = "m2m_through"
+    description = (
+        "When the table is filtered by exactly one ``?_m2m.J=value`` filter, "
+        "the junction table rows that link each row to that value, with the "
+        "values of the junction table's extra columns, such as a ``role``. "
+        "``relationship`` is the name of the relationship, ``J``, and "
+        "``rows`` maps the path of each row on the page to its ``links``, "
+        "using the same row paths as the ``m2m`` extra. ``links`` is a list "
+        "with one entry for each junction table row, with its ``path``, "
+        "``url`` and extra column values as ``through``. A junction table "
+        "that can link the same pair of rows more than once lists up to 10 "
+        "of them, with ``links_truncated`` set to ``true`` if there are more. "
+        "This extra is ``null`` without exactly one ``?_m2m.J=value`` filter, "
+        "or if the junction table has no extra columns. If reading the links "
+        "runs out of the ``relationship_time_limit_ms`` that the request's "
+        "relationships share, or fails, or SQLite lacks its JSON functions, "
+        "it is ``{}`` and the response has an "
+        "``m2m_through_error`` message."
+    )
+    example = ExtraExample(
+        value={
+            "relationship": "movie_actors",
+            "rows": {
+                "177": {
+                    "links": [
+                        {
+                            "path": "1,177",
+                            "url": "/m2m/movie_actors/1,177",
+                            "through": {"role": "Narrator"},
+                        }
+                    ],
+                    "links_truncated": False,
+                }
+            },
+        },
+        note=(
+            "Shape abbreviated from "
+            "/m2m/people.json?_m2m.movie_actors=1&_extra=m2m_through."
+        ),
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+    expensive = True
+
+    async def resolve(self, context):
+        if context.is_view:
+            return None
+        return await m2m_through_for_rows(
+            context.datasette,
+            context.request,
+            context.db,
+            context.table_name,
+            context.rows,
+            context.pks,
+        )
+
+
+class TableColumnsExtra(Extra):
+    name = "table_columns"
+    description = (
+        "Every column of the HTML table, in order: the table's own columns, "
+        "its many-to-many relationships and the tables with an indexed foreign "
+        "key that points at it, mixed in the order ``?_col=`` gives. Each "
+        "column has a ``kind`` - ``col``, ``m2m`` or ``ref`` - its ``?_col=`` "
+        "``value``, a ``label`` and ``via``, such as ``people`` and ``via "
+        "movie_actors``, and its ``header``: the display column, or the "
+        "relationship. Each display row gets a matching ``table_cells`` list "
+        "of ``kind`` and ``cell``."
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+    # Contains markupsafe values - not JSON serializable
+    public = False
+
+    async def resolve(self, context, m2m, display_columns_and_rows):
+        display_rows = display_columns_and_rows["rows"]
+        m2m_headers, m2m_cells = m2m_cells_for_rows(
+            m2m,
+            display_rows,
+            str(
+                context.datasette.urls.table(context.database_name, context.table_name)
+            ),
+        )
+        incoming_headers, incoming_cells = [], [[] for _ in display_rows]
+        if not context.is_view:
+            incoming_headers, incoming_cells = await _or_on_failure(
+                incoming_cells_for_rows(
+                    context.datasette,
+                    context.request,
+                    context.db,
+                    context.table_name,
+                    context.rows,
+                ),
+                (incoming_headers, incoming_cells),
+                "find the tables that point at this one",
+            )
+        columns = table_columns(
+            context.request,
+            display_columns_and_rows["columns"],
+            display_rows,
+            m2m_headers,
+            m2m_cells,
+            incoming_headers,
+            incoming_cells,
+        )
+        return columns
+
+
+class RelationshipColumnChoicesExtra(Extra):
+    name = "relationship_column_choices"
+    description = (
+        'For the "Choose columns" dialog: ``choices``, every relationship '
+        "column that can be shown with ``?_col=``, the shown ones first, "
+        "each with its ``value``, ``label``, ``via`` and whether it is "
+        "``checked``, and ``default``, the values of the columns shown "
+        "without ``?_col=``."
+    )
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+    public = False
+
+    async def resolve(self, context, table_columns):
+        if context.is_view:
+            return None
+        return await _or_on_failure(
+            relationship_column_choices(
+                context.datasette,
+                context.request,
+                context.db,
+                context.table_name,
+                table_columns,
+            ),
+            None,
+            "list the relationship columns",
+        )
+
+
+async def _or_on_failure(awaitable, default, what):
+    """
+    The result of ``awaitable``, or ``default`` if it fails, which is logged
+    with ``m2m_failed()``: the page renders without what it was for, as it
+    does without the m2m columns. ``BadRequest`` is raised again.
+    """
+    try:
+        return await awaitable
+    except BadRequest:
+        raise
+    except Exception as e:  # noqa: BLE001
+        m2m_failed(e, what)
+        return default
 
 
 class ExtrasExtra(Extra):
@@ -1295,6 +1925,7 @@ TABLE_EXTRA_BUNDLES = {
         "count",
         "count_sql",
         "human_description_en",
+        "human_description_html",
         "metadata",
         "query",
         "columns",
@@ -1317,6 +1948,10 @@ TABLE_EXTRA_BUNDLES = {
         "expandable_columns",
         "form_hidden_args",
         "set_column_type_ui",
+        "set_label_column_ui",
+        "table_columns",
+        "relationship_column_choices",
+        "m2m_filters",
     ]
 }
 
@@ -1333,6 +1968,7 @@ TABLE_EXTRA_CLASSES = [
     ColumnsExtra,
     AllColumnsExtra,
     PrimaryKeysExtra,
+    RowPathsExtra,
     ColumnDetailsExtra,
     DisplayColumnsAndRowsProvider,
     DisplayColumnsExtra,
@@ -1343,6 +1979,7 @@ TABLE_EXTRA_CLASSES = [
     QueryExtra,
     ColumnTypesExtra,
     SetColumnTypeUiExtra,
+    SetLabelColumnUiExtra,
     MetadataExtra,
     ExtrasExtra,
     DatabaseExtra,
@@ -1360,21 +1997,42 @@ TABLE_EXTRA_CLASSES = [
     ExpandableColumnsExtra,
     ExpandedColumnsExtra,
     ForeignKeyTablesExtra,
+    ForeignKeyDetailsExtra,
     FormHiddenArgsExtra,
+    HumanDescriptionHtmlExtra,
+    M2MExtra,
+    M2MThroughExtra,
+    TableColumnsExtra,
+    RelationshipColumnChoicesExtra,
+    M2MFiltersExtra,
 ]
 
 
 table_extra_registry = ExtraRegistry(TABLE_EXTRA_CLASSES)
 
 
+def _with_m2m_error(resolved):
+    # A failed m2m extra is {}, with the reason as a top-level m2m_error,
+    # and the same for m2m_through as m2m_through_error
+    for name in ("m2m", "m2m_through"):
+        error = getattr(resolved.get(name), "error", None)
+        if error:
+            resolved[f"{name}_error"] = error
+    return resolved
+
+
 async def resolve_table_extras(extras, context, include_internal=False):
-    return await table_extra_registry.resolve(
-        extras, context, ExtraScope.TABLE, include_internal=include_internal
+    return _with_m2m_error(
+        await table_extra_registry.resolve(
+            extras, context, ExtraScope.TABLE, include_internal=include_internal
+        )
     )
 
 
 async def resolve_row_extras(extras, context):
-    return await table_extra_registry.resolve(extras, context, ExtraScope.ROW)
+    return _with_m2m_error(
+        await table_extra_registry.resolve(extras, context, ExtraScope.ROW)
+    )
 
 
 async def resolve_query_extras(extras, context):

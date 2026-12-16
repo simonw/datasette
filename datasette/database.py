@@ -3,6 +3,7 @@ import atexit
 import contextvars
 import hashlib
 import inspect
+import logging
 import os
 import queue
 import sys
@@ -19,6 +20,7 @@ import sqlite_utils
 from opentelemetry import context as otel_context_api
 from opentelemetry.trace import Status, StatusCode
 
+from .labels import LabelTemplateError, TableLabel, resolve_label
 from .permissions import _SQLITE_IDENTIFIER_CASE
 from .rows import (
     Column,
@@ -76,6 +78,8 @@ from .utils.sqlite import (
     sqlite_derived_table_dependencies,
     sqlite_hidden_table_names,
 )
+
+logger = logging.getLogger(__name__)
 
 _SPATIALITE_KNN_MODULES = {"virtualknn", "virtualknn2"}
 
@@ -148,6 +152,12 @@ class Database:
         # _get_schema_cache() for how this is kept from going stale.
         self._schema_cache = {}
         self._schema_cache_version = None
+        # {key: (cache, task)} for schema lookups that are running, so that
+        # callers asking for the same one at the same time share it
+        self._schema_lookups_running = {}
+        # (table, label_column) pairs already warned about, see
+        # _configured_label_column()
+        self._warned_label_columns = set()
         # Incremented after every write made through this object, since
         # any of them may have changed the schema
         self._write_generation = 0
@@ -1055,6 +1065,11 @@ class Database:
 
         Callers must not hand the result to code that might modify it,
         since the same object is returned every time.
+
+        Callers that ask for the same ``key`` while it is being worked out,
+        such as two extras of one page, wait for that one call of ``fn``
+        rather than making their own. If it fails, each of them gets the
+        exception, and nothing is cached.
         """
         cache = await self._get_schema_cache()
         if cache is None:
@@ -1063,6 +1078,31 @@ class Database:
             return cache[key]
         except KeyError:
             pass
+        running = self._schema_lookups_running.get(key)
+        if (
+            running is None
+            or running[0] is not cache
+            or running[1].get_loop() is not asyncio.get_running_loop()
+        ):
+            task = asyncio.ensure_future(self._run_schema_lookup(cache, key, fn, table))
+            running = (cache, task)
+            self._schema_lookups_running[key] = running
+
+            def finished(task, key=key, running=running):
+                if self._schema_lookups_running.get(key) is running:
+                    del self._schema_lookups_running[key]
+                if not task.cancelled():
+                    # Retrieved, so that a failure no caller is still
+                    # waiting for is not reported as never retrieved
+                    task.exception()
+
+            task.add_done_callback(finished)
+        # Shielded, so that one caller being cancelled does not cancel the
+        # lookup for the others
+        return await asyncio.shield(running[1])
+
+    async def _run_schema_lookup(self, cache, key, fn, table):
+        "See _cached_schema_lookup(): ``fn``'s result, stored in ``cache``"
         # If the schema changes while this is running then self._schema_cache
         # is replaced, and this result is stored in the discarded dictionary
         result = await self.execute_fn(fn)
@@ -1114,12 +1154,57 @@ class Database:
 
         return await self._cached_schema_lookup(("fts_table", table), _fts_table, table)
 
-    async def label_column_for_table(self, table):
-        explicit_label_column = (await self.ds.table_config(self.name, table)).get(
-            "label_column"
+    async def table_label(self, table, ignore_saved=False) -> TableLabel | None:
+        """
+        How the rows of ``table`` are labelled, as a ``TableLabel``, or None
+        if they have no label. That is the first of:
+
+        - a label saved with the set label column API, see
+          ``Datasette.set_label_column()``
+        - the ``label_column`` table configuration
+        - the label column that ``detected_label_column()`` finds
+
+        A saved or configured label that names a column the table does not
+        have is ignored, with a warning in the log. ``ignore_saved`` skips the
+        saved label, for the label the table uses without one.
+        """
+        saved = (
+            None if ignore_saved else await self.ds.get_label_column(self.name, table)
         )
-        if explicit_label_column:
-            return explicit_label_column
+        if saved is not None:
+            label = await self._label_from_spec(table, saved, "saved")
+            if label:
+                return label
+        configured = (await self.ds.table_config(self.name, table)).get("label_column")
+        if configured:
+            label = await self._label_from_spec(table, configured, "configured")
+            if label:
+                return label
+        column = await self.detected_label_column(table)
+        if column:
+            return TableLabel.for_column(column, "detected")
+        return None
+
+    async def label_column_for_table(self, table):
+        """
+        The table's label column, or None if it has none or its label is a
+        template that combines several columns, see ``table_label()``
+        """
+        label = await self.table_label(table)
+        return label.column if label else None
+
+    async def label_sql_for_table(self, table, alias=None):
+        """
+        A SQL expression for the label of each row of ``table``, or None if
+        it has no label, see ``TableLabel.sql()``. Use it as it is in a
+        ``select``, without quoting it like a column name. ``alias`` is the
+        table alias to qualify its columns with.
+        """
+        label = await self.table_label(table)
+        return label.sql(alias) if label else None
+
+    async def detected_label_column(self, table):
+        "The label column Datasette detects for ``table``, or None"
 
         def column_details(conn):
             # Returns {column_name: (type, is_unique)}
@@ -1139,30 +1224,64 @@ class Database:
         column_details = await self._cached_schema_lookup(
             ("label_column_details", table), column_details, table
         )
-        # Is there just one unique column that's text?
-        unique_text_columns = [
-            name
-            for name, (type_, is_unique) in column_details.items()
-            if is_unique and type_ is str
-        ]
-        if len(unique_text_columns) == 1:
-            return unique_text_columns[0]
-
         column_names = list(column_details.keys())
+        pks = await self.primary_keys(table)
+        # A single column primary key. Its value is already shown as the key,
+        # so it is only used as the label if nothing else will do.
+        pk = pks[0] if len(pks) == 1 else None
         # Is there a name or title column?
         name_or_title = [c for c in column_names if c.lower() in ("name", "title")]
         if name_or_title:
             return name_or_title[0]
-        # If a table has two columns, one of which is ID, then label_column is the other one
-        if (
-            column_names
-            and len(column_names) == 2
-            and ("id" in column_names or "pk" in column_names)
-            and set(column_names) != {"id", "pk"}
-        ):
-            return next(c for c in column_names if c not in ("id", "pk"))
+        # Is there just one unique text column, other than the primary key?
+        unique_text_columns = [
+            name
+            for name, (type_, is_unique) in column_details.items()
+            if is_unique and type_ is str and name != pk
+        ]
+        if len(unique_text_columns) == 1:
+            return unique_text_columns[0]
+        # If a table has two columns, one of which is the primary key (or, for
+        # a rowid table, is called id or pk), then the label is the other one
+        if len(column_names) == 2:
+            key_columns = [
+                c for c in column_names if c == pk or c.lower() in ("id", "pk")
+            ]
+            if len(key_columns) == 1:
+                return next(c for c in column_names if c != key_columns[0])
+        # A text primary key is better than no label at all
+        if pk in column_details and column_details[pk][0] is str:
+            return pk
         # Couldn't find a label:
         return None
+
+    async def _label_from_spec(self, table, spec, source):
+        """
+        The ``TableLabel`` for a ``label_column`` value, or None if it cannot
+        be used for this table
+        """
+        names = (await self.table_column_details(table)).names
+        if not names:
+            # No such table
+            return None
+        try:
+            return resolve_label(spec, names, source)
+        except LabelTemplateError as ex:
+            key = (table, repr(spec))
+            if key not in self._warned_label_columns:
+                # Only once, since this is called for every page that shows
+                # the table's labels
+                self._warned_label_columns.add(key)
+                logger.warning(
+                    "%s label_column %r for table %r in database %r is being "
+                    "ignored: %s",
+                    source,
+                    spec,
+                    table,
+                    self.name,
+                    ex,
+                )
+            return None
 
     async def foreign_keys_for_table(self, table):
         def _foreign_keys_for_table(conn):

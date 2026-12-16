@@ -104,10 +104,9 @@ based on the file contents and takes the ``base_url`` setting into account.
 When the hash in the URL matches the current file contents, Datasette will serve
 the static asset with a far-future immutable ``Cache-Control`` header.
 
-When Datasette is run using ``--reload``, the file contents are hashed every time
-the template is rendered, so edits to static files will update their URLs
-without restarting Datasette. Without ``--reload``, the hash is cached for the
-lifetime of the Datasette process.
+Datasette caches the hash of each file and calculates it again when the file's
+modification time, size or inode changes, so edits to static files update their
+URLs without restarting Datasette.
 
 For Datasette's bundled static assets, pass the path to the asset:
 
@@ -347,6 +346,25 @@ Here is an example of a custom ``_table.html`` template:
             <p>Category: {{ row.display("category_id") }}</p>
         </div>
     {% endfor %}
+
+Every column of the default table is in ``table_columns``, in the order it shows them: the table's own columns, its :ref:`many-to-many relationships <many_to_many>` and the tables with a foreign key that points at it, mixed in the order ``?_col=`` gives. Each has a ``kind`` - ``"col"``, ``"m2m"`` or ``"ref"`` - its ``?_col=`` ``value``, a ``label`` and ``via``, such as ``people`` and ``via movie_actors``, and its ``header``: the display column, or the relationship, with keys such as ``name``, ``junction``, ``junction_url`` (the junction table's page, which the default heading links to from "via junction") and ``table``. Each row in ``display_rows`` has a matching ``row.table_cells`` list, in the same order, of ``kind`` and ``cell``. A relationship's cell has the rendered pills for the related rows as ``value`` and the number of related rows as ``total``. The default template gives every relationship header and cell the class ``relationship-col``, many-to-many ones the classes ``m2m-col`` and ``m2m-col-NAME`` and a ``data-m2m="NAME"`` attribute, and those for tables that point here the class ``incoming-col`` and a ``data-incoming="TABLE.COLUMN"`` attribute. Ordinary columns use ``col-NAME``, so a real column called ``m2m`` is never mistaken for one:
+
+.. code-block:: jinja
+
+    {% for row in display_rows %}
+        <div data-row="{{ row.row_path }}">
+            <h2>{{ row["title"] }}</h2>
+            {% for table_cell in row.table_cells %}
+                {% if table_cell.kind != "col" %}
+                    <p>{{ table_columns[loop.index0].label }}: {{ table_cell.cell.value }}</p>
+                {% endif %}
+            {% endfor %}
+        </div>
+    {% endfor %}
+
+On the row page, the many-to-many relationships and the tables that point at the row are the ``sections`` of ``related_rows`` - see :ref:`template_context`.
+
+The stable hooks for styling or scripting this markup are the ``relationship-col``, ``m2m-col`` and ``m2m-col-NAME`` classes, the ``data-m2m="NAME"`` attribute and the ``junction_url`` of each relationship. The rest of the markup and CSS for relationships is internal and may change in any release: the pill elements and their classes, the ``--m2m-*`` CSS custom properties, the functions on ``window.datasetteEditTools`` and the attributes and properties that relationship editing adds to ``<datasette-autocomplete>``.
 
 If your custom table template should support Datasette's row editing UI, include
 ``data-row="{{ row.row_path }}"`` on the outer element that represents each row.

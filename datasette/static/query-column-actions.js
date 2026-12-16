@@ -82,20 +82,21 @@
               className: "datasette-menu-title",
               text: column.name,
             }),
+            ...(column.type
+              ? [
+                  el("span", {
+                    className: "dropdown-column-type",
+                    title: `Type: ${column.type.toUpperCase()}`,
+                    text: column.type.toUpperCase(),
+                  }),
+                ]
+              : []),
           ],
         ),
         el("ul", { className: "dropdown-actions", role: "none" }, [
           el("li", { role: "none" }, [item]),
         ]),
       );
-      if (column.type) {
-        menu.appendChild(
-          el("p", {
-            className: "dropdown-column-type",
-            text: `Type: ${column.type.toUpperCase()}`,
-          }),
-        );
-      }
       menu.setAttribute("role", "menu");
       menu.setAttribute("aria-label", "Actions for column " + column.name);
       window.DatasetteMenu.open({

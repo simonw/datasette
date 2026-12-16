@@ -16,6 +16,7 @@ import itsdangerous
 
 if TYPE_CHECKING:
     from datasette.app import Datasette
+    from datasette.utils.asgi import Request
 
 
 class TokenInvalid(Exception):
@@ -100,6 +101,27 @@ class TokenRestrictions:
         return result
 
 
+def create_token_forbidden_reason(
+    datasette: Datasette, actor: dict | None
+) -> str | None:
+    """
+    Why ``actor`` cannot use the ``/-/create-token`` page, or None if they can.
+
+    The page itself and the link to it in the application menu both use this.
+    """
+    if not datasette.setting("allow_signed_tokens"):
+        return "Signed tokens are not enabled for this Datasette instance"
+    if not actor:
+        return "You must be logged in to create a token"
+    if not actor.get("id"):
+        return "You must be logged in as an actor with an ID to create a token"
+    if actor.get("token"):
+        return "Token authentication cannot be used to create additional tokens"
+    if "_r" in actor:
+        return "Restricted actors cannot create API tokens"
+    return None
+
+
 class TokenHandler:
     """
     Base class for token handlers.
@@ -131,6 +153,16 @@ class TokenHandler:
         request will fail with a 401 error.
         """
         raise NotImplementedError
+
+    async def token_url(
+        self, datasette: Datasette, request: Request, actor: dict
+    ) -> str | None:
+        """Return a link to this actor's token for the viewer in request.actor.
+
+        Return None for tokens this handler does not recognize or the viewer
+        cannot inspect. The destination must enforce its own access checks.
+        """
+        return None
 
 
 class SignedTokenHandler(TokenHandler):

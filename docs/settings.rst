@@ -269,6 +269,23 @@ The time limit in milliseconds Datasette allows for calculating a facet. You can
 
     datasette mydatabase.db --setting facet_time_limit_ms 1000
 
+.. _setting_relationship_time_limit_ms:
+
+relationship_time_limit_ms
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. [[[cog
+    setting_default(cog, "relationship_time_limit_ms")
+.. ]]]
+
+Default: ``500``
+
+.. [[[end]]]
+
+The time limit in milliseconds for fetching the related rows shown on a table or row page, shared by all of its relationships. Datasette runs one query for each :ref:`many-to-many relationship <many_to_many>` and for each table with a foreign key that points at the table, one after another, and this is the time they can take in all, counted from the start of the first one: each query gets whatever is left. A relationship whose query runs out of time shows "timed out", as does every relationship after it once the time is used up, and the rest of the page is shown as normal. A page with many relationship columns therefore takes at most this much longer than one without them. You can customize it like this::
+
+    datasette mydatabase.db --setting relationship_time_limit_ms 1000
+
 .. _setting_facet_suggest_time_limit_ms:
 
 facet_suggest_time_limit_ms
@@ -343,7 +360,7 @@ Use the following to turn it off::
 
     datasette mydatabase.db --setting allow_signed_tokens off
 
-Turning this setting off will disable the ``/-/create-token`` page, :ref:`described here <CreateTokenView>`. It will also cause any incoming ``Authorization: Bearer dstok_...`` API tokens to be ignored.
+Turning this setting off disables the :ref:`/-/create-token page <CreateTokenView>` and removes the **An API token** option from **Send as** in the API explorer. Requests presenting a signed ``dstok_`` token receive a ``401`` response.
 
 .. _setting_max_signed_tokens_ttl:
 

@@ -9,6 +9,7 @@ create their own.
 """
 
 import re
+import sqlite3
 
 import pytest
 from bs4 import BeautifulSoup as Soup
@@ -324,8 +325,8 @@ async def test_autocomplete_binary_primary_key(ds_client, qs):
         # Encoded the same way as binary values elsewhere in the JSON API
         encoded = {"$base64": True, "encoded": "AQI="}
         assert binary_rows == [
-            # The primary key is also the label for this table
-            {"pks": {"id": encoded}, "path": "b:0102", "label": encoded}
+            # content is the label, as the table's only other column
+            {"pks": {"id": encoded}, "path": "b:0102", "label": "binary 0102"}
         ]
         data = (
             await ds_client.get("/fixtures/primary_key_edge_cases/b:0102.json")
@@ -336,12 +337,14 @@ async def test_autocomplete_binary_primary_key(ds_client, qs):
 def test_autocomplete_path_is_null_for_null_primary_key():
     from datasette.views.table import _autocomplete_response_rows
 
-    rows = [
-        {"id": None, "name": "n"},
-        {"id": "None", "name": "s"},
-        {"id": "", "name": "e"},
-    ]
-    assert _autocomplete_response_rows(rows, ["id"], "name") == [
+    # Rows have the primary key columns, then the label
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute(
+        "select null as id, 'n' union all select 'None', 's' "
+        "union all select '', 'e'"
+    ).fetchall()
+    assert _autocomplete_response_rows(rows, ["id"], True) == [
         {"pks": {"id": None}, "path": None, "label": "n"},
         {"pks": {"id": "None"}, "path": "None", "label": "s"},
         {"pks": {"id": ""}, "path": "$empty", "label": "e"},
@@ -370,6 +373,41 @@ async def test_null_key_check_runs_once_for_a_streamed_export(
     # Several pages were fetched, and every row is there
     assert len(rows) == {"primary_key_edge_cases": 10, "sortable": 201}[table]
     assert len(checks) == expected_checks
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sort", ["", "&_sort=content", "&_sort_desc=content"])
+async def test_pagination_is_correct_if_null_key_check_times_out(
+    ds_client, monkeypatch, sort
+):
+    # The check for null primary keys has a short time limit, and gives up
+    # on a large table (or a slow machine). Results must still be right.
+    from datasette.database import QueryInterrupted
+
+    original = Database.execute
+
+    async def execute(self, sql, *args, **kwargs):
+        if " is null limit 1" in sql:
+            raise QueryInterrupted(None, sql, {})
+        return await original(self, sql, *args, **kwargs)
+
+    monkeypatch.setattr(Database, "execute", execute)
+    table = "primary_key_edge_cases"
+    one_page = (await ds_client.get(f"/fixtures/{table}.json?_size=max{sort}")).json()
+    expected = [row["content"] for row in one_page["rows"]]
+    path = f"/fixtures/{table}.json?_size=3{sort}"
+    seen = []
+    while path:
+        data = (await ds_client.get(path)).json()
+        seen.extend(row["content"] for row in data["rows"])
+        if data["next_url"] is None:
+            break
+        count = await ds_client.post(
+            f"/fixtures/{table}/-/count?_count=before&_next={data['next']}{sort}"
+        )
+        assert count.json()["count"] == len(seen), data["next"]
+        path = data["next_url"].replace("http://localhost", "")
+    assert seen == expected
 
 
 def test_urls_row_encodes_a_list_of_values(ds_client):

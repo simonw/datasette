@@ -132,7 +132,9 @@ def test_table_extra_examples_are_documented():
 
 def test_render_cell_extra_example_explains_row_and_column_mapping():
     content = (docs_path / "json_api.rst").read_text()
-    section = content.split("``render_cell``")[-1].split("``query``")[0]
+    section = content.split(".. json-extra:: table.render_cell\n")[-1].split(
+        ".. json-extra:: table.query\n"
+    )[0]
     assert "same order as the ``rows`` array" in section
     assert '"rows": [' in section
     assert '"render_cell": [' in section
@@ -142,11 +144,15 @@ def test_debug_and_request_extra_examples_are_documented():
     content = (docs_path / "json_api.rst").read_text()
     section = content.split("Table JSON responses")[-1].split("Row JSON responses")[0]
 
-    debug_section = section.split("``debug``")[-1].split("``request``")[0]
+    debug_section = section.split(".. json-extra:: table.debug\n")[-1].split(
+        ".. json-extra:: table.request\n"
+    )[0]
     assert "GET /fixtures/facetable.json?_extra=debug" in debug_section
     assert '"url_vars": {' in debug_section
 
-    request_section = section.split("``request``")[-1].split("``query``")[0]
+    request_section = section.split(".. json-extra:: table.request\n")[-1].split(
+        ".. json-extra:: table.query\n"
+    )[0]
     assert "GET /fixtures/facetable.json?_extra=request" in request_section
     assert '"full_path":' in request_section
 

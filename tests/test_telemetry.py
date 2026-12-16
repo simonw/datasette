@@ -295,20 +295,22 @@ async def test_longer_custom_time_limit_timeout_is_a_span_error(otel_spans):
     assert children[0].status.status_code == StatusCode.ERROR
 
 
+# The limits are generous so that a slow test runner does not interrupt
+# the queries: a table page runs several, and 5ms was not always enough
 @pytest.mark.parametrize(
     "timelimit,expected_time_limit_ms",
     (
         # ?_timelimit= can shorten the limit...
-        (5, 5),
+        (250, 250),
         # ... but cannot extend it past sql_time_limit_ms
-        (5000, 20),
+        (5000, 500),
     ),
 )
 @pytest.mark.parametrize("path", ("/{}/-/query.json?sql=select+1", "/{}/t.json?"))
 async def test_timelimit_query_string_cannot_extend_time_limit(
     otel_spans, path, timelimit, expected_time_limit_ms
 ):
-    ds = Datasette(memory=True, settings={"sql_time_limit_ms": 20})
+    ds = Datasette(memory=True, settings={"sql_time_limit_ms": 500})
     name = "t09_timelimit_{}_{}".format(timelimit, "query" in path)
     db = ds.add_memory_database(name)
     await db.execute_write("create table t (id integer primary key)")

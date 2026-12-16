@@ -142,6 +142,11 @@ def permission_resources_sql(datasette, actor, action):
 
 
 @hookspec
+def request_permission_checks(datasette, request, checks, status_code):
+    """Observe granted and denied checks for the request's actor after the response."""
+
+
+@hookspec
 def register_magic_parameters(datasette):
     """Return a list of (name, function) magic parameter functions"""
 

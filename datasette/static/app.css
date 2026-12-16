@@ -286,6 +286,13 @@ em {
     --modal-animation-duration: 0.2s;
 }
 
+/* Relationship pills and the many-to-many UI that matches them */
+:root {
+    --m2m-ink: #1e4f8f;
+    --m2m-paper: #eef5fd;
+    --m2m-rule: #c5d9f2;
+}
+
 /* Database, table and saved query names also become body classes (db-*,
    table-* and query-*). Scope component styles to their elements or containers
    so those names cannot change the page layout. */
@@ -423,13 +430,13 @@ a:link {
 	text-decoration: underline;
 }
 a:visited {
-	color: #54AC8E;
+	color: #4B2F78;
 	text-decoration: underline;
 }
 a:hover,
 a:focus,
 a:active  {
-	color: #67C98D;
+	color: #1F2328;
 	text-decoration: underline;
 }
 
@@ -513,34 +520,50 @@ a:active  {
     line-height: 1.5;
 }
 
+/* A small chip beside the capped count in the table heading */
 button.count-all {
-    background: none;
-    border: none;
-    padding: 3px 0;
-    margin-left: 0.25rem;
-    color: #276890;
+    position: relative;
+    appearance: none;
+    border: 1px solid #c5d9f2;
+    border-radius: 999px;
+    background: #fff;
+    padding: 0.12em 0.7em 0.16em;
+    margin-left: 0.35rem;
+    color: #1e4f8f;
     font-family: inherit;
-    font-size: 0.8125rem;
-    font-weight: 400;
-    line-height: 1.5;
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1.4;
+    vertical-align: 0.18em;
+    white-space: nowrap;
     cursor: pointer;
+    transition: background-color 0.15s, border-color 0.15s;
 }
 
 button.count-all:hover,
 button.count-all:focus-visible {
-    text-decoration: underline;
+    border-color: #7fa8dc;
+    background: #eef4fd;
+}
+
+button.count-all:focus-visible {
+    outline: 2px solid #1a56db;
+    outline-offset: 2px;
 }
 
 button.count-all:disabled {
+    border-color: #d8dee9;
+    background: #f5f7fa;
     color: #596478;
     cursor: wait;
 }
 
+/* The chip stays small on touch screens; its tap target does not */
 @media (pointer: coarse) {
-    button.count-all {
-        min-height: 44px;
-        padding-left: 7px;
-        padding-right: 7px;
+    button.count-all::after {
+        content: "";
+        position: absolute;
+        inset: -12px -6px;
     }
 }
 
@@ -555,7 +578,7 @@ button.button-as-link {
 }
 button.button-as-link:hover,
 button.button-as-link:focus {
-	color: #67C98D;
+	color: #1F2328;
 }
 
 code,
@@ -639,8 +662,8 @@ footer.ft .button-as-link:focus,
 header.hd a:hover,
 header.hd a:focus,
 header.hd a:active,
-button.button-as-link:hover,
-button.button-as-link:focus {
+header.hd .button-as-link:hover,
+header.hd .button-as-link:focus {
 	color: rgba(255,255,244,1);
 }
 
@@ -683,11 +706,17 @@ h2 em {
 }
 
 /* URL arguments */
+.extra-wheres {
+    margin-bottom: 1rem;
+}
 .extra-wheres ul,
 .extra-wheres li {
     list-style-type: none;
     padding: 0;
     margin: 0;
+}
+.extra-wheres li + li {
+    margin-top: 0.25rem;
 }
 
 .wrapped-sql {
@@ -824,7 +853,7 @@ table.rows-and-columns {
     --card: #ffffff;
     --slate: #536978;
     --link: #276890;
-    --link-visited: #2d7a62;
+    --link-visited: #4B2F78;
     /* #f3f8ff over white, but translucent so the scroll-edge shadows
        still show through on the hovered row. */
     --row-hover: rgba(0, 110, 255, 0.047);
@@ -859,7 +888,7 @@ table.rows-and-columns td em.row-link-empty {
     font-style: italic;
 }
 /* Links keep Datasette's colour and its no-underline table style, with an
-   underline on hover. Visited is darkened from #54AC8E to pass AA. */
+   underline on hover. */
 table.rows-and-columns td a:link {
     color: var(--link);
     text-decoration: none;
@@ -1337,7 +1366,7 @@ table.rows-and-columns .long-value-toggle:focus-visible {
         pointer-events: none;
     }
 
-    :where(div).table-wrapper.is-scrolled-y > table.rows-and-columns[data-freeze] thead th::after {
+    :where(div).table-wrapper.is-scrolled-y > table.rows-and-columns[data-freeze] thead th:not(.column-drag-cell)::after {
         content: "";
         position: absolute;
         top: 100%;
@@ -1600,10 +1629,209 @@ button.core[type=button] {
     padding: 7px 9px;
 }
 
+/* "has any", "has none", "is null" and the like say it all: there is no
+   value to type. table.js puts a note in the input's place, which keeps
+   the row's buttons in line with those of the other rows; until it has,
+   the input of a row the server rendered keeps its space. */
+.filters .filter-row-ref input.filter-value {
+    visibility: hidden;
+}
+.filters .filter-row-no-value input.filter-value {
+    display: none;
+}
+.filters .filter-value-note {
+    display: flex;
+    align-items: center;
+    min-height: var(--filter-control-height);
+    padding: 0 2px;
+    color: var(--filter-muted);
+    font-size: 0.875rem;
+    line-height: 1.25;
+}
+
+/* A value that is a row of another table, or several: pills and an input
+   to search for more, inside one box that looks like the other inputs */
+.filters datasette-autocomplete.filter-value-relation {
+    box-sizing: border-box;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    min-height: var(--filter-control-height);
+    border: 1px solid var(--filter-control-border);
+    border-radius: 5px;
+    background: #fff;
+    padding: 3px 6px;
+    cursor: text;
+}
+.filters datasette-autocomplete.filter-value-relation:focus-within {
+    border-color: var(--filter-accent);
+    box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14);
+}
+.filters datasette-autocomplete.filter-value-relation:has(input[aria-invalid="true"]) {
+    border-color: #a3262a;
+}
+.filters datasette-autocomplete.filter-value-relation input.filter-value,
+.filters datasette-autocomplete.filter-value-relation input.filter-value:focus {
+    flex: 1 1 2rem;
+    width: auto;
+    min-width: 2rem;
+    height: auto;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    outline: none;
+    padding: 2px 3px;
+}
+.filter-value-pill {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+    /* Clips the halves of a split pill to the rounded outline */
+    overflow: hidden;
+    border: 1px solid var(--m2m-rule);
+    border-radius: 999px;
+    background: var(--m2m-paper);
+    color: var(--m2m-ink);
+    font-size: 0.85rem;
+    line-height: 1.4;
+    cursor: default;
+}
+/* The key of a split pill, "25 | West Portal", as in the split pills of
+   relationship columns */
+.filter-value-pill-key {
+    flex: none;
+    padding: 1px 0.4rem 1px 0.55rem;
+    border-right: 1px solid var(--m2m-rule);
+    background: #f8fbff;
+    color: #5b7fb0;
+    font-variant-numeric: tabular-nums;
+}
+.filter-value-pill-label {
+    min-width: 0;
+    padding: 1px 0 1px 0.45rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.filters button.filter-value-pill-remove[type=button] {
+    appearance: none;
+    flex: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0 999px 999px 0;
+    background: transparent;
+    color: #5b7fb0;
+    cursor: pointer;
+    font: inherit;
+    font-size: 1rem;
+    line-height: 1;
+    padding: 1px 0.45rem 2px 0.3rem;
+}
+.filters button.filter-value-pill-remove[type=button]:hover,
+.filters button.filter-value-pill-remove[type=button]:focus-visible {
+    color: var(--m2m-ink);
+    background: var(--m2m-rule);
+    outline: none;
+}
+
+/* The date operator: yyyy-mm-dd text with a button for the browser's date
+   picker, which is anchored to an invisible date input under the button */
+.filters .filter-value-date {
+    position: relative;
+    display: block;
+}
+.filters .filter-value-date input.filter-value {
+    width: 100%;
+    padding-right: 2.4rem;
+}
+.filters button.filter-date-button[type=button] {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    bottom: 1px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.1rem;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-left: 1px solid var(--filter-rule);
+    border-radius: 0 4px 4px 0;
+    background: transparent;
+    color: var(--filter-muted);
+    cursor: pointer;
+}
+.filters button.filter-date-button[type=button]:hover,
+.filters button.filter-date-button[type=button]:focus-visible {
+    background: #f8fbff;
+    color: var(--filter-ink);
+}
+input.filter-date-picker {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* A row of another table in the sentence that describes the filters. It
+   keeps the heading's own ink and weight, so it reads as part of it. */
+.table-summary .filter-pill {
+    border: 1px solid var(--m2m-rule);
+    border-radius: 999px;
+    background: var(--m2m-paper);
+    padding: 0.02em 0.5em 0.06em;
+    font-size: 0.92em;
+    white-space: nowrap;
+}
+/* Split into its key and its label: "25 | West Portal" */
+.table-summary .filter-pill-split {
+    padding-left: 0;
+}
+.table-summary .filter-pill-key {
+    margin-right: 0.35em;
+    padding: 0.02em 0.1em 0.06em 0.5em;
+    border-right: 1px solid var(--m2m-rule);
+    border-radius: 999px 0 0 999px;
+    background: #fff;
+    color: color-mix(in srgb, currentColor 62%, transparent);
+    font-variant-numeric: tabular-nums;
+}
 .filters input.filter-value:focus {
     border-color: var(--filter-accent);
     box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14);
     outline: none;
+}
+
+/* Many-to-many filter rows: the value searches the related table, see
+   initM2MFilterRows() in table.js. Otherwise they look like other rows. */
+.filters :is(datasette-autocomplete.filter-value-relation, datasette-autocomplete.filter-value-column-values, .filter-value-date, .filter-value-note) {
+    min-width: 0;
+    max-width: none;
+}
+
+.filters :is(datasette-autocomplete.filter-value-relation, datasette-autocomplete.filter-value-column-values, .filter-value-date, .filter-value-note) input.filter-value {
+    max-width: none;
+}
+
+.filters .filter-value-error {
+    grid-column: 1 / -1;
+    margin: 0;
+    color: #a3262a;
+    font-size: 0.85rem;
+}
+
+.filters input.filter-value[aria-invalid="true"] {
+    border-color: #a3262a;
 }
 
 .filters input[type=submit] {
@@ -1618,6 +1846,28 @@ button.core[type=button] {
 .filters input[type=submit]:focus {
     background: #1949b8;
     border-color: #1949b8;
+}
+
+.filters input[type=submit] {
+    transition: background-color 0.2s ease, border-color 0.2s ease,
+        color 0.2s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+    .filters input[type=submit] {
+        transition: none;
+    }
+}
+/* Quieter while the form matches the filters on the page: table.js sets
+   this class, and takes it away once there is something to apply */
+.filters.filters-unchanged input[type=submit] {
+    background: #e8effc;
+    border-color: #c3d3f5;
+    color: var(--filter-accent);
+}
+.filters.filters-unchanged input[type=submit]:hover,
+.filters.filters-unchanged input[type=submit]:focus {
+    background: #d9e5fb;
+    border-color: #a9c0f0;
 }
 
 /* Secondary action: same treatment as the filter row remove buttons */
@@ -2062,6 +2312,33 @@ a.quiet-button:visited {
     flex-shrink: 0;
     color: #6b6b6b;
     transition: color 0.12s;
+}
+
+/* "Columns": highlighted when a custom set of columns is shown */
+.columns-button-count {
+    font-variant-numeric: tabular-nums;
+}
+.columns-button-count::before {
+    content: "·";
+    margin-right: 0.35rem;
+    color: #8a9bb0;
+}
+.columns-button-source {
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    background: #dbe7fb;
+    color: #1949b8;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1.5;
+}
+.quiet-button.columns-button.is-custom {
+    border-color: #9cbcef;
+    background: #f1f6fe;
+    color: #1949b8;
+}
+.quiet-button.columns-button.is-custom svg {
+    color: #1949b8;
 }
 
 .quiet-button:hover,
@@ -2622,7 +2899,8 @@ navigation-search .hint-text kbd {
     font-family: monospace;
 }
 
-navigation-search .visually-hidden {
+navigation-search .visually-hidden,
+.m2m-visually-hidden {
     border: 0;
     clip: rect(0 0 0 0);
     height: 1px;
@@ -2657,6 +2935,136 @@ navigation-search .visually-hidden {
         font-size: 0.8rem;
         padding: 0.5rem 1rem;
     }
+}
+
+
+/* drag-reorder.js: lists reordered by dragging a handle */
+.drag-reorder-handle {
+    appearance: none;
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+    color: #a09c94;
+    cursor: grab;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    touch-action: none;
+    transition: color 0.15s;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+.drag-reorder-handle:hover,
+.drag-reorder-handle:focus-visible,
+.drag-reorder-ghost .drag-reorder-handle {
+    color: var(--accent, #1a56db);
+}
+
+.drag-reorder-handle:focus-visible {
+    outline: 3px solid #b3d4ff;
+    outline-offset: -3px;
+}
+
+.drag-reorder-handle:disabled {
+    color: #a09c94;
+    cursor: not-allowed;
+    opacity: 0.45;
+}
+
+.drag-reorder-handle svg {
+    display: block;
+    pointer-events: none;
+}
+
+/* The item being dragged leaves a gap: a copy of it follows the pointer */
+.drag-reorder-dragging {
+    opacity: 0;
+}
+
+.drag-reorder-active,
+.drag-reorder-active * {
+    cursor: grabbing !important;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+.drag-reorder-ghost {
+    position: fixed;
+    margin: 0;
+    pointer-events: none;
+    z-index: 9999;
+    background: white;
+    border-radius: 6px;
+    box-shadow:
+        0 8px 32px rgba(0, 0, 0, 0.18),
+        0 2px 8px rgba(0, 0, 0, 0.1);
+    opacity: 0.97;
+}
+
+.drag-reorder-ghost.drag-reorder-settling {
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+    opacity: 0;
+    transition:
+        left 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+        top 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+        box-shadow 0.15s,
+        opacity 0.1s 0.1s;
+}
+
+/* The line showing where the item will be dropped */
+.drag-reorder-indicator {
+    position: fixed;
+    height: 2px;
+    background: var(--accent, #1a56db);
+    border-radius: 99px;
+    pointer-events: none;
+    z-index: 9998;
+}
+
+/* Shown at the edge the list is scrolling towards */
+.drag-reorder-scroll-hint {
+    position: fixed;
+    width: 32px;
+    height: 32px;
+    margin-left: -16px;
+    border-radius: 50%;
+    background: var(--accent, #1a56db);
+    opacity: 0.18;
+    pointer-events: none;
+    z-index: 9998;
+    animation: drag-reorder-pulse 0.8s ease-in-out infinite;
+}
+
+.drag-reorder-indicator[hidden],
+.drag-reorder-scroll-hint[hidden] {
+    display: none;
+}
+
+@keyframes drag-reorder-pulse {
+    0%,
+    100% {
+        transform: scale(1);
+        opacity: 0.18;
+    }
+    50% {
+        transform: scale(1.5);
+        opacity: 0.07;
+    }
+}
+
+.drag-reorder-status {
+    border: 0;
+    clip: rect(0 0 0 0);
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    padding: 0;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
 }
 
 
@@ -2718,6 +3126,11 @@ column-chooser .list-toolbar button {
         color 0.12s;
 }
 
+/* Apart from the other two, at the right */
+column-chooser .list-toolbar button.reset-columns {
+    margin-left: auto;
+}
+
 column-chooser .list-toolbar button:hover {
     background: var(--accent);
     color: white;
@@ -2760,23 +3173,6 @@ column-chooser .list-wrap::after {
     margin-top: -20px;
 }
 
-column-chooser .scroll-zone {
-    position: absolute;
-    left: 0;
-    right: 0;
-    height: 72px;
-    pointer-events: none;
-    z-index: 10;
-}
-
-column-chooser .scroll-zone-top {
-    top: 0;
-}
-
-column-chooser .scroll-zone-bot {
-    bottom: 0;
-}
-
 column-chooser .drag-list {
     list-style: none;
     padding: 4px 0;
@@ -2799,25 +3195,9 @@ column-chooser .drag-item:last-child {
 }
 
 column-chooser .drag-handle {
-    display: flex;
-    align-items: center;
-    justify-content: center;
     width: 48px;
     height: 48px;
     flex-shrink: 0;
-    cursor: grab;
-    color: #c8c4bc;
-    touch-action: none;
-    transition: color 0.15s;
-}
-
-column-chooser .drag-handle:hover {
-    color: var(--accent);
-}
-
-column-chooser .drag-handle svg {
-    pointer-events: none;
-    display: block;
 }
 
 column-chooser .drag-item-content {
@@ -2854,89 +3234,129 @@ column-chooser .drag-item-label {
     cursor: default;
 }
 
-column-chooser .drag-item.is-dragging {
-    opacity: 0;
+/* A relationship column: "people" then a muted "via movie_actors" */
+column-chooser .drag-item-label:has(+ .drag-item-via) {
+    flex: 0 1 auto;
+    padding-right: 0.5em;
 }
 
-column-chooser .drop-indicator {
-    position: absolute;
-    left: 48px;
-    right: 0;
-    height: 2px;
-    background: var(--accent);
-    border-radius: 99px;
-    pointer-events: none;
-    z-index: 20;
+column-chooser .drag-item-via {
+    flex: 1;
+    min-width: 0;
+    color: #6b6b6b;
+    font-size: 0.8125rem;
+    line-height: 48px;
+    padding-right: 16px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: default;
+}
+
+/* Primary keys: always shown, so the checkbox is ticked and cannot change */
+column-chooser .drag-item-check input[type="checkbox"]:disabled {
+    cursor: default;
+    opacity: 0.55;
+}
+
+column-chooser .drag-item:has(input:disabled) .drag-item-content {
+    cursor: default;
+}
+
+/* A column's actions: the same as its heading's menu */
+column-chooser .drag-item {
+    flex-wrap: wrap;
+}
+
+column-chooser .drag-item-actions-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 48px;
+    flex-shrink: 0;
+    margin-right: 6px;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+column-chooser .drag-item-actions-toggle:hover,
+column-chooser .drag-item-actions-toggle[aria-expanded="true"] {
+    color: var(--accent);
+}
+
+column-chooser .drag-item-actions-toggle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -6px;
+    border-radius: 6px;
+}
+
+column-chooser .drag-item.is-expanded {
+    background: var(--paper);
+}
+
+column-chooser .drag-item-actions {
+    flex: 0 0 100%;
+    padding: 0 16px 10px 80px;
+}
+
+column-chooser .drag-item-actions[hidden] {
     display: none;
 }
 
-column-chooser .drop-indicator.top {
-    top: -1px;
+column-chooser .drag-item-actions-type {
+    color: var(--muted);
+    font-family: ui-monospace, monospace;
+    font-size: 0.75rem;
+    margin-bottom: 6px;
+}
+
+column-chooser .drag-item-actions-description,
+column-chooser .drag-item-actions-none {
+    color: var(--muted);
+    font-size: 0.8125rem;
+    margin-bottom: 6px;
+}
+
+column-chooser .drag-item-actions ul {
+    list-style: none;
+}
+
+column-chooser .drag-item-actions a,
+column-chooser .drag-item-actions button {
     display: block;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    font-size: 0.875rem;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
 }
 
-column-chooser .drop-indicator.bottom {
-    bottom: -1px;
-    display: block;
+column-chooser .drag-item-actions a:hover,
+column-chooser .drag-item-actions button:hover {
+    background: var(--accent-light);
 }
 
-column-chooser .drag-ghost {
-    position: fixed;
-    pointer-events: none;
-    z-index: 9999;
-    background: white;
-    border-radius: 6px;
-    box-shadow:
-        0 8px 32px rgba(0, 0, 0, 0.18),
-        0 2px 8px rgba(0, 0, 0, 0.1);
-    display: flex;
-    align-items: center;
-    border: 1.5px solid var(--accent-light);
-    opacity: 0.97;
-    will-change: transform;
-    font-family:
-        system-ui,
-        -apple-system,
-        sans-serif;
+column-chooser .drag-reorder-ghost .drag-item-actions {
+    display: none;
 }
 
-column-chooser .scroll-pulse {
-    position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    background: var(--accent);
-    opacity: 0;
-    pointer-events: none;
-    z-index: 10;
-    transition: opacity 0.15s;
-}
-
-column-chooser .scroll-pulse.top {
-    top: 8px;
-}
-
-column-chooser .scroll-pulse.bot {
-    bottom: 8px;
-}
-
-column-chooser .scroll-pulse.active {
-    opacity: 0.18;
-    animation: column-chooser-pulse 0.8s ease-in-out infinite;
-}
-
-@keyframes column-chooser-pulse {
-    0%,
-    100% {
-        transform: translateX(-50%) scale(1);
-        opacity: 0.18;
+@media (max-width: 576px) {
+    column-chooser .drag-item-actions {
+        padding-left: 48px;
     }
-    50% {
-        transform: translateX(-50%) scale(1.5);
-        opacity: 0.07;
-    }
+}
+
+column-chooser .drag-reorder-ghost .drag-item {
+    border-bottom: none;
 }
 
 column-chooser .modal-btn-primary {
@@ -2964,145 +3384,6 @@ column-chooser input,
 column-chooser textarea {
     -webkit-user-select: auto;
     user-select: auto;
-}
-
-dialog.mobile-column-actions-dialog {
-    width: min(420px, calc(100vw - 32px));
-    max-height: min(640px, calc(100vh - 32px));
-}
-
-.mobile-column-actions-dialog .modal-header {
-    padding: 20px 24px 16px;
-    justify-content: space-between;
-}
-
-.mobile-column-actions-dialog .list-wrap {
-    flex: 1 1 auto;
-    padding: 0;
-    overflow-x: hidden;
-    position: relative;
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
-}
-
-.mobile-column-actions-dialog .list-wrap::before,
-.mobile-column-actions-dialog .list-wrap::after {
-    content: "";
-    position: sticky;
-    display: block;
-    left: 0;
-    right: 0;
-    height: 20px;
-    pointer-events: none;
-    z-index: 5;
-}
-
-.mobile-column-actions-dialog .list-wrap::before {
-    top: 0;
-    background: linear-gradient(to bottom, rgba(255,255,255,0.9), transparent);
-}
-
-.mobile-column-actions-dialog .list-wrap::after {
-    bottom: 0;
-    background: linear-gradient(to top, rgba(255,255,255,0.9), transparent);
-    margin-top: -20px;
-}
-
-.mobile-column-top-actions {
-    padding: 10px 24px 0;
-}
-
-.mobile-column-top-action {
-    display: inline-block;
-    text-decoration: none;
-}
-
-.mobile-column-section {
-    border-bottom: 1px solid var(--rule);
-}
-
-.mobile-column-actions-dialog .col-header {
-    width: 100%;
-    padding: 12px 24px;
-    font: inherit;
-    font-weight: 600;
-    border: 0;
-    background: none;
-    cursor: pointer;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    text-align: left;
-}
-
-.mobile-column-header-text {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-}
-
-.mobile-column-name {
-    color: var(--ink);
-}
-
-.mobile-column-meta {
-    color: var(--muted);
-    font-size: 0.78em;
-    font-family: ui-monospace, monospace;
-    font-weight: normal;
-}
-
-.mobile-column-chevron {
-    color: var(--muted);
-    transition: transform 0.2s ease-out;
-}
-
-.mobile-column-actions-dialog .col-header[aria-expanded="true"] .mobile-column-chevron {
-    transform: rotate(180deg);
-}
-
-.mobile-column-actions-dialog .col-actions[hidden] {
-    display: none;
-}
-
-.mobile-column-actions-dialog .col-actions ul,
-.mobile-column-actions-dialog .col-actions li {
-    margin: 0;
-    padding: 0;
-    list-style-type: none;
-}
-
-.mobile-column-actions-dialog .col-actions a,
-.mobile-column-actions-dialog .col-actions button {
-    display: block;
-    width: 100%;
-    padding: 10px 24px 10px 40px;
-    color: var(--ink);
-    text-align: left;
-    font: inherit;
-    text-decoration: none;
-    background: none;
-    border: 0;
-    border-top: 1px solid #f5f5f5;
-    cursor: pointer;
-}
-
-.mobile-column-actions-dialog .col-actions a:hover,
-.mobile-column-actions-dialog .col-actions button:hover {
-    background: var(--paper);
-}
-
-.mobile-column-actions-dialog .col-actions a:active,
-.mobile-column-actions-dialog .col-actions button:active {
-    background: #eee;
-}
-
-.mobile-column-description,
-.mobile-column-no-actions {
-    margin: 0;
-    padding: 0 24px 12px 24px;
-    color: var(--muted);
-    font-size: 0.85em;
 }
 
 dialog.set-column-type-dialog {
@@ -3171,6 +3452,147 @@ dialog.set-column-type-dialog {
 .set-column-type-option-description {
     color: var(--muted);
     font-size: 0.9rem;
+}
+
+/* Set label column dialog (set-label-column.js) */
+dialog.set-label-column-dialog {
+    max-height: min(720px, calc(100vh - 32px));
+    width: min(560px, calc(100vw - 32px));
+}
+
+.set-label-column-intro,
+.set-label-column-error {
+    margin: 0;
+    padding: 12px 24px 0;
+    font-size: 0.9rem;
+}
+
+.set-label-column-intro {
+    color: var(--muted);
+}
+
+.set-label-column-error,
+.set-label-column-template-error {
+    color: #b91c1c;
+    font-size: 0.9rem;
+}
+
+.set-label-column-template-error {
+    margin: 0;
+}
+
+.set-label-column-options {
+    display: grid;
+    gap: 12px;
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+}
+
+.set-label-column-option {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 12px;
+    align-items: start;
+    padding: 14px 16px;
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    background: #fbfdff;
+    cursor: pointer;
+}
+
+.set-label-column-option:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(26, 86, 219, 0.12);
+}
+
+.set-label-column-option > input {
+    margin-top: 3px;
+}
+
+.set-label-column-option-content {
+    display: grid;
+    gap: 6px;
+    min-width: 0;
+}
+
+.set-label-column-option-name {
+    font-weight: 600;
+    color: var(--ink);
+}
+
+.set-label-column-option-description {
+    color: var(--muted);
+    font-size: 0.9rem;
+}
+
+.set-label-column-select,
+.set-label-column-template {
+    width: 100%;
+    box-sizing: border-box;
+    border: 1px solid #ccc;
+    border-radius: 6px;
+    background-color: #fff;
+    color: inherit;
+    font-size: 0.9rem;
+    line-height: 1.25;
+    padding: 7px 10px;
+}
+
+/* Browsers draw different arrows and insets for a native select, so turn
+   that off and draw a chevron, as the filter selects do (.select-wrapper) */
+.set-label-column-select {
+    appearance: none;
+    background: #fff url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%23444' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>") no-repeat right 12px center / 10px 6px;
+    cursor: pointer;
+    font-family: inherit;
+    padding-right: 32px;
+}
+
+.set-label-column-template {
+    font-family: ui-monospace, monospace;
+}
+
+.set-label-column-select:focus,
+.set-label-column-template:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14);
+    outline: none;
+}
+
+.set-label-column-insert {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.set-label-column-insert-button {
+    font-family: ui-monospace, monospace;
+    font-size: 0.8rem;
+    padding: 2px 8px;
+    border: 1px solid var(--rule);
+    border-radius: 999px;
+    background: #fff;
+    color: var(--ink);
+    cursor: pointer;
+}
+
+.set-label-column-insert-button:hover,
+.set-label-column-insert-button:focus-visible {
+    border-color: var(--accent);
+}
+
+.set-label-column-preview-heading {
+    margin: 16px 0 6px;
+    font-size: 0.95rem;
+}
+
+.set-label-column-preview {
+    margin: 0;
+    padding-left: 20px;
+    font-size: 0.9rem;
+    color: var(--ink);
 }
 
 /* Column statistics dialog (column-stats.js) */
@@ -3803,7 +4225,10 @@ dialog.row-delete-dialog {
     overflow-wrap: anywhere;
 }
 
-.row-delete-message .row-delete-label[hidden] {
+.row-delete-message .row-delete-label[hidden],
+.row-delete-message .row-delete-references[hidden],
+.row-delete-options-intro[hidden],
+.row-delete-links-option[hidden] {
     display: none;
 }
 
@@ -3813,8 +4238,16 @@ dialog.row-delete-dialog {
 }
 
 .row-delete-dialog .modal-footer {
+    flex-wrap: wrap;
     padding: 18px 20px 14px;
-    margin-top: 18px;
+}
+
+/* The Delete button says what will be deleted, "Delete row and 17 linked
+   rows", so it can be long: it wraps, and on a phone the buttons share
+   the row or stack, each the full width */
+.row-delete-dialog .row-delete-confirm {
+    max-width: 100%;
+    white-space: normal;
 }
 
 .row-delete-dialog .modal-btn-danger {
@@ -3822,14 +4255,183 @@ dialog.row-delete-dialog {
     color: #fff;
 }
 
+/* Everything between the title and the buttons scrolls as one column:
+   the message, what links to the row, the warnings and the options, so
+   the buttons always stay in view below it. The space under the last
+   line is padding, so it scrolls into view with the content, and the
+   backgrounds draw a shadow at an edge while there is more to scroll to. */
+.row-delete-body {
+    flex: 1 1 auto;
+    min-height: 5rem;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding-bottom: 18px;
+    background:
+        linear-gradient(#fff 50%, rgba(255, 255, 255, 0)) top / 100% 28px no-repeat local,
+        linear-gradient(rgba(255, 255, 255, 0), #fff 50%) bottom / 100% 28px no-repeat local,
+        radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, 0.18), transparent) top / 100% 14px no-repeat scroll,
+        radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, 0.18), transparent) bottom / 100% 14px no-repeat scroll;
+    background-color: var(--card, #fff);
+}
+
+/* What links to the row, loaded when the dialog opens */
+.row-delete-message .row-delete-references,
+.row-delete-message .row-delete-linked {
+    margin: 0 0 0.6rem;
+}
+
+.row-delete-message .row-delete-checking {
+    color: var(--muted);
+}
+
+/* "Linked to 19 rows via 6 tables", which opens to a line per
+   relationship */
+.row-delete-message .row-delete-linked-summary {
+    padding: 2px 8px;
+    border-left: 3px solid var(--m2m-rule);
+    background: var(--m2m-paper);
+    color: var(--m2m-ink);
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.row-delete-message .row-delete-linked-summary:hover {
+    background: #e1edfb;
+}
+
+.row-delete-message .row-delete-linked[open] .row-delete-linked-summary {
+    margin-bottom: 2px;
+}
+
+.row-delete-message .row-delete-linked .row-delete-list {
+    margin: 0;
+}
+
+.row-delete-message .row-delete-intro {
+    margin: 0 0 0.25rem;
+}
+
+.row-delete-message .row-delete-list {
+    margin: 0 0 0.6rem;
+    padding: 0;
+    list-style: none;
+}
+
+.row-delete-message .row-delete-links li {
+    margin: 0 0 2px;
+    padding: 1px 8px;
+    border-left: 3px solid var(--m2m-rule);
+    background: var(--m2m-paper);
+    color: var(--m2m-ink);
+    overflow-wrap: anywhere;
+}
+
+.row-delete-message .row-delete-links-left li {
+    border-left-color: #e2bcbc;
+    background: #fff;
+    color: var(--ink);
+}
+
+.row-delete-message .row-delete-warning,
+.row-delete-message .row-delete-warnings li {
+    padding-left: 8px;
+    border-left: 3px solid #e2bcbc;
+    overflow-wrap: anywhere;
+}
+
+.row-delete-message .row-delete-warnings li {
+    margin: 0 0 0.25rem;
+}
+
+/* The options, below a rule, in the same scrolling column as the message */
+.row-delete-options:has(> :not([hidden])) {
+    margin-top: 16px;
+    border-top: 1px solid var(--rule);
+}
+
+/* What leaving a checkbox unticked does, said once for all of them */
+.row-delete-options-intro {
+    margin: 0;
+    padding: 12px 24px 0;
+    color: var(--muted);
+    font-size: 0.9rem;
+}
+
+.row-delete-links-option {
+    margin: 0;
+    padding: 12px 24px 0;
+    font-size: 0.95rem;
+}
+
+.row-delete-links-choice {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.row-delete-links-choice input {
+    flex-shrink: 0;
+    width: 1.1rem;
+    height: 1.1rem;
+    margin: 0.15rem 0 0;
+}
+
+.row-delete-links-note {
+    margin: 0.3rem 0 0 calc(1.1rem + 8px);
+    color: var(--muted);
+    font-size: 0.9rem;
+}
+
+/* Rows of a junction table that hold data of their own, such as reviews:
+   keep them and clear their foreign key, delete them, or leave them. The
+   legend floats so it lays out like a block, not in the border. */
+.row-delete-data-option {
+    min-width: 0;
+    margin: 12px 0 0;
+    padding-top: 0;
+    border: 0;
+}
+
+.row-delete-data-legend {
+    float: left;
+    width: 100%;
+    margin: 0 0 0.15rem;
+    padding: 0;
+    overflow-wrap: anywhere;
+}
+
+.row-delete-radio-choice {
+    clear: both;
+    margin-top: 0.3rem;
+    font-weight: normal;
+}
+
+.row-delete-options code,
+.row-delete-message .row-delete-warnings code {
+    padding: 0 3px;
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    font-size: 0.85em;
+    overflow-wrap: anywhere;
+}
+
 .row-delete-dialog .modal-btn-danger:hover {
     background: #991b1b;
 }
 
 .row-delete-dialog .modal-btn-danger:disabled,
-.row-delete-dialog .modal-btn-danger:disabled:hover {
+.row-delete-dialog .modal-btn-danger:disabled:hover,
+.row-delete-dialog .modal-btn-danger[aria-disabled="true"],
+.row-delete-dialog .modal-btn-danger[aria-disabled="true"]:hover {
     background: #d98c8c;
     color: #fff;
+}
+
+/* Waiting for the references lookup: focusable, but does nothing yet */
+.row-delete-dialog .modal-btn-danger[aria-disabled="true"] {
+    cursor: progress;
 }
 
 dialog.row-edit-dialog {
@@ -3935,7 +4537,9 @@ dialog.row-edit-dialog {
     gap: 5px;
 }
 
-.row-edit-input {
+.row-edit-input,
+.m2m-editor-input,
+.m2m-editor-filter-input {
     box-sizing: border-box;
     width: 100%;
     min-width: 0;
@@ -3954,7 +4558,9 @@ textarea.row-edit-input {
     line-height: 1.45;
 }
 
-.row-edit-input:focus {
+.row-edit-input:focus,
+.m2m-editor-input:focus,
+.m2m-editor-filter-input:focus {
     border-color: var(--accent);
     outline: 3px solid rgba(26, 86, 219, 0.12);
 }
@@ -4253,17 +4859,73 @@ textarea.row-edit-input {
 }
 
 .row-edit-bulk-textarea {
-    min-height: 16rem;
+    /* About two thirds of the editor, the drop zone below has the rest */
+    min-height: 10.5rem;
     resize: vertical;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.82rem;
     line-height: 1.45;
 }
 
-.row-edit-bulk-textarea.row-edit-bulk-drop-target {
+/* Under the textarea of the create table from data and insert multiple
+   rows dialogs, see dataDropZoneHtml() in edit-tools.js */
+.data-drop-zone {
+    box-sizing: border-box;
+    min-height: 5.5rem;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    gap: 8px;
+    padding: 14px 16px;
+    border: 2px dashed #a9c3ea;
+    border-radius: 8px;
+    background: var(--paper);
+    text-align: center;
+    transition: border-color 0.12s, background-color 0.12s;
+}
+.data-drop-zone.is-drop-target {
     border-color: var(--accent);
-    background: #f8fbff;
+    background: #dcebff;
     outline: 3px solid rgba(26, 86, 219, 0.12);
+}
+.data-drop-zone-main {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    margin: 0;
+    color: var(--ink);
+    font-size: 0.95rem;
+}
+.data-drop-zone-icon {
+    flex: none;
+    color: var(--accent);
+}
+.data-drop-zone .data-drop-zone-open {
+    padding: 6px 12px;
+    background: var(--card);
+}
+/* Only where a file can be dropped onto the page, see bindPageFileDrop()
+   in edit-tools-loader.js */
+.data-drop-zone-tip {
+    display: none;
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.78rem;
+}
+.datasette-page-file-drop .data-drop-zone-tip {
+    display: block;
+}
+.data-drop-zone-tip svg {
+    vertical-align: -2px;
+    margin-right: 4px;
+}
+/* Too narrow to drag a file onto the page */
+@media (max-width: 576px) {
+    .datasette-page-file-drop .data-drop-zone-tip {
+        display: none;
+    }
 }
 
 .row-edit-bulk-note {
@@ -4405,10 +5067,16 @@ datasette-autocomplete input[type="text"],
     left: 0;
     max-height: 16rem;
     overflow-y: auto;
-    position: fixed;
-    right: auto;
-    top: auto;
+    /* Attached to the input: see positionListbox() in autocomplete.js */
+    position: absolute;
+    right: 0;
+    top: calc(100% + 3px);
     z-index: 10000;
+}
+
+.datasette-autocomplete-list-above {
+    top: auto;
+    bottom: calc(100% + 3px);
 }
 
 .datasette-autocomplete-list[hidden] {
@@ -4428,6 +5096,23 @@ datasette-autocomplete input[type="text"],
 .datasette-autocomplete-option[aria-selected="true"] {
     background: var(--paper);
     font-weight: 600;
+}
+
+/* Shown when a search finds nothing, with the empty-message attribute */
+.datasette-autocomplete-empty {
+    color: var(--muted);
+    cursor: default;
+    font-style: italic;
+    padding: 7px 9px;
+}
+
+/* Actions such as "+ Create tags row", after the rows */
+.datasette-autocomplete-action {
+    border-top: 1px solid var(--rule);
+    color: #1a3f9e;
+}
+.datasette-autocomplete-empty + .datasette-autocomplete-action {
+    border-top: 0;
 }
 
 .datasette-autocomplete-status {
@@ -4601,17 +5286,12 @@ dialog.table-create-dialog {
 }
 
 :where(dialog.table-create-dialog) .table-create-data-textarea {
-    min-height: 16rem;
+    /* About two thirds of the editor, the drop zone below has the rest */
+    min-height: 10.5rem;
     resize: vertical;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.82rem;
     line-height: 1.45;
-}
-
-:where(dialog.table-create-dialog) .table-create-data-textarea.table-create-data-drop-target {
-    border-color: var(--accent);
-    background: #f8fbff;
-    outline: 3px solid rgba(26, 86, 219, 0.12);
 }
 
 :where(dialog.table-create-dialog) .table-create-data-note {
@@ -4703,7 +5383,7 @@ dialog.table-create-dialog {
 :where(dialog.table-create-dialog) .table-create-column-headings,
 :where(dialog.table-create-dialog) .table-create-column-main {
     display: grid;
-    grid-template-columns: minmax(140px, 1.2fr) minmax(7.5rem, 0.7fr) max-content 32px;
+    grid-template-columns: 24px minmax(140px, 1.2fr) minmax(7.5rem, 0.7fr) 32px;
     align-items: center;
     gap: 8px;
     min-width: 0;
@@ -4815,11 +5495,24 @@ dialog.table-create-dialog {
     overflow-wrap: break-word;
 }
 
-:where(dialog.table-create-dialog) .table-create-move-controls {
-    display: grid;
-    grid-template-columns: repeat(4, 32px);
-    gap: 4px;
-    justify-content: start;
+:where(dialog.table-create-dialog) .table-create-drag-handle {
+    height: 32px;
+    position: relative;
+    width: 24px;
+}
+
+/* A larger target for fingers, reaching into the space around the handle */
+:where(dialog.table-create-dialog) .table-create-drag-handle::before {
+    content: "";
+    position: absolute;
+    inset: -6px -4px -6px -14px;
+}
+
+/* The copy of a column row that follows the pointer while it is dragged */
+:where(dialog.table-create-dialog) .drag-reorder-ghost {
+    box-sizing: content-box;
+    margin: -6px;
+    padding: 6px;
 }
 
 :where(dialog.table-create-dialog) .table-create-more-options {
@@ -4832,7 +5525,7 @@ dialog.table-create-dialog {
     font-size: 0.85rem;
     justify-self: start;
     padding: 0;
-    grid-column: 1 / -1;
+    grid-column: 2 / -1;
     text-align: left;
 }
 
@@ -5072,7 +5765,7 @@ dialog.table-alter-dialog {
 :where(dialog.table-alter-dialog) .table-alter-column-headings,
 :where(dialog.table-alter-dialog) .table-alter-column-main {
     display: grid;
-    grid-template-columns: minmax(140px, 1.2fr) minmax(7.5rem, 0.7fr) max-content 32px;
+    grid-template-columns: 24px minmax(140px, 1.2fr) minmax(7.5rem, 0.7fr) 32px;
     align-items: center;
     gap: 8px;
     min-width: 0;
@@ -5195,11 +5888,24 @@ dialog.table-alter-dialog {
     overflow-wrap: break-word;
 }
 
-:where(dialog.table-alter-dialog) .table-alter-move-controls {
-    display: grid;
-    grid-template-columns: repeat(4, 32px);
-    gap: 4px;
-    justify-content: start;
+:where(dialog.table-alter-dialog) .table-alter-drag-handle {
+    height: 32px;
+    position: relative;
+    width: 24px;
+}
+
+/* A larger target for fingers, reaching into the space around the handle */
+:where(dialog.table-alter-dialog) .table-alter-drag-handle::before {
+    content: "";
+    position: absolute;
+    inset: -6px -4px -6px -14px;
+}
+
+/* The copy of a column row that follows the pointer while it is dragged */
+:where(dialog.table-alter-dialog) .drag-reorder-ghost {
+    box-sizing: content-box;
+    margin: -6px;
+    padding: 6px;
 }
 
 :where(dialog.table-alter-dialog) .table-alter-more-options {
@@ -5212,7 +5918,7 @@ dialog.table-alter-dialog {
     font-size: 0.85rem;
     justify-self: start;
     padding: 0;
-    grid-column: 1 / -1;
+    grid-column: 2 / -1;
     text-align: left;
 }
 
@@ -5352,37 +6058,13 @@ dialog.table-alter-dialog {
         border-bottom: 1px solid var(--rule);
     }
 
+    :where(dialog.table-alter-dialog) .drag-reorder-ghost .table-alter-column-row {
+        padding-bottom: 0;
+        border-bottom: 0;
+    }
+
     :where(dialog.table-alter-dialog) .table-alter-column-main {
-        grid-template-columns: minmax(0, 1fr) minmax(7.5rem, 0.8fr) 32px;
-        align-items: end;
-    }
-
-    :where(dialog.table-alter-dialog) .table-alter-column-name {
-        grid-column: 1;
-        grid-row: 1;
-    }
-
-    :where(dialog.table-alter-dialog) .table-alter-column-type {
-        grid-column: 2;
-        grid-row: 1;
-    }
-
-    :where(dialog.table-alter-dialog) .table-alter-remove-column {
-        grid-column: 3;
-        grid-row: 1;
-        justify-self: end;
-    }
-
-    :where(dialog.table-alter-dialog) .table-alter-move-controls {
-        grid-column: 1;
-        grid-row: 2;
-        justify-self: start;
-    }
-
-    :where(dialog.table-alter-dialog) .table-alter-more-options {
-        align-self: center;
-        grid-column: 2 / 4;
-        grid-row: 2;
+        grid-template-columns: 24px minmax(0, 1fr) minmax(7.5rem, 0.8fr) 32px;
     }
 
     :where(dialog.table-alter-dialog) .table-alter-column-details {
@@ -5444,38 +6126,6 @@ dialog.table-alter-dialog {
 }
 
 @media (max-width: 640px) {
-    dialog.mobile-column-actions-dialog {
-        width: 95vw;
-        max-height: 85vh;
-        border-radius: 0.5rem;
-    }
-
-    .mobile-column-actions-dialog .modal-header {
-        padding: 16px 18px 14px;
-    }
-
-    .mobile-column-top-actions {
-        padding-left: 18px;
-        padding-right: 18px;
-    }
-
-    .mobile-column-actions-dialog .col-header {
-        padding-left: 18px;
-        padding-right: 18px;
-    }
-
-    .mobile-column-actions-dialog .col-actions a,
-    .mobile-column-actions-dialog .col-actions button {
-        padding-left: 34px;
-        padding-right: 18px;
-    }
-
-    .mobile-column-description,
-    .mobile-column-no-actions {
-        padding-left: 18px;
-        padding-right: 18px;
-    }
-
     dialog.set-column-type-dialog {
         width: 95vw;
         max-height: 85vh;
@@ -5491,14 +6141,19 @@ dialog.table-alter-dialog {
         padding-right: 18px;
     }
 
+    /* Nearly the screen's full height: the body scrolls, and the more of
+       it that shows, the less there is to scroll past to reach the
+       options */
     dialog.row-delete-dialog {
         width: 95vw;
-        max-height: 85vh;
+        max-height: calc(100dvh - 24px);
         border-radius: 0.5rem;
     }
 
     .row-delete-dialog .modal-header,
     .row-delete-message,
+    .row-delete-options-intro,
+    .row-delete-links-option,
     .row-delete-error {
         padding-left: 18px;
         padding-right: 18px;
@@ -5507,6 +6162,10 @@ dialog.table-alter-dialog {
     .row-delete-dialog .modal-footer {
         padding-left: 18px;
         padding-right: 18px;
+    }
+
+    .row-delete-dialog .modal-footer .modal-btn {
+        flex: 1 1 auto;
     }
 
     dialog.row-edit-dialog {
@@ -5550,6 +6209,31 @@ dialog.table-alter-dialog {
     .row-edit-dialog .modal-footer {
         padding-left: 18px;
         padding-right: 18px;
+        flex-wrap: wrap;
+        row-gap: 14px;
+    }
+
+    /* Two rows: the insert buttons, then the mode link and Cancel */
+    .row-edit-dialog .modal-footer .modal-btn {
+        white-space: nowrap;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-save-add-another {
+        order: 1;
+        flex: 1 1 0;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-save {
+        order: 2;
+        flex: 1 1 0;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-mode-link {
+        order: 3;
+    }
+
+    .row-edit-dialog .modal-footer:has(.row-edit-save-add-another:not([hidden])) .row-edit-cancel {
+        order: 4;
     }
 
     dialog.table-create-dialog {
@@ -5592,37 +6276,13 @@ dialog.table-alter-dialog {
         border-bottom: 1px solid var(--rule);
     }
 
+    :where(dialog.table-create-dialog) .drag-reorder-ghost .table-create-column-row {
+        padding-bottom: 0;
+        border-bottom: 0;
+    }
+
     :where(dialog.table-create-dialog) .table-create-column-main {
-        grid-template-columns: minmax(0, 1fr) minmax(7.5rem, 0.8fr) 32px;
-        align-items: end;
-    }
-
-    :where(dialog.table-create-dialog) .table-create-column-name {
-        grid-column: 1;
-        grid-row: 1;
-    }
-
-    :where(dialog.table-create-dialog) .table-create-column-type {
-        grid-column: 2;
-        grid-row: 1;
-    }
-
-    :where(dialog.table-create-dialog) .table-create-remove-column {
-        grid-column: 3;
-        grid-row: 1;
-        justify-self: end;
-    }
-
-    :where(dialog.table-create-dialog) .table-create-move-controls {
-        grid-column: 1;
-        grid-row: 2;
-        justify-self: start;
-    }
-
-    :where(dialog.table-create-dialog) .table-create-more-options {
-        align-self: center;
-        grid-column: 2 / 4;
-        grid-row: 2;
+        grid-template-columns: 24px minmax(0, 1fr) minmax(7.5rem, 0.8fr) 32px;
     }
 
     :where(dialog.table-create-dialog) .table-create-column-details {
@@ -5759,6 +6419,18 @@ dialog.table-alter-dialog {
         justify-self: start;
         width: calc(100% - var(--filter-value-button-space));
     }
+    .filters :is(datasette-autocomplete.filter-value-relation, datasette-autocomplete.filter-value-column-values, .filter-value-date, .filter-value-note) {
+        grid-row: 2;
+        grid-column: 1 / 3;
+        justify-self: start;
+        width: calc(100% - var(--filter-value-button-space));
+    }
+    .filters :is(datasette-autocomplete.filter-value-relation, datasette-autocomplete.filter-value-column-values, .filter-value-date, .filter-value-note) input.filter-value {
+        width: 100%;
+    }
+    .filters .filter-value-error {
+        grid-row: 3;
+    }
     .filters button.filter-row-icon {
         grid-row: 2;
         grid-column: 1 / 3;
@@ -5767,13 +6439,24 @@ dialog.table-alter-dialog {
     .filters .filter-controls-row-two-buttons button.filter-row-remove:not([hidden]) {
         margin-right: var(--filter-remove-button-offset);
     }
+    /* A row with nothing in the place of its value, such as "is null":
+       its buttons go beside the selects, not on a line of their own */
+    .filters .filter-controls-row:has(.filter-value-note:empty) {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) max-content;
+    }
+    .filters .filter-controls-row .filter-value-note:empty {
+        display: none;
+    }
+    .filters .filter-controls-row:has(.filter-value-note:empty) button.filter-row-icon {
+        grid-row: 1;
+        grid-column: 3;
+    }
     .filters .filter-actions-row {
         justify-content: flex-start;
     }
     .filters .filter-actions-row input[type=submit] {
         flex: 0 1 auto;
     }
-    button.choose-columns-mobile,
     button.table-insert-row,
     button.column-actions-mobile {
         display: inline-flex;
@@ -5806,10 +6489,6 @@ dialog.table-alter-dialog {
 
     button.column-actions-mobile span {
         line-height: 1.2;
-    }
-
-    button.choose-columns-mobile {
-        margin-right: 0.5rem;
     }
 
     :where(div).table-row-toolbar {
@@ -6105,25 +6784,34 @@ button.column-menu-trigger[aria-expanded="true"] {
     padding: 4px 0 0;
     border-top: 1px solid var(--menu-line);
 }
-.datasette-menu .dropdown-column-type,
 .datasette-menu .dropdown-column-description {
     margin: 0;
     padding: 8px 12px;
     color: var(--menu-muted);
-    font-size: 12px;
+    font-size: 14px;
     overflow-wrap: anywhere;
 }
-.datasette-menu .dropdown-column-description {
-    font-size: 14px;
-}
 .column-actions-menu.datasette-menu .datasette-menu-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
     padding: 8px 10px;
+}
+.column-actions-menu.datasette-menu .datasette-menu-heading strong {
+    min-width: 0;
+}
+.datasette-menu .dropdown-column-type {
+    margin-left: auto;
+    color: var(--menu-muted);
+    font-size: 12px;
+    white-space: nowrap;
 }
 .column-actions-menu.datasette-menu :is(a, button.button-as-link) {
     min-height: 38px;
     padding: 7px 10px;
 }
-.column-actions-menu.datasette-menu :is(.dropdown-column-type, .dropdown-column-description) {
+.column-actions-menu.datasette-menu .dropdown-column-description {
     padding: 6px 10px;
 }
 @media (pointer: coarse), (max-width: 600px) {
@@ -6166,7 +6854,11 @@ button.column-menu-trigger[aria-expanded="true"] {
     textarea.row-edit-input,
     .row-edit-bulk-textarea,
     :where(dialog.table-create-dialog) .table-create-data-textarea,
-    datasette-autocomplete input[type="text"] {
+    :where(dialog.table-create-dialog) .table-create-data-preview-column-name,
+    :where(dialog.table-create-dialog) .table-create-data-preview-type,
+    datasette-autocomplete input[type="text"],
+    .set-label-column-select,
+    .set-label-column-template {
         font-size: 16px;
     }
 }
@@ -6201,32 +6893,22 @@ button.column-menu-trigger[aria-expanded="true"] {
     margin-bottom: 0;
 }
 
-.row-referenced-by {
-    max-width: 60rem;
-    margin: 0 0 1.5rem;
-}
-.row-referenced-by h2 {
-    margin: 0 0 0.5rem;
-    font-size: 1.05rem;
-}
-.row-referenced-by ul {
+/* After a row's many-to-many relationships: the tables that have no rows
+   pointing at it */
+.row-m2m-empty-references {
     margin: 0;
-    padding: 0;
-    list-style: none;
-}
-.row-referenced-by li {
-    padding: 0.3rem 0;
-}
-.row-referenced-by-via {
+    padding: 0.5rem 0 0;
+    border-top: 1px solid #d8e6f5;
     color: #6b6b6b;
     font-size: 0.8125rem;
+    line-height: 1.7;
 }
 
 .row-fields {
     --rule: #d8e6f5;
     --muted: #6b6b6b;
     --link: #276890;
-    --link-visited: #2d7a62;
+    --link-visited: #4B2F78;
     --accent: #1a56db;
     box-sizing: border-box;
     max-width: 60rem;
@@ -6622,9 +7304,29 @@ button.column-menu-trigger[aria-expanded="true"] {
     border-radius: 2px;
     background: var(--db-color, #999);
 }
-.homepage-database-open {
-    margin-left: 0.25rem;
-    font-weight: 600;
+.homepage-database-about {
+    margin: 0 0 1.5rem;
+    padding: 0.1rem 0 0.1rem 0.9rem;
+    border-left: 3px solid var(--db-color, var(--rule));
+    max-width: 44rem;
+}
+.homepage-database-about h2 {
+    margin: 0 0 0.25rem;
+    font-size: 1.125rem;
+}
+.homepage-database-about-name {
+    margin-left: 0.35rem;
+    color: var(--muted);
+    font-size: 0.875rem;
+    font-weight: 400;
+}
+.homepage-database-about .metadata-description {
+    margin: 0 0 0.35rem;
+}
+.homepage-database-about p {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.875rem;
 }
 
 /* Section headings */
@@ -6973,8 +7675,34 @@ button.catalog-column-more:focus-visible {
 .homepage-section-header h2 {
     margin: 0;
 }
-.homepage-section-link {
-    font-size: 0.875rem;
+/* Chip links: "Open database", "3 queries", "Schema" */
+.homepage a.homepage-section-link,
+.homepage a.homepage-database-open {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-height: 1.75rem;
+    padding: 0.1rem 0.6rem;
+    border: 1px solid var(--rule);
+    border-radius: 0.4rem;
+    background: var(--card);
+    color: var(--ink);
+    font-size: 0.8125rem;
+    text-decoration: none;
+    white-space: nowrap;
+}
+/* Sits in the row of database chips, so matches their size */
+.homepage a.homepage-database-open {
+    min-height: 1.875rem;
+    padding: 0.15rem 0.65rem;
+    font-size: inherit;
+}
+.homepage a.homepage-section-link:hover,
+.homepage a.homepage-section-link:focus-visible,
+.homepage a.homepage-database-open:hover,
+.homepage a.homepage-database-open:focus-visible {
+    border-color: var(--accent);
+    background: var(--accent-light);
 }
 
 /* Queries: compact rows */
@@ -7231,4 +7959,2273 @@ ul.query-list {
     .above-table-panel .tab-controls [role="tab"][aria-selected="true"] {
         border-bottom-color: Highlight;
     }
+}
+
+/* Many-to-many relationships: extra columns at the end of the table, and a
+   section on the row page. These are not real columns of the table. */
+table.rows-and-columns th.relationship-col {
+    background: #d3e3f6;
+    border-left: 1px dashed var(--rule);
+    font-weight: 600;
+}
+table.rows-and-columns th.relationship-col .m2m-via {
+    /* #5c5c5c is 5.1:1 on the #d3e3f6 heading, where the --muted grey of
+       the row page would be 4.1:1 */
+    color: #5c5c5c;
+    font-size: 0.75rem;
+    font-weight: 400;
+}
+/* "via <junction>" links to the junction table. A quiet link, so the
+   heading does not read as two competing links: the same grey in every
+   state, visited too, underlined only on hover and focus. These out-rank
+   the heading link and global link colours */
+table.rows-and-columns th.relationship-col a.m2m-via:is(:link, :visited),
+.row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited) {
+    text-decoration: none;
+    border-radius: 2px;
+}
+table.rows-and-columns th.relationship-col a.m2m-via:is(:link, :visited),
+table.rows-and-columns th.relationship-col a.m2m-via:is(:link, :visited):is(:hover, :focus, :active) {
+    color: #5c5c5c;
+}
+.row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited),
+.row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited):is(:hover, :focus, :active) {
+    color: #6b6b6b;
+}
+table.rows-and-columns th.relationship-col a.m2m-via:is(:link, :visited):is(:hover, :focus-visible),
+.row-m2m-relationship h3 a.row-m2m-via:is(:link, :visited):is(:hover, :focus-visible) {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+table.rows-and-columns th.relationship-col a.m2m-via:focus-visible,
+.row-m2m-relationship h3 a.row-m2m-via:focus-visible {
+    outline: 2px solid var(--m2m-ink);
+    outline-offset: 2px;
+}
+@media (forced-colors: active) {
+    table.rows-and-columns th.relationship-col a.m2m-via:focus-visible,
+    .row-m2m-relationship h3 a.row-m2m-via:focus-visible {
+        outline-color: Highlight;
+    }
+}
+table.rows-and-columns td.relationship-col {
+    border-left: 1px dashed var(--rule);
+    white-space: normal;
+    min-width: 8rem;
+}
+.m2m-items {
+    /* Block level, so the "N total" link and the edit button that follow
+       always start on a new line */
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    margin-bottom: 0.25rem;
+    max-width: 100%;
+    min-width: 0;
+}
+/* No gap below the pills unless the "N total" link follows them */
+.m2m-items:last-child {
+    margin-bottom: 0;
+}
+@media (max-width: 576px) {
+    /* Stacked cards: line up with the other fields of the card */
+    table.rows-and-columns td.relationship-col {
+        border-left: 0;
+    }
+    table.rows-and-columns td.relationship-col .m2m-items {
+        margin-top: 0.2rem;
+    }
+}
+a:is(.m2m-item, .fk-item):is(:link, :visited),
+.m2m-schema-pill {
+    display: inline-block;
+    padding: 0 0.45rem;
+    border: 1px solid var(--m2m-rule);
+    border-radius: 999px;
+    background: var(--m2m-paper);
+    color: var(--m2m-ink);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    white-space: nowrap;
+    /* Each name is truncated on its own, so the list is always all visible */
+    max-width: min(16rem, 100%);
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+a:is(.m2m-item, .fk-item):is(:link, :visited) {
+    text-decoration: none;
+    vertical-align: top;
+}
+/* A foreign key pill sits inline beside its id, outside a flex list.
+   Keep its padding and border inside the available width. */
+a.fk-item {
+    box-sizing: border-box;
+}
+/* Pills look the same whether or not the linked row has been visited: these
+   out-rank the visited link colours for table cells and row fields */
+table.rows-and-columns td a:is(.m2m-item, .fk-item):is(:link, :visited),
+.row-field-value a:is(.m2m-item, .fk-item):is(:link, :visited),
+.row-m2m a.m2m-item:is(:link, :visited),
+.m2m-item-split > a.m2m-item-label:is(:link, :visited),
+table.rows-and-columns td .m2m-item-split > a.m2m-item-label:is(:link, :visited),
+.row-m2m .m2m-item-split > a.m2m-item-label:is(:link, :visited) {
+    color: var(--m2m-ink);
+    text-decoration: none;
+}
+a:is(.m2m-item, .fk-item):hover {
+    border-color: #7fa8dc;
+    text-decoration: none;
+}
+/* A split pill, for one link that has values in the junction table's extra
+   columns: "Guido Lee 175 | Lead". The left half links to the related row,
+   the right half to the junction row. The values are cut first, so the
+   label keeps as much room as it can */
+.m2m-item-split {
+    display: inline-flex;
+    max-width: min(24rem, 100%);
+    min-width: 0;
+    border: 1px solid var(--m2m-rule);
+    border-radius: 999px;
+    /* Clips the two halves to the rounded outline */
+    overflow: hidden;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    white-space: nowrap;
+    vertical-align: top;
+}
+.m2m-item-split > .m2m-item-label,
+.m2m-item-split > .m2m-item-extra {
+    display: block;
+    padding: 0 0.45rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-decoration: none;
+}
+.m2m-item-split > .m2m-item-label {
+    flex: 0 1 auto;
+    min-width: 2.5em;
+    max-width: 16rem;
+    background: var(--m2m-paper);
+}
+.m2m-item-split > .m2m-item-extra {
+    /* Grows into the room the label leaves, from nothing, so the label is
+       only cut when it does not fit on its own. Shrinking this half from
+       its full width instead, however much faster than the label, takes a
+       fraction of a pixel from the label too - enough for its ellipsis to
+       turn "v0.1.2" into "v0.…" */
+    flex: 1 1 0;
+    background: #f8fbff;
+    border-left: 1px solid var(--m2m-rule);
+    /* The values, then "+N" for the extra columns that are not shown. The
+       values column can shrink to an ellipsis, so its minimum does not
+       count towards the min-content width, but "+N" never shrinks: that
+       min-content width is this half's minimum */
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-columns: minmax(1.2em, max-content);
+    grid-auto-columns: max-content;
+    align-items: baseline;
+    min-width: min-content;
+}
+.m2m-item-split > .m2m-item-extra > .m2m-item-values {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.m2m-item-split > .m2m-item-extra > .m2m-item-more {
+    font-weight: 300;
+}
+/* Separated from the values like they are from each other. Generated, so
+   copying the pill copies "Editor · Editing+1" without a stray dot */
+.m2m-item-split > .m2m-item-extra > .m2m-item-values + .m2m-item-more::before {
+    content: "·";
+    margin: 0 0.3em;
+    font-weight: 400;
+}
+/* Just "+N", for a link with no values to show: still a comfortable target */
+.m2m-item-split > .m2m-item-extra.m2m-item-extra-more {
+    grid-template-columns: max-content;
+    justify-content: center;
+    min-width: 2.75em;
+    box-sizing: border-box;
+}
+/* The label is #1e4f8f, like plain pills: 7.4:1 on #eef5fd. #4a6585 is
+   5.8:1 on #f8fbff, and 4.9:1 on the #dbe9fb hover background. These
+   out-rank the visited link colours for table cells and row fields, as for
+   plain pills */
+.m2m-item-split > .m2m-item-extra,
+table.rows-and-columns td .m2m-item-split > a.m2m-item-extra:is(:link, :visited),
+.row-m2m .m2m-item-split > a.m2m-item-extra:is(:link, :visited) {
+    color: #4a6585;
+    text-decoration: none;
+}
+/* Each half highlights on its own */
+.m2m-item-split > a.m2m-item-label:is(:link, :visited):is(:hover, :focus-visible),
+.m2m-item-split > a.m2m-item-extra:is(:link, :visited):is(:hover, :focus-visible),
+table.rows-and-columns td .m2m-item-split > a:is(.m2m-item-label, .m2m-item-extra):is(:link, :visited):is(:hover, :focus-visible),
+.row-m2m .m2m-item-split > a:is(.m2m-item-label, .m2m-item-extra):is(:link, :visited):is(:hover, :focus-visible) {
+    background: #dbe9fb;
+    text-decoration: underline;
+}
+/* Inside the half, since the pill clips anything outside its outline */
+.m2m-item-split > a:focus-visible {
+    outline: 2px solid var(--m2m-ink);
+    outline-offset: -2px;
+}
+.m2m-item-split > .m2m-item-label:focus-visible {
+    border-radius: 999px 0 0 999px;
+}
+.m2m-item-split > .m2m-item-extra:focus-visible {
+    border-radius: 0 999px 999px 0;
+}
+@media (max-width: 576px) {
+    /* One size for every pill on a phone, plain or split, in every
+       relationship: a little taller, so each half of a split pill is an
+       easier tap target. A plain pill's border is its own and a split
+       pill's is around both halves, so they come out the same height */
+    a:is(.m2m-item, .fk-item):is(:link, :visited),
+    .m2m-items .m2m-item-split > .m2m-item-label,
+    .m2m-items .m2m-item-split > .m2m-item-extra {
+        padding-top: 0.2rem;
+        padding-bottom: 0.2rem;
+    }
+}
+@media (forced-colors: active) {
+    .m2m-item-split > .m2m-item-extra {
+        border-left-color: CanvasText;
+    }
+    .m2m-item-split > a:focus-visible {
+        outline-color: Highlight;
+    }
+}
+a.m2m-total:is(:link, :visited) {
+    color: var(--muted, #6b6b6b);
+    font-size: 0.75rem;
+    white-space: nowrap;
+}
+.m2m-timed-out,
+.m2m-none {
+    color: #6b6b6b;
+    font-size: 0.8125rem;
+    font-style: italic;
+}
+.row-m2m {
+    max-width: 60rem;
+    margin: 0 0 1.5rem;
+}
+.row-m2m h2 {
+    margin: 0 0 0.5rem;
+    font-size: 1.05rem;
+}
+.row-m2m-relationship {
+    padding: 0.4rem 0;
+    border-top: 1px solid #d8e6f5;
+}
+.row-m2m-relationship h3 {
+    margin: 0 0 0.35rem;
+    font-size: 0.9375rem;
+}
+.row-m2m-via {
+    color: #6b6b6b;
+    font-size: 0.8125rem;
+    font-weight: 400;
+}
+.row-m2m-total {
+    font-size: 0.8125rem;
+    font-weight: 400;
+}
+
+/* Editing many-to-many links in the row edit and insert dialogs */
+.m2m-editor {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+}
+/* While the row is being saved */
+.m2m-editor-busy {
+    opacity: 0.7;
+    cursor: progress;
+}
+.m2m-editor datasette-autocomplete,
+.m2m-editor datasette-autocomplete input[type="text"].m2m-editor-input {
+    max-width: none;
+}
+.m2m-editor-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+    min-width: 0;
+}
+.m2m-editor-summary {
+    color: var(--muted);
+    font-size: 0.8rem;
+}
+.m2m-editor-filter-input {
+    width: 11rem;
+    max-width: 100%;
+    padding: 4px 8px;
+    font-size: 0.85rem;
+}
+.m2m-editor-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0;
+    padding: 2px;
+    list-style: none;
+    max-height: 15rem;
+    overflow-y: auto;
+}
+/* An open form is not squeezed into the scrolling list */
+.m2m-editor-chips:has(.m2m-chip-form) {
+    max-height: none;
+}
+.m2m-chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+    padding-left: 0.6rem;
+    border: 1px solid var(--m2m-rule);
+    border-radius: 999px;
+    background: var(--m2m-paper);
+    color: var(--m2m-ink);
+    font-size: 0.85rem;
+    line-height: 1.4;
+}
+.m2m-chip:not(:has(.m2m-chip-button)) {
+    padding-right: 0.6rem;
+}
+.m2m-chip-label {
+    min-width: 0;
+    padding: 2px 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+/* The junction table's extra columns, after the label: "Ada · Lead" */
+.m2m-chip-extra {
+    color: var(--m2m-ink);
+    opacity: 0.8;
+}
+.m2m-chip-removed .m2m-chip-extra {
+    color: inherit;
+}
+.m2m-chip-label a:is(:link, :visited, :hover, :focus, :active) {
+    color: inherit;
+    text-decoration: none;
+}
+.m2m-chip-label a:hover {
+    text-decoration: underline;
+}
+/* Clicking the values opens the form, like the edit button */
+.m2m-chip-extra-editable {
+    cursor: pointer;
+}
+.m2m-chip-extra-editable:hover {
+    text-decoration: underline dotted;
+}
+/* Linked, with staged changes to its extra columns */
+.m2m-chip-edited {
+    border-style: dashed;
+    border-color: var(--m2m-ink);
+}
+.m2m-chip-edited .m2m-chip-badge {
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    background: var(--m2m-rule);
+    color: var(--m2m-ink);
+    opacity: 1;
+}
+.m2m-chip-editing {
+    box-shadow: 0 0 0 2px var(--m2m-rule);
+}
+.m2m-chip-button.m2m-chip-edit {
+    font-size: 0.85rem;
+}
+/* The form for one link's extra columns, directly after its chip */
+.m2m-chip-form {
+    flex: 1 1 100%;
+    box-sizing: border-box;
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+    margin: 0 0 4px;
+    padding: 10px 12px;
+    border: 1px solid var(--m2m-rule);
+    border-radius: 8px;
+    background: var(--m2m-paper);
+    color: var(--ink);
+}
+.m2m-chip-form-invalid {
+    border-color: #e2bcbc;
+}
+.m2m-chip-form-heading {
+    margin: 0;
+    color: var(--m2m-ink);
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+.m2m-chip-form .row-edit-field {
+    grid-template-columns: minmax(70px, 120px) minmax(0, 1fr);
+    gap: 8px;
+}
+.m2m-chip-form .row-edit-input {
+    background: #fff;
+}
+.m2m-chip-form-buttons {
+    display: flex;
+    gap: 8px;
+}
+.m2m-chip-form-buttons button {
+    appearance: none;
+    padding: 4px 14px;
+    border: 1px solid var(--m2m-rule);
+    border-radius: 5px;
+    background: #fff;
+    color: var(--m2m-ink);
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.85rem;
+}
+.m2m-chip-form-buttons .m2m-chip-form-done {
+    border-color: var(--m2m-ink);
+    background: var(--m2m-ink);
+    color: #fff;
+}
+@media (max-width: 576px) {
+    .m2m-chip-form .row-edit-field {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2px;
+    }
+}
+/* Staged additions: white with a dashed accent border and a filled
+   "new" badge, so they stand apart from the light blue linked chips */
+.m2m-chip-new {
+    border-style: dashed;
+    border-color: var(--accent);
+    background: #fff;
+    color: #1a3f9e;
+}
+.m2m-chip-new .m2m-chip-badge {
+    padding: 0 0.35rem;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fff;
+    opacity: 1;
+}
+.m2m-chip-removed {
+    border-style: dashed;
+    border-color: #e2bcbc;
+    background: #fff;
+    color: #7a7a7a;
+}
+.m2m-chip-badge {
+    flex: none;
+    margin-left: 0.35rem;
+    font-size: 0.68rem;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    opacity: 0.85;
+}
+.m2m-chip-button {
+    appearance: none;
+    display: inline-grid;
+    place-items: center;
+    flex: none;
+    width: 1.6rem;
+    height: 1.6rem;
+    margin: 0 0 0 0.1rem;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    font-size: 1rem;
+    line-height: 1;
+}
+.m2m-chip-button:hover {
+    background: rgba(0, 0, 0, 0.07);
+}
+.m2m-chip-button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+}
+.m2m-chip-flash {
+    animation: m2m-chip-flash 1.2s ease-out;
+}
+@keyframes m2m-chip-flash {
+    from { box-shadow: 0 0 0 3px rgba(26, 86, 219, 0.5); }
+    to { box-shadow: 0 0 0 3px rgba(26, 86, 219, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .m2m-chip-flash {
+        animation: none;
+        outline: 2px solid var(--accent);
+    }
+}
+button.m2m-editor-more {
+    justify-self: start;
+    font-size: 0.85rem;
+}
+/* The button-as-link hover and focus colour is meant for the dark header and
+   footer; on the white dialog it would be near-white */
+button.m2m-editor-more.button-as-link:is(:hover, :focus, :active) {
+    color: var(--m2m-ink);
+    text-decoration: underline;
+}
+button.m2m-editor-more.button-as-link:focus-visible {
+    outline: 2px solid var(--m2m-ink);
+    outline-offset: 2px;
+    border-radius: 2px;
+}
+@media (forced-colors: active) {
+    button.m2m-editor-more.button-as-link:focus-visible {
+        outline-color: Highlight;
+    }
+}
+.m2m-editor-message,
+.m2m-editor-note {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.8rem;
+}
+.m2m-editor-note a:is(:link, :visited, :hover, :focus, :active) {
+    color: var(--m2m-ink);
+}
+.m2m-editor-filter[hidden],
+.m2m-editor-chips[hidden],
+button.m2m-editor-more[hidden],
+.m2m-editor-message[hidden],
+.m2m-editor-note[hidden] {
+    display: none;
+}
+.m2m-editor-input-error {
+    margin: -4px 0 0;
+    font-size: 0.8rem;
+}
+.m2m-editor-input[aria-invalid="true"] {
+    border-color: #b42318;
+}
+.m2m-editor-message-error {
+    color: #b42318;
+}
+.m2m-editor-message-deletes {
+    padding-left: 8px;
+    border-left: 3px solid #e2bcbc;
+    color: var(--ink);
+}
+.row-edit-m2m-heading {
+    margin: 4px 0 0;
+    padding-top: 12px;
+    border-top: 1px solid var(--rule);
+    color: var(--ink);
+    font-size: 0.9rem;
+}
+.row-edit-m2m-label {
+    display: flex;
+    flex-direction: column;
+}
+.row-edit-m2m-via {
+    color: var(--muted);
+    font-size: 0.72rem;
+}
+.datasette-autocomplete-option-disabled {
+    color: var(--muted);
+    cursor: default;
+}
+.datasette-autocomplete-option-disabled[aria-selected="true"] {
+    font-weight: 400;
+}
+.datasette-autocomplete-note {
+    color: var(--muted);
+    font-size: 0.75rem;
+    font-style: italic;
+    font-weight: 400;
+}
+
+/* Relationships section of the create table and alter table dialogs, see
+   "Many-to-many relationships in the create table and alter table dialogs"
+   in edit-tools-table.js. Light blue, like the many-to-many pills. */
+.m2m-schema-section {
+    display: grid;
+    gap: 8px;
+    border-top: 1px solid var(--rule);
+    padding-top: 12px;
+    white-space: normal;
+    min-width: 0;
+}
+.m2m-schema-section[hidden],
+.m2m-schema-section [hidden],
+.m2m-schema-form [hidden] {
+    display: none !important;
+}
+.m2m-schema-title {
+    color: var(--ink);
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.35;
+    margin: 0;
+}
+.m2m-schema-intro,
+.m2m-schema-status {
+    color: var(--muted);
+    font-size: 0.875rem;
+    line-height: 1.4;
+    margin: 0;
+}
+.m2m-schema-status:empty {
+    display: none;
+}
+.m2m-schema-status-error {
+    color: #7f1d1d;
+}
+.m2m-schema-note {
+    border-left: 3px solid var(--m2m-rule);
+    color: var(--muted);
+    font-size: 0.85rem;
+    line-height: 1.4;
+    margin: 0;
+    padding: 2px 0 2px 10px;
+}
+.m2m-schema-list {
+    display: grid;
+    gap: 6px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.m2m-schema-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    border: 1px solid #c9ddf2;
+    border-radius: 6px;
+    background: #f5f9fe;
+    margin: 0;
+    padding: 8px 10px;
+}
+.m2m-schema-item-main {
+    flex: 1 1 14rem;
+    min-width: 0;
+    color: var(--ink);
+    font-size: 0.9rem;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+.m2m-schema-item-detail {
+    flex: 1 1 100%;
+    color: var(--muted);
+    font-size: 0.8rem;
+    line-height: 1.4;
+    margin: 0;
+    order: 3;
+}
+/* Otherwise like a.m2m-item */
+.m2m-schema-pill {
+    vertical-align: bottom;
+}
+.m2m-schema-code {
+    background: #eef6ff;
+    border: 1px solid #c9ddf2;
+    border-radius: 4px;
+    color: var(--ink);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.85em;
+    padding: 1px 4px;
+    overflow-wrap: anywhere;
+}
+a.m2m-schema-junction-link {
+    text-decoration: none;
+}
+a.m2m-schema-junction-link:hover .m2m-schema-code {
+    border-color: #7fa8dc;
+}
+.m2m-schema-count {
+    color: var(--muted);
+    font-size: 0.85rem;
+    margin-left: 0.25rem;
+    white-space: nowrap;
+}
+.m2m-schema-remove,
+.m2m-schema-add,
+.m2m-schema-undo {
+    appearance: none;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    background: #fff;
+    cursor: pointer;
+    font: inherit;
+    font-size: 0.85rem;
+    line-height: 1.3;
+}
+.m2m-schema-remove {
+    color: #b91c1c;
+    padding: 5px 10px;
+}
+.m2m-schema-add {
+    justify-self: start;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--accent);
+    padding: 7px 10px;
+}
+.m2m-schema-add svg {
+    display: block;
+    flex: 0 0 auto;
+}
+.m2m-schema-remove:hover,
+.m2m-schema-remove:focus,
+.m2m-schema-add:hover,
+.m2m-schema-add:focus,
+.m2m-schema-undo:hover,
+.m2m-schema-undo:focus {
+    background: #f8fafc;
+}
+.m2m-schema-remove:focus,
+.m2m-schema-add:focus,
+.m2m-schema-undo:focus,
+.m2m-schema-input:focus,
+.m2m-schema-confirm-input:focus {
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+    outline-offset: 1px;
+}
+.m2m-schema-remove:disabled,
+.m2m-schema-add:disabled,
+.m2m-schema-undo:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+.m2m-schema-inline {
+    display: grid;
+    gap: 12px;
+    border: 1px solid #c9ddf2;
+    border-radius: 6px;
+    background: #f5f9fe;
+    padding: 12px;
+}
+.m2m-schema-inline-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
+}
+.m2m-schema-form {
+    display: grid;
+    gap: 14px;
+    max-width: 34rem;
+    white-space: normal;
+}
+.m2m-schema-field {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+}
+.m2m-schema-choices {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    gap: 6px;
+}
+.m2m-schema-choices legend {
+    padding: 0;
+    margin-bottom: 4px;
+}
+.m2m-schema-choice {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--ink);
+    font-size: 0.9rem;
+    cursor: pointer;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.m2m-schema-choice input {
+    margin: 0;
+    flex: none;
+}
+.m2m-schema-search-wrap {
+    display: grid;
+    gap: 4px;
+    padding-left: 24px;
+    min-width: 0;
+}
+.m2m-schema-new {
+    display: grid;
+    gap: 12px;
+    border-left: 3px solid var(--m2m-rule);
+    background: #f8fafc;
+    padding: 10px 12px;
+}
+.m2m-schema-inline .m2m-schema-new {
+    background: #fff;
+}
+.m2m-schema-label {
+    color: var(--ink);
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+.m2m-schema-input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: 42px;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    padding: 8px 10px;
+    color: var(--ink);
+    background: #fff;
+    font: inherit;
+    line-height: 1.35;
+}
+select.m2m-schema-input {
+    height: 42px;
+}
+.m2m-schema-input:focus {
+    border-color: var(--accent);
+}
+.m2m-schema-input[aria-invalid="true"] {
+    border-color: #b91c1c;
+}
+.m2m-schema-hint {
+    color: var(--muted);
+    font-size: 0.8rem;
+    line-height: 1.4;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+.m2m-schema-field-error,
+.m2m-schema-other-error {
+    border-left: 3px solid #b91c1c;
+    color: #7f1d1d;
+    font-size: 0.85rem;
+    line-height: 1.4;
+    margin: 0;
+    padding-left: 8px;
+}
+.m2m-schema-confirm {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    color: var(--ink);
+    font-size: 0.9rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+.m2m-schema-confirm-input {
+    flex: 0 0 auto;
+    margin-top: 0.2rem;
+}
+/* Relationships added or removed in the alter table dialog, applied with
+   the dialog's other changes */
+.m2m-schema-badge {
+    display: inline-block;
+    margin-left: 0.25rem;
+    padding: 0 0.4rem;
+    border-radius: 999px;
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    line-height: 1.6;
+    text-transform: uppercase;
+    white-space: nowrap;
+    vertical-align: 1px;
+}
+.m2m-schema-item-new {
+    border-style: dashed;
+    border-color: var(--accent);
+    background: #fff;
+}
+.m2m-schema-item-new .m2m-schema-badge {
+    background: var(--accent);
+    color: #fff;
+}
+.m2m-schema-item-removed {
+    border-style: dashed;
+    border-color: #e2bcbc;
+    background: #fff;
+}
+.m2m-schema-item-removed .m2m-schema-item-main {
+    color: #6b7280;
+}
+.m2m-schema-item-removed .m2m-schema-item-main .m2m-schema-pill,
+.m2m-schema-item-removed .m2m-schema-item-main .m2m-schema-code {
+    text-decoration: line-through;
+    text-decoration-color: rgba(185, 28, 28, 0.6);
+}
+.m2m-schema-item-removed .m2m-schema-badge {
+    background: #fde8e8;
+    color: #9b1c1c;
+}
+.m2m-schema-undo {
+    color: var(--accent);
+    padding: 5px 10px;
+}
+:where(dialog.table-alter-dialog) .table-alter-review-m2m {
+    overflow-wrap: anywhere;
+}
+:where(dialog.table-alter-dialog) .table-alter-review-m2m .table-alter-review-name {
+    white-space: normal;
+}
+:where(dialog.table-alter-dialog) .table-alter-review-m2m .m2m-schema-confirm {
+    margin-top: 6px;
+    font-weight: normal;
+}
+:where(dialog.table-alter-dialog) .table-alter-review-note {
+    color: var(--muted);
+    font-size: 0.85rem;
+    font-weight: normal;
+    line-height: 1.4;
+    margin: 4px 0 0;
+}
+
+/* The file that a table is being created from, in place of the textarea */
+:where(dialog.table-create-dialog) .table-create-data-file {
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    background: var(--paper);
+    color: var(--ink);
+    font-size: 0.9rem;
+    margin: 0;
+    overflow-wrap: anywhere;
+    padding: 12px;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-file[hidden],
+:where(dialog.table-create-dialog) .table-create-data-textarea[hidden],
+:where(dialog.table-create-dialog) .table-create-data-import[hidden] {
+    display: none;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-file .button-as-link {
+    font: inherit;
+    margin-left: 0.5em;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-column-name {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    min-width: 8rem;
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    padding: 3px 6px;
+    color: var(--ink);
+    background: #fff;
+    font: inherit;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-column-name:focus {
+    border-color: var(--accent);
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-column-name[aria-invalid="true"] {
+    border-color: #b42318;
+    background: #fff8f7;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-column-name:disabled {
+    background: transparent;
+    text-decoration: line-through;
+}
+
+/* A column that is skipped is still shown, so the data it holds can be
+   seen, but it is greyed out */
+:where(dialog.table-create-dialog) .table-create-data-preview-table th.table-create-data-preview-skipped,
+:where(dialog.table-create-dialog) .table-create-data-preview-table td.table-create-data-preview-skipped {
+    color: var(--muted);
+    background: #f6f7f9;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-renamed {
+    color: var(--ink);
+    font-size: 0.85rem;
+    margin: 0;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-preview-type {
+    display: block;
+    font-family: inherit;
+    font-size: 0.72rem;
+    font-weight: normal;
+    margin-top: 4px;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-import {
+    display: grid;
+    gap: 12px;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-import-summary {
+    color: var(--ink);
+    font-size: 0.9rem;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-import-summary p {
+    margin: 0 0 8px;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-import-result {
+    font-weight: 600;
+}
+
+:where(dialog.table-create-dialog) .table-create-data-import-mismatches {
+    margin: 0 0 8px;
+    padding-left: 1.2em;
+}
+
+/* Several files at once: which file the preview is of, see
+   loadTableCreateDataFiles() in edit-tools-table.js */
+:where(dialog.table-create-dialog) .table-create-batch-step {
+    display: grid;
+    gap: 6px;
+    font-size: 0.9rem;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-step[hidden],
+:where(dialog.table-create-dialog) .table-create-batch-left-out[hidden],
+:where(dialog.table-create-dialog) .table-create-table-name-field[hidden],
+:where(dialog.table-create-dialog) .table-create-cancel[hidden] {
+    display: none;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-file {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    margin: 0;
+    color: var(--ink);
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-count {
+    flex: none;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: #dcebff;
+    color: var(--accent);
+    font-size: 0.8rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-file-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-skip {
+    margin-left: auto;
+    font-size: inherit;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-left-out {
+    padding: 8px 12px;
+    border: 1px solid var(--rule);
+    border-left: 4px solid #b45309;
+    border-radius: 5px;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-left-out p {
+    margin: 0 0 4px;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-left-out ul {
+    margin: 0;
+    padding-left: 1.2em;
+}
+
+/* And then the progress of every import */
+:where(dialog.table-create-dialog) .table-create-batch-imports {
+    display: grid;
+    gap: 10px;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import {
+    display: grid;
+    gap: 6px;
+    padding: 10px 12px;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import-title {
+    margin: 0;
+    font-size: 0.95rem;
+    overflow-wrap: anywhere;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import-file {
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import .table-create-data-import-summary:empty {
+    display: none;
+}
+
+:where(dialog.table-create-dialog) .table-create-batch-import-error {
+    color: #b91c1c;
+}
+
+/* The progress of an import of CSV or TSV, see edit-tools-import.js */
+.import-progress {
+    display: grid;
+    gap: 6px;
+}
+
+.import-progress[hidden],
+.import-progress-question[hidden],
+.import-progress-detail[hidden] {
+    display: none;
+}
+
+.import-progress-bar {
+    width: 100%;
+}
+
+.import-progress-status {
+    color: var(--ink);
+    font-size: 0.9rem;
+    font-variant-numeric: tabular-nums;
+    margin: 0;
+}
+
+.import-progress-question {
+    border: 1px solid var(--rule);
+    border-left: 4px solid #b45309;
+    border-radius: 5px;
+    display: grid;
+    gap: 8px;
+    margin-top: 6px;
+    padding: 10px 12px;
+}
+
+.import-progress-message,
+.import-progress-detail {
+    color: var(--ink);
+    font-size: 0.9rem;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.import-progress-detail {
+    color: var(--muted);
+}
+
+.import-progress-choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+/* The file that rows are being inserted from, in place of the textarea */
+.row-edit-bulk-file {
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    background: var(--paper);
+    color: var(--ink);
+    font-size: 0.9rem;
+    margin: 0;
+    overflow-wrap: anywhere;
+    padding: 12px;
+}
+
+.row-edit-bulk-file[hidden],
+.row-edit-bulk-textarea[hidden] {
+    display: none;
+}
+
+.row-edit-bulk-file .button-as-link {
+    font: inherit;
+    margin-left: 0.5em;
+}
+
+/* Dragging a table heading by its handle moves the whole column,
+   see column-drag.js */
+table.rows-and-columns th .column-drag-handle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    /* At the right end of the heading, whatever else is added to it */
+    float: right;
+    width: 16px;
+    height: 20px;
+    margin: 0 -4px 0 6px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: #9aa7b8;
+    cursor: grab;
+    vertical-align: middle;
+    touch-action: none;
+}
+table.rows-and-columns th .column-drag-handle:hover,
+table.rows-and-columns th .column-drag-handle:focus-visible {
+    color: #1a56db;
+    background: rgba(26, 86, 219, 0.1);
+}
+@media (max-width: 576px) {
+    /* Stacked cards have no columns to drag */
+    table.rows-and-columns th .column-drag-handle {
+        display: none;
+    }
+}
+body.column-drag-active,
+body.column-drag-active * {
+    cursor: grabbing !important;
+    user-select: none;
+    -webkit-user-select: none;
+}
+/* The other columns slide aside as the dragged one passes them */
+table.rows-and-columns.is-column-dragging > * > tr > * {
+    transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* The dragged column follows the pointer, above the rest */
+table.rows-and-columns.is-column-dragging > * > tr > .column-drag-cell {
+    position: relative;
+    z-index: 5;
+    transition: opacity 0.12s;
+    box-shadow:
+        -1px 0 0 #7fa8dc,
+        1px 0 0 #7fa8dc;
+}
+/* Soft shadows down both sides. They are gradients on a pseudo-element,
+   not a blurred box-shadow, so they run unbroken across cell boundaries
+   instead of fading at every row. */
+table.rows-and-columns.is-column-dragging > * > tr > .column-drag-cell::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -14px;
+    right: -14px;
+    background:
+        linear-gradient(to left, rgba(20, 40, 80, 0.16), rgba(20, 40, 80, 0)) left / 14px 100% no-repeat,
+        linear-gradient(to right, rgba(20, 40, 80, 0.16), rgba(20, 40, 80, 0)) right / 14px 100% no-repeat;
+    pointer-events: none;
+}
+table.rows-and-columns.is-column-removing > * > tr > .column-drag-cell::after {
+    display: none;
+}
+table.rows-and-columns.is-column-dragging > tbody > tr > td.column-drag-cell {
+    background: #fff;
+}
+table.rows-and-columns.is-column-dragging > thead > tr > th.column-drag-cell {
+    background: #c9dcf5;
+}
+/* Let go: it slides into its new place, or back */
+table.rows-and-columns.is-column-settling > * > tr > .column-drag-cell {
+    transition:
+        transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1),
+        opacity 0.12s;
+}
+/* Over the remove strip */
+table.rows-and-columns.is-column-removing > * > tr > .column-drag-cell {
+    opacity: 0.35;
+    box-shadow:
+        -1px 0 0 #d92d20,
+        1px 0 0 #d92d20;
+}
+table.rows-and-columns.is-column-removing > tbody > tr > td.column-drag-cell,
+table.rows-and-columns.is-column-removing > thead > tr > th.column-drag-cell {
+    background: #fde7e5;
+}
+.column-remove-zone {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 1000;
+    width: 96px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px;
+    border-right: 2px dashed #d92d20;
+    background: rgba(217, 45, 32, 0.14);
+    /* Blur what is behind it, so the label reads clearly over the page */
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+    color: #b42318;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    text-align: center;
+    pointer-events: none;
+    transform: translateX(-100%);
+    transition:
+        transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1),
+        background 0.12s;
+}
+.column-remove-zone.is-shown {
+    transform: translateX(0);
+}
+.column-remove-zone.is-active {
+    border-right-style: solid;
+    background: #d92d20;
+    color: #fff;
+}
+.column-remove-zone-name {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 400;
+    opacity: 0;
+}
+.column-remove-zone.is-active .column-remove-zone-name {
+    opacity: 1;
+}
+/* Under the label: the key that does the same */
+.column-remove-zone-hint {
+    margin-top: 10px;
+    color: rgba(180, 35, 24, 0.75);
+    font-size: 0.6875rem;
+    font-weight: 400;
+    line-height: 1.6;
+}
+.column-remove-zone-hint kbd {
+    display: inline-block;
+    padding: 0 4px;
+    border: 1px solid rgba(180, 35, 24, 0.45);
+    border-bottom-width: 2px;
+    border-radius: 3px;
+    font-family: inherit;
+    font-size: 0.625rem;
+    line-height: 1.4;
+}
+.column-remove-zone.is-active .column-remove-zone-hint {
+    color: rgba(255, 255, 255, 0.9);
+}
+.column-remove-zone.is-active .column-remove-zone-hint kbd {
+    border-color: rgba(255, 255, 255, 0.7);
+}
+@media (prefers-reduced-motion: reduce) {
+    table.rows-and-columns.is-column-dragging > * > tr > *,
+    table.rows-and-columns.is-column-settling > * > tr > .column-drag-cell,
+    .column-remove-zone {
+        transition: none;
+    }
+}
+
+/* "Saved for this table", shown after columns change, which flies
+   into the "Columns" button, see announceColumnsSaved() in table.js */
+.columns-saved-note {
+    position: fixed;
+    z-index: 1001;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    padding: 8px 14px;
+    border: 1px solid #9cbcef;
+    border-radius: 10px;
+    background: #f1f6fe;
+    box-shadow: 0 6px 24px rgba(20, 40, 80, 0.18);
+    color: #1949b8;
+    font-size: 0.875rem;
+    line-height: 1.3;
+    text-align: center;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(6px);
+    transform-origin: center;
+    transition:
+        opacity 0.2s,
+        transform 0.2s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.columns-saved-note span {
+    color: #4a6585;
+    font-size: 0.75rem;
+}
+.columns-saved-note.is-shown {
+    opacity: 1;
+    transform: none;
+}
+.columns-saved-note.is-flying {
+    transition:
+        transform 0.42s cubic-bezier(0.5, 0, 0.75, 0.2),
+        opacity 0.42s cubic-bezier(0.7, 0, 1, 0.5);
+}
+.columns-saved-note.is-leaving {
+    opacity: 0;
+}
+/* The button the note flew into */
+@keyframes columns-button-saved {
+    0% {
+        box-shadow: 0 0 0 0 rgba(26, 86, 219, 0.45);
+        transform: scale(1);
+    }
+    35% {
+        transform: scale(1.06);
+    }
+    100% {
+        box-shadow: 0 0 0 10px rgba(26, 86, 219, 0);
+        transform: scale(1);
+    }
+}
+.columns-button.is-just-saved {
+    animation: columns-button-saved 0.9s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+    .columns-saved-note,
+    .columns-saved-note.is-flying {
+        transition: opacity 0.2s;
+        transform: none;
+    }
+    .columns-button.is-just-saved {
+        animation: none;
+        outline: 2px solid #1a56db;
+        outline-offset: 2px;
+    }
+}
+/* Shown while a file is dragged over a database page where tables can
+   be created, or a table page where rows can be inserted. Dropping the
+   file opens that dialog with it, see edit-tools-loader.js */
+.page-file-drop {
+    position: fixed;
+    inset: 0;
+    z-index: 20001;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    background: rgba(238, 246, 255, 0.92);
+    animation: page-file-drop-fade-in 0.12s ease-out;
+}
+.page-file-drop[hidden] {
+    display: none;
+}
+/* The overlay is the only drop target, so moving over its contents
+   does not count as leaving it */
+.page-file-drop * {
+    pointer-events: none;
+}
+.page-file-drop-panel {
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 2rem;
+    border: 3px dashed #1a56db;
+    border-radius: 1rem;
+    text-align: center;
+    color: #0f0f0f;
+}
+.page-file-drop-title {
+    margin: 0;
+    font-size: 1.6rem;
+    font-weight: 700;
+    color: #1a56db;
+}
+.page-file-drop-text {
+    margin: 0;
+    max-width: 32rem;
+    font-size: 1.05rem;
+    line-height: 1.5;
+}
+@keyframes page-file-drop-fade-in {
+    from {
+        opacity: 0;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .page-file-drop {
+        animation: none;
+    }
+}
+
+/* The extract columns dialog, see edit-tools-extract.js */
+dialog.extract-dialog {
+    --extract-new: #0f7a55;
+    --extract-new-paper: #e9f7f1;
+    --extract-new-rule: #b9e2d2;
+    --extract-gone: #a33a3a;
+    width: min(940px, calc(100vw - 32px));
+    max-height: min(760px, calc(100dvh - 32px));
+}
+
+.extract-dialog .extract-form {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    margin: 0;
+}
+
+.extract-dialog [hidden] {
+    display: none !important;
+}
+
+.extract-dialog .extract-error {
+    border-left: 4px solid #b91c1c;
+    border-radius: 4px;
+    background: #fff1f1;
+    color: #7f1d1d;
+    font-size: 0.9rem;
+    margin: 12px 24px 0;
+    padding: 10px 12px;
+}
+
+.extract-dialog .extract-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.extract-dialog .extract-config {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 18px 24px 22px;
+}
+
+.extract-dialog .extract-intro {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.85rem;
+    line-height: 1.5;
+}
+
+.extract-dialog code {
+    font-family: ui-monospace, monospace;
+    font-size: 0.92em;
+    color: var(--ink);
+    background: var(--paper);
+    border-radius: 3px;
+    padding: 1px 4px;
+}
+
+.extract-dialog .extract-columns {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+}
+
+.extract-dialog .extract-columns legend,
+.extract-dialog .extract-field label {
+    display: block;
+    padding: 0;
+    margin: 0 0 6px;
+    color: var(--ink);
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.extract-dialog .extract-column-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    max-height: 290px;
+    overflow-y: auto;
+}
+
+/* Let a long list shrink to make room for the key and label controls,
+   keeping at least three rows visible in the two-pane dialog. */
+@media (min-width: 721px) {
+    .extract-dialog .extract-columns:has(.extract-column-row:nth-child(4)) {
+        display: flex;
+        flex-direction: column;
+        min-height: 140px;
+    }
+}
+
+.extract-dialog .extract-column-row {
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid var(--rule);
+}
+
+.extract-dialog .extract-column-row:last-child {
+    border-bottom: 0;
+}
+
+.extract-dialog .extract-column-selected {
+    background: var(--paper);
+}
+
+.extract-dialog .extract-column-label {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 11px;
+    cursor: pointer;
+    font-size: 0.875rem;
+    color: var(--ink);
+}
+
+.extract-dialog .extract-column-label:hover {
+    background: var(--paper);
+}
+
+.extract-dialog .extract-column-checkbox {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--accent);
+}
+
+.extract-dialog .extract-column-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-family: ui-monospace, monospace;
+    font-size: 0.82rem;
+}
+
+.extract-dialog .extract-column-type,
+.extract-dialog .extract-column-note {
+    flex: none;
+    color: var(--muted);
+    font-size: 0.7rem;
+}
+
+.extract-dialog .extract-column-type {
+    margin-left: auto;
+    font-family: ui-monospace, monospace;
+}
+
+.extract-dialog .extract-column-note {
+    border: 1px solid var(--rule);
+    border-radius: 20px;
+    padding: 1px 7px;
+}
+
+.extract-dialog .extract-column-disabled .extract-column-label {
+    cursor: not-allowed;
+    background: none;
+}
+
+.extract-dialog .extract-column-disabled .extract-column-name {
+    color: var(--muted);
+}
+
+.extract-dialog .extract-column-rename-wrap {
+    display: flex;
+    flex: 0 1 46%;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    padding: 0 8px 0 0;
+}
+
+.extract-dialog .extract-column-rename-label {
+    color: var(--muted);
+    font-size: 0.75rem;
+}
+
+.extract-dialog .extract-input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    border: 1px solid var(--rule);
+    border-radius: 5px;
+    padding: 8px 10px;
+    color: var(--ink);
+    background: #fff;
+    font-family: ui-monospace, monospace;
+    font-size: 0.85rem;
+    line-height: 1.35;
+}
+
+.extract-dialog .extract-column-rename {
+    padding: 5px 8px;
+    font-size: 0.8rem;
+}
+
+.extract-dialog .extract-keys {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+
+.extract-dialog .extract-keys .extract-field {
+    flex: 1 1 145px;
+    min-width: 0;
+}
+
+.extract-dialog .extract-input:focus {
+    border-color: var(--accent);
+    outline: 3px solid rgba(26, 86, 219, 0.12);
+}
+
+.extract-dialog .extract-input-invalid,
+.extract-dialog .extract-input-invalid:focus {
+    border-color: #b91c1c;
+    outline-color: rgba(185, 28, 28, 0.14);
+}
+
+.extract-dialog .extract-help,
+.extract-dialog .extract-problem {
+    margin: 5px 0 0;
+    font-size: 0.75rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.extract-dialog .extract-help {
+    color: var(--muted);
+}
+
+.extract-dialog .extract-help:empty {
+    display: none;
+}
+
+.extract-dialog .extract-problem {
+    color: #9b1c1c;
+}
+
+/* The preview */
+.extract-dialog .extract-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 18px 24px 22px;
+    border-left: 1px solid var(--rule);
+    background: #f7fafd;
+    transition: opacity 0.12s;
+}
+
+.extract-dialog .extract-preview-stale > * {
+    opacity: 0.55;
+}
+
+.extract-dialog .extract-preview-empty {
+    margin: auto;
+    max-width: 280px;
+    padding: 24px 0;
+    text-align: center;
+}
+
+.extract-dialog .extract-preview-empty-title {
+    margin: 0 0 6px;
+    color: var(--ink);
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+.extract-dialog .extract-preview-empty-text {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.8rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.extract-dialog .extract-diagram {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: start;
+    gap: 10px;
+}
+
+.extract-dialog .extract-diagram-arrow {
+    display: flex;
+    align-items: center;
+    align-self: center;
+    color: var(--muted);
+}
+
+.extract-dialog .extract-diagram-arrow svg {
+    width: 16px;
+    height: 16px;
+}
+
+.extract-dialog .extract-card {
+    min-width: 0;
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    background: var(--card);
+    overflow: hidden;
+}
+
+.extract-dialog .extract-card-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--rule);
+    background: var(--paper);
+}
+
+.extract-dialog .extract-card-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--ink);
+    font-family: ui-monospace, monospace;
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.extract-dialog .extract-card-badge {
+    flex: none;
+    margin-left: auto;
+    border-radius: 20px;
+    padding: 1px 7px;
+    background: var(--extract-new-paper);
+    color: var(--extract-new);
+    font-size: 0.65rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+}
+
+.extract-dialog .extract-card-columns {
+    list-style: none;
+    margin: 0;
+    padding: 5px 0;
+}
+
+.extract-dialog .extract-card-column {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    color: var(--ink);
+    font-family: ui-monospace, monospace;
+    font-size: 0.75rem;
+    line-height: 1.5;
+}
+
+.extract-dialog .extract-card-icon {
+    display: flex;
+    flex: none;
+    width: 12px;
+    color: var(--muted);
+}
+
+.extract-dialog .extract-card-column-fk .extract-card-column-name {
+    flex: 0 1 auto;
+    max-width: 68%;
+}
+
+.extract-dialog .extract-card-column-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.extract-dialog .extract-card-column-note {
+    flex: 1 1 0;
+    min-width: 0;
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.68rem;
+}
+
+.extract-dialog .extract-card-column-fk,
+.extract-dialog .extract-card-column-new {
+    background: var(--extract-new-paper);
+    color: var(--extract-new);
+}
+
+.extract-dialog .extract-card-column-fk .extract-card-icon {
+    color: var(--extract-new);
+}
+
+.extract-dialog .extract-card-column-fk .extract-card-column-name {
+    font-weight: 600;
+}
+
+.extract-dialog .extract-card-column-gone {
+    color: var(--extract-gone);
+}
+
+.extract-dialog .extract-card-column-gone .extract-card-column-name {
+    text-decoration: line-through;
+    opacity: 0.75;
+}
+
+.extract-dialog .extract-card-column-more {
+    color: var(--muted);
+    font-family: inherit;
+    font-size: 0.7rem;
+}
+
+.extract-dialog .extract-stats {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px 36px;
+}
+
+.extract-dialog .extract-stat {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.extract-dialog .extract-stat-value {
+    color: var(--ink);
+    font-size: 1.5rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.2;
+}
+
+.extract-dialog .extract-stat-label {
+    color: var(--muted);
+    font-size: 0.75rem;
+    overflow-wrap: anywhere;
+}
+
+.extract-dialog .extract-note {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.8rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.extract-dialog .extract-sample-title {
+    margin: 0 0 6px;
+    color: var(--ink);
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.extract-dialog .extract-sample-scroll {
+    overflow-x: auto;
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    background: var(--card);
+}
+
+.extract-dialog .extract-sample-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.78rem;
+}
+
+.extract-dialog .extract-sample-table th,
+.extract-dialog .extract-sample-table td {
+    padding: 6px 10px;
+    border: 0;
+    border-bottom: 1px solid var(--rule);
+    text-align: left;
+    vertical-align: top;
+    color: var(--ink);
+    max-width: 260px;
+    overflow-wrap: break-word;
+}
+
+.extract-dialog .extract-sample-table th {
+    background: var(--paper);
+    font-family: ui-monospace, monospace;
+    font-size: 0.72rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.extract-dialog .extract-sample-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+.extract-dialog .extract-sample-table .extract-sample-count {
+    width: 1%;
+    color: var(--muted);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.extract-dialog .extract-sample-table td.extract-sample-null {
+    color: var(--muted);
+    font-style: italic;
+}
+
+.extract-dialog .extract-sample-more {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 0.75rem;
+}
+
+/* After the columns have been extracted */
+.extract-dialog .extract-done {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.extract-dialog .extract-done-body {
+    padding: 40px 24px 36px;
+    text-align: center;
+    outline: none;
+}
+
+.extract-dialog .extract-done-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    background: var(--extract-new-paper);
+    color: var(--extract-new);
+}
+
+.extract-dialog .extract-done-title {
+    margin: 16px 0 6px;
+    color: var(--ink);
+    font-size: 1.05rem;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.extract-dialog .extract-done-text {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.875rem;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+
+.extract-dialog .extract-done-warning {
+    margin: 12px 0 0;
+    color: #854d0e;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.extract-dialog a.modal-btn {
+    text-decoration: none;
+}
+
+.extract-dialog .modal-btn:disabled {
+    cursor: not-allowed;
+}
+
+.extract-dialog[aria-busy="true"] .modal-btn:disabled {
+    cursor: wait;
+}
+
+@media (max-width: 720px) {
+    .extract-dialog .extract-layout {
+        display: block;
+        overflow-y: auto;
+    }
+
+    .extract-dialog .extract-config,
+    .extract-dialog .extract-preview {
+        overflow: visible;
+        padding: 16px;
+    }
+
+    .extract-dialog .extract-preview {
+        border-left: 0;
+        border-top: 1px solid var(--rule);
+    }
+
+    .extract-dialog .extract-column-list {
+        max-height: 220px;
+    }
+
+    .extract-dialog .extract-input {
+        /* Stops iOS Safari zooming in on focus */
+        font-size: 16px;
+    }
+}
+
+/* The name in the new table takes the place of the column's type */
+.extract-dialog .extract-column-selected .extract-column-type {
+    display: none;
+}
+
+.extract-dialog .extract-column-selected .extract-column-label:hover {
+    background: none;
+}
+
+/* Extracting into a new table or an existing one */
+.extract-dialog fieldset.extract-field {
+    border: 0;
+    margin: 0;
+    padding: 0;
+    min-width: 0;
+}
+
+.extract-dialog .extract-field legend {
+    display: block;
+    padding: 0;
+    margin: 0 0 6px;
+    color: var(--ink);
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.extract-dialog .extract-existing {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 37px;
+    box-sizing: border-box;
+    border: 1px solid var(--accent);
+    border-radius: 5px;
+    padding: 5px 6px 5px 10px;
+    background: var(--paper);
+}
+
+.extract-dialog .extract-existing-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--ink);
+    font-family: ui-monospace, monospace;
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+
+.extract-dialog .extract-existing-note {
+    flex: none;
+    color: var(--muted);
+    font-size: 0.72rem;
+}
+
+.extract-dialog .extract-existing-clear {
+    flex: none;
+    margin-left: auto;
+    border: 0;
+    border-radius: 4px;
+    padding: 4px 8px;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    font-size: 0.75rem;
+    cursor: pointer;
+}
+
+.extract-dialog .extract-existing-clear:hover {
+    background: var(--rule);
+}
+
+.extract-dialog .extract-suggestions {
+    margin-top: 10px;
+}
+
+.extract-dialog .extract-suggestions-label {
+    margin: 0 0 6px;
+    color: var(--muted);
+    font-size: 0.75rem;
+}
+
+.extract-dialog .extract-suggestion-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 96px;
+    overflow-y: auto;
+}
+
+.extract-dialog .extract-suggestion {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    max-width: 100%;
+    border: 1px solid var(--rule);
+    border-radius: 20px;
+    padding: 4px 11px;
+    background: var(--card);
+    color: var(--ink);
+    font: inherit;
+    font-size: 0.78rem;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.extract-dialog .extract-suggestion:hover {
+    border-color: var(--accent);
+}
+
+.extract-dialog .extract-suggestion:focus-visible,
+.extract-dialog .extract-existing-clear:focus-visible {
+    outline: 3px solid rgba(26, 86, 219, 0.3);
+    outline-offset: 1px;
+}
+
+.extract-dialog .extract-suggestion[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: #fff;
+}
+
+.extract-dialog .extract-suggestion-table {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-family: ui-monospace, monospace;
+    font-weight: 600;
+}
+
+.extract-dialog .extract-suggestion-key {
+    flex: none;
+    font-size: 0.7rem;
+    opacity: 0.7;
+}
+
+.extract-dialog select.extract-input {
+    height: 37px;
+    font-family: ui-monospace, monospace;
+}
+
+.extract-dialog select.extract-column-map {
+    height: 29px;
+    padding: 3px 6px;
+    font-size: 0.8rem;
+}
+
+.extract-dialog .extract-card-badge-existing {
+    background: var(--rule);
+    color: var(--muted);
+}
+
+.extract-dialog .extract-sample-table .extract-sample-status {
+    width: 1%;
+    padding-right: 0;
+    white-space: nowrap;
+}
+
+.extract-dialog .extract-sample-badge {
+    border-radius: 20px;
+    padding: 1px 7px;
+    background: var(--paper);
+    color: var(--muted);
+    font-size: 0.68rem;
+}
+
+.extract-dialog .extract-sample-badge-new {
+    background: var(--extract-new-paper);
+    color: var(--extract-new);
+    font-weight: 600;
 }

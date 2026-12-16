@@ -74,6 +74,13 @@ def register_actions():
             resource_class=DatabaseResource,
             also_requires="execute-sql",
         ),
+        Action(
+            name="trust-query",
+            abbr="tq",
+            description="Create and edit trusted stored queries",
+            resource_class=DatabaseResource,
+            also_requires="store-query",
+        ),
         # Table-level actions (child-level)
         Action(
             name="view-table",
@@ -109,6 +116,12 @@ def register_actions():
             name="set-column-type",
             abbr="sct",
             description="Set column type",
+            resource_class=TableResource,
+        ),
+        Action(
+            name="set-label-column",
+            abbr="slc",
+            description="Set the label column of a table",
             resource_class=TableResource,
         ),
         Action(

@@ -11,7 +11,7 @@ import logging
 import httpx2
 import pytest
 
-from datasette import hookimpl
+from datasette import background_tasks, hookimpl
 from datasette.app import Datasette
 from datasette.plugins import pm
 
@@ -370,3 +370,68 @@ async def test_cancel_all_logs_stragglers_that_outlive_the_grace_period(caplog):
     handle.task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await handle.task
+
+
+async def test_finished_tasks_are_capped_and_running_tasks_are_kept(monkeypatch):
+    # A plugin that registers a task per job must not grow the supervisor
+    # without bound: only the most recent finished tasks are remembered.
+    monkeypatch.setattr(background_tasks, "FINISHED_TASK_LIMIT", 3)
+    ds = Datasette(memory=True)
+    await ds.start_background_tasks()
+
+    async def forever(datasette):
+        await asyncio.Event().wait()
+
+    async def quick(datasette):
+        return "done"
+
+    async def crash(datasette):
+        raise RuntimeError("kaboom")
+
+    forever_handle = ds.add_background_task(forever, name="forever")
+    handles = [ds.add_background_task(quick, name=f"job-{i}") for i in range(5)]
+    crash_handle = ds.add_background_task(crash, name="crash")
+    await asyncio.gather(
+        *(h.task for h in handles), crash_handle.task, return_exceptions=True
+    )
+    # Let the done callbacks run
+    await asyncio.sleep(0)
+
+    try:
+        supervisor = ds._background_tasks
+        # The three most recently finished, oldest first, then the live one
+        assert [h.name for h in supervisor.tasks()] == [
+            "job-3",
+            "job-4",
+            "crash",
+            "forever",
+        ]
+        assert forever_handle.state == "running"
+        # A crashed task is remembered like any other finished task
+        assert supervisor.tasks()[2].state == "crashed"
+        # A handle the plugin kept still works once the supervisor forgot it
+        assert handles[0].state == "completed"
+        assert handles[0] not in supervisor.tasks()
+
+        # The name of a forgotten task can be used again, one that is
+        # still remembered cannot
+        assert ds.add_background_task(forever, name="job-0").name == "job-0"
+        assert ds.add_background_task(forever, name="job-4").name == "job-4-2"
+    finally:
+        await ds._background_tasks.cancel_all(grace=1.0)
+
+
+async def test_finished_task_limit_default():
+    assert background_tasks.FINISHED_TASK_LIMIT == 100
+    ds = Datasette(memory=True)
+    await ds.start_background_tasks()
+
+    async def quick(datasette):
+        return "done"
+
+    handles = [ds.add_background_task(quick) for _ in range(105)]
+    await asyncio.gather(*(h.task for h in handles))
+    await asyncio.sleep(0)
+    tasks = ds._background_tasks.tasks()
+    assert len(tasks) == 100
+    assert tasks == handles[5:]

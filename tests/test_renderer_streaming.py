@@ -115,6 +115,17 @@ async def test_row_stream_is_the_current_page_by_default(ds):
     assert "_next=10" in response.headers["link"]
 
 
+@pytest.mark.parametrize("value", ("0", "off", "False"))
+async def test_false_stream_keeps_pagination(ds, value):
+    response = await ds.client.get(f"/data/numbers.ndjson?_stream={value}")
+    assert response.status_code == 200
+    assert _ids(response) == list(range(1, 11))
+    assert "_next=10" in response.headers["link"]
+    second = await ds.client.get(f"/data/numbers.ndjson?_stream={value}&_next=10")
+    assert second.status_code == 200
+    assert _ids(second) == list(range(11, 21))
+
+
 @pytest.mark.parametrize("table", ("numbers", "numbers_view"))
 async def test_row_stream_is_every_row_with_stream(ds, table):
     response = await ds.client.get(f"/data/{table}.ndjson?_stream=1")

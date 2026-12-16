@@ -547,3 +547,221 @@ async def test_jump_url_descriptor_errors(ds_for_jump):
 async def test_tables_endpoint_removed(ds_for_jump):
     response = await ds_for_jump.client.get("/-/tables.json")
     assert response.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "args,expected",
+    (
+        # Every item belonging to the database: itself, tables, views, queries
+        (
+            "",
+            {
+                "content",
+                "content: articles",
+                "content: comments",
+                "content: users",
+                "content: comment_summary",
+                "content: recent_comments",
+                "content: release_notes",
+                "content: editor_report",
+            },
+        ),
+        (
+            "&q=comment",
+            {
+                "content: comments",
+                "content: comment_summary",
+                "content: recent_comments",
+            },
+        ),
+        ("&type=table", {"content: articles", "content: comments", "content: users"}),
+        ("&q=comment&type=table", {"content: comments"}),
+        (
+            "&type=table&type=database",
+            {"content", "content: articles", "content: comments", "content: users"},
+        ),
+        ("&q=nothing-matches-this", set()),
+    ),
+)
+async def test_jump_filter_by_database(ds_for_jump, args, expected):
+    response = await ds_for_jump.client.get(
+        "/-/jump.json?database=content" + args, actor={"id": "editor"}
+    )
+    assert response.status_code == 200
+    matches = response.json()["matches"]
+    assert {match["name"] for match in matches} == expected
+    assert {match["database"] for match in matches} <= {"content"}
+
+
+async def test_jump_filter_by_database_same_table_name_in_two_databases(ds_for_jump):
+    for database, expected in (
+        ("content", ["content: articles"]),
+        ("public", ["public: articles"]),
+    ):
+        response = await ds_for_jump.client.get(
+            f"/-/jump.json?q=articles&type=table&database={database}",
+            actor={"id": "editor"},
+        )
+        assert [match["name"] for match in response.json()["matches"]] == expected
+        assert response.json()["matches"][0]["table"] == "articles"
+    # Repeating ?database= includes items from each of those databases
+    response = await ds_for_jump.client.get(
+        "/-/jump.json?q=articles&type=table&database=content&database=public",
+        actor={"id": "editor"},
+    )
+    assert {match["name"] for match in response.json()["matches"]} == {
+        "content: articles",
+        "public: articles",
+    }
+
+
+async def test_jump_filter_by_database_respects_permissions(ds_for_jump):
+    # "regular" cannot view content: articles
+    response = await ds_for_jump.client.get(
+        "/-/jump.json?q=articles&database=content", actor={"id": "regular"}
+    )
+    assert response.json()["matches"] == []
+    # Nobody can view the private database or its tables
+    for q in ("", "secrets"):
+        response = await ds_for_jump.client.get(
+            f"/-/jump.json?q={q}&database=private", actor={"id": "editor"}
+        )
+        assert response.status_code == 200
+        assert response.json()["matches"] == []
+
+
+async def test_jump_filter_by_unknown_database(ds_for_jump):
+    response = await ds_for_jump.client.get(
+        "/-/jump.json?database=does-not-exist", actor={"id": "editor"}
+    )
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "matches": [], "truncated": False}
+
+
+async def test_jump_filter_by_database_applies_before_the_limit(ds_for_jump):
+    # Far more matching tables in another database than the result limit
+    crowded = ds_for_jump.add_memory_database("jump_test_crowded", name="crowded")
+    for i in range(150):
+        await crowded.execute_write(
+            f"CREATE TABLE IF NOT EXISTS widget_{i:03d} (id INTEGER PRIMARY KEY)"
+        )
+    content_db = ds_for_jump.get_database("content")
+    await content_db.execute_write(
+        "CREATE TABLE IF NOT EXISTS widget_zzz_long_name (id INTEGER PRIMARY KEY)"
+    )
+    await ds_for_jump._refresh_schemas()
+    response = await ds_for_jump.client.get(
+        "/-/jump.json?q=widget&type=table", actor={"id": "editor"}
+    )
+    data = response.json()
+    assert data["truncated"] is True
+    assert "content: widget_zzz_long_name" not in {m["name"] for m in data["matches"]}
+    response = await ds_for_jump.client.get(
+        "/-/jump.json?q=widget&type=table&database=content", actor={"id": "editor"}
+    )
+    assert response.json() == {
+        "ok": True,
+        "matches": [
+            {
+                "name": "content: widget_zzz_long_name",
+                "url": "/content/widget_zzz_long_name",
+                "type": "table",
+                "description": None,
+                "database": "content",
+                "table": "widget_zzz_long_name",
+            }
+        ],
+        "truncated": False,
+    }
+
+
+async def test_jump_filter_by_database_plugin_items(ds_for_jump):
+    class JumpPlugin:
+        @hookimpl
+        def jump_items_sql(self, datasette, actor, request):
+            return [
+                # URL descriptor with a database argument: belongs to content
+                JumpSQL(sql="""
+                    SELECT
+                        'plugin' AS type,
+                        'gadget descriptor' AS label,
+                        NULL AS description,
+                        json_object(
+                            'method', 'table',
+                            'database', 'content',
+                            'table', 'comments'
+                        ) AS url,
+                        'gadget descriptor' AS search_text,
+                        NULL AS display_name
+                    """),
+                # Plain URL: belongs to no database, even when its SQL runs
+                # against the content database
+                JumpSQL(
+                    database="content",
+                    sql="""
+                    SELECT
+                        'plugin' AS type,
+                        'gadget plain' AS label,
+                        NULL AS description,
+                        '/content/-/gadget' AS url,
+                        'gadget plain' AS search_text,
+                        NULL AS display_name
+                    """,
+                ),
+            ]
+
+    pm.register(JumpPlugin(), name="test-jump-database-filter-plugin")
+    try:
+        unfiltered = await ds_for_jump.client.get(
+            "/-/jump.json?q=gadget", actor={"id": "alice"}
+        )
+        filtered = await ds_for_jump.client.get(
+            "/-/jump.json?q=gadget&database=content", actor={"id": "alice"}
+        )
+        other = await ds_for_jump.client.get(
+            "/-/jump.json?q=gadget&database=public", actor={"id": "alice"}
+        )
+    finally:
+        pm.unregister(name="test-jump-database-filter-plugin")
+
+    assert {m["name"] for m in unfiltered.json()["matches"]} == {
+        "gadget descriptor",
+        "gadget plain",
+    }
+    assert [m["name"] for m in filtered.json()["matches"]] == ["gadget descriptor"]
+    assert other.json()["matches"] == []
+
+
+async def test_jump_filter_by_database_searches_and_ranks_without_database_name(
+    ds_for_jump,
+):
+    db = ds_for_jump.add_memory_database("jump_test_ranking", name="tagsdb")
+    for table in ("my_tags", "tags", "tags_extra", "tagsx"):
+        await db.execute_write(
+            f"CREATE TABLE IF NOT EXISTS {table} (id INTEGER PRIMARY KEY)"
+        )
+    await ds_for_jump._refresh_schemas()
+
+    async def names(path):
+        response = await ds_for_jump.client.get(path, actor={"id": "editor"})
+        return [match["name"] for match in response.json()["matches"]]
+
+    # Without ?database= every label starts with the database name, so the
+    # tables are ranked by length
+    assert await names("/-/jump.json?q=tags&type=table") == [
+        "tagsdb: tags",
+        "tagsdb: tagsx",
+        "tagsdb: my_tags",
+        "tagsdb: tags_extra",
+    ]
+    # With it, the exact match comes first, then names that start with q
+    assert await names("/-/jump.json?q=tags&type=table&database=tagsdb") == [
+        "tagsdb: tags",
+        "tagsdb: tagsx",
+        "tagsdb: tags_extra",
+        "tagsdb: my_tags",
+    ]
+    # The database's own name is not searched for its tables
+    assert await names("/-/jump.json?q=publ&database=public") == ["public"]
+    assert await names("/-/jump.json?q=publ&type=table&database=public") == []
+    assert await names("/-/jump.json?q=publ&type=table") == ["public: articles"]

@@ -51,6 +51,11 @@ def test_hook_jump_items_sql():
     assert "jump_items_sql" in dir(pm.hook)
 
 
+def test_hook_request_permission_checks():
+    # Request isolation, errors and streaming are tested in test_permission_decisions.py.
+    assert "request_permission_checks" in dir(pm.hook)
+
+
 def test_hook_shutdown():
     # Detailed behavior (ordering against background-task cancellation and
     # close(), idempotency, exception handling, sync vs async support) is
@@ -1353,6 +1358,8 @@ async def test_hook_menu_links(ds_client):
     response_2 = await ds_client.get("/?_bot=1&_hello=BOB")
     assert get_menu_links(response_2.text) == [
         {"label": "Hello, BOB", "href": "/"},
+        # Datasette's own link, shown to signed-in actors
+        {"label": "Create API token", "href": "/-/create-token"},
         {"label": "Hello 2", "href": "/"},
     ]
 
@@ -1925,6 +1932,14 @@ async def test_hook_track_event():
     created = event.created
     assert isinstance(created, datetime.datetime)
     assert created.tzinfo == datetime.UTC
+
+
+async def test_hook_track_event_rejects_unregistered_type():
+    datasette = Datasette(memory=True)
+    await datasette.invoke_startup()
+    with pytest.raises(TypeError, match="Invalid event type"):
+        await datasette.track_event(object())
+    assert not getattr(datasette, "_tracked_events", [])
 
 
 async def test_hook_register_events():

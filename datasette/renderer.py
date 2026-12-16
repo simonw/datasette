@@ -5,6 +5,7 @@ from typing import Any
 from datasette.rows import Row
 from datasette.utils import (
     CustomJSONEncoder,
+    ValueAsBooleanError,
     error_body,
     path_from_row_pks,
     remove_infinites,
@@ -194,7 +195,14 @@ async def json_renderer(
         )
 
     # unless _json_infinity=1 requested, replace infinity with None
-    if not value_as_boolean(args.get("_json_infinity", "0")):
+    try:
+        allow_infinity = value_as_boolean(args.get("_json_infinity", "0"))
+    except ValueAsBooleanError:
+        return Response.json(
+            error_body("_json_infinity must be on, off, true, false, 1 or 0", 400),
+            status=400,
+        )
+    if not allow_infinity:
         data["rows"] = [remove_infinites(row) for row in data["rows"]]
 
     # Deal with the _shape option
@@ -280,12 +288,20 @@ async def json_renderer(
         data = error_body(f"Invalid _shape: {shape}", status_code)
 
     # Handle _nl option for _shape=array
-    nl = args.get("_nl", "")
+    try:
+        nl = value_as_boolean(args.get("_nl", "0"))
+    except ValueAsBooleanError:
+        nl = False
     if nl and shape == "array":
         body = "\n".join(json.dumps(item, cls=CustomJSONEncoder) for item in data)
         content_type = "text/plain"
     else:
-        body = json.dumps(data, cls=CustomJSONEncoder)
+        # ?_pretty=1 indents the JSON so it is easier to read
+        try:
+            pretty = value_as_boolean(args.get("_pretty", "0"))
+        except ValueAsBooleanError:
+            pretty = False
+        body = json.dumps(data, cls=CustomJSONEncoder, indent=2 if pretty else None)
         content_type = "application/json; charset=utf-8"
     headers = {}
     return Response(

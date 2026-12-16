@@ -20,19 +20,24 @@ from datasette.events import (
     UpsertRowsEvent,
 )
 from datasette.extras import ExtraScope, extra_names_from_request
+from datasette.facets import validate_facet_columns
 from datasette.filters import Filters, column_type_has_no_affinity
+from datasette.labels import LabelTemplateError, label_info
+from datasette.m2m import M2M_PREFIX, through_redirect_query_string
 from datasette.plugins import pm
+from datasette.relationship_columns import REF_FILTER_PREFIX, is_relationship_value
 from datasette.renderer import apply_column_type_transforms, row_as_dict
-from datasette.resources import DatabaseResource, TableResource
+from datasette.resources import TableResource
 from datasette.rows import label_rows
 from datasette.utils import (
     CustomJSONEncoder,
     InvalidSql,
+    ValueAsBooleanError,
     WriteJsonValueError,
-    add_cors_headers,
     await_me_maybe,
     compound_keys_after_sql,
     compound_keys_at_or_before_sql,
+    confirm_from_json,
     decode_key_path,
     decode_key_value,
     decode_write_json_rows,
@@ -78,7 +83,9 @@ from .table_create_alter import (
     _custom_column_type_options_for_create_table,
     default_expr_for_sql,
     default_expression_options,
+    m2m_table_search_path,
 )
+from .table_extract import can_create_extracted_table
 from .table_extras import (
     TABLE_EXTRA_BUNDLES,
     TableExtraContext,
@@ -115,7 +122,11 @@ class TableContext(Context):
     filters: Filters = from_extra()
     form_hidden_args: list = from_extra()
     human_description_en: str = from_extra()
+    human_description_html: str = from_extra()
     is_view: bool = from_extra()
+    table_columns: list = from_extra()
+    relationship_column_choices: dict | None = from_extra()
+    m2m_filters: dict = from_extra()
     metadata: dict = from_extra()
     primary_keys: list = from_extra()
     private: bool = from_extra()
@@ -127,6 +138,7 @@ class TableContext(Context):
         }
     )
     set_column_type_ui: dict = from_extra()
+    set_label_column_ui: dict = from_extra()
     sorted_facet_results: list = from_extra()
     suggested_facets: list = from_extra()
     table: str = from_extra()
@@ -237,12 +249,12 @@ class TableContext(Context):
     )
     table_page_data: dict = field(
         metadata={
-            "help": "JSON data used by JavaScript on the table page. Includes ``database``, ``table`` and ``tableUrl``, plus optional ``foreignKeys`` mapping column names to autocomplete URLs, optional ``insertRow`` data, optional ``alterTable`` data and optional ``executeSql`` data with ``queryUrl`` and ``editorUrl`` keys, present if the current actor can execute custom SQL against this database. ``executeSql`` also has a ``columns`` list of every column in the table with its ``name`` and declared ``type``, and an optional ``filter`` key with the ``where`` clause, ``params`` and human readable ``description`` of the filters currently applied to the table."
+            "help": "JSON data used by JavaScript on the table page. Includes ``database``, ``table`` and ``tableUrl``, plus optional ``foreignKeys`` mapping column names to autocomplete URLs, optional ``insertRow`` data, optional ``alterTable`` data, optional ``extractColumns`` data and optional ``executeSql`` data with ``queryUrl`` and ``editorUrl`` keys, present if the current actor can execute custom SQL against this database. ``executeSql`` also has a ``columns`` list of every column in the table with its ``name`` and declared ``type``, and an optional ``filter`` key with the ``where`` clause, ``params`` and human readable ``description`` of the filters currently applied to the table."
         }
     )
     table_insert_ui: dict = field(
         metadata={
-            "help": "Information needed to enable the row insertion UI, or ``None`` if row insertion is not available to the current actor. When present it has ``path``, ``tableName``, ``columns``, ``bulkColumns``, ``primaryKeys`` and ``maxInsertRows`` keys, plus optional ``upsertPath`` if the current actor has permission to update rows. ``columns`` lists columns for the single-row insert form, while ``bulkColumns`` lists columns for the bulk insert form. Each column includes ``name``, ``sqlite_type``, ``notnull``, ``default``, ``has_default``, ``is_pk``, ``is_auto_pk``, ``value_kind`` and ``column_type`` keys."
+            "help": "Information needed to enable the row insertion UI, or ``None`` if row insertion is not available to the current actor. When present it has ``path``, ``tableName``, ``columns``, ``bulkColumns``, ``primaryKeys``, ``maxInsertRows`` and ``maxPostBodyBytes`` keys, plus optional ``upsertPath`` if the current actor has permission to update rows. ``columns`` lists columns for the single-row insert form, while ``bulkColumns`` lists columns for the bulk insert form. Each column includes ``name``, ``sqlite_type``, ``notnull``, ``default``, ``has_default``, ``is_pk``, ``is_auto_pk``, ``value_kind`` and ``column_type`` keys."
         }
     )
     row_mutation_ui: bool = field(
@@ -252,15 +264,19 @@ class TableContext(Context):
     )
     table_alter_ui: dict = field(
         metadata={
-            "help": "Information needed to enable the alter table UI, or ``None`` if altering this table is not available to the current actor. When present it has ``path``, ``tableName``, ``columns``, ``primaryKeys``, ``columnTypes``, ``defaultExpressions`` and ``foreignKeyTargetsPath`` keys, plus optional ``customColumnTypes`` and ``dropPath`` keys."
+            "help": "Information needed to enable the alter table UI, or ``None`` if altering this table is not available to the current actor. When present it has ``path``, ``tableName``, ``columns``, ``primaryKeys``, ``columnTypes``, ``defaultExpressions`` and ``foreignKeyTargetsPath`` keys, plus ``m2mPath``, the :ref:`many-to-many relationships API <M2MRelationshipsView>` for the table, ``m2mTableSearchPath``, the :ref:`jump API <JumpView>` URL that the Relationships section searches the database's tables with, and optional ``customColumnTypes`` and ``dropPath`` keys."
         }
     )
 
 
 LINK_WITH_LABEL = (
-    '<a href="{base_url}{database}/{table}/{link_id}">{label}</a>&nbsp;<em>{id}</em>'
+    '<a class="fk-item" href="{base_url}{database}/{table}/{link_id}" '
+    'title="{label}">{label}</a>&nbsp;<em>{id}</em>'
 )
-LINK_WITH_VALUE = '<a href="{base_url}{database}/{table}/{link_id}">{id}</a>'
+LINK_WITH_VALUE = (
+    '<a class="fk-item" href="{base_url}{database}/{table}/{link_id}" '
+    'title="{id_text}">{id}</a>'
+)
 
 
 class Row:
@@ -275,6 +291,9 @@ class Row:
         self.pk_path = pk_path
         self.row_path = row_path
         self.row_label = row_label
+        # Every cell of the row, matching the table_columns extra: the
+        # table's own and those of its relationship columns
+        self.table_cells = []
 
     def __iter__(self):
         return iter(self.cells)
@@ -301,19 +320,11 @@ class Row:
         return json.dumps(d, default=repr, indent=2)
 
 
-def row_label_from_label_column(row, label_column):
-    if not label_column:
+def row_label_from_table_label(row, label):
+    "The label of a row, given its table's ``TableLabel`` or None"
+    if not label:
         return None
-    try:
-        value = row[label_column]
-    except KeyError:
-        return None
-    # If the label column is itself a foreign key, use the label it resolved
-    # to. The row can also be a plain dictionary, which has no labels.
-    value = getattr(row, "labels", {}).get(label_column, value)
-    if value is None or value == "":
-        return None
-    return key_value_display(value)
+    return label.render(row)
 
 
 async def run_sequential(*args):
@@ -399,8 +410,7 @@ def _redirect(datasette, request, path, forward_querystring=True):
         path = f"{path}?{request.query_string}"
     r = Response.redirect(path)
     r.headers["Link"] = f"<{path}>; rel=preload"
-    if datasette.cors:
-        add_cors_headers(r.headers)
+    datasette.add_cors_headers(request, r.headers)
     return r
 
 
@@ -478,12 +488,11 @@ async def _foreign_key_autocomplete_urls(
             other_column = other_pks[0]
         if len(other_pks) != 1 or other_column != other_pks[0]:
             continue
-        visible, _ = await datasette.check_visibility(
-            request.actor,
+        if not await datasette.allowed_check(
+            actor=request.actor,
             action="view-table",
             resource=TableResource(database=database_name, table=fk["other_table"]),
-        )
-        if not visible:
+        ):
             continue
         autocomplete_urls[fk["column"]] = "{}/-/autocomplete".format(
             datasette.urls.table(database_name, fk["other_table"])
@@ -511,6 +520,22 @@ async def _table_page_data(
         data["insertRow"] = table_insert_ui
     if table_alter_ui:
         data["alterTable"] = table_alter_ui
+    if table_alter_ui and await can_create_extracted_table(
+        datasette, request.actor, database_name
+    ):
+        data["extractColumns"] = {
+            "path": f"{data['tableUrl']}/-/extract-columns",
+            "tableName": table_name,
+            "columns": [
+                {
+                    "name": column["name"],
+                    "type": column["sqlite_type"],
+                    "is_pk": column["is_pk"],
+                    "is_fk": bool(column["foreign_key"]),
+                }
+                for column in table_alter_ui["columns"]
+            ],
+        }
     if execute_sql_ui:
         data["executeSql"] = execute_sql_ui
     if not is_view:
@@ -522,24 +547,9 @@ async def _table_page_data(
     return data
 
 
-async def _table_insert_ui(
-    datasette, request, db, database_name, table_name, is_view, pks
-):
-    if is_view or not db.is_mutable:
+async def _table_insert_ui(datasette, permissions, db, database_name, table_name, pks):
+    if not permissions.get("insert-row"):
         return None
-
-    if not await datasette.allowed(
-        action="insert-row",
-        resource=TableResource(database=database_name, table=table_name),
-        actor=request.actor,
-    ):
-        return None
-
-    can_update = await datasette.allowed(
-        action="update-row",
-        resource=TableResource(database=database_name, table=table_name),
-        actor=request.actor,
-    )
 
     column_types_map = await datasette.get_column_types(database_name, table_name)
     columns = []
@@ -582,8 +592,9 @@ async def _table_insert_ui(
         "bulkColumns": bulk_columns,
         "primaryKeys": pks,
         "maxInsertRows": datasette.setting("max_insert_rows"),
+        "maxPostBodyBytes": datasette.setting("max_post_body_bytes"),
     }
-    if can_update:
+    if permissions.get("update-row"):
         data["upsertPath"] = (
             f"{datasette.urls.table(database_name, table_name)}/-/upsert"
         )
@@ -592,7 +603,7 @@ async def _table_insert_ui(
 
 async def _execute_sql_ui(
     datasette,
-    request,
+    allow_execute_sql,
     database_name,
     filter_where=None,
     filter_params=None,
@@ -604,11 +615,7 @@ async def _execute_sql_ui(
     # URLs JavaScript can use to run read-only SQL against this database, used
     # by the column statistics dialog. Only provided if the actor is allowed
     # to execute arbitrary SQL.
-    if not await datasette.allowed(
-        action="execute-sql",
-        resource=DatabaseResource(database=database_name),
-        actor=request.actor,
-    ):
+    if not allow_execute_sql:
         return None
     query_path = f"{datasette.urls.database(database_name)}/-/query"
     data = {
@@ -645,17 +652,8 @@ async def _execute_sql_ui(
     return data
 
 
-async def _table_alter_ui(
-    datasette, request, db, database_name, table_name, is_view, pks
-):
-    if is_view or not db.is_mutable:
-        return None
-
-    if not await datasette.allowed(
-        action="alter-table",
-        resource=TableResource(database=database_name, table=table_name),
-        actor=request.actor,
-    ):
+async def _table_alter_ui(datasette, permissions, db, database_name, table_name, pks):
+    if not permissions.get("alter-table"):
         return None
 
     column_types_map = await datasette.get_column_types(database_name, table_name)
@@ -710,22 +708,16 @@ async def _table_alter_ui(
             urllib.parse.quote(table_name, safe=""),
         ),
     }
-    can_set_column_type = await datasette.allowed(
-        action="set-column-type",
-        resource=TableResource(database=database_name, table=table_name),
-        actor=request.actor,
-    )
-    if can_set_column_type:
+    if permissions.get("set-column-type"):
         data["customColumnTypes"] = _custom_column_type_options_for_create_table(
             datasette
         )
-    can_drop_table = await datasette.allowed(
-        action="drop-table",
-        resource=TableResource(database=database_name, table=table_name),
-        actor=request.actor,
-    )
-    if can_drop_table:
+    if permissions.get("drop-table"):
         data["dropPath"] = f"{datasette.urls.table(database_name, table_name)}/-/drop"
+    # Lists, creates and removes many-to-many relationships, see the
+    # Relationships section of the dialog
+    data["m2mPath"] = f"{datasette.urls.table(database_name, table_name)}/-/m2m"
+    data["m2mTableSearchPath"] = m2m_table_search_path(datasette, database_name)
     return data
 
 
@@ -740,6 +732,7 @@ async def display_columns_and_rows(
     sortable_columns=None,
     request=None,
     foreign_key_links: dict[str, str] | None = None,
+    row_action_permissions=None,
 ):
     """
     Returns columns, rows for specified table - including fancy foreign key treatment
@@ -780,12 +773,13 @@ async def display_columns_and_rows(
     pks_for_display = pks
     if not pks_for_display and not await db.view_exists(table_name):
         pks_for_display = ["rowid"]
-    label_column = None
+    table_label = None
     if link_column:
-        label_column = await db.label_column_for_table(table_name)
-    row_action_permissions = {}
-    if link_column and request is not None and db.is_mutable:
-        row_action_permissions = await datasette.allowed_many(
+        table_label = await db.table_label(table_name)
+    if not (link_column and request is not None and db.is_mutable):
+        row_action_permissions = {}
+    elif row_action_permissions is None:
+        row_action_permissions = await datasette.allowed_check_many(
             actions=["update-row", "delete-row"],
             resource=TableResource(database=database_name, table=table_name),
             actor=request.actor,
@@ -846,7 +840,7 @@ async def display_columns_and_rows(
             if not null_pk:
                 pk_path = path_from_row_pks(row, pks, not pks, False)
                 row_path = path_from_row_pks(row, pks, not pks, typed_columns=typed_pks)
-                row_label = row_label_from_label_column(row, label_column)
+                row_label = row_label_from_table_label(row, table_label)
                 row_action_label = pk_path
                 if row_label and row_label != pk_path:
                     row_action_label = f"{pk_path} {row_label}"
@@ -960,16 +954,17 @@ async def display_columns_and_rows(
                     foreign_key_links.get(column) or column_to_foreign_key_table[column]
                 )
                 link_template = LINK_WITH_LABEL if (label != value) else LINK_WITH_VALUE
+                id_text = str(markupsafe.escape(key_value_display(value)))
                 display_value = markupsafe.Markup(
                     link_template.format(
                         database=tilde_encode(database_name),
                         base_url=base_url,
                         table=tilde_encode(other_table),
                         link_id=encode_key_value(value, column in typed_foreign_keys),
+                        id_text=id_text,
                         # A reference to an empty string primary key still
                         # needs something to click on
-                        id=str(markupsafe.escape(key_value_display(value)))
-                        or '<em class="row-link-empty">empty</em>',
+                        id=id_text or '<em class="row-link-empty">empty</em>',
                         label=str(markupsafe.escape(label)) or "-",
                     )
                 )
@@ -1070,6 +1065,60 @@ async def display_columns_and_rows(
     return columns, cell_rows
 
 
+def _count_inserted_rows(conn, table_name, insert):
+    """
+    Calls insert() and returns (its result, the number of rows it added to
+    the table), for telling how many rows "ignore" ignored
+    """
+    has_triggers = conn.execute(
+        "select 1 from sqlite_master where type = 'trigger' and tbl_name = ? limit 1",
+        [table_name],
+    ).fetchone()
+    if has_triggers:
+        # total_changes would include the changes made by triggers, so
+        # count the rows instead, which is slower
+        count_sql = f"select count(*) from {escape_sqlite(table_name)}"
+        before = conn.execute(count_sql).fetchone()[0]
+        result = insert()
+        return result, conn.execute(count_sql).fetchone()[0] - before
+    before = conn.total_changes
+    result = insert()
+    return result, conn.total_changes - before
+
+
+def _rows_from_columns_and_lists(data):
+    """
+    The rows of an insert or upsert request in the compact form, as a list of
+    dictionaries, and a list of errors: {"columns": ["id", "title"], "rows":
+    [[1, "One"], [2, "Two"]]}
+    """
+    columns = data["columns"]
+    if "row" in data:
+        return None, ['Cannot use "row" and "columns" at the same time']
+    if (
+        not isinstance(columns, list)
+        or not columns
+        or not all(isinstance(column, str) for column in columns)
+    ):
+        return None, ['"columns" must be a list of column names']
+    if len(set(columns)) != len(columns):
+        return None, ['"columns" must not repeat a column name']
+    rows = data.get("rows")
+    if not isinstance(rows, list):
+        return None, ['"rows" must be a list']
+    num_columns = len(columns)
+    for i, row in enumerate(rows):
+        if not isinstance(row, list):
+            return None, ['"rows" must be a list of lists when "columns" is used']
+        if len(row) != num_columns:
+            return None, [
+                "Row {} has {} value{}, expected {}".format(
+                    i, len(row), "" if len(row) == 1 else "s", num_columns
+                )
+            ]
+    return [dict(zip(columns, row)) for row in rows], []
+
+
 class TableInsertView(BaseView):
     name = "table-insert"
 
@@ -1100,11 +1149,17 @@ class TableInsertView(BaseView):
             return _errors(["JSON must be a dictionary"])
         keys = data.keys()
 
-        # keys must contain "row" or "rows"
-        if "row" not in keys and "rows" not in keys:
-            return _errors(['JSON must have one or other of "row" or "rows"'])
+        # "columns" with "rows" as a list of lists is the compact form
+        compact = "columns" in keys
         rows = []
-        if "row" in keys:
+        if compact:
+            rows, compact_errors = _rows_from_columns_and_lists(data)
+            if compact_errors:
+                return _errors(compact_errors)
+        # otherwise keys must contain "row" or "rows"
+        elif "row" not in keys and "rows" not in keys:
+            return _errors(['JSON must have one or other of "row" or "rows"'])
+        elif "row" in keys:
             if "rows" in keys:
                 return _errors(['Cannot use "row" and "rows" at the same time'])
             row = data["row"]
@@ -1120,16 +1175,19 @@ class TableInsertView(BaseView):
             if not isinstance(row, dict):
                 return _errors(['"rows" must be a list of dictionaries'])
 
-        # Does this exceed max_insert_rows?
+        # Does this exceed max_insert_rows? The compact form is limited by
+        # the size of the request body instead.
         max_insert_rows = self.ds.setting("max_insert_rows")
-        if len(rows) > max_insert_rows:
+        if not compact and len(rows) > max_insert_rows:
             return _errors([f"Too many rows, maximum allowed is {max_insert_rows}"])
 
         # Validate other parameters
         extras = {
-            key: value for key, value in data.items() if key not in ("row", "rows")
+            key: value
+            for key, value in data.items()
+            if key not in ("row", "rows", "columns")
         }
-        valid_extras = {"return", "ignore", "replace", "alter"}
+        valid_extras = {"return", "ignore", "replace", "alter", "m2m"}
         invalid_extras = extras.keys() - valid_extras
         if invalid_extras:
             return _errors(
@@ -1170,6 +1228,13 @@ class TableInsertView(BaseView):
         return rows, errors, extras
 
     async def post(self, request, upsert=False):
+        from datasette.views.m2m_write import (
+            M2MWriteError,
+            prepare_row_m2m,
+            row_m2m_events_and_response,
+            write_row_m2m,
+        )
+
         try:
             resolved = await self.ds.resolve_table(request)
         except NotFound as e:
@@ -1271,12 +1336,41 @@ class TableInsertView(BaseView):
                 lambda conn: sqlite_utils.Database(conn)[table_name].schema
             )
 
+        # Links for the new row, written in the same transaction
+        has_m2m = "m2m" in extras
+        plans = []
+        if has_m2m:
+            if upsert:
+                return Response.error(["m2m cannot be used with upsert"], 400)
+            if num_rows != 1:
+                return Response.error(
+                    ["m2m can only be used when inserting one row"], 400
+                )
+            if ignore or replace:
+                return Response.error(
+                    ['m2m cannot be used with "ignore" or "replace"'], 400
+                )
+            try:
+                plans = await prepare_row_m2m(
+                    self.ds, request, db, table_name, extras["m2m"]
+                )
+            except M2MWriteError as e:
+                return Response.error(e.errors, e.status)
+
         should_return = bool(extras.get("return", False))
+        # The new row is read back to link it, even if it is not returned
+        fetch_rows = should_return or has_m2m
         row_pk_values_for_later = []
         if should_return and upsert:
             row_pk_values_for_later = [tuple(row[pk] for pk in pks) for row in rows]
 
         def insert_or_upsert_rows(conn):
+            if ignore and not upsert:
+                # How many of the rows were inserted, not ignored
+                return _count_inserted_rows(conn, table_name, lambda: write_rows(conn))
+            return write_rows(conn), None
+
+        def write_rows(conn):
             check_structured_write_table(conn, table_name)
             table = sqlite_utils.Database(conn)[table_name]
             kwargs = {}
@@ -1288,7 +1382,7 @@ class TableInsertView(BaseView):
             else:
                 # Insert
                 kwargs = {"ignore": ignore, "replace": replace, "alter": alter}
-            if should_return and not upsert:
+            if fetch_rows and not upsert:
                 try:
                     conn.execute(
                         f"select rowid from {escape_sqlite(table_name)} limit 0"
@@ -1308,11 +1402,13 @@ class TableInsertView(BaseView):
                     returned = []
                     for values in pk_values:
                         returned.extend(table.rows_where(where, values))
-                    return returned
+                    return returned, (
+                        write_row_m2m(conn, plans, returned[0]) if plans else []
+                    )
                 rowids = []
                 for row in rows:
                     rowids.append(table.insert(row, **kwargs).last_rowid)
-                return list(
+                returned = list(
                     table.rows_where(
                         "rowid in ({})".format(",".join("?" for _ in rowids)),
                         rowids,
@@ -1320,16 +1416,28 @@ class TableInsertView(BaseView):
                         select="rowid, *" if pks == ["rowid"] else "*",
                     )
                 )
+                # In the same transaction, so a failure here undoes the insert
+                return returned, (
+                    write_row_m2m(conn, plans, returned[0]) if plans else []
+                )
             else:
                 method_all = table.upsert_all if upsert else table.insert_all
                 method_all(rows, **kwargs)
 
         try:
-            rows = await db.execute_write_fn(insert_or_upsert_rows, request=request)
+            written, inserted_count = await db.execute_write_fn(
+                insert_or_upsert_rows, request=request
+            )
+        except M2MWriteError as e:
+            return Response.error(e.errors, e.status)
         except Exception as e:  # noqa: BLE001
             # TODO: narrow to expected write errors so Datasette bugs surface as 500s
             return Response.error([str(e)])
+        rows, m2m_done = written if written is not None else (None, [])
         result = {"ok": True}
+        if inserted_count is not None:
+            result["inserted"] = inserted_count
+            result["ignored"] = num_rows - inserted_count
         # Only read back and disclose stored rows if the actor is also
         # allowed to view this table - insert-row/update-row alone must
         # not be usable to read data the actor cannot otherwise see.
@@ -1362,6 +1470,16 @@ class TableInsertView(BaseView):
                 result["rows"] = fetched_rows.dicts()
             else:
                 result["rows"] = rows
+            # The path of each returned row, like the row_paths table extra
+            typed_pks = untyped_columns(await db.table_column_details(table_name))
+            result["row_paths"] = [
+                (
+                    None
+                    if row_has_null_primary_key(row, pks)
+                    else path_from_row_pks(row, pks, False, typed_columns=typed_pks)
+                )
+                for row in result["rows"]
+            ]
         # We track the number of rows requested, but do not attempt to show which were actually
         # inserted or upserted v.s. ignored
         if upsert:
@@ -1399,6 +1517,11 @@ class TableInsertView(BaseView):
                         after_schema=after_schema,
                     )
                 )
+
+        if has_m2m:
+            result["m2m"] = await row_m2m_events_and_response(
+                self.ds, request, m2m_done, rows[0], pks
+            )
 
         return Response.json(
             result,
@@ -1528,6 +1651,71 @@ class TableSetColumnTypeView(BaseView):
         )
 
 
+class TableSetLabelColumnView(BaseView):
+    name = "table-set-label-column"
+
+    def __init__(self, datasette):
+        self.ds = datasette
+
+    async def post(self, request):
+        try:
+            resolved = await self.ds.resolve_table(request)
+        except NotFound as e:
+            return Response.error([e.args[0]], 404)
+
+        database_name = resolved.db.name
+        table_name = resolved.table
+
+        if not await self.ds.allowed(
+            action="set-label-column",
+            resource=TableResource(database=database_name, table=table_name),
+            actor=request.actor,
+        ):
+            return Response.error(["Permission denied"], 403)
+
+        if resolved.is_view:
+            return Response.error(["A label column can only be set for a table"], 400)
+
+        try:
+            data = await request.json()
+        except json.JSONDecodeError as e:
+            return Response.error([f"Invalid JSON: {e}"], 400)
+        except PayloadTooLarge as e:
+            return Response.error([str(e)], 413)
+
+        if not isinstance(data, dict):
+            return Response.error(["JSON must be a dictionary"], 400)
+
+        invalid_keys = set(data.keys()) - {"label_column"}
+        if invalid_keys:
+            return Response.error(
+                ['Invalid parameter: "{}"'.format('", "'.join(sorted(invalid_keys)))],
+                400,
+            )
+        if "label_column" not in data:
+            return Response.error(['"label_column" is required'], 400)
+
+        try:
+            await self.ds.set_label_column(
+                database_name, table_name, data["label_column"]
+            )
+        except LabelTemplateError as e:
+            return Response.error([str(e)], 400)
+
+        return Response.json(
+            {
+                "ok": True,
+                "database": database_name,
+                "table": table_name,
+                "label_column": await self.ds.get_label_column(
+                    database_name, table_name
+                ),
+                "label": label_info(await resolved.db.table_label(table_name)),
+            },
+            status=200,
+        )
+
+
 class TableDropView(BaseView):
     name = "table-drop"
 
@@ -1556,12 +1744,13 @@ class TableDropView(BaseView):
             return Response.error(["Database is immutable"], 403)
         confirm = False
         try:
-            data = await request.json()
-            confirm = data.get("confirm")
+            confirm = confirm_from_json(await request.json())
         except json.JSONDecodeError:
             pass
         except PayloadTooLarge as e:
             return Response.error([str(e)], 413)
+        except ValueError as e:
+            return Response.error([str(e)], 400)
 
         if not confirm:
             return Response.json(
@@ -1740,26 +1929,28 @@ def _prefix_range_end(value):
     return None
 
 
-def _autocomplete_like(column):
-    return f"{escape_sqlite(column)} like :like escape char(92)"
+def _autocomplete_like(expression):
+    "``expression`` is a SQL expression, such as an escaped column name"
+    return f"{expression} like :like escape char(92)"
 
 
 def _autocomplete_prefix_like(column):
     return f"{escape_sqlite(column)} like :prefix escape char(92)"
 
 
-def _autocomplete_order_by(pks, label_column, exact_pk, label_matches_first=True):
+def _autocomplete_order_by(pks, label_sql, exact_pk, label_matches_first=True):
+    "``label_sql`` is the SQL expression for the table's label, or None"
     clauses = []
     if exact_pk:
         clauses.append(
             f"case when cast({escape_sqlite(pks[0])} as text) = :q then 0 else 1 end"
         )
-    if label_column:
-        label_like = _autocomplete_like(label_column)
+    if label_sql:
+        label_like = _autocomplete_like(label_sql)
         if label_matches_first:
             clauses.append(f"case when {label_like} then 0 else 1 end")
         clauses.append(
-            f"case when {label_like} then length(cast({escape_sqlite(label_column)} as text)) end"
+            f"case when {label_like} then length(cast({label_sql} as text)) end"
         )
     else:
         clauses.append(f"length(cast({escape_sqlite(pks[0])} as text))")
@@ -1777,7 +1968,10 @@ def _autocomplete_initial_order_by(pks):
     return ", ".join(order_by)
 
 
-def _autocomplete_response_rows(rows, pks, label_column, typed_columns=()):
+def _autocomplete_response_rows(rows, pks, has_label, typed_columns=()):
+    """
+    ``rows`` have the primary key columns, then the label if ``has_label``
+    """
     response_rows = []
     for row in rows:
         item = {
@@ -1790,8 +1984,8 @@ def _autocomplete_response_rows(rows, pks, label_column, typed_columns=()):
                 else path_from_row_pks(row, pks, False, typed_columns=typed_columns)
             ),
         }
-        if label_column:
-            item["label"] = row[label_column]
+        if has_label:
+            item["label"] = row[len(pks)]
         response_rows.append(item)
     return response_rows
 
@@ -1821,19 +2015,16 @@ class TableAutocompleteView(BaseView):
         pks = await db.primary_keys(table_name)
         if not pks:
             pks = ["rowid"]
-        label_column = await db.label_column_for_table(table_name)
-        select_columns = list(
-            dict.fromkeys(pks + ([label_column] if label_column else []))
+        label_sql = await db.label_sql_for_table(table_name)
+        # The primary key columns, then the label
+        select_sql = ", ".join(
+            [escape_sqlite(pk) for pk in pks] + ([label_sql] if label_sql else [])
         )
-        select_sql = ", ".join(escape_sqlite(column) for column in select_columns)
         q = request.args.get("q") or ""
-        initial_arg = request.args.get("_initial")
-        initial = (
-            not q
-            and initial_arg is not None
-            and initial_arg != ""
-            and value_as_boolean(initial_arg)
-        )
+        try:
+            initial = not q and value_as_boolean(request.args.get("_initial") or "0")
+        except ValueAsBooleanError:
+            return Response.error("_initial must be on, off, true, false, 1 or 0", 400)
         if not q and not initial:
             return Response.json({"ok": True, "rows": []})
         params = {
@@ -1842,12 +2033,12 @@ class TableAutocompleteView(BaseView):
             "prefix": f"{_escape_like(q)}%",
         }
 
-        like_columns = pks[:]
-        if label_column and label_column not in like_columns:
-            like_columns.append(label_column)
-        where_sql = " or ".join(_autocomplete_like(column) for column in like_columns)
+        like_expressions = [escape_sqlite(pk) for pk in pks]
+        if label_sql and label_sql not in like_expressions:
+            like_expressions.append(label_sql)
+        where_sql = " or ".join(_autocomplete_like(e) for e in like_expressions)
         exact_pk = len(pks) == 1
-        order_by = _autocomplete_order_by(pks, label_column, exact_pk)
+        order_by = _autocomplete_order_by(pks, label_sql, exact_pk)
 
         if initial:
             where_sql = "1 = 1"
@@ -1897,7 +2088,7 @@ class TableAutocompleteView(BaseView):
                 "rows": _autocomplete_response_rows(
                     results.rows,
                     pks,
-                    label_column,
+                    bool(label_sql),
                     untyped_columns(await db.table_column_details(table_name)),
                 ),
             },
@@ -1906,11 +2097,189 @@ class TableAutocompleteView(BaseView):
         )
 
 
+COLUMN_VALUES_TIME_LIMIT_MS = 500
+COLUMN_VALUES_SEARCH_LIMIT = 10
+COLUMN_VALUES_COUNT_LIMIT = 100
+# Its own arguments: the rest of the query string filters the table
+COLUMN_VALUES_ARGUMENTS = ("column", "q", "value", "_initial")
+
+
+class TableColumnValuesView(BaseView):
+    """
+    Distinct values of a column, to suggest as filter values.
+
+    ``?column=name`` returns every value if the column has no more than
+    ``default_facet_size`` distinct values, otherwise none and
+    ``"truncated": true``. ``?column=name&q=text`` returns up to 10 values
+    containing that text, values starting with it first.
+    ``?column=name&value=a&value=b`` returns the number of rows that have
+    each of those values.
+
+    Any other query string arguments filter the rows that are considered,
+    as they would filter the table page.
+    """
+
+    name = "table-column-values"
+
+    async def get(self, request):
+        resolved = await self.ds.resolve_table(request)
+        db = resolved.db
+        database_name = db.name
+        table_name = resolved.table
+        visible, _ = await self.ds.check_visibility(
+            request.actor,
+            action="view-table",
+            resource=TableResource(database=database_name, table=table_name),
+        )
+        if not visible:
+            raise Forbidden("You do not have permission to view this table")
+
+        column = request.args.get("column") or ""
+        if column not in await db.table_columns(table_name):
+            raise BadRequest("column= must be a column of this table")
+
+        col = escape_sqlite(column)
+        table = escape_sqlite(table_name)
+        where = f"{col} is not null and typeof({col}) != 'blob' and {col} != ''"
+
+        # The rest of the query string filters the rows, as on the table page
+        filter_args = [
+            (key, value)
+            for key in request.args
+            if key not in COLUMN_VALUES_ARGUMENTS
+            for value in request.args.getlist(key)
+        ]
+        filter_where = ""
+        filter_params = {}
+        if filter_args:
+            filter_request = Request(
+                {
+                    **request.scope,
+                    "query_string": urllib.parse.urlencode(filter_args).encode(
+                        "latin-1"
+                    ),
+                },
+                request.receive,
+            )
+            _, where_clauses, filter_params, _, _ = await _table_filters(
+                self.ds, filter_request, database_name, table_name
+            )
+            if where_clauses:
+                filter_where = " and " + " and ".join(
+                    f"({clause})" for clause in where_clauses
+                )
+                where += filter_where
+        time_limit_ms = db.ds.capped_time_limit_ms(COLUMN_VALUES_TIME_LIMIT_MS)
+        q = request.args.get("q") or ""
+
+        def respond(values, truncated=False, timed_out=False):
+            return Response.json(
+                {
+                    "ok": True,
+                    "column": column,
+                    "values": values,
+                    "truncated": truncated,
+                    "timed_out": timed_out,
+                }
+            )
+
+        async def execute(sql, params=None):
+            return await db.execute(
+                sql,
+                {**filter_params, **(params or {})},
+                custom_time_limit=time_limit_ms,
+            )
+
+        def with_counts(rows):
+            return [{"value": row[0], "count": row[1]} for row in rows]
+
+        def without_counts(rows):
+            return [{"value": row[0], "count": None} for row in rows]
+
+        wanted = request.args.getlist("value")[:COLUMN_VALUES_COUNT_LIMIT]
+        if wanted:
+            # In the order they were asked for, 0 for a value with no rows
+            wanted = list(dict.fromkeys(wanted))
+            params = {f"v{i}": value for i, value in enumerate(wanted)}
+            placeholders = ", ".join(f":{key}" for key in params)
+            try:
+                results = await execute(
+                    f"select cast({col} as text), count(*) from {table} "
+                    f"where {col} in ({placeholders}){filter_where} group by {col}",
+                    params,
+                )
+            except QueryInterrupted:
+                return respond(
+                    [{"value": value, "count": None} for value in wanted],
+                    timed_out=True,
+                )
+            counts = {}
+            for value, count in results.rows:
+                counts[value] = counts.get(value, 0) + count
+            return respond(
+                [{"value": value, "count": counts.get(value, 0)} for value in wanted]
+            )
+
+        if not q:
+            limit = self.ds.setting("default_facet_size")
+            # Cheap check first: this stops as soon as it has seen too many
+            # distinct values, so a high cardinality column answers quickly
+            try:
+                distinct = await execute(
+                    f"select distinct {col} from {table} where {where} limit {limit + 1}"
+                )
+            except QueryInterrupted:
+                return respond([], timed_out=True)
+            if len(distinct.rows) > limit:
+                return respond([], truncated=True)
+            try:
+                counted = await execute(
+                    f"select {col}, count(*) as n from {table} where {where} group by {col} order by n desc, {col} limit {limit}"
+                )
+            except QueryInterrupted:
+                return respond(without_counts(sorted(distinct.rows, key=str)))
+            return respond(with_counts(counted.rows))
+
+        limit = COLUMN_VALUES_SEARCH_LIMIT
+        params = {
+            "like": f"%{_escape_like(q)}%",
+            "prefix": f"{_escape_like(q)}%",
+        }
+        try:
+            results = await execute(
+                f"select {col}, count(*) as n from {table} "
+                f"where {where} and {_autocomplete_like(col)} "
+                f"group by {col} "
+                f"order by case when {_autocomplete_prefix_like(column)} "
+                f"then 0 else 1 end, n desc, {col} limit {limit + 1}",
+                params,
+            )
+            values = with_counts(results.rows)
+        except QueryInterrupted:
+            # Without counts, and only values that start with the text
+            try:
+                results = await execute(
+                    f"select distinct {col} from {table} where {where} and {_autocomplete_prefix_like(column)} limit {limit + 1}",
+                    params,
+                )
+            except QueryInterrupted:
+                return respond([], timed_out=True)
+            values = without_counts(results.rows)
+        return respond(values[:limit], truncated=len(values) > limit)
+
+
 async def _columns_to_select(table_columns, pks, request):
     columns = list(table_columns)
     if "_col" in request.args:
         columns = list(pks)
-        _cols = request.args.getlist("_col")
+        # Relationship columns, such as m2m:movie_actors, can be listed in
+        # ?_col= too, see relationship_columns.py
+        # A single empty ?_col= shows the primary keys alone
+        _cols = [
+            column
+            for column in request.args.getlist("_col")
+            if column and (column in table_columns or not is_relationship_value(column))
+        ]
         bad_columns = [column for column in _cols if column not in table_columns]
         if bad_columns:
             raise DatasetteError(
@@ -1920,11 +2289,13 @@ async def _columns_to_select(table_columns, pks, request):
         # De-duplicate maintaining order, skipping columns already added (pks):
         columns.extend(c for c in dict.fromkeys(_cols) if c not in columns)
     if "_nocol" in request.args:
-        # Return all columns EXCEPT these
+        # Return all columns EXCEPT these. Relationship columns are hidden
+        # by relationship_columns.py
         bad_columns = [
             column
             for column in request.args.getlist("_nocol")
-            if (column not in table_columns) or (column in pks)
+            if ((column not in table_columns) and not is_relationship_value(column))
+            or (column in pks)
         ]
         if bad_columns:
             raise DatasetteError(
@@ -1984,8 +2355,7 @@ async def table_view(datasette, request):
         response = await table_view_traced(datasette, request)
 
     # CORS
-    if datasette.cors:
-        add_cors_headers(response.headers)
+    datasette.add_cors_headers(request, response.headers)
 
     # Cache TTL header
     ttl = request.args.get("_ttl", None)
@@ -2010,13 +2380,24 @@ async def table_view(datasette, request):
             response.headers["Cache-Control"] = ttl_header
 
     # Referrer policy
-    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Referrer-Policy"] = "same-origin"
 
     return response
 
 
 async def table_view_traced(datasette, request):
     from datasette.app import TableNotFound
+
+    if request.method in ("GET", "HEAD"):
+        # ?_through= was removed in 1.0: redirect to the ?_m2m. filter that
+        # replaced it, for every format. This only rewrites the query
+        # string, before the table is even looked up, so it cannot reveal
+        # anything; the ?_m2m. filter makes its usual checks.
+        query_string = through_redirect_query_string(request.query_string)
+        if query_string is not None:
+            return Response.redirect(
+                datasette.urls.path(request_route_path(request)) + "?" + query_string
+            )
 
     try:
         resolved = await datasette.resolve_table(request)
@@ -2046,9 +2427,7 @@ async def table_view_traced(datasette, request):
         default_labels = True
 
     # ?_stream=1 for a format that can stream fetches the largest pages
-    stream = bool(
-        request.args.get("_stream") and datasette._renderer_can_stream.get(format_)
-    )
+    stream = stream_requested(datasette, request, format_)
     # ... until one of those pages takes too long
     stream_small_pages = False
 
@@ -2119,7 +2498,7 @@ async def table_view_traced(datasette, request):
             error=None,
             fetch_next_page=fetch_next_page,
         )
-        if stream_requested(datasette, request, format_):
+        if stream:
             # Every row is in this response, so there is no next page
             next_url = None
     elif format_ == "html":
@@ -2156,9 +2535,13 @@ async def table_view_traced(datasette, request):
             filters=data["filters"],
             form_hidden_args=data["form_hidden_args"],
             human_description_en=data["human_description_en"],
+            human_description_html=data["human_description_html"],
             filter_description_en=data["filter_description_en"],
             sort_description_en=data["sort_description_en"],
             is_view=data["is_view"],
+            table_columns=data["table_columns"],
+            relationship_column_choices=data["relationship_column_choices"],
+            m2m_filters=data["m2m_filters"],
             metadata=data["metadata"],
             next_url=data["next_url"],
             primary_keys=data["primary_keys"],
@@ -2167,6 +2550,7 @@ async def table_view_traced(datasette, request):
             renderers=data["renderers"],
             renderer_options=datasette._renderer_options,
             set_column_type_ui=data["set_column_type_ui"],
+            set_label_column_ui=data["set_label_column_ui"],
             sorted_facet_results=data["sorted_facet_results"],
             suggested_facets=data["suggested_facets"],
             table=data["table"],
@@ -2190,11 +2574,7 @@ async def table_view_traced(datasette, request):
             settings=datasette.settings_dict(),
             alternate_url_json=alternate_url_json,
             is_sortable=any(c["sortable"] for c in data["display_columns"]),
-            allow_execute_sql=await datasette.allowed(
-                action="execute-sql",
-                resource=DatabaseResource(database=resolved.db.name),
-                actor=request.actor,
-            ),
+            allow_execute_sql=data["allow_execute_sql"],
             query_ms=query_ms,
             select_templates=[
                 f"{'*' if template_name == template.name else ''}{template_name}"
@@ -2282,14 +2662,16 @@ async def _has_null_keys_query(db, table_name, pks):
     )
     try:
         # This is an index lookup for the first primary key column, but can be
-        # a scan for the others. Without an answer, assume there are none.
+        # a scan for the others. Without an answer, assume there are some:
+        # the null-aware SQL is correct either way, while the other kind
+        # skips over null keys - counting the rows before a page wrongly.
         return bool(
             (
                 await db.execute(sql, custom_time_limit=db.ds.capped_time_limit_ms(20))
             ).first()
         )
     except (QueryInterrupted, sqlite3.OperationalError):
-        return False
+        return True
 
 
 def _cursor_key_columns(components, pks):
@@ -2478,9 +2860,12 @@ def _page_position(datasette, request, is_view, sort, sort_desc, pks, use_rowid)
 async def _table_filters(datasette, request, database_name, table_name):
     # Arguments that start with _ and don't contain a __ are
     # special - things like ?_search= - and should not be
-    # treated as filters.
+    # treated as filters. ?_m2m. and ?_ref. filters are handled by the
+    # filters_from_request hook, even when they have a __lookup.
     filter_args = []
     for key in request.args:
+        if key.startswith((M2M_PREFIX, REF_FILTER_PREFIX)):
+            continue
         if not (key.startswith("_") and "__" not in key):
             for v in request.args.getlist(key):
                 filter_args.append((key, v))
@@ -2575,12 +2960,15 @@ async def table_view_data(
     if redirect_response:
         return redirect_response
 
+    table_action_permissions = None
     if context_for_html_hack:
-        await precompute_database_action_permissions(
+        # Share the previews across the HTML controls and extras. These batches
+        # also seed the request cache for calls inside plugin action hooks.
+        database_action_permissions = await precompute_database_action_permissions(
             datasette, request.actor, database_name
         )
         if not is_view:
-            await precompute_table_action_permissions(
+            table_action_permissions = await precompute_table_action_permissions(
                 datasette, request.actor, database_name, table_name
             )
 
@@ -2764,11 +3152,11 @@ async def table_view_data(
 
     # Expand labeled columns if requested
     expanded_columns = []
-    # List of (fk_dict, label_column-or-None) pairs for that table
+    # List of (fk_dict, label column or template, or None) pairs for that table
     expandable_columns = []
     for fk in foreign_keys:
-        label_column = await db.label_column_for_table(fk["other_table"])
-        expandable_columns.append((fk, label_column))
+        label = await db.table_label(fk["other_table"])
+        expandable_columns.append((fk, label.spec if label else None))
 
     columns_to_expand = None
     try:
@@ -2855,8 +3243,6 @@ async def table_view_data(
         # Extras declared by the output renderer for this format. Any that
         # are not available for tables are skipped when extras are resolved.
         extras.update(renderer_extras)
-    if any(k for k in request.args if k == "_facet" or k.startswith("_facet_")):
-        extras.add("facet_results")
     if request.args.get("_shape") == "object":
         extras.add("primary_keys")
     if "count" in extras:
@@ -2869,6 +3255,10 @@ async def table_view_data(
         arg.startswith("_facet") for arg in request.args
     ):
         raise BadRequest("_facet= is not allowed")
+    if any(k == "_facet" or k.startswith("_facet_") for k in request.args):
+        extras.add("facet_results")
+        if not nofacet:
+            validate_facet_columns(request, table_columns, use_rowid)
 
     for key, values in TABLE_EXTRA_BUNDLES.items():
         if f"_{key}" in extras:
@@ -2911,6 +3301,7 @@ async def table_view_data(
         extras=extras,
         extra_registry=table_extra_registry,
         display_columns_and_rows=display_columns_and_rows,
+        table_action_permissions=table_action_permissions,
         run_sequential=run_sequential,
     )
 
@@ -3005,23 +3396,23 @@ async def table_view_data(
                 sort = "rowid"
         data["sort"] = sort
         data["sort_desc"] = sort_desc
-        table_insert_ui = await _table_insert_ui(
-            datasette, request, db, database_name, table_name, is_view, pks
-        )
-        table_alter_ui = await _table_alter_ui(
-            datasette, request, db, database_name, table_name, is_view, pks
-        )
-        data["table_insert_ui"] = table_insert_ui
-        data["table_alter_ui"] = table_alter_ui
+        table_insert_ui = table_alter_ui = None
         row_mutation_ui = False
         if not is_view and db.is_mutable:
-            row_action_permissions = await datasette.allowed_many(
-                actions=["update-row", "delete-row"],
-                resource=TableResource(database=database_name, table=table_name),
-                actor=request.actor,
+            table_insert_ui = await _table_insert_ui(
+                datasette, table_action_permissions, db, database_name, table_name, pks
             )
-            row_mutation_ui = any(row_action_permissions.values())
+            table_alter_ui = await _table_alter_ui(
+                datasette, table_action_permissions, db, database_name, table_name, pks
+            )
+            row_mutation_ui = any(
+                table_action_permissions.get(action)
+                for action in ("update-row", "delete-row")
+            )
+        data["table_insert_ui"] = table_insert_ui
+        data["table_alter_ui"] = table_alter_ui
         data["row_mutation_ui"] = row_mutation_ui
+        data["allow_execute_sql"] = bool(database_action_permissions.get("execute-sql"))
         data["table_page_data"] = await _table_page_data(
             datasette=datasette,
             request=request,
@@ -3033,7 +3424,7 @@ async def table_view_data(
             table_alter_ui=table_alter_ui,
             execute_sql_ui=await _execute_sql_ui(
                 datasette,
-                request,
+                data["allow_execute_sql"],
                 database_name,
                 filter_where=filter_where_sql,
                 filter_params=from_sql_params,

@@ -52,6 +52,7 @@ Contents
    csv_export
    binary_data
    facets
+   many_to_many
    full_text_search
    spatialite
    metadata

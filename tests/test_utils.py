@@ -388,6 +388,35 @@ def test_sqlite_table_type_detects_attached_database_tables(monkeypatch, use_fal
         conn.close()
 
 
+@pytest.mark.parametrize("use_fallback", (False, True))
+def test_sqlite_hidden_table_names_reads_schema_once(monkeypatch, use_fallback):
+    # https://github.com/simonw/datasette/issues/3148
+    if use_fallback:
+        monkeypatch.setattr("datasette.utils.sqlite.sqlite_version", lambda: (3, 25, 0))
+    conn = utils.sqlite3.connect(":memory:")
+    try:
+        conn.executescript(
+            "".join(f"create table t{i}(id integer primary key);" for i in range(50))
+            + "create virtual table search_index using fts5(title);"
+        )
+        statements = []
+        conn.set_trace_callback(statements.append)
+        hidden = sqlite_hidden_table_names(conn)
+        conn.set_trace_callback(None)
+
+        assert hidden == [
+            "search_index_config",
+            "search_index_content",
+            "search_index_data",
+            "search_index_docsize",
+            "search_index_idx",
+        ]
+        # Should not grow with the number of tables
+        assert len(statements) <= 2
+    finally:
+        conn.close()
+
+
 def test_sqlite_hidden_table_names_hides_multiline_content_fts_table():
     conn = utils.sqlite3.connect(":memory:")
     try:
@@ -966,15 +995,36 @@ def test_sha256_file(tmp_path):
     assert utils.sha256_file(path, chunk_size=2) == hashlib.sha256(b"hello").hexdigest()
 
 
+def test_sha256_file_cached(tmp_path):
+    path = tmp_path / "test.txt"
+    path.write_text("hello")
+    assert utils.sha256_file_cached(path) == hashlib.sha256(b"hello").hexdigest()
+    key, _ = utils._file_hash_cache[str(path)]
+    # A stale cache entry is reused while the file's stat matches
+    utils._file_hash_cache[str(path)] = (key, "cached")
+    assert utils.sha256_file_cached(path) == "cached"
+    # Changing the modification time invalidates it
+    st = path.stat()
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+    assert utils.sha256_file_cached(path) == hashlib.sha256(b"hello").hexdigest()
+    # So does changing the size
+    path.write_text("hello!")
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+    assert utils.sha256_file_cached(path) == hashlib.sha256(b"hello!").hexdigest()
+    with pytest.raises(FileNotFoundError):
+        utils.sha256_file_cached(tmp_path / "missing.txt")
+
+
 async def test_calculate_etag(tmp_path):
     path = tmp_path / "test.txt"
     path.write_text("hello")
-    etag = '"5d41402abc4b2a76b9719d911017c592"'
+    etag = '"{}"'.format(hashlib.sha256(b"hello").hexdigest())
     assert etag == await utils.calculate_etag(path)
-    assert utils._etag_cache[path] == etag
-    utils._etag_cache[path] = "hash"
-    assert await utils.calculate_etag(path) == "hash"
-    utils._etag_cache.clear()
+    path.write_text("world")
+    os.utime(path, ns=(0, 1_000_000_000))
+    assert await utils.calculate_etag(path) == '"{}"'.format(
+        hashlib.sha256(b"world").hexdigest()
+    )
 
 
 @pytest.mark.parametrize(

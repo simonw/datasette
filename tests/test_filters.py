@@ -5,7 +5,6 @@ from datasette.filters import (
     column_type_has_no_affinity,
     looks_numeric,
     search_filters,
-    through_filters,
     where_filters,
 )
 from datasette.utils.asgi import BadRequest, Request
@@ -117,26 +116,6 @@ def test_build_where_escapes_table_name():
     filters = Filters((("tags__arraycontains", "value"),))
     sql_bits, _ = filters.build_where_clauses("items]bracket")
     assert sql_bits == [':p0 in (select value from json_each("items]bracket"."tags"))']
-
-
-async def test_through_filters_from_request(ds_client):
-    request = Request.fake(
-        '/?_through={"table":"roadside_attraction_characteristics","column":"characteristic_id","value":"1"}'
-    )
-    filter_args = await through_filters(
-        request=request,
-        datasette=ds_client.ds,
-        table="roadside_attractions",
-        database="fixtures",
-    )()
-    assert filter_args.where_clauses == [
-        "pk in (select attraction_id from roadside_attraction_characteristics where characteristic_id = :p0)"
-    ]
-    assert filter_args.params == {"p0": "1"}
-    assert filter_args.human_descriptions == [
-        'roadside_attraction_characteristics.characteristic_id = "1"'
-    ]
-    assert filter_args.extra_context == {}
 
 
 async def test_where_filters_from_request(ds_client):
@@ -447,3 +426,39 @@ async def test_search_valid_parameters_still_work(ds_client):
         "/fixtures/searchable.json?_shape=arrays&_search_text2=dog"
     )
     assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "qs,expected_ids",
+    [
+        # Numeric JSON arrays must match text stored in a no-affinity column
+        ("value__in=[1]", [1]),
+        ("value__in=[2]", [2]),
+        ("value__notin=[2]", [1]),
+        ("value__notin=[1]", [2]),
+        ("value__in=[1,2]", [1, 2]),
+        ("value__notin=[1,2]", []),
+        # String variants must keep working
+        ('value__in=["1"]', [1]),
+        ('value__in=["2"]', [2]),
+        ('value__notin=["2"]', [1]),
+        ('value__notin=["1"]', [2]),
+        # Mixed numeric and string values
+        ('value__in=[1,"2"]', [1, 2]),
+    ],
+)
+async def test_numeric_json_array_filters_on_no_affinity_text_column(qs, expected_ids):
+    from datasette.app import Datasette
+
+    ds = Datasette()
+    db = ds.add_memory_database("data")
+    await db.execute_write_script("""
+        create table t (id integer primary key, value);
+        insert into t values (1, '1');
+        insert into t values (2, '2');
+    """)
+    await ds.invoke_startup()
+    response = await ds.client.get("/data/t.json?" + qs)
+    assert response.status_code == 200
+    assert [row["id"] for row in response.json()["rows"]] == expected_ids

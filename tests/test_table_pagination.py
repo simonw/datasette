@@ -279,8 +279,8 @@ async def test_sorted_blob_cursor_with_trace(tmp_path, path):
 
 
 @pytest_asyncio.fixture
-async def pages_ds(tmp_path):
-    ds = Datasette([tmp_path / "pages.db"])
+async def pages_ds(tmp_path, request):
+    ds = Datasette([tmp_path / "pages.db"], settings=getattr(request, "param", None))
     db = ds.get_database()
     # score has NULLs and repeated values so sorting by it exercises both the
     # null handling and the primary key tie-breaker in the _next cursor
@@ -424,7 +424,7 @@ async def test_bar_on_first_page(pages_ds):
     )
     # The first page already knows its position, so there is nothing to fetch
     assert "data-count-before-url" not in header.attrs
-    assert link_text(header) == ["Next page"]
+    assert link_text(header) == ["Next page", "Show all"]
     # Fewer than 5 rows on the page, so no second bar below the table
     assert footer is None
     assert header.select_one("a.page-position-next")["href"] == (
@@ -451,12 +451,18 @@ async def test_bar_on_later_page(pages_ds):
         "/pages/items/-/count?_size=4&score__gte=2&_sort=score&_next=3,7"
         "&_count=before"
     )
-    assert link_text(header) == ["Back to first page", "Next page"]
+    assert link_text(header) == ["Back to first page", "Next page", "Show all"]
     assert footer is None
     # Back to first page keeps the filters and sort but drops the cursor
     assert header.select_one("a.page-position-first")["href"] == (
         "/pages/items?_size=4&score__gte=2&_sort=score"
     )
+    response = await pages_ds.client.get(
+        header.select_one("a.page-position-size")["href"]
+    )
+    soup, header, footer = bars(response.text)
+    assert header is None and footer is None
+    assert len(soup.select("td.col-id")) == 12
 
 
 @pytest.mark.parametrize(
@@ -479,15 +485,15 @@ async def test_bar_fallback_describes_cursor(pages_ds, query, expected):
 async def test_bar_on_last_page(pages_ds):
     response = await pages_ds.client.get(f"/pages/items?_size={PAGE_SIZE}&_next=16")
     _, header, footer = bars(response.text)
-    assert link_text(header) == ["Back to first page"]
+    assert link_text(header) == ["Back to first page", "Show all"]
     assert footer is None
 
 
 @pytest.mark.parametrize(
     "query,expected_links",
     [
-        ("_size=5", ["Next page"]),
-        ("_size=5&_next=5", ["Back to first page", "Next page"]),
+        ("_size=5", ["Next page", "Show all"]),
+        ("_size=5&_next=5", ["Back to first page", "Next page", "Show all"]),
     ],
 )
 async def test_footer_bar_on_pages_with_five_or_more_rows(
@@ -509,7 +515,32 @@ async def test_bar_keeps_truncated_count_in_heading(pages_ds):
     soup, header, _ = bars(response.text)
     assert soup.select_one("button.count-all") is not None
     assert "data-total" not in header.attrs
+    assert "Show 1,000 rows per page" in link_text(header)
     assert "rows" not in header.select_one(".page-position-text").get_text()
+
+
+@pytest.mark.parametrize(
+    "pages_ds", [{"default_page_size": 3, "max_returned_rows": 7}], indirect=True
+)
+async def test_show_max_rows_per_page(pages_ds):
+    response = await pages_ds.client.get(
+        "/pages/items?score__gte=2&_sort=score&_next=3,7"
+    )
+    _, header, _ = bars(response.text)
+    link = header.select_one("a.page-position-size")
+    assert link.get_text(strip=True) == "Show 7 rows per page"
+    assert link["href"] == "/pages/items?score__gte=2&_sort=score&_size=max"
+
+    response = await pages_ds.client.get(link["href"])
+    assert response.status_code == 200
+    soup, header, footer = bars(response.text)
+    row_ids = [int(td.text) for td in soup.select("td.col-id")]
+    assert row_ids == [10, 16, 3, 7, 11, 17, 12]
+    assert link_text(header) == link_text(footer) == ["Next page"]
+
+    response = await pages_ds.client.get("/pages/items?_size=7&_next=16")
+    _, header, _ = bars(response.text)
+    assert link_text(header) == ["Back to first page"]
 
 
 async def test_bar_base_url(tmp_path):
@@ -527,6 +558,9 @@ async def test_bar_base_url(tmp_path):
         )
         assert header.select_one("a.page-position-first")["href"] == (
             "/prefix/pages/t?_size=2"
+        )
+        assert header.select_one("a.page-position-size")["href"] == (
+            "/prefix/pages/t?_size=max"
         )
         response = await ds.client.post(
             header["data-count-before-url"].removeprefix("/prefix"), json={}

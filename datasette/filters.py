@@ -79,7 +79,8 @@ def search_filters(request, database, table, datasette):
         for key in request.args:
             if key == "_search" or key.startswith("_search_"):
                 search_args[key] = request.args[key]
-            elif key != "_searchmode" and key.startswith("_search"):
+            elif key != "_searchmode" and key.startswith("_search") and "__" not in key:
+                # A column__lookup key is handled by the table's normal filters.
                 raise BadRequest(f"Invalid _search parameter: {key}")
         search = ""
         search_mode_raw = table_metadata.get("searchmode") == "raw"

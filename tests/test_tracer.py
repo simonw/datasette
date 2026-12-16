@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 import pytest_asyncio
 
@@ -77,6 +79,18 @@ async def test_trace_query_errors(trace_ds):
     assert "_trace" in data
     trace_info = data["_trace"]
     assert trace_info["traces"][-1]["error"] == "no such table: non_existent_table"
+
+
+@pytest.mark.parametrize("error", [BrokenPipeError, asyncio.CancelledError])
+async def test_capture_traces_cleans_up_on_error(error):
+    from datasette import tracer
+
+    task_id = tracer.get_task_id()
+    traces = []
+    with pytest.raises(error), tracer.capture_traces(traces):
+        assert tracer.tracers[task_id] is traces
+        raise error
+    assert task_id not in tracer.tracers
 
 
 async def test_trace_child_tasks_resets_contextvar_on_exception():

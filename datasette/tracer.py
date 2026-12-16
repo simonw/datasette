@@ -76,8 +76,10 @@ def capture_traces(tracer):
         yield
         return
     tracers[task_id] = tracer
-    yield
-    del tracers[task_id]
+    try:
+        yield
+    finally:
+        tracers.pop(task_id, None)
 
 
 class AsgiTracer:

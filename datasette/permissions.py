@@ -21,15 +21,9 @@ _permission_check_cache: contextvars.ContextVar[dict | None] = contextvars.Conte
     "permission_check_cache", default=None
 )
 
-# The debugger includes checks for other actors, even without a hook installed.
-_debug_permission_request = contextvars.ContextVar(
-    "debug_permission_request", default=None
-)
-
-# The hook only sees checks for the request actor, without the debug limit.
-_request_permission_checks = contextvars.ContextVar(
-    "request_permission_checks", default=None
-)
+# One request context holds two collections, debug.checks and hook_checks.
+# They share PermissionCheck objects so both see the effects of .used().
+_permission_request = contextvars.ContextVar("permission_request", default=None)
 
 
 class SkipPermissions:
@@ -169,7 +163,7 @@ class PermissionCheck:
 
 
 @dataclass
-class _PermissionRequest:
+class _PermissionHistoryEntry:
     """One entry in the process-local permission debugger, without the ASGI request."""
 
     method: str
@@ -182,12 +176,26 @@ class _PermissionRequest:
     checks: list[PermissionCheck] = field(default_factory=list)
     truncated: int = 0
 
-    def add(self, check):
-        # A single large request must not crowd other requests out of the history.
-        if len(self.checks) < 200:
-            self.checks.append(check)
+
+class _PermissionRequest:
+    def __init__(self, datasette, method, path):
+        self.datasette = datasette
+        # The debugger keeps the first 200 checks across all actors, even
+        # during authentication. Only this entry goes into the 50-request history.
+        self.debug = _PermissionHistoryEntry(method, path)
+        # If a plugin implements the hook, start an uncapped list after
+        # authentication. Include only the request actor, excluding checks
+        # made under SkipPermissions. None means collection is disabled.
+        self.hook_actor = None
+        self.hook_checks: list[PermissionCheck] | None = None
+
+    def add(self, check: PermissionCheck, *, skip: bool):
+        if len(self.debug.checks) < 200:
+            self.debug.checks.append(check)
         else:
-            self.truncated += 1
+            self.debug.truncated += 1
+        if self.hook_checks is not None and not skip and check.actor == self.hook_actor:
+            self.hook_checks.append(check)
 
 
 @dataclass(frozen=True)

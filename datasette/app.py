@@ -53,9 +53,8 @@ from .labels import LabelTemplateError, resolve_label
 from .permissions import (
     PermissionCheck,
     PermissionDecision,
-    _debug_permission_request,
+    _permission_request,
     _PermissionRequest,
-    _request_permission_checks,
 )
 from .plugins import DEFAULT_PLUGINS, get_plugins, pm
 from .renderer import json_renderer
@@ -2476,13 +2475,12 @@ ORDER BY allowed.parent, allowed.child
         # dependencies before the actions that required them
         when = datetime.datetime.now(datetime.UTC).isoformat()
         checks = {}
-        recording = _request_permission_checks.get()
-        debug = _debug_permission_request.get()
+        recording = _permission_request.get()
         # A background task can inherit the context and outlive the response.
-        if debug and debug[0] is self and debug[1].complete is None:
-            log_check = debug[1].add
-        else:
-            log_check = self._permission_checks_outside_requests.append
+        if recording and (
+            recording.datasette is not self or recording.debug.complete is not None
+        ):
+            recording = None
         for name in reversed(expanded):
             check = PermissionCheck(
                 when=when,
@@ -2493,12 +2491,11 @@ ORDER BY allowed.parent, allowed.child
                 result=final[name],
             )
             self._permission_checks.append(check)
-            log_check(check)
+            if recording:
+                recording.add(check, skip=skip)
+            else:
+                self._permission_checks_outside_requests.append(check)
             checks[name] = check
-            if recording and not skip:
-                ds, request_actor, collected = recording
-                if ds is self and actor == request_actor:
-                    collected.append(check)
 
         # Only mark prerequisites of a decision that was actually used. One
         # batch can contain both speculative checks and required permissions.
@@ -3664,16 +3661,16 @@ class DatasetteRouter:
         # Each database is asked whether its schema has changed at most
         # once per request - see Database._get_schema_cache()
         schema_checks_token = _schema_checks.set({})
-        activity = _PermissionRequest(scope["method"], path)
-        debug_token = _debug_permission_request.set((self.ds, activity))
+        recording = _PermissionRequest(self.ds, scope["method"], path)
+        recording_token = _permission_request.set(recording)
         try:
-            return await self.route_path(scope, receive, send, activity)
+            return await self.route_path(scope, receive, send, recording)
         finally:
-            _debug_permission_request.reset(debug_token)
+            _permission_request.reset(recording_token)
             _schema_checks.reset(schema_checks_token)
             _permission_check_cache.reset(cache_token)
-            if activity.complete is None:
-                self._finish_permission_request(activity, complete=False)
+            if recording.debug.complete is None:
+                self._finish_permission_request(recording.debug, complete=False)
 
     def _finish_permission_request(self, activity, *, complete):
         activity.complete = complete
@@ -3686,7 +3683,8 @@ class DatasetteRouter:
         ):
             self.ds._permission_requests.append(activity)
 
-    async def route_path(self, scope, receive, send, activity):
+    async def route_path(self, scope, receive, send, recording):
+        activity = recording.debug
         # Strip off base_url if present before routing
         path = activity.path
         base_url = self.ds.setting("base_url")
@@ -3796,13 +3794,9 @@ class DatasetteRouter:
             if request.actor.get("token"):
                 activity.token_actor = request.actor
 
-        checks = []
-        recording = (
-            (self.ds, request.actor, checks)
-            if pm.hook.request_permission_checks.get_hookimpls()
-            else None
-        )
-        recording_token = _request_permission_checks.set(recording)
+        if pm.hook.request_permission_checks.get_hookimpls():
+            recording.hook_actor = request.actor
+            recording.hook_checks = []
         try:
             if match is None:
                 return await self.handle_404(request, send)
@@ -3838,7 +3832,10 @@ class DatasetteRouter:
                         return await custom_response.asgi_send(send)
                 return await self.handle_exception(request, send, exception)
         finally:
-            _request_permission_checks.reset(recording_token)
+            checks = recording.hook_checks
+            # Background tasks may still hold the context after the response.
+            recording.hook_checks = None
+            recording.hook_actor = None
             # Error handlers can send their own responses. A failed stream
             # can have a status code without ever sending the final chunk.
             if checks and activity.complete and activity.status_code is not None:

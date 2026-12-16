@@ -237,12 +237,19 @@ async def test_activity_limit_does_not_truncate_plugin_checks(activity_ds):
     assert "12 omitted" in soup.select_one("details.permission-request summary").text
 
 
-async def test_activity_closes_before_observers_run(activity_ds):
+async def test_activity_during_authentication_and_after_response(activity_ds):
     ds = activity_ds
+    observed = []
 
     class Observer:
         @hookimpl
-        async def request_permission_checks(self, request):
+        async def actor_from_request(self):
+            # This matches the eventual anonymous actor but precedes authentication.
+            await ds.allowed(action="view-instance", actor=None)
+
+        @hookimpl
+        async def request_permission_checks(self, request, checks):
+            observed.append(checks)
             await ds.allowed(action="view-instance", actor=request.actor)
 
     observer = Observer()
@@ -251,7 +258,11 @@ async def test_activity_closes_before_observers_run(activity_ds):
         await ds.client.get("/activity/1")
     finally:
         ds.pm.unregister(observer)
-    assert len(ds._permission_requests[-1].checks) == 4
+    history = ds._permission_requests[-1].checks
+    assert len(history) == 5
+    assert history[0].action == "view-instance"
+    assert observed == [tuple(history[1:])]
+    assert observed[0][0] is history[1]
     assert [c.action for c in ds._permission_checks_outside_requests] == [
         "view-instance"
     ]

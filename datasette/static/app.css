@@ -2323,7 +2323,8 @@ a.quiet-button:visited {
     margin-right: 0.35rem;
     color: #8a9bb0;
 }
-.columns-button-source {
+.columns-button-source,
+.sort-source {
     padding: 0 0.35rem;
     border-radius: 999px;
     background: #dbe7fb;

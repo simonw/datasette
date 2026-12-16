@@ -37,6 +37,76 @@ function sortAscUrl(column) {
   return paramsToUrl(params);
 }
 
+// Like the column layout, only remember choices made on this page. A link
+// to a sorted table can override the saved order without changing it.
+function sortOrderKey() {
+  return "datasette:sort:" + location.pathname;
+}
+
+function saveSortOrder(column, descending) {
+  try {
+    if (column) {
+      localStorage.setItem(
+        sortOrderKey(),
+        JSON.stringify({ column, descending }),
+      );
+    } else {
+      localStorage.removeItem(sortOrderKey());
+    }
+  } catch (err) {
+    // Sorting still works without storage.
+  }
+}
+
+function rememberSortLink(ev) {
+  var params = new URL(ev.currentTarget.href).searchParams;
+  var column = params.get("_sort") || params.get("_sort_desc");
+  if (column) saveSortOrder(column, params.has("_sort_desc"));
+}
+
+function initSortControls(form) {
+  var sort = form.querySelector("select[name=_sort]");
+  var desc = form.querySelector("input[name=_sort_by_desc]");
+  if (!sort || !desc) return function () {};
+  var initial = sort.value;
+  var descending = desc.checked;
+  function changed() {
+    return sort.value !== initial || desc.checked !== descending;
+  }
+
+  sort.addEventListener("change", function () {
+    if (!sort.value) desc.checked = false;
+  });
+
+  var source = form.querySelector(".sort-source");
+  var params = getParams();
+  var saved;
+  try {
+    saved = JSON.parse(localStorage.getItem(sortOrderKey()));
+  } catch (err) {
+    // No saved sort order
+  }
+  // Only show "from link" when a link overrides a saved preference.
+  // The filter form also submits the table's default sort.
+  if (source && saved && (params.get("_sort") || params.get("_sort_desc"))) {
+    var personalized =
+      saved.column === initial && saved.descending === descending;
+    source.textContent = personalized ? "personalized" : "from link";
+    source.title = personalized
+      ? "Saved in this browser for this table. Apply Default order to reset."
+      : "Sort order from the link you followed";
+    source.hidden = false;
+    form.addEventListener("change", function () {
+      source.hidden = changed();
+    });
+  }
+
+  // Only save after any pending filter lookups have succeeded.
+  return function () {
+    if (changed()) saveSortOrder(sort.value, desc.checked);
+  };
+}
+
 function facetUrl(column) {
   var params = getParams();
   params.append("_facet", column);
@@ -433,6 +503,7 @@ function buildColumnActionItems(manager, th, options) {
     columnActions.push({
       label: "Sort ascending",
       href: sortAscUrl(column),
+      onClick: rememberSortLink,
     });
   }
 
@@ -440,6 +511,7 @@ function buildColumnActionItems(manager, th, options) {
     columnActions.push({
       label: "Sort descending",
       href: sortDescUrl(column),
+      onClick: rememberSortLink,
     });
   }
 
@@ -708,8 +780,9 @@ const initDatasetteTable = function (manager) {
   );
   ths.forEach((th) => {
     // Relationship headings are not columns of the table
-    if (th.classList.contains("relationship-col") || !th.querySelector("a"))
-      return;
+    const sortLink = th.querySelector("a");
+    if (th.classList.contains("relationship-col") || !sortLink) return;
+    sortLink.addEventListener("click", rememberSortLink);
     const trigger = document.createElement("button");
     trigger.type = "button";
     trigger.className = "column-menu-trigger";
@@ -2385,6 +2458,7 @@ function initFilterValues(manager) {
     return element.closest(filterRowSelector(manager));
   }
   filterFormManager = manager;
+  var rememberSort = initSortControls(form);
   filterRowsWithControls(manager).forEach(setUpFilterValue);
 
   // Suggested values are counted among the rows the other filters leave.
@@ -2498,6 +2572,7 @@ function initFilterValues(manager) {
       (wrapper) => wrapper.querySelector("input.filter-value").value.trim(),
     );
     if (!pending.length) {
+      if (!ev.defaultPrevented) rememberSort();
       return;
     }
     ev.preventDefault();
@@ -2534,6 +2609,7 @@ function initFilterValues(manager) {
     if (firstProblem) {
       firstProblem.focus();
     } else {
+      rememberSort();
       form.submit();
     }
   });

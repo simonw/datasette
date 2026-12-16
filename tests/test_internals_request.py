@@ -254,8 +254,7 @@ def test_request_args():
     assert "missing" not in request.args
     expected = ["multi", "single"]
     assert list(request.args.keys()) == expected
-    for i, key in enumerate(request.args):
-        assert expected[i] == key
+    assert list(request.args) == expected
     assert len(request.args) == 2
     with pytest.raises(KeyError):
         request.args["missing"]

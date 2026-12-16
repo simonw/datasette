@@ -1330,6 +1330,19 @@ class ValueAsBooleanError(ValueError):
     pass
 
 
+def arg_as_boolean(args, name):
+    """
+    Return the named query string argument as a boolean, defaulting to False.
+
+    Arguments that are not recognised booleans are treated as false, so
+    ``?_nocount=0`` and ``?_nocount=off`` both leave the count in place.
+    """
+    try:
+        return value_as_boolean(args.get(name, "0"))
+    except ValueAsBooleanError:
+        return False
+
+
 _infinities = {float("inf"), float("-inf")}
 
 

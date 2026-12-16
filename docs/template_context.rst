@@ -1193,6 +1193,10 @@ The API explorer, a tool for trying out the JSON API, at ``/-/api``. Rendered us
 
     Every registered action, each with ``name``, ``abbr`` and ``description`` keys. Used to describe the restrictions of an API token that is pasted into the page
 
+.. template-var:: api_explorer.allow_signed_tokens bool
+
+    Whether to offer the API token option under Send as
+
 .. template-var:: api_explorer.api_path Callable
 
     Function that takes one of those endpoints and returns the URL of the API explorer with the form filled in for it

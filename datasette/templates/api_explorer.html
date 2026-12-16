@@ -121,14 +121,18 @@
     {% if signed_in %}<label><input type="radio" name="send_as" value="you" checked> You, <strong>{{ request.actor.id }}</strong>, with your cookies</label>
     {% else %}<label class="unavailable"><input type="radio" name="send_as" value="you" disabled> You, with your cookies (you are not signed in)</label>{% endif %}
     <label><input type="radio" name="send_as" value="nobody"{% if not signed_in %} checked{% endif %}> Anonymous</label>
+    {% if allow_signed_tokens %}
     <span class="send-as-token">
       <label><input type="radio" name="send_as" value="token"> An API token</label>
       <input type="text" class="api-token" id="api-token" aria-label="API token" placeholder="Paste a token" spellcheck="false" autocapitalize="off" autocomplete="off" hidden>
     </span>
+    {% endif %}
   </div>
+  {% if allow_signed_tokens %}
   <p class="problem" id="token-problem" role="alert" hidden></p>
   <div class="token-info" id="token-info" data-src="{{ urls.path('-/actor.json') }}" aria-live="polite" hidden></div>
   <script type="application/json" id="api-explorer-actions">{{ actions|tojson }}</script>
+  {% endif %}
   <div class="request-body" id="request-body" hidden>
     <div class="request-body-head">
       <label for="apiJson">JSON to send</label>
@@ -243,30 +247,35 @@
   }
   form.querySelectorAll("input[name=send_as]").forEach(function (radio) {
     radio.addEventListener("change", function () {
-      tokenInput.hidden = getSendAs() !== "token";
-      showProblem(tokenProblem);
-      tokenInfo.hidden = true;
-      if (!tokenInput.hidden) {
-        tokenInput.focus();
-        checkToken();
-      }
       // The response on show was sent as someone else
       output.hidden = true;
+      if (tokenInput) {
+        tokenInput.hidden = getSendAs() !== "token";
+        showProblem(tokenProblem);
+        tokenInfo.hidden = true;
+        if (!tokenInput.hidden) {
+          tokenInput.focus();
+          checkToken();
+          if (tokenInput.value.trim()) return; // checkToken reloads the docs
+        }
+      }
       // What is allowed depends on who is asking
-      if (tokenInput.hidden || !tokenInput.value.trim()) reloadDocs();
+      reloadDocs();
     });
   });
-  tokenInput.hidden = getSendAs() !== "token";
 
   // A token that is pasted in is looked up straight away, to show who it
   // acts as and what it is restricted to
   var tokenInfo = document.getElementById("token-info");
   var actionDescriptions = {};
-  JSON.parse(document.getElementById("api-explorer-actions").textContent).forEach(function (action) {
-    var description = action.description || action.name;
-    actionDescriptions[action.name] = description;
-    if (action.abbr) actionDescriptions[action.abbr] = description;
-  });
+  if (tokenInput) {
+    tokenInput.hidden = getSendAs() !== "token";
+    JSON.parse(document.getElementById("api-explorer-actions").textContent).forEach(function (action) {
+      var description = action.description || action.name;
+      actionDescriptions[action.name] = description;
+      if (action.abbr) actionDescriptions[action.abbr] = description;
+    });
+  }
   function describeActions(names) {
     var items = names.map(function (name, index) {
       var text = actionDescriptions[name] || name;
@@ -334,8 +343,8 @@
       // Leave out the cookie that says who is signed in
       options.credentials = "omit";
     }
-    var token = tokenInput.value.trim();
-    if (sendAs === "token" && token) {
+    var token = sendAs === "token" && tokenInput.value.trim();
+    if (token) {
       options.headers = options.headers || {};
       options.headers.Authorization = "Bearer " + token;
     }
@@ -365,12 +374,14 @@
         if (requestId === tokenRequest) showProblem(tokenProblem, "The token could not be checked.");
       });
   }
-  tokenInput.addEventListener("input", function (event) {
-    clearTimeout(tokenTimer);
-    // A paste is checked at once, typing once it pauses
-    if (event.inputType === "insertFromPaste") checkToken();
-    else tokenTimer = setTimeout(checkToken, 400);
-  });
+  if (tokenInput) {
+    tokenInput.addEventListener("input", function (event) {
+      clearTimeout(tokenTimer);
+      // A paste is checked at once, typing once it pauses
+      if (event.inputType === "insertFromPaste") checkToken();
+      else tokenTimer = setTimeout(checkToken, 400);
+    });
+  }
   pathInput.addEventListener("input", function () { showProblem(pathProblem); });
 
   function parseJson() {

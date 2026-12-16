@@ -818,7 +818,7 @@ async def test_api_explorer_endpoint_builders(ds_explorer):
 
 async def test_api_explorer_send_as_options(ds_explorer):
     anonymous = (await ds_explorer.client.get("/-/api")).text
-    # All three are always listed, but the first needs someone to be signed in
+    # By default all three are listed, but the first needs someone to be signed in
     assert 'name="send_as" value="you" disabled' in anonymous
     assert "you are not signed in" in anonymous
     assert 'name="send_as" value="nobody" checked' in anonymous
@@ -826,6 +826,17 @@ async def test_api_explorer_send_as_options(ds_explorer):
     signed_in = (await ds_explorer.client.get("/-/api", actor={"id": "root"})).text
     assert 'name="send_as" value="you" checked' in signed_in
     assert 'name="send_as" value="nobody">' in signed_in
+
+
+@pytest.mark.parametrize("actor", [None, {"id": "user"}])
+async def test_api_explorer_signed_tokens_disabled(actor):
+    ds = Datasette(memory=True, settings={"allow_signed_tokens": False})
+    response = await ds.client.get("/-/api", actor=actor)
+    assert response.status_code == 200
+    assert 'name="send_as" value="token"' not in response.text
+    assert 'id="api-token"' not in response.text
+    selected = "you" if actor else "nobody"
+    assert f'name="send_as" value="{selected}" checked' in response.text
 
 
 async def test_api_explorer_actions_for_describing_tokens(ds_explorer):

@@ -1443,6 +1443,9 @@ class ApiExplorerContext(Context):
     databases: list[str] = field(
         metadata={"help": "Names of the databases the actor can see"}
     )
+    allow_signed_tokens: bool = field(
+        metadata={"help": "Whether to offer the API token option under Send as"}
+    )
     api_path: Callable = field(
         metadata={
             "help": "Function that takes one of those endpoints and returns the URL of the API explorer with the form filled in for it"
@@ -1592,6 +1595,7 @@ class ApiExplorerView(BaseView):
                 databases=[
                     name for name in self.ds.databases if name in allowed_databases
                 ],
+                allow_signed_tokens=self.ds.setting("allow_signed_tokens"),
                 api_path=api_path,
                 actions=[
                     {

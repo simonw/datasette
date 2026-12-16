@@ -360,7 +360,7 @@ Use the following to turn it off::
 
     datasette mydatabase.db --setting allow_signed_tokens off
 
-Turning this setting off will disable the ``/-/create-token`` page, :ref:`described here <CreateTokenView>`. It will also cause any incoming ``Authorization: Bearer dstok_...`` API tokens to be ignored.
+Turning this setting off disables the :ref:`/-/create-token page <CreateTokenView>` and removes the **An API token** option from **Send as** in the API explorer. Requests presenting a signed ``dstok_`` token receive a ``401`` response.
 
 .. _setting_max_signed_tokens_ttl:
 

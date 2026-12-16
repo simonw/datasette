@@ -1,12 +1,11 @@
 import datetime
-import heapq
 import json
 import logging
 import secrets
 import urllib
 from collections.abc import Callable
-from contextlib import closing
 from dataclasses import dataclass, field
+from operator import itemgetter
 
 from datasette.api_explorer import (
     Target,
@@ -15,7 +14,6 @@ from datasette.api_explorer import (
     grouped,
     table_target,
 )
-from datasette.database import QueryInterrupted
 from datasette.events import CreateTokenEvent, LoginEvent, LogoutEvent
 from datasette.jump import JumpSQL, namespace_sql_params
 from datasette.plugins import pm
@@ -27,12 +25,10 @@ from datasette.utils import (
     await_me_maybe,
     error_body,
     parse_size_limit,
-    sqlite_timelimit,
     tilde_decode,
     tilde_encode,
 )
 from datasette.utils.asgi import Forbidden, Response
-from datasette.utils.sqlite import sqlite3
 
 from . import Context, alternate_url_json_field, select_templates_field
 from .base import BaseView, View
@@ -1678,52 +1674,6 @@ class JumpView(BaseView):
                 f"Invalid arguments for datasette.urls.{method_name}(): {ex}"
             ) from ex
 
-    def _path_matches(self, rows, q):
-        # Match the path displayed in the menu, with or without base_url.
-        # Keep matching names too, e.g. a table called "posts/tags".
-        q = q.lower()
-        prefix = q if q.startswith("/") else "/" + q
-        base_url = self.ds.urls.instance().lower()
-        for row in rows:
-            url, _ = self._resolve_url(row["url"])
-            path = (url or "").partition("?")[0].partition("#")[0].lower()
-            relative = path
-            if base_url != "/" and path.startswith(base_url):
-                relative = "/" + path[len(base_url) :]
-            if prefix in (path, relative):
-                rank = 0
-            elif path.startswith(prefix) or relative.startswith(prefix):
-                rank = 1
-            elif q in path:
-                rank = 2
-            elif row["text_match"]:
-                rank = 3
-            else:
-                continue
-            yield dict(row, path_rank=rank)
-
-    def _sort_key(self, row, q):
-        # The display name or label, without the database name it starts
-        # with if ?database= was used
-        display_label = row["rank_label"]
-        display_label_lower = display_label.lower()
-        q_lower = q.lower()
-        if "/" in q:
-            relevance = row["path_rank"]
-        elif display_label_lower == q_lower:
-            relevance = 0
-        elif display_label_lower.startswith(q_lower):
-            relevance = 1
-        else:
-            relevance = 2
-        type_sort = {
-            "database": 10,
-            "table": 20,
-            "view": 25,
-            "query": 30,
-        }.get(row["type"], 50)
-        return (relevance, type_sort, len(display_label), row["label"])
-
     async def _rows_for_database(
         self,
         database_name,
@@ -1734,13 +1684,25 @@ class JumpView(BaseView):
         exclude_types=None,
         databases=None,
     ):
-        params = {"q": q, "pattern": pattern}
+        # "db/table" and "/db/table" should rank the same. Leave ordinary
+        # text searches alone, particularly when scoped by ?database=.
+        path = None
+        if "/" in q:
+            path = q if q.startswith("/") else "/" + q
+        params = {"q": q, "pattern": pattern, "path": path}
         union_parts = []
         for index, fragment in indexed_fragments:
             fragment_sql, fragment_params = namespace_sql_params(
                 fragment.sql,
                 fragment.params or {},
                 f"jump_{index}",
+            )
+            # Older plugins return six columns. Their literal URLs are
+            # searchable as-is, but JSON URL descriptors are not paths.
+            search_path = (
+                "search_path"
+                if fragment.has_search_path
+                else "CASE WHEN url LIKE '/%' THEN url END"
             )
             union_parts.append(f"""
                 SELECT
@@ -1749,6 +1711,7 @@ class JumpView(BaseView):
                     description,
                     url,
                     search_text,
+                    {search_path} AS search_path,
                     display_name
                 FROM (
                     {fragment_sql}
@@ -1782,12 +1745,7 @@ class JumpView(BaseView):
         ),
         items AS (
             SELECT
-                type,
-                label,
-                description,
-                url,
-                search_text,
-                display_name,
+                *,
                 {item_database} AS item_database
             FROM jump_items
         ),
@@ -1813,72 +1771,45 @@ class JumpView(BaseView):
                 ) AS rank_label
             FROM items
         )
-        """
-        db = (
-            self.ds.get_internal_database()
-            if database_name is None
-            else self.ds.get_database(database_name)
-        )
-        if "/" in q:
-            # URL descriptors need the Python URL builder. Stream the permitted
-            # candidates on the database thread so we can rank by resolved
-            # path before the limit without collecting the entire catalog.
-            sql += f"""
-            SELECT *, match_text LIKE :pattern COLLATE NOCASE AS text_match
-            FROM named_items WHERE 1{types_clause}
-            """
-
-            def search_paths(conn):
-                with (
-                    sqlite_timelimit(conn, self.ds.sql_time_limit_ms),
-                    closing(conn.cursor()) as cursor,
-                ):
-                    cursor.row_factory = sqlite3.Row
-                    cursor.execute(sql, params)
-                    return heapq.nsmallest(
-                        101,
-                        self._path_matches(cursor, q),
-                        key=lambda row: self._sort_key(row, q),
-                    )
-
-            try:
-                return await db.execute_fn(search_paths)
-            except sqlite3.DatabaseError as ex:
-                if ex.args == ("interrupted",):
-                    raise QueryInterrupted(ex, sql, params) from ex
-                raise
-
-        sql += f"""
         SELECT
             type,
             label,
             description,
             url,
-            search_text,
             display_name,
-            rank_label
-        FROM named_items
-        WHERE (
-            :q = ''
-            OR match_text LIKE :pattern COLLATE NOCASE
-        ){types_clause}
-        ORDER BY
             CASE
-                WHEN lower(rank_label) = lower(:q) THEN 0
-                WHEN lower(rank_label) LIKE lower(:q || '%') THEN 1
+                WHEN :path IS NOT NULL THEN CASE
+                    WHEN search_path = :path COLLATE NOCASE THEN 0
+                    WHEN instr(lower(search_path), lower(:path)) = 1 THEN 1
+                    WHEN instr(lower(search_path), lower(:q)) > 0 THEN 2
+                    ELSE 3
+                END
+                WHEN rank_label = :q COLLATE NOCASE THEN 0
+                WHEN instr(lower(rank_label), lower(:q)) = 1 THEN 1
                 ELSE 2
-            END,
+            END AS relevance,
             CASE type
                 WHEN 'database' THEN 10
                 WHEN 'table' THEN 20
                 WHEN 'view' THEN 25
                 WHEN 'query' THEN 30
                 ELSE 50
-            END,
-            length(rank_label),
-            label
+            END AS type_sort,
+            length(rank_label) AS label_length
+        FROM named_items
+        WHERE (
+            :q = ''
+            OR match_text LIKE :pattern COLLATE NOCASE
+            OR (:path IS NOT NULL AND instr(lower(search_path), lower(:q)) > 0)
+        ){types_clause}
+        ORDER BY relevance, type_sort, label_length, label
         LIMIT 101
         """
+        db = (
+            self.ds.get_internal_database()
+            if database_name is None
+            else self.ds.get_database(database_name)
+        )
         result = await db.execute(sql, params)
         return list(result.rows)
 
@@ -1911,6 +1842,7 @@ class JumpView(BaseView):
                 JumpSQL.menu_item(
                     label="Homepage",
                     url=self.ds.urls.instance(),
+                    search_path="/",
                     description=None,
                     item_type="instance",
                 )
@@ -1940,7 +1872,8 @@ class JumpView(BaseView):
                 truncated = True
                 database_rows = database_rows[:100]
             rows.extend(database_rows)
-        rows.sort(key=lambda row: self._sort_key(row, q))
+        # Merge using the same order as each database's SQL query.
+        rows.sort(key=itemgetter("relevance", "type_sort", "label_length", "label"))
 
         if len(rows) > limit:
             truncated = True

@@ -10,6 +10,7 @@ class JumpSQL:
     sql: str
     params: dict[str, Any] | None = None
     database: str | None = None
+    has_search_path: bool = False
 
     @classmethod
     def menu_item(
@@ -19,6 +20,7 @@ class JumpSQL:
         url: str,
         description: str | None = "Menu item",
         search_text: str | None = None,
+        search_path: str | None = None,
         display_name: str | None = None,
         item_type: str = "menu",
     ) -> JumpSQL:
@@ -26,24 +28,20 @@ class JumpSQL:
             search_text = " ".join(
                 text for text in (label, display_name, description) if text is not None
             )
+        params = {
+            "type": item_type,
+            "label": label,
+            "description": description,
+            "url": url,
+            "search_text": search_text,
+            "display_name": display_name,
+        }
+        if search_path is not None:
+            params["search_path"] = search_path
         return cls(
-            sql="""
-            SELECT
-                :type AS type,
-                :label AS label,
-                :description AS description,
-                :url AS url,
-                :search_text AS search_text,
-                :display_name AS display_name
-            """,
-            params={
-                "type": item_type,
-                "label": label,
-                "description": description,
-                "url": url,
-                "search_text": search_text,
-                "display_name": display_name,
-            },
+            sql="SELECT " + ", ".join(f":{key} AS {key}" for key in params),
+            params=params,
+            has_search_path=search_path is not None,
         )
 
 

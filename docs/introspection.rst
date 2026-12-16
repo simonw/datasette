@@ -173,7 +173,9 @@ Each item includes a ``type`` string used as a category label in the menu. Items
 
 Items also include the arguments that were used to construct their URL using the :ref:`internals_datasette_urls` methods. Databases include a ``database`` key, tables and views include ``database`` and ``table`` keys and stored queries include ``database`` and ``query`` keys.
 
-Use ``?q=`` to search by name. A single slash (``?q=/``) returns only the homepage. Other searches containing a slash also match URL paths, including those added by plugins. For example, ``?q=/fixtures/fa`` and ``?q=fixtures/fa`` both match ``/fixtures/facetable``. You can include or omit the :ref:`setting_base_url` prefix. Exact paths come first, followed by paths that start with the search, then other paths containing it and finally items that match only by name.
+Use ``?q=`` to search by name. A single slash (``?q=/``) returns only the homepage. Other searches containing a slash also match paths. For example, ``?q=/fixtures/fa`` and ``?q=fixtures/fa`` both match ``/fixtures/facetable``. Exact paths come first, followed by paths that start with the search, then other paths containing it and finally items that match only by name.
+
+Search for databases, tables, views and stored queries using their original names, without the :ref:`setting_base_url` prefix or URL encoding. For example, if a database called ``news`` has a table called ``recent stories``, type ``/news/recent stories`` in the menu. The resulting link uses the configured database route and URL encoding. :ref:`Plugins <plugin_hook_jump_items_sql>` can also supply searchable paths.
 
 Use ``?type=`` to return only items of a specific type, for example ``?type=table``. This parameter can be repeated to include multiple types, for example ``?type=table&type=database``. The default item types are ``instance`` (the homepage), ``database``, ``table``, ``view`` and ``query`` - plugins may add their own.
 

@@ -2012,12 +2012,16 @@ The SQL query must return these columns:
     The URL to navigate to when the item is selected. This can be either a string starting with ``/`` or a JSON object describing a call to one of the :ref:`internals_datasette_urls` methods. For example, ``json_object('method', 'table', 'database', 'fixtures', 'table', 'facetable')`` calls ``datasette.urls.table(database='fixtures', table='facetable')``. Unknown methods or invalid named arguments will result in an error. The named arguments (other than ``format``) are also returned as fields on the item in the JSON API, for example ``"database": "fixtures", "table": "facetable"``. Use a ``database`` argument for items that belong to a database: the ``?database=`` parameter of ``/-/jump`` returns only items whose ``database`` matches.
 
 ``search_text``
-    Text that should be searched by the ``?q=`` parameter. The :ref:`jump menu <JumpView>` also searches the resolved URL path when the search contains a slash, so you can omit the path from ``search_text``. A single slash is reserved for the homepage.
+    Text that should be searched by the ``?q=`` parameter.
 
 ``display_name``
     A human-readable label for the result, or ``NULL``. Datasette returns this as ``display_name`` in the JSON API, and the jump menu shows it as the primary readable label with ``name`` shown underneath.
 
 Use ``params=`` to pass SQL parameters. Datasette will automatically namespace those parameters before adding the SQL fragment to the per-database ``UNION ALL`` query.
+
+When a search contains a slash, the :ref:`jump menu <JumpView>` also searches any ``url`` that starts with ``/``. A single slash is reserved for the homepage. Items with a JSON URL descriptor are searchable by ``search_text`` as before.
+
+To supply a searchable path for a JSON URL descriptor or override a literal URL, pass ``has_search_path=True`` to ``JumpSQL`` and return a seventh column called ``search_path``. This column can contain a path starting with ``/`` or ``NULL`` for items without a searchable path. The ``url`` column still determines where the link goes.
 
 This example returns a SQL fragment that searches rows from a ``dashboards`` table in the ``content`` database. The ``url`` column uses ``json_object()`` to describe a call to ``datasette.urls.row(database='content', table='dashboards', row_path=[slug])``. Passing the primary key values as a JSON array means Datasette will tilde-encode them:
 
@@ -2044,12 +2048,14 @@ This example returns a SQL fragment that searches rows from a ``dashboards`` tab
                     'row_path', json_array(slug)
                 ) AS url,
                 slug || ' ' || COALESCE(title, '') || ' ' || COALESCE(description, '') AS search_text,
-                title AS display_name
+                title AS display_name,
+                '/content/dashboards/' || slug AS search_path
             FROM dashboards
             WHERE owner_id = :actor_id
             """,
             params={"actor_id": actor["id"]},
             database="content",
+            has_search_path=True,
         )
 
 This example uses the ``JumpSQL.menu_item()`` shortcut to add a single "Plugin dashboard" result for signed-in users:
@@ -2073,7 +2079,7 @@ This example uses the ``JumpSQL.menu_item()`` shortcut to add a single "Plugin d
             display_name="Plugin dashboard",
         )
 
-``JumpSQL.menu_item(...)`` is a shortcut for adding a single jump menu item from Python code. It accepts the keyword arguments shown above.
+``JumpSQL.menu_item(...)`` is a shortcut for adding a single jump menu item from Python code. It accepts the keyword arguments shown above and an optional ``search_path=`` argument. For example, pass ``search_path="/dashboard"`` to let people type ``/dashboard`` to find the link to ``/-/plugin-dashboard``.
 
 .. _plugin_actions:
 

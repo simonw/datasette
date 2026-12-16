@@ -1340,6 +1340,10 @@ Permissions debug page
 
 The permissions playground at ``/-/permissions``, which lists recent permission checks and has a form for testing a permission check against any actor. Rendered using the ``debug_permissions_playground.html`` template.
 
+.. template-var:: permissions_debug.collapse_duplicates bool
+
+    Whether identical checks within each request are shown once with a count
+
 .. template-var:: permissions_debug.filter str
 
     Which checks are listed, from ``?filter=``: ``all``, ``exclude-yours`` or ``only-yours``
@@ -1350,15 +1354,31 @@ The permissions playground at ``/-/permissions``, which lists recent permission 
 
 .. template-var:: permissions_debug.permission_checks list
 
-    Recent permission checks, most recent first. Each has ``when``, ``actor``, ``action``, ``parent``, ``child`` and ``result`` attributes. ``result`` is None if no rule had an opinion
+    Recent permission checks matching the filters, before collapsing duplicates. Each has ``when``, ``actor``, ``action``, ``parent``, ``child``, ``result`` and ``used`` attributes. ``result`` records whether the check passed and ``used`` records whether the caller used that permission
 
 .. template-var:: permissions_debug.permissions list[dict]
 
     Every registered action, each with ``name``, ``abbr``, ``description``, ``takes_parent`` and ``takes_child`` keys
 
+.. template-var:: permissions_debug.request_groups list[dict] | None
+
+    Requests with matching checks, newest first, or ``None`` for the flat list. Each group has request metadata, including ``actor_id`` and the ``token_actor`` dictionary if a token was used, result counts and ``rows`` of (check, count) pairs. Checks outside requests have no request metadata.
+
+.. template-var:: permissions_debug.result_counts dict[str, int]
+
+    Number of checks in each result filter for the selected actors
+
+.. template-var:: permissions_debug.result_filter str
+
+    The selected ``?result=`` filter, one of ``all``, ``used``, ``checked`` or ``denied``
+
 .. template-var:: permissions_debug.select_templates list[str]
 
     The template names Datasette considered, with an asterisk next to the one that was used
+
+.. template-var:: permissions_debug.token_url Callable
+
+    Call ``token_url(actor)`` with an actor dictionary to get the URL of a token the current viewer can inspect, or ``None`` if no link is available
 
 Allowed resources page
 ~~~~~~~~~~~~~~~~~~~~~~

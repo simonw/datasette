@@ -202,7 +202,7 @@ def _write_template_operations(write_template_tables):
 
 
 async def _create_table_template_sql(datasette, db, actor):
-    if await datasette.allowed(
+    if await datasette.allowed_check(
         action="create-table",
         resource=DatabaseResource(db.name),
         actor=actor,
@@ -378,11 +378,11 @@ class ExecuteWriteView(BaseView):
             except (QueryValidationError, sqlite3.DatabaseError) as ex:
                 analysis_error = getattr(ex, "message", str(ex))
 
-        allow_save_query = await self.ds.allowed(
+        allow_save_query = await self.ds.allowed_check(
             action="execute-sql",
             resource=DatabaseResource(db.name),
             actor=request.actor,
-        ) and await self.ds.allowed(
+        ) and await self.ds.allowed_check(
             action="store-query",
             resource=DatabaseResource(db.name),
             actor=request.actor,

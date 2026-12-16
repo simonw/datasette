@@ -4,6 +4,7 @@ Tests for the register_token_handler plugin hook.
 
 import pytest
 
+from datasette import Request
 from datasette.app import Datasette
 from datasette.hookspecs import hookimpl
 from datasette.plugins import pm
@@ -242,14 +243,16 @@ async def test_custom_handler_via_http(datasette):
         pm.unregister(name="test_custom_http")
 
 
-async def test_token_handler_base_class_raises():
-    """TokenHandler base class methods should raise NotImplementedError."""
+async def test_token_handler_base_class():
+    """Only token creation and verification require an implementation."""
     handler = TokenHandler()
     ds = Datasette()
     with pytest.raises(NotImplementedError):
         await handler.create_token(ds, "test")
     with pytest.raises(NotImplementedError):
         await handler.verify_token(ds, "test")
+    request = Request.fake("/-/permissions")
+    assert await handler.token_url(ds, request, {"id": "test", "token": "demo"}) is None
 
 
 async def test_restrictions_round_trip(datasette):

@@ -17,7 +17,7 @@ from datasette.events import CreateTokenEvent, LoginEvent, LogoutEvent
 from datasette.jump import JumpSQL, namespace_sql_params
 from datasette.plugins import pm
 from datasette.resources import DatabaseResource, QueryResource, TableResource
-from datasette.tokens import create_token_forbidden_reason
+from datasette.tokens import TokenHandler, create_token_forbidden_reason
 from datasette.utils import (
     UNSTABLE_API_MESSAGE,
     actor_matches_allow,
@@ -338,6 +338,51 @@ class LogoutView(BaseView):
         return response
 
 
+def _permission_rows(checks, collapse):
+    """Count identical checks within one request, keeping the most recent time."""
+    if not collapse:
+        return [(check, 1) for check in checks]
+    rows = {}
+    for check in checks:
+        key = (
+            json.dumps(check.actor, sort_keys=True, default=repr),
+            check.action,
+            check.parent,
+            check.child,
+            check.result,
+            check.used,
+        )
+        first, count = rows.get(key, (check, 0))
+        rows[key] = (first, count + 1)
+    return list(rows.values())
+
+
+def _token_url_for_request(datasette, request):
+    """Resolve token links once per actor, only for this viewer and page."""
+    handlers = [
+        handler
+        for handler in datasette._token_handlers()
+        if type(handler).token_url is not TokenHandler.token_url
+    ]
+    cache = {}
+
+    async def token_url(actor):
+        if not handlers or not actor or not actor.get("token"):
+            return None
+        # Handlers may use any actor field. Token IDs alone are not unique
+        # across handlers, and some token actors have no ID for the token.
+        key = json.dumps(actor, sort_keys=True, default=repr)
+        if key not in cache:
+            for handler in handlers:
+                url = await handler.token_url(datasette, request, actor)
+                if url is not None:
+                    break
+            cache[key] = url
+        return cache[key]
+
+    return token_url
+
+
 @dataclass
 class PermissionsDebugContext(Context):
     "The permissions playground at ``/-/permissions``, which lists recent permission checks and has a form for testing a permission check against any actor."
@@ -347,12 +392,37 @@ class PermissionsDebugContext(Context):
 
     permission_checks: list = field(
         metadata={
-            "help": "Recent permission checks, most recent first. Each has ``when``, ``actor``, ``action``, ``parent``, ``child`` and ``result`` attributes. ``result`` is None if no rule had an opinion"
+            "help": "Recent permission checks matching the filters, before collapsing duplicates. Each has ``when``, ``actor``, ``action``, ``parent``, ``child``, ``result`` and ``used`` attributes. ``result`` records whether the check passed and ``used`` records whether the caller used that permission"
+        }
+    )
+    request_groups: list[dict] | None = field(
+        metadata={
+            "help": "Requests with matching checks, newest first, or ``None`` for the flat list. Each group has request metadata, including ``actor_id`` and the ``token_actor`` dictionary if a token was used, result counts and ``rows`` of (check, count) pairs. Checks outside requests have no request metadata."
+        }
+    )
+    token_url: Callable = field(
+        metadata={
+            "help": "Call ``token_url(actor)`` with an actor dictionary to get the URL of a token the current viewer can inspect, or ``None`` if no link is available"
+        }
+    )
+    collapse_duplicates: bool = field(
+        metadata={
+            "help": "Whether identical checks within each request are shown once with a count"
         }
     )
     filter: str = field(
         metadata={
             "help": "Which checks are listed, from ``?filter=``: ``all``, ``exclude-yours`` or ``only-yours``"
+        }
+    )
+    result_filter: str = field(
+        metadata={
+            "help": "The selected ``?result=`` filter, one of ``all``, ``used``, ``checked`` or ``denied``"
+        }
+    )
+    result_counts: dict[str, int] = field(
+        metadata={
+            "help": "Number of checks in each result filter for the selected actors"
         }
     )
     permissions: list[dict] = field(
@@ -376,27 +446,72 @@ class PermissionsDebugView(BaseView):
         await self.ds.ensure_permission(action="view-instance", actor=request.actor)
         await self.ds.ensure_permission(action="permissions-debug", actor=request.actor)
         filter_ = request.args.get("filter") or "all"
-        permission_checks = list(reversed(self.ds._permission_checks))
-        if filter_ == "exclude-yours":
-            permission_checks = [
-                check
-                for check in permission_checks
-                if (check.actor or {}).get("id") != request.actor["id"]
-            ]
-        elif filter_ == "only-yours":
-            permission_checks = [
-                check
-                for check in permission_checks
-                if (check.actor or {}).get("id") == request.actor["id"]
-            ]
+        if filter_ not in ("exclude-yours", "only-yours"):
+            filter_ = "all"
+        actor_id = (request.actor or {}).get("id")
+        counts = dict.fromkeys(("all", "used", "checked", "denied"), 0)
+        result_filter = request.args.get("result")
+        if result_filter not in counts:
+            result_filter = "all"
+        grouped = request.args.get("group") != "flat"
+        collapse = grouped and request.args.get("collapse") == "1"
+        if grouped:
+            histories = [(r, r.checks) for r in reversed(self.ds._permission_requests)]
+            histories.append((None, self.ds._permission_checks_outside_requests))
+        else:
+            histories = [(None, self.ds._permission_checks)]
+
+        groups = []
+        checks = []
+        for activity, history in histories:
+            matched = []
+            totals = {"used": 0, "checked": 0, "denied": 0}
+            for check in reversed(history):
+                # One request can check several actors, e.g. a simulation.
+                yours = (check.actor or {}).get("id") == actor_id
+                if (filter_ == "exclude-yours" and yours) or (
+                    filter_ == "only-yours" and not yours
+                ):
+                    continue
+                result = (
+                    "used" if check.used else "checked" if check.result else "denied"
+                )
+                counts["all"] += 1
+                counts[result] += 1
+                if result_filter in ("all", result):
+                    matched.append(check)
+                    totals[result] += 1
+            checks.extend(matched)
+            if grouped and matched:
+                groups.append(
+                    {
+                        "method": activity.method if activity else None,
+                        "path": activity.path if activity else None,
+                        "actor_id": activity.actor_id if activity else None,
+                        "token_actor": activity.token_actor if activity else None,
+                        "status_code": activity.status_code if activity else None,
+                        "when": history[0].when,
+                        "complete": activity.complete if activity else None,
+                        "truncated": activity.truncated if activity else 0,
+                        "counts": totals,
+                        "rows": _permission_rows(
+                            matched, collapse and activity is not None
+                        ),
+                    }
+                )
         return await self.render(
             ["debug_permissions_playground.html"],
             request,
             PermissionsDebugContext(
                 # A list, so checks performed while the template renders
                 # do not change it
-                permission_checks=permission_checks,
+                permission_checks=checks,
+                request_groups=groups if grouped else None,
+                token_url=_token_url_for_request(self.ds, request),
+                collapse_duplicates=collapse,
                 filter=filter_,
+                result_filter=result_filter,
+                result_counts=counts,
                 has_debug_permission=True,
                 permissions=[
                     {
@@ -793,7 +908,8 @@ async def _check_permission_for_actor(ds, action, parent, child, actor):
         # This shouldn't happen given validation in Action.__post_init__
         return error_body(f"Invalid action configuration: {action}", 500), 500
 
-    allowed = await ds.allowed(action=action, resource=resource_obj, actor=actor)
+    # Simulating a check does not exercise the permission being tested.
+    allowed = await ds.allowed_check(action=action, resource=resource_obj, actor=actor)
 
     from datasette.utils.actions_sql import explain_permission_for_resource
 

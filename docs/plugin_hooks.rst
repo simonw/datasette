@@ -1760,6 +1760,32 @@ The resolver will automatically apply the most specific rule.
 The ``UNION ALL`` ensures the deny rule is always present, while the second row
 adds the exception for trusted users.
 
+.. _plugin_hook_request_permission_checks:
+
+request_permission_checks(datasette, request, checks, status_code)
+------------------------------------------------------------------
+
+Datasette calls this hook once after sending the complete response if it made any individual or batched permission checks for the request's actor. This includes requests where every check was denied. The hook can return an awaitable and cannot change the authorization decision or the response.
+
+``status_code`` is the integer HTTP status sent to the client, including redirects and errors. For streamed responses, the hook runs after the last chunk and includes checks made while streaming. If the stream fails before completion, the hook does not run.
+
+``checks`` is a tuple of ``PermissionCheck`` objects. Each has ``action``, ``parent``, ``child``, ``actor``, ``when``, ``result`` and ``used`` attributes. A denied check has ``result=False`` and ``used=False``. A grant has ``result=True`` even if the request later returns an error.
+
+For example, this plugin reports denied checks for any response status.
+
+.. code-block:: python
+
+    from datasette import hookimpl
+
+
+    @hookimpl
+    def request_permission_checks(checks, status_code):
+        for check in checks:
+            if not check.result:
+                print(status_code, "Denied", check.action)
+
+Checks can repeat, including cache hits. :ref:`datasette_allowed_check` and :ref:`datasette_allowed_check_many` distinguish checking access from using it. The existing ``allowed()``, ``allowed_many()`` and ``ensure_permission()`` methods count successful decisions as used, so this data can include permissions that only affected the UI. Prerequisites are included. Skipped checks, checks for other actors and the results of bulk resource listings are excluded.
+
 .. _plugin_hook_register_magic_parameters:
 
 register_magic_parameters(datasette)
@@ -2716,3 +2742,26 @@ Tokens can then be created and verified using :ref:`datasette.create_token() <da
     actor = await datasette.verify_token(token)
 
 If no handlers are registered, ``create_token()`` raises ``RuntimeError``. If the requested ``handler`` name is not found, it raises ``ValueError``.
+
+Token handlers can optionally implement ``async def token_url(self, datasette, request, actor)`` to link the **Token** badge in ``/-/permissions`` to a token detail page. The ``actor`` argument is the actor dictionary recorded for the request or check. The person viewing the debugger is ``request.actor``. Return ``None`` if your handler does not recognize the actor or the viewer cannot inspect the token.
+
+This example offers an owner a link for tokens whose ``verify_token()`` result includes ``"token": "database"`` and an integer ``token_id``.
+
+.. code-block:: python
+
+    async def token_url(self, datasette, request, actor):
+        if actor.get("token") != "database":
+            return None
+        owner_id = actor.get("id")
+        if owner_id is None or owner_id != (
+            request.actor or {}
+        ).get("id"):
+            return None
+        token_id = actor.get("token_id")
+        if type(token_id) is int:
+            return datasette.urls.path(
+                f"/-/my-tokens/{token_id}"
+            )
+        return None
+
+The default implementation returns ``None``. Datasette tries handlers that override it in registration hook order until one returns a URL. It caches the result, including ``None``, for each distinct token actor during that page render. The token detail page must check access independently. A check can come from the permissions simulator, where the actor dictionary is supplied by the user.

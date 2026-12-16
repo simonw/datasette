@@ -1232,6 +1232,25 @@ These tools are designed to help administrators and plugin authors understand an
 
 These debug endpoints are exempt from the :ref:`JSON API stability promise <json_api_stability>` - their JSON shapes may change in future releases.
 
+Permission activity
+-------------------
+
+The **Activity** tab at ``/-/permissions`` shows the last 50 requests that made permission checks in this Datasette process, most recently finished first. Expand a request to see its checks. Each summary shows the HTTP method and path (without the query string), response status, time of the first check in UTC, request actor and counts by result. Refreshing this page does not use up a slot in the request history.
+
+You can filter by actor and result together. For example, choose **Exclude yours** and **Used** to see which permissions other actors used. Actor filters apply to each check, since a request can check permissions for several actors.
+
+Expand an ID in the **Actor** column to see the full actor JSON. A **Token** badge next to the ID indicates that a token acted on behalf of that actor. If the actor has a ``token_id``, the badge includes it. An underlined badge links to the token's details when the :ref:`token handler <plugin_hook_register_token_handler>` provides a URL for you.
+
+* **Used** (``?result=used``) means the check passed and the caller recorded use. Successful checks with ``datasette.allowed()``, ``datasette.allowed_many()`` and ``datasette.ensure_permission()`` count automatically. With :ref:`datasette_allowed_check` and :ref:`datasette_allowed_check_many`, the caller marks individual decisions with ``.used()``. A recorded use does not guarantee that the operation succeeded.
+* **Checked only** (``?result=checked``) means the permission was granted but no use was recorded. For example, rendering a table can check whether to show a delete button without deleting a row.
+* **Denied** (``?result=denied``) means the permission check failed.
+
+Choose **Collapse duplicates** (``?collapse=1``) to show repeated checks with the same actor, action, resource and result once per request. The row shows the latest check and a repetition count. The result totals still count each check.
+
+Datasette keeps the first 200 checks per request and shows how many more were omitted. **Outside requests** lists the last 200 checks made outside a request. **Flat list** (``?group=flat``) shows the last 200 individual checks across the whole process, including checks made by the debug page itself. These limits apply only to the debugger.
+
+To try this, open **Raw simulator**, select ``view-instance`` and run the check. Follow **Refresh activity to see this check** and expand ``POST /-/permissions``. If the check passed, the simulated decision appears under **Checked only**.
+
 .. _AllowedResourcesView:
 
 Allowed resources view

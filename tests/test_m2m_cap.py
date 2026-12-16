@@ -189,23 +189,23 @@ async def test_relationships_beyond_the_limit_cost_nothing(monkeypatch):
     # tables beyond the limit
     counts = {}
     original_allowed = Datasette.allowed
-    original_allowed_many = Datasette.allowed_many
+    original_allowed_check_many = Datasette.allowed_check_many
     original_displayed = datasette.m2m._displayed_from_relation
 
     async def allowed(self, *args, **kwargs):
         counts["allowed"] = counts.get("allowed", 0) + 1
         return await original_allowed(self, *args, **kwargs)
 
-    async def allowed_many(self, *args, **kwargs):
-        counts["allowed_many"] = counts.get("allowed_many", 0) + 1
-        return await original_allowed_many(self, *args, **kwargs)
+    async def allowed_check_many(self, *args, **kwargs):
+        counts["allowed_check_many"] = counts.get("allowed_check_many", 0) + 1
+        return await original_allowed_check_many(self, *args, **kwargs)
 
     async def displayed(*args, **kwargs):
         counts["displayed"] = counts.get("displayed", 0) + 1
         return await original_displayed(*args, **kwargs)
 
     monkeypatch.setattr(Datasette, "allowed", allowed)
-    monkeypatch.setattr(Datasette, "allowed_many", allowed_many)
+    monkeypatch.setattr(Datasette, "allowed_check_many", allowed_check_many)
     monkeypatch.setattr(datasette.m2m, "_displayed_from_relation", displayed)
 
     async def measure(count, path):
@@ -232,7 +232,7 @@ async def test_relationships_beyond_the_limit_cost_nothing(monkeypatch):
     large = await measure(30, "/data/hub/1")
     assert small["displayed"] == large["displayed"] == 10
     assert large["allowed"] - small["allowed"] == 30 - 12
-    assert large["allowed_many"] - small["allowed_many"] == 2 * (30 - 12)
+    assert large["allowed_check_many"] - small["allowed_check_many"] == 2 * (30 - 12)
     # A URL that chooses columns, as a remembered layout does, resolves the
     # relationships it names and no others
     for path in (

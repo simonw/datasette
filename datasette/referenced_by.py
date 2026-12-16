@@ -5,6 +5,7 @@ section, which this also builds, see ``related_rows()``.
 """
 
 import json
+import math
 import urllib.parse
 from dataclasses import dataclass
 
@@ -24,7 +25,7 @@ from datasette.utils import (
     escape_sqlite,
     path_from_row_pks,
 )
-from datasette.utils.sqlite import sqlite3
+from datasette.utils.sqlite import sqlite3, sqlite_identifier_key
 
 # Pills shown for each referencing table on the row page, the most recent by
 # primary key: the same number as each many-to-many section there
@@ -82,8 +83,13 @@ async def related_rows(
     for fk in pointing:
         table = fk["other_table"]
         value = fk["value"]
-        # NULL in the referenced column cannot be pointed to by an FK.
-        can_insert = value is not None and fk["can_insert"]
+        # NULL cannot be referenced, and the insert form cannot send non-finite
+        # floats as JSON values.
+        can_insert = (
+            fk["can_insert"]
+            and value is not None
+            and (not isinstance(value, float) or math.isfinite(value))
+        )
         if fk["count"] == 0 and not can_insert:
             empty.append(fk)
             continue
@@ -229,7 +235,10 @@ def pill_for_row(ds, database, query, row):
 
 async def _column_affinity(db, table, name):
     columns = await db.table_column_details(table)
-    column = next((col for col in columns if col.name.lower() == name.lower()), None)
+    key = sqlite_identifier_key(name)
+    column = next(
+        (col for col in columns if sqlite_identifier_key(col.name) == key), None
+    )
     if column is None or (column.type or "").strip().upper() == "ANY":
         # ANY has different affinity in strict and non-strict tables.
         return None
@@ -260,7 +269,7 @@ async def parent_reference_match(
 
 async def _reference_child_key(db, table):
     columns = await db.table_column_details(table)
-    column_names = {column.name.lower() for column in columns}
+    column_names = {sqlite_identifier_key(column.name) for column in columns}
     rowid = next(
         (alias for alias in ("rowid", "_rowid_", "oid") if alias not in column_names),
         None,
@@ -319,7 +328,7 @@ async def row_reference_filter(db, parent, fk, parent_pk, parent_id, param):
     referenced = fk["column"] or parent_pk
     if (
         isinstance(parent_id, (int, float))
-        and referenced.lower() == parent_pk.lower()
+        and sqlite_identifier_key(referenced) == sqlite_identifier_key(parent_pk)
         and await _column_affinity(db, parent, parent_pk) in NUMERIC_AFFINITIES
         and await _column_affinity(db, child, column) in NUMERIC_AFFINITIES
     ):

@@ -195,7 +195,14 @@ async def json_renderer(
         )
 
     # unless _json_infinity=1 requested, replace infinity with None
-    if not value_as_boolean(args.get("_json_infinity", "0")):
+    try:
+        allow_infinity = value_as_boolean(args.get("_json_infinity", "0"))
+    except ValueAsBooleanError:
+        return Response.json(
+            error_body("_json_infinity must be on, off, true, false, 1 or 0", 400),
+            status=400,
+        )
+    if not allow_infinity:
         data["rows"] = [remove_infinites(row) for row in data["rows"]]
 
     # Deal with the _shape option

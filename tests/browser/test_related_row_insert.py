@@ -39,6 +39,16 @@ def configure_related_rows(db_path, config_path):
         );
         insert into variant_pk_parents values
             (1, 'Integer key'), ('1', 'Text key'), (2.0, 'Real key');
+        create table case_parents (
+            "Ä" integer primary key, "ä" integer unique, "CoDe" text unique
+        );
+        create table case_notes (
+            id integer primary key,
+            upper_key integer references case_parents("Ä"),
+            lower_key integer references case_parents("ä"),
+            ascii_key text references case_parents(cOdE)
+        );
+        insert into case_parents values (1, 10, 'alpha'), (10, 1, 'beta');
         create table related_read_only (
             project_id integer references projects(id)
         );
@@ -300,6 +310,26 @@ def test_insert_related_row_preserves_fk_storage_type(
     )
     assert response.ok, response.text()
     assert response.json()["rows"] == [[parent_id, storage_type]]
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize(
+    "field, expected", (("upper_key", 1), ("lower_key", 10), ("ascii_key", "alpha"))
+)
+def test_related_insert_uses_sqlite_identifier_case(
+    page, related_row_server, field, expected
+):
+    page.goto(f"{related_row_server}data/case_parents/1")
+    reference = page.locator(f'[data-referenced-by-column="{field}"]')
+    reference.get_by_role("button", name="Insert case_notes row").click()
+    dialog = page.locator("#row-edit-dialog")
+    dialog.get_by_role("button", name="Insert row").click()
+    expect(dialog).to_be_hidden()
+    expect(reference.get_by_text("1 total")).to_be_visible()
+
+    saved = page.request.get(f"{related_row_server}data/case_notes/1.json")
+    assert saved.ok, saved.text()
+    assert saved.json()["row"][field] == expected
 
 
 @pytest.mark.playwright

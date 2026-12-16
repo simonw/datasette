@@ -410,7 +410,7 @@ async def test_permissions_debug(ds_client, filter_):
     ds_client.ds.root_enabled = True
     cookie = ds_client.actor_cookie({"id": "root"})
     response = await ds_client.get(
-        f"/-/permissions?filter={filter_}", cookies={"ds_actor": cookie}
+        f"/-/permissions?group=flat&filter={filter_}", cookies={"ds_actor": cookie}
     )
     assert response.status_code == 200
     # Should have a select box listing permissions

@@ -593,6 +593,69 @@ async def test_row_references_compare_using_parent_affinity():
         ds.remove_database("data")
 
 
+@pytest.mark.parametrize(
+    "column_type, first, second, parent_id, child_id",
+    (("text", "'01'", "'1'", 2, "4"), ("integer", "10", "1", 1, "3")),
+)
+async def test_row_reference_uses_sqlite_identifier_case(
+    column_type, first, second, parent_id, child_id
+):
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_row_reference_identifier_case", name="data")
+    await db.execute_write_script(f"""
+        create table parents ("Ä" integer primary key, "ä" {column_type} unique);
+        create table children (
+            id integer primary key, parent_code integer references parents("ä")
+        );
+        insert into parents values (1, {first}), (2, {second});
+        insert into children values (3, 10), (4, 1);
+        """)
+    try:
+        if column_type == "text":
+            first_parent = await _soup(ds, "/data/parents/1")
+            assert not first_parent.select(".row-m2m-reference")
+        page = await _soup(ds, f"/data/parents/{parent_id}")
+        section = page.select_one(".row-m2m-reference")
+        assert section.select_one("a.m2m-item")["href"] == f"/data/children/{child_id}"
+        total = section.select_one("a.row-m2m-total")
+        assert total.text == "1 total"
+        linked = await _soup(ds, total["href"])
+        assert [
+            row["data-row"] for row in linked.select(".rows-and-columns tbody tr")
+        ] == [child_id]
+    finally:
+        ds.close()
+
+
+async def test_nonfinite_foreign_key_keeps_reference_links_without_insert():
+    ds = Datasette(memory=True, config={"permissions": {"insert-row": True}})
+    db = ds.add_memory_database("test_nonfinite_reference", name="data")
+    await db.execute_write_script("""
+        create table parents (id integer primary key, code real unique);
+        create table children (
+            id integer primary key, parent_code real references parents(code)
+        );
+        insert into parents values (1, 1e999), (2, -1e999);
+        insert into children values (3, 1e999), (4, -1e999);
+        """)
+    try:
+        for parent_id, child_id in ((1, 3), (2, 4)):
+            page = await _soup(ds, f"/data/parents/{parent_id}")
+            section = page.select_one(".row-m2m-reference")
+            assert (
+                section.select_one("a.m2m-item")["href"] == f"/data/children/{child_id}"
+            )
+            assert not section.select_one("template[data-related-insert-button]")
+            total = section.select_one("a.row-m2m-total")
+            assert total.text == "1 total"
+            linked = await _soup(ds, total["href"])
+            assert linked.select_one(".rows-and-columns tbody tr")["data-row"] == str(
+                child_id
+            )
+    finally:
+        ds.close()
+
+
 async def test_row_reference_links_keep_child_row_identities():
     ds = Datasette(memory=True)
     db = ds.add_memory_database("test_row_reference_identities", name="data")

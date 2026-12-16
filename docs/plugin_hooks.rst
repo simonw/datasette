@@ -1989,7 +1989,7 @@ jump_items_sql(datasette, actor, request)
 
 This hook allows plugins to add extra results to Datasette's ``/`` jump menu, which is powered by the ``/-/jump`` JSON endpoint.
 
-Items with a ``type`` other than ``database``, ``table``, ``view`` or ``query`` are also included in the results when someone searches on the :ref:`homepage <IndexView>`, under "Other matches".
+Items with a ``type`` other than ``instance``, ``database``, ``table``, ``view`` or ``query`` are also included in the results when someone searches on the :ref:`homepage <IndexView>`, under "Other matches".
 
 Return a ``datasette.jump.JumpSQL`` object, or a list of ``JumpSQL`` objects. Each ``JumpSQL`` object wraps a SQL query to be searched alongside Datasette's own databases, tables, views and stored query results. The hook can also be an ``async def`` function, or return an awaitable that resolves to one of these values.
 
@@ -2019,6 +2019,10 @@ The SQL query must return these columns:
 
 Use ``params=`` to pass SQL parameters. Datasette will automatically namespace those parameters before adding the SQL fragment to the per-database ``UNION ALL`` query.
 
+When a search contains a slash, the :ref:`jump menu <JumpView>` also searches any ``url`` that starts with ``/``. A single slash is reserved for the homepage. Items with a JSON URL descriptor are searchable by ``search_text`` as before.
+
+To supply a searchable path for a JSON URL descriptor or override a literal URL, pass ``has_search_path=True`` to ``JumpSQL`` and return a seventh column called ``search_path``. This column can contain a path starting with ``/`` or ``NULL`` for items without a searchable path. The ``url`` column still determines where the link goes.
+
 This example returns a SQL fragment that searches rows from a ``dashboards`` table in the ``content`` database. The ``url`` column uses ``json_object()`` to describe a call to ``datasette.urls.row(database='content', table='dashboards', row_path=[slug])``. Passing the primary key values as a JSON array means Datasette will tilde-encode them:
 
 .. code-block:: python
@@ -2044,12 +2048,14 @@ This example returns a SQL fragment that searches rows from a ``dashboards`` tab
                     'row_path', json_array(slug)
                 ) AS url,
                 slug || ' ' || COALESCE(title, '') || ' ' || COALESCE(description, '') AS search_text,
-                title AS display_name
+                title AS display_name,
+                '/content/dashboards/' || slug AS search_path
             FROM dashboards
             WHERE owner_id = :actor_id
             """,
             params={"actor_id": actor["id"]},
             database="content",
+            has_search_path=True,
         )
 
 This example uses the ``JumpSQL.menu_item()`` shortcut to add a single "Plugin dashboard" result for signed-in users:
@@ -2073,7 +2079,7 @@ This example uses the ``JumpSQL.menu_item()`` shortcut to add a single "Plugin d
             display_name="Plugin dashboard",
         )
 
-``JumpSQL.menu_item(...)`` is a shortcut for adding a single jump menu item from Python code. It accepts the keyword arguments shown above.
+``JumpSQL.menu_item(...)`` is a shortcut for adding a single jump menu item from Python code. It accepts the keyword arguments shown above and an optional ``search_path=`` argument. For example, pass ``search_path="/dashboard"`` to let people type ``/dashboard`` to find the link to ``/-/plugin-dashboard``.
 
 .. _plugin_actions:
 

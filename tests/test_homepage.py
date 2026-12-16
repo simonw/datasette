@@ -554,9 +554,10 @@ async def test_homepage_search_includes_plugin_jump_items(ds):
         row = link.find_parent("li")
         assert row.select_one(".type-tag-other").text == "app"
         assert "An app for browsing releases" in row.text
-        # Tables, views, queries and databases are not repeated there
-        response = await ds.client.get("/", params={"q": "books"})
-        assert "homepage-other" not in response.text
+        # Built-in jump targets, including the homepage, are not repeated there
+        for q in ("books", "homepage", "/"):
+            response = await ds.client.get("/", params={"q": q})
+            assert "homepage-other" not in response.text
         # Nothing from plugins when filtered to a database or not searching
         response = await ds.client.get(
             "/", params={"q": "releases", "database": "books"}

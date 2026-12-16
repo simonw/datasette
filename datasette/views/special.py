@@ -5,6 +5,7 @@ import secrets
 import urllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from operator import itemgetter
 
 from datasette.api_explorer import (
     Target,
@@ -1673,26 +1674,6 @@ class JumpView(BaseView):
                 f"Invalid arguments for datasette.urls.{method_name}(): {ex}"
             ) from ex
 
-    def _sort_key(self, row, q):
-        # The display name or label, without the database name it starts
-        # with if ?database= was used
-        display_label = row["rank_label"]
-        display_label_lower = display_label.lower()
-        q_lower = q.lower()
-        if display_label_lower == q_lower:
-            relevance = 0
-        elif display_label_lower.startswith(q_lower):
-            relevance = 1
-        else:
-            relevance = 2
-        type_sort = {
-            "database": 10,
-            "table": 20,
-            "view": 25,
-            "query": 30,
-        }.get(row["type"], 50)
-        return (relevance, type_sort, len(display_label), row["label"])
-
     async def _rows_for_database(
         self,
         database_name,
@@ -1703,13 +1684,25 @@ class JumpView(BaseView):
         exclude_types=None,
         databases=None,
     ):
-        params = {"q": q, "pattern": pattern}
+        # "db/table" and "/db/table" should rank the same. Leave ordinary
+        # text searches alone, particularly when scoped by ?database=.
+        path = None
+        if "/" in q:
+            path = q if q.startswith("/") else "/" + q
+        params = {"q": q, "pattern": pattern, "path": path}
         union_parts = []
         for index, fragment in indexed_fragments:
             fragment_sql, fragment_params = namespace_sql_params(
                 fragment.sql,
                 fragment.params or {},
                 f"jump_{index}",
+            )
+            # Older plugins return six columns. Their literal URLs are
+            # searchable as-is, but JSON URL descriptors are not paths.
+            search_path = (
+                "search_path"
+                if fragment.has_search_path
+                else "CASE WHEN url LIKE '/%' THEN url END"
             )
             union_parts.append(f"""
                 SELECT
@@ -1718,6 +1711,7 @@ class JumpView(BaseView):
                     description,
                     url,
                     search_text,
+                    {search_path} AS search_path,
                     display_name
                 FROM (
                     {fragment_sql}
@@ -1751,12 +1745,7 @@ class JumpView(BaseView):
         ),
         items AS (
             SELECT
-                type,
-                label,
-                description,
-                url,
-                search_text,
-                display_name,
+                *,
                 {item_database} AS item_database
             FROM jump_items
         ),
@@ -1787,29 +1776,33 @@ class JumpView(BaseView):
             label,
             description,
             url,
-            search_text,
             display_name,
-            rank_label
-        FROM named_items
-        WHERE (
-            :q = ''
-            OR match_text LIKE :pattern COLLATE NOCASE
-        ){types_clause}
-        ORDER BY
             CASE
-                WHEN lower(rank_label) = lower(:q) THEN 0
-                WHEN lower(rank_label) LIKE lower(:q || '%') THEN 1
+                WHEN :path IS NOT NULL THEN CASE
+                    WHEN search_path = :path COLLATE NOCASE THEN 0
+                    WHEN instr(lower(search_path), lower(:path)) = 1 THEN 1
+                    WHEN instr(lower(search_path), lower(:q)) > 0 THEN 2
+                    ELSE 3
+                END
+                WHEN rank_label = :q COLLATE NOCASE THEN 0
+                WHEN instr(lower(rank_label), lower(:q)) = 1 THEN 1
                 ELSE 2
-            END,
+            END AS relevance,
             CASE type
                 WHEN 'database' THEN 10
                 WHEN 'table' THEN 20
                 WHEN 'view' THEN 25
                 WHEN 'query' THEN 30
                 ELSE 50
-            END,
-            length(rank_label),
-            label
+            END AS type_sort,
+            length(rank_label) AS label_length
+        FROM named_items
+        WHERE (
+            :q = ''
+            OR match_text LIKE :pattern COLLATE NOCASE
+            OR (:path IS NOT NULL AND instr(lower(search_path), lower(:q)) > 0)
+        ){types_clause}
+        ORDER BY relevance, type_sort, label_length, label
         LIMIT 101
         """
         db = (
@@ -1837,9 +1830,25 @@ class JumpView(BaseView):
         include items that plugins add with jump_items_sql.
         """
         q = (q or "").strip()
+        # A bare slash is a shortcut to the homepage. Skip querying the
+        # rest of the catalog, since every path would match.
+        if q == "/":
+            fragments = []
+            q = ""
+        else:
+            fragments = await self._fragments(request)
+        if await self.ds.allowed_check(action="view-instance", actor=request.actor):
+            fragments.append(
+                JumpSQL.menu_item(
+                    label="Homepage",
+                    url=self.ds.urls.instance(),
+                    search_path="/",
+                    description=None,
+                    item_type="instance",
+                )
+            )
         terms = q.split()
         pattern = "%" + "%".join(terms) + "%" if terms else "%"
-        fragments = await self._fragments(request)
 
         fragments_by_database = {}
         for index, fragment in enumerate(fragments):
@@ -1863,7 +1872,8 @@ class JumpView(BaseView):
                 truncated = True
                 database_rows = database_rows[:100]
             rows.extend(database_rows)
-        rows.sort(key=lambda row: self._sort_key(row, q))
+        # Merge using the same order as each database's SQL query.
+        rows.sort(key=itemgetter("relevance", "type_sort", "label_length", "label"))
 
         if len(rows) > limit:
             truncated = True

@@ -80,9 +80,14 @@ def load_facet_configs(request, table_config):
                 type = key[len("_facet_") :]
             for value in values:
                 # The value is the facet_config - either JSON or not
-                facet_config = (
-                    json.loads(value) if value.startswith("{") else {"simple": value}
-                )
+                try:
+                    facet_config = (
+                        json.loads(value)
+                        if value.startswith("{")
+                        else {"simple": value}
+                    )
+                except json.JSONDecodeError:
+                    raise BadRequest("Invalid _facet configuration") from None
                 facet_configs.setdefault(type, []).append(
                     {"source": "request", "config": facet_config}
                 )

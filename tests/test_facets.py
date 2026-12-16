@@ -78,6 +78,29 @@ async def test_facet_column_available_in_full_query(ds_client, path):
     assert response.json()["facet_results"]["results"]
 
 
+@pytest.mark.parametrize("path", ("/fixtures/facetable.json", "/fixtures/facetable"))
+@pytest.mark.parametrize("key", ("_facet", "_facet_dummy"))
+async def test_malformed_facet_config_returns_bad_request(ds_client, path, key):
+    response = await ds_client.get(f"{path}?{key}={{oops")
+    assert response.status_code == 400
+
+
+async def test_plugin_facet_config_with_custom_keys_is_accepted(ds_client):
+    # my_plugin.py registers DummyFacet (type "dummy") via register_facet_classes
+    response = await ds_client.get(
+        "/fixtures/facetable.json?_facet_dummy="
+        + json.dumps({"columns": ["state", "city"]})
+    )
+    assert response.status_code == 200
+
+
+def test_load_facet_configs_allows_custom_keys_for_plugin_facet_types():
+    config = {"columns": ["state", "city"]}
+    assert load_facet_configs(
+        Request.fake("/?_facet_dummy=" + json.dumps(config)), None
+    ) == {"dummy": [{"source": "request", "config": config}]}
+
+
 # https://github.com/simonw/datasette/issues/3021
 @pytest.mark.parametrize(
     "query_string,where_sql",

@@ -165,15 +165,17 @@ Shows all actions registered with the permission system, including those added b
 /-/jump
 -------
 
-Returns a JSON list of items that the current actor has permission to view for Datasette's jump menu. By default this includes databases, tables, views and stored queries, and plugins can contribute additional items. :ref:`Hidden tables <DatabaseView_hidden>` are not included.
+Press ``/`` to open the "Jump to" menu. To go to the :ref:`homepage <IndexView>`, press ``/`` again and then Enter. You can also type ``home`` in the menu.
+
+The ``/-/jump`` endpoint returns a JSON list of items that the current actor has permission to view. By default this includes the homepage, databases, tables, views and stored queries, and plugins can contribute additional items. :ref:`Hidden tables <DatabaseView_hidden>` are not included.
 
 Each item includes a ``type`` string used as a category label in the menu. Items can also include an optional ``description`` with longer text describing that individual result, and an optional ``display_name`` with a human-readable label - for stored queries this is the query ``title``, if one has been set.
 
 Items also include the arguments that were used to construct their URL using the :ref:`internals_datasette_urls` methods. Databases include a ``database`` key, tables and views include ``database`` and ``table`` keys and stored queries include ``database`` and ``query`` keys.
 
-The endpoint supports a ``?q=`` query parameter for filtering items by name.
+Use ``?q=`` to search by name. A single slash (``?q=/``) returns only the homepage. Other searches containing a slash also match URL paths, including those added by plugins. For example, ``?q=/fixtures/fa`` and ``?q=fixtures/fa`` both match ``/fixtures/facetable``. You can include or omit the :ref:`setting_base_url` prefix. Exact paths come first, followed by paths that start with the search, then other paths containing it and finally items that match only by name.
 
-Use ``?type=`` to return only items of a specific type, for example ``?type=table``. This parameter can be repeated to include multiple types, for example ``?type=table&type=database``. The default item types are ``database``, ``table``, ``view`` and ``query`` - plugins may add their own.
+Use ``?type=`` to return only items of a specific type, for example ``?type=table``. This parameter can be repeated to include multiple types, for example ``?type=table&type=database``. The default item types are ``instance`` (the homepage), ``database``, ``table``, ``view`` and ``query`` - plugins may add their own.
 
 Use ``?database=`` to return only items that belong to a database: the database itself and its tables, views and stored queries, for example ``?database=fixtures&type=table&q=facet`` to search the tables of the ``fixtures`` database. An item belongs to a database if it has a ``database`` key, so items that :ref:`plugins <plugin_hook_jump_items_sql>` add are included if their URL is built with a ``database`` argument, and left out if it is not. Items are then searched and ranked without the database name that their text and ``name`` start with, so ``?q=fix&database=fixtures&type=table`` only returns tables with ``fix`` in their name, and an exact match for a table name comes first, followed by names that start with ``?q=``. This parameter can be repeated to include the items of several databases. The filter is applied before results are limited, so a database's items are found however many items in other databases match ``?q=``. A database that does not exist, or that the actor cannot view, returns an empty ``matches`` list.
 
@@ -206,6 +208,12 @@ Use ``?database=`` to return only items that belong to a database: the database 
                 "description": null,
                 "database": "fixtures",
                 "query": "recent_releases"
+            },
+            {
+                "name": "Homepage",
+                "url": "/",
+                "type": "instance",
+                "description": null
             }
         ],
         "truncated": false

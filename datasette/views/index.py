@@ -48,7 +48,7 @@ class IndexContext(Context):
     )
     other_results: list[dict] = field(
         metadata={
-            "help": "While searching, items added to the Jump to menu by plugins using :ref:`plugin_hook_jump_items_sql` that match the search, excluding databases, tables, views and queries. Each has ``name``, ``url``, ``type`` and ``description`` keys"
+            "help": "While searching, items added to the Jump to menu by plugins using :ref:`plugin_hook_jump_items_sql` that match the search, excluding the homepage, databases, tables, views and queries. Each has ``name``, ``url``, ``type`` and ``description`` keys"
         }
     )
     q: str = field(metadata={"help": "The current search, from ``?q=``"})
@@ -170,7 +170,7 @@ class IndexView(BaseView):
             other_results, _ = await JumpView(self.ds).matches(
                 request,
                 q,
-                exclude_types=["database", "table", "view", "query"],
+                exclude_types=["instance", "database", "table", "view", "query"],
                 limit=OTHER_RESULTS_LIMIT,
             )
 

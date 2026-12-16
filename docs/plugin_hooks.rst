@@ -1989,7 +1989,7 @@ jump_items_sql(datasette, actor, request)
 
 This hook allows plugins to add extra results to Datasette's ``/`` jump menu, which is powered by the ``/-/jump`` JSON endpoint.
 
-Items with a ``type`` other than ``database``, ``table``, ``view`` or ``query`` are also included in the results when someone searches on the :ref:`homepage <IndexView>`, under "Other matches".
+Items with a ``type`` other than ``instance``, ``database``, ``table``, ``view`` or ``query`` are also included in the results when someone searches on the :ref:`homepage <IndexView>`, under "Other matches".
 
 Return a ``datasette.jump.JumpSQL`` object, or a list of ``JumpSQL`` objects. Each ``JumpSQL`` object wraps a SQL query to be searched alongside Datasette's own databases, tables, views and stored query results. The hook can also be an ``async def`` function, or return an awaitable that resolves to one of these values.
 
@@ -2012,7 +2012,7 @@ The SQL query must return these columns:
     The URL to navigate to when the item is selected. This can be either a string starting with ``/`` or a JSON object describing a call to one of the :ref:`internals_datasette_urls` methods. For example, ``json_object('method', 'table', 'database', 'fixtures', 'table', 'facetable')`` calls ``datasette.urls.table(database='fixtures', table='facetable')``. Unknown methods or invalid named arguments will result in an error. The named arguments (other than ``format``) are also returned as fields on the item in the JSON API, for example ``"database": "fixtures", "table": "facetable"``. Use a ``database`` argument for items that belong to a database: the ``?database=`` parameter of ``/-/jump`` returns only items whose ``database`` matches.
 
 ``search_text``
-    Text that should be searched by the ``?q=`` parameter.
+    Text that should be searched by the ``?q=`` parameter. The :ref:`jump menu <JumpView>` also searches the resolved URL path when the search contains a slash, so you can omit the path from ``search_text``. A single slash is reserved for the homepage.
 
 ``display_name``
     A human-readable label for the result, or ``NULL``. Datasette returns this as ``display_name`` in the JSON API, and the jump menu shows it as the primary readable label with ``name`` shown underneath.

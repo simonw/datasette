@@ -1,9 +1,11 @@
 import datetime
+import heapq
 import json
 import logging
 import secrets
 import urllib
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass, field
 
 from datasette.api_explorer import (
@@ -13,6 +15,7 @@ from datasette.api_explorer import (
     grouped,
     table_target,
 )
+from datasette.database import QueryInterrupted
 from datasette.events import CreateTokenEvent, LoginEvent, LogoutEvent
 from datasette.jump import JumpSQL, namespace_sql_params
 from datasette.plugins import pm
@@ -24,10 +27,12 @@ from datasette.utils import (
     await_me_maybe,
     error_body,
     parse_size_limit,
+    sqlite_timelimit,
     tilde_decode,
     tilde_encode,
 )
 from datasette.utils.asgi import Forbidden, Response
+from datasette.utils.sqlite import sqlite3
 
 from . import Context, alternate_url_json_field, select_templates_field
 from .base import BaseView, View
@@ -1673,13 +1678,39 @@ class JumpView(BaseView):
                 f"Invalid arguments for datasette.urls.{method_name}(): {ex}"
             ) from ex
 
+    def _path_matches(self, rows, q):
+        # Match the path displayed in the menu, with or without base_url.
+        # Keep matching names too, e.g. a table called "posts/tags".
+        q = q.lower()
+        prefix = q if q.startswith("/") else "/" + q
+        base_url = self.ds.urls.instance().lower()
+        for row in rows:
+            url, _ = self._resolve_url(row["url"])
+            path = (url or "").partition("?")[0].partition("#")[0].lower()
+            relative = path
+            if base_url != "/" and path.startswith(base_url):
+                relative = "/" + path[len(base_url) :]
+            if prefix in (path, relative):
+                rank = 0
+            elif path.startswith(prefix) or relative.startswith(prefix):
+                rank = 1
+            elif q in path:
+                rank = 2
+            elif row["text_match"]:
+                rank = 3
+            else:
+                continue
+            yield dict(row, path_rank=rank)
+
     def _sort_key(self, row, q):
         # The display name or label, without the database name it starts
         # with if ?database= was used
         display_label = row["rank_label"]
         display_label_lower = display_label.lower()
         q_lower = q.lower()
-        if display_label_lower == q_lower:
+        if "/" in q:
+            relevance = row["path_rank"]
+        elif display_label_lower == q_lower:
             relevance = 0
         elif display_label_lower.startswith(q_lower):
             relevance = 1
@@ -1782,6 +1813,42 @@ class JumpView(BaseView):
                 ) AS rank_label
             FROM items
         )
+        """
+        db = (
+            self.ds.get_internal_database()
+            if database_name is None
+            else self.ds.get_database(database_name)
+        )
+        if "/" in q:
+            # URL descriptors need the Python URL builder. Stream the permitted
+            # candidates on the database thread so we can rank by resolved
+            # path before the limit without collecting the entire catalog.
+            sql += f"""
+            SELECT *, match_text LIKE :pattern COLLATE NOCASE AS text_match
+            FROM named_items WHERE 1{types_clause}
+            """
+
+            def search_paths(conn):
+                with (
+                    sqlite_timelimit(conn, self.ds.sql_time_limit_ms),
+                    closing(conn.cursor()) as cursor,
+                ):
+                    cursor.row_factory = sqlite3.Row
+                    cursor.execute(sql, params)
+                    return heapq.nsmallest(
+                        101,
+                        self._path_matches(cursor, q),
+                        key=lambda row: self._sort_key(row, q),
+                    )
+
+            try:
+                return await db.execute_fn(search_paths)
+            except sqlite3.DatabaseError as ex:
+                if ex.args == ("interrupted",):
+                    raise QueryInterrupted(ex, sql, params) from ex
+                raise
+
+        sql += f"""
         SELECT
             type,
             label,
@@ -1812,11 +1879,6 @@ class JumpView(BaseView):
             label
         LIMIT 101
         """
-        db = (
-            self.ds.get_internal_database()
-            if database_name is None
-            else self.ds.get_database(database_name)
-        )
         result = await db.execute(sql, params)
         return list(result.rows)
 
@@ -1837,9 +1899,24 @@ class JumpView(BaseView):
         include items that plugins add with jump_items_sql.
         """
         q = (q or "").strip()
+        # A bare slash is a shortcut to the homepage. Skip querying the
+        # rest of the catalog, since every path would match.
+        if q == "/":
+            fragments = []
+            q = ""
+        else:
+            fragments = await self._fragments(request)
+        if await self.ds.allowed_check(action="view-instance", actor=request.actor):
+            fragments.append(
+                JumpSQL.menu_item(
+                    label="Homepage",
+                    url=self.ds.urls.instance(),
+                    description=None,
+                    item_type="instance",
+                )
+            )
         terms = q.split()
         pattern = "%" + "%".join(terms) + "%" if terms else "%"
-        fragments = await self._fragments(request)
 
         fragments_by_database = {}
         for index, fragment in enumerate(fragments):

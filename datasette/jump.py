@@ -17,7 +17,7 @@ class JumpSQL:
         *,
         label: str,
         url: str,
-        description: str = "Menu item",
+        description: str | None = "Menu item",
         search_text: str | None = None,
         display_name: str | None = None,
         item_type: str = "menu",

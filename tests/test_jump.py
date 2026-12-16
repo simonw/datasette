@@ -75,6 +75,91 @@ async def ds_for_jump():
     return ds
 
 
+async def test_jump_homepage_and_paths_with_base_url():
+    ds = Datasette(settings={"base_url": "/demo/"})
+    db = ds.add_memory_database("jump_routes", name="content", route="my news")
+    await db.execute_write('CREATE TABLE "posts/tags" (id INTEGER)')
+    await ds.invoke_startup()
+    await ds._refresh_schemas()
+
+    # A bare slash is reserved for the homepage, even if an item contains "/".
+    for args in ("q=/", "q=home", "type=instance"):
+        response = await ds.client.get(f"/-/jump.json?{args}")
+        assert response.json()["matches"] == [
+            {
+                "type": "instance",
+                "name": "Homepage",
+                "url": "/demo/",
+                "description": None,
+            }
+        ]
+    for args in ("type=table", "database=content"):
+        response = await ds.client.get(f"/-/jump.json?q=/&{args}")
+        assert response.json()["matches"] == []
+
+    # Match the original table name as well as either form of its encoded path.
+    for q in ("posts/tags", "/my+news/posts~2Ftags", "/demo/my+news/posts~2Ftags"):
+        response = await ds.client.get("/-/jump.json", params={"q": q})
+        assert [m["url"] for m in response.json()["matches"]] == [
+            "/demo/my+news/posts~2Ftags"
+        ]
+
+
+async def test_jump_homepage_requires_view_instance():
+    ds = Datasette(config={"allow": {"id": "reader"}})
+    await ds.invoke_startup()
+    for q in ("/", "home"):
+        response = await ds.client.get(f"/-/jump.json?q={q}")
+        assert response.json()["matches"] == []
+
+
+@pytest.mark.parametrize(
+    "q,expected",
+    (
+        ("/content/comm", ["/content/comments", "/content/comment_summary"]),
+        ("content/comm", ["/content/comments", "/content/comment_summary"]),
+        ("/content/recent_", ["/content/recent_comments"]),
+        ("/content/comm_nts", []),  # _ is literal in paths
+        ("/content/articles", []),  # only visible to the editor
+        ("/private/", []),
+    ),
+)
+async def test_jump_searches_paths(ds_for_jump, q, expected):
+    response = await ds_for_jump.client.get(
+        "/-/jump.json", params={"q": q}, actor={"id": "user"}
+    )
+    assert [m["url"] for m in response.json()["matches"]] == expected
+
+
+async def test_jump_ranks_paths_before_limit(ds_for_jump):
+    class JumpPlugin:
+        @hookimpl
+        def jump_items_sql(self):
+            return [
+                JumpSQL.menu_item(label="All projects", url="/projects"),
+                JumpSQL.menu_item(label="New project", url="/projects/new"),
+                # Shorter labels would otherwise crowd out both top hits.
+                JumpSQL(sql="""
+                    WITH RECURSIVE ids(id) AS (
+                        SELECT 1 UNION ALL SELECT id + 1 FROM ids WHERE id < 110
+                    )
+                    SELECT 'menu' AS type, '#' || id AS label, NULL AS description,
+                        '/team/projects/' || id AS url, '' AS search_text,
+                        NULL AS display_name
+                    FROM ids
+                """),
+            ]
+
+    pm.register(JumpPlugin(), name="test-jump-paths")
+    try:
+        response = await ds_for_jump.client.get("/-/jump.json?q=/projects")
+    finally:
+        pm.unregister(name="test-jump-paths")
+    data = response.json()
+    assert data["truncated"] is True
+    assert [m["url"] for m in data["matches"][:2]] == ["/projects", "/projects/new"]
+
+
 async def test_jump_searches_tables_databases_views_and_stored_queries(ds_for_jump):
     response = await ds_for_jump.client.get(
         "/-/jump.json?q=content", actor={"id": "user"}
@@ -289,6 +374,10 @@ async def test_debug_menu_items_are_in_jump_for_debug_menu_permission():
     assert descriptions_by_name["Databases"] == (
         "List of databases known to this Datasette instance."
     )
+    response = await ds.client.get(
+        "/-/jump.json?q=/-/plugins", actor={"id": "debugger"}
+    )
+    assert [m["name"] for m in response.json()["matches"]] == ["Installed plugins"]
 
 
 async def test_debug_menu_items_are_hidden_without_debug_menu_permission():
@@ -436,7 +525,8 @@ async def test_jump_sql_unions_fragments_by_database(ds_for_jump, monkeypatch):
     }
 
 
-async def test_jump_sql_can_query_named_database(ds_for_jump):
+@pytest.mark.parametrize("q", ("named+database", "/content/comments"))
+async def test_jump_sql_can_query_named_database(ds_for_jump, q):
     content_db = ds_for_jump.get_database("content")
     await content_db.execute_write(
         "INSERT INTO comments (id, body) VALUES (1001, 'Named database jump target')"
@@ -469,7 +559,7 @@ async def test_jump_sql_can_query_named_database(ds_for_jump):
     pm.register(plugin, name="test-jump-content-db-plugin")
     try:
         response = await ds_for_jump.client.get(
-            "/-/jump.json?q=named+database", actor={"id": "alice"}
+            f"/-/jump.json?q={q}", actor={"id": "alice"}
         )
     finally:
         pm.unregister(name="test-jump-content-db-plugin")

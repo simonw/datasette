@@ -135,7 +135,7 @@ The homepage, listing the tables, views and queries across every database. Rende
 
 .. template-var:: index.other_results list[dict]
 
-    While searching, items added to the Jump to menu by plugins using :ref:`plugin_hook_jump_items_sql` that match the search, excluding databases, tables, views and queries. Each has ``name``, ``url``, ``type`` and ``description`` keys
+    While searching, items added to the Jump to menu by plugins using :ref:`plugin_hook_jump_items_sql` that match the search, excluding the homepage, databases, tables, views and queries. Each has ``name``, ``url``, ``type`` and ``description`` keys
 
 .. template-var:: index.page int
 

@@ -284,6 +284,65 @@ async def test_plugin_config(ds_client):
     assert None is ds_client.ds.plugin_config("unknown-plugin")
 
 
+@pytest.mark.parametrize(
+    "db_plugin_config,table_plugin_config,fallback,expected",
+    [
+        # Explicit empty dict at the database level counts as configuration:
+        # it must not fall back to the top-level plugin config
+        ({}, None, True, {}),
+        # The same applies to an empty list
+        ([], None, True, []),
+        # A missing database-level config still falls back to the top level
+        (None, None, True, {"setting": "top"}),
+        # Database-level config wins over top level
+        ({"setting": "database"}, None, True, {"setting": "database"}),
+        # Table-level config always wins
+        ({}, {"setting": "table"}, True, {"setting": "table"}),
+        # Explicit empty dict at the table level also counts as configuration
+        ({"setting": "database"}, {}, True, {}),
+        # Without fallback, missing table config returns None
+        ({}, None, False, None),
+        # Without fallback, explicit empty table config is preserved
+        ({"setting": "database"}, {}, False, {}),
+    ],
+)
+def test_plugin_config_empty_value_counts_as_configuration(
+    db_plugin_config, table_plugin_config, fallback, expected
+):
+    # A null value behaves the same as a missing key here
+    table_config = {"plugins": {"example": table_plugin_config}}
+    ds = Datasette(
+        config={
+            "plugins": {"example": {"setting": "top"}},
+            "databases": {
+                "example_db": {
+                    "plugins": {"example": db_plugin_config},
+                    "tables": {"items": table_config},
+                }
+            },
+        }
+    )
+    assert (
+        ds.plugin_config(
+            "example", database="example_db", table="items", fallback=fallback
+        )
+        == expected
+    )
+
+
+def test_plugin_config_empty_dict_database_level_without_table():
+    # Regression guard: the database-only lookup path already treated an
+    # explicit empty dict as configuration
+    ds = Datasette(
+        config={
+            "plugins": {"example": {"setting": "top"}},
+            "databases": {"example_db": {"plugins": {"example": {}}}},
+        }
+    )
+    assert ds.plugin_config("example", database="example_db") == {}
+    assert ds.plugin_config("example", database="example_db", fallback=False) == {}
+
+
 def test_plugin_config_database_without_plugins_falls_back_to_top():
     ds = Datasette(
         memory=True,

@@ -6082,7 +6082,7 @@ dialog.table-alter-dialog {
 }
 
 .row-link-with-actions {
-    display: inline-flex;
+    display: flex;
     align-items: center;
     gap: 0.4rem;
     flex-wrap: wrap;
@@ -6090,6 +6090,7 @@ dialog.table-alter-dialog {
 
 .row-inline-actions {
     display: inline-flex;
+    margin-left: auto;
     gap: 0.2rem;
     align-items: center;
 }

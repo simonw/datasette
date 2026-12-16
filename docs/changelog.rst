@@ -47,6 +47,7 @@ Range requests
 Other changes
 ~~~~~~~~~~~~~
 
+- Your browser now remembers the last sort order you chose for each :ref:`table <TableView>`, along with your choice of columns. Links with ``?_sort=`` or ``?_sort_desc=`` use the specified order without changing your saved preference. Choose "Default order" and click "Apply filters" to forget the saved sort order. (:pr:`3236`)
 - The "Choose columns" dialog now has a "⋯" button for each visible column. It offers the same actions as the column heading menu, including those added by JavaScript plugins using :ref:`makeColumnActions() <javascript_plugins_makeColumnActions>`. This replaces the separate "Column actions" dialog on small screens. (:pr:`3208`)
 - Table and row pages now show foreign key links as pills, matching the links for many-to-many relationships. (:pr:`3217`)
 - Plugins can now :ref:`delete metadata <datasette_delete_metadata>` using ``delete_instance_metadata()``, ``delete_database_metadata()``, ``delete_resource_metadata()`` and ``delete_column_metadata()``. Pass a ``key`` to delete one entry or omit it to clear all metadata at that level. Thanks, `marcelod64 <https://github.com/marcelod6427>`__. (:issue:`3117`, :pr:`3146`)

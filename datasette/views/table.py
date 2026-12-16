@@ -167,6 +167,11 @@ class TableContext(Context):
             "help": "List of column names offered by the filter interface, including currently displayed columns and any hidden columns that can still be filtered."
         }
     )
+    sortable_columns: list = field(
+        metadata={
+            "help": "Names of columns that can be used to sort this table, including hidden columns."
+        }
+    )
     supports_search: bool = field(
         metadata={"help": "True if this table has full-text search configured"}
     )
@@ -2560,6 +2565,7 @@ async def table_view_traced(datasette, request):
             count_truncated=data["count_truncated"],
             rows=data["rows"],
             filter_columns=data["filter_columns"],
+            sortable_columns=data["sortable_columns"],
             supports_search=data["supports_search"],
             search=data.get("search") or "",
             extra_wheres_for_ui=data["extra_wheres_for_ui"],
@@ -3339,6 +3345,9 @@ async def table_view_data(
             table_column
             for table_column in table_columns
             if table_column not in columns
+        ]
+        data["sortable_columns"] = [
+            column for column in data["filter_columns"] if column in sortable_columns
         ]
         filter_keys = {key for key, _ in filters.pairs}
         data["clear_filters_url"] = (

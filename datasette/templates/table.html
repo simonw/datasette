@@ -5,51 +5,78 @@
 {% block extra_head %}
 {{- super() -}}
 {%- if display_columns %}
-{#- The columns remembered for this table in this browser, see table.js. A
-    URL that says which columns to show is always obeyed. One that does not
-    shows the remembered ones, by going to the URL that lists them, before
-    the page is drawn. Columns that are no longer there are forgotten, and
-    columns added to the table since they were remembered are shown, at the
-    end: the ones that were not there to be chosen or hidden. #}
+{#- Restore the columns and sort order chosen in this browser, see table.js.
+    A link can specify either or both. Add any missing preferences to the
+    URL before drawing the page, with at most one trip back to the server. #}
 <script>
 (function () {
   var params = new URLSearchParams(location.search);
-  if (params.has("_col") || params.has("_nocol")) return;
-  var key = "datasette:columns:" + location.pathname;
-  var knownKey = "datasette:columns-known:" + location.pathname;
-  var saved;
-  try {
-    saved = JSON.parse(localStorage.getItem(key));
-  } catch (err) {
-    return;
-  }
-  if (!Array.isArray(saved)) return;
-  var valid = {{ (all_columns + (relationship_column_choices or {}).get("choices", [])|map(attribute="value")|list)|tojson }};
-  var shownByDefault = {{ (all_columns + (relationship_column_choices or {}).get("default", []))|tojson }};
-  var cols = saved.filter(function (value) {
-    return valid.indexOf(value) !== -1;
-  });
-  try {
-    if (saved.length && !cols.length) {
-      localStorage.removeItem(key);
-      localStorage.removeItem(knownKey);
+  var changed = false;
+
+  function restoreColumns() {
+    if (params.has("_col") || params.has("_nocol")) return;
+    var key = "datasette:columns:" + location.pathname;
+    var knownKey = "datasette:columns-known:" + location.pathname;
+    var saved;
+    try {
+      saved = JSON.parse(localStorage.getItem(key));
+    } catch (err) {
       return;
     }
-    var known = JSON.parse(localStorage.getItem(knownKey));
-    if (Array.isArray(known)) {
-      shownByDefault.forEach(function (value) {
-        if (known.indexOf(value) === -1 && cols.indexOf(value) === -1) cols.push(value);
-      });
+    if (!Array.isArray(saved)) return;
+    var valid = {{ (all_columns + (relationship_column_choices or {}).get("choices", [])|map(attribute="value")|list)|tojson }};
+    var shownByDefault = {{ (all_columns + (relationship_column_choices or {}).get("default", []))|tojson }};
+    // Forget removed columns and show newly added ones at the end.
+    var cols = saved.filter(function (value) {
+      return valid.indexOf(value) !== -1;
+    });
+    try {
+      if (saved.length && !cols.length) {
+        localStorage.removeItem(key);
+        localStorage.removeItem(knownKey);
+        return;
+      }
+      var known = JSON.parse(localStorage.getItem(knownKey));
+      if (Array.isArray(known)) {
+        shownByDefault.forEach(function (value) {
+          if (known.indexOf(value) === -1 && cols.indexOf(value) === -1) cols.push(value);
+        });
+      }
+      if (JSON.stringify(cols) !== JSON.stringify(saved)) localStorage.setItem(key, JSON.stringify(cols));
+      localStorage.setItem(knownKey, JSON.stringify(valid));
+    } catch (err) {
+      return;
     }
-    if (JSON.stringify(cols) !== JSON.stringify(saved)) localStorage.setItem(key, JSON.stringify(cols));
-    localStorage.setItem(knownKey, JSON.stringify(valid));
-  } catch (err) {
-    return;
+    (cols.length ? cols : [""]).forEach(function (value) {
+      params.append("_col", value);
+    });
+    changed = true;
   }
-  (cols.length ? cols : [""]).forEach(function (value) {
-    params.append("_col", value);
-  });
-  location.replace(location.pathname + "?" + params.toString() + location.hash);
+
+  function restoreSort() {
+    // A pagination cursor only makes sense in its original order.
+    if (params.has("_sort") || params.has("_sort_desc") || params.has("_next")) return;
+    var key = "datasette:sort:" + location.pathname;
+    try {
+      var saved = JSON.parse(localStorage.getItem(key));
+      if (!saved) return;
+      var sortable = {{ sortable_columns|tojson }};
+      if (sortable.indexOf(saved.column) === -1 || typeof saved.descending !== "boolean") {
+        localStorage.removeItem(key);
+        return;
+      }
+      params.set(saved.descending ? "_sort_desc" : "_sort", saved.column);
+      changed = true;
+    } catch (err) {
+      // Unavailable storage or unreadable preference
+    }
+  }
+
+  restoreColumns();
+  restoreSort();
+  if (changed) {
+    location.replace(location.pathname + "?" + params.toString() + location.hash);
+  }
 })();
 </script>
 {%- endif %}
@@ -249,15 +276,20 @@
         <template class="filter-op-options" data-kind="ref">{{ ref_lookup_options(none) }}</template>
     {% endif %}
     <div class="filter-row filter-actions-row">
-        {% if is_sortable %}
+        {# Keep an active sort available to the form even if its column is hidden. #}
+        {% set sort_choices = display_columns|selectattr("sortable")|map(attribute="name")|list %}
+        {% set active_sort = sort or sort_desc %}
+        {% set hidden_sort = active_sort in sortable_columns and active_sort not in sort_choices %}
+        {% if is_sortable or hidden_sort %}
             <div class="select-wrapper">
-                <select name="_sort" id="sort_by">
-                    <option value="">Sort...</option>
-                    {% for column in display_columns %}
-                        {% if column.sortable %}
-                            <option value="{{ column.name }}"{% if column.name == sort or column.name == sort_desc %} selected{% endif %}>Sort by {{ column.name }}</option>
-                        {% endif %}
+                <select name="_sort" id="sort_by" aria-label="Sort by">
+                    <option value="">Default order</option>
+                    {% for column in sort_choices %}
+                        <option value="{{ column }}"{% if column == active_sort %} selected{% endif %}>Sort by {{ column }}</option>
                     {% endfor %}
+                    {% if hidden_sort %}
+                        <option value="{{ active_sort }}" selected>Sort by {{ active_sort }} (hidden)</option>
+                    {% endif %}
                 </select>
             </div>
             <label class="sort_by_desc"><input type="checkbox" name="_sort_by_desc" tabindex="0"{% if sort_desc %} checked{% endif %}> descending</label>

@@ -9366,6 +9366,17 @@ table.rows-and-columns.is-column-removing > thead > tr > th.column-drag-cell {
 .columns-saved-note.is-leaving {
     opacity: 0;
 }
+.sort-notice {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    color: #4a6585;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+}
+.sort-notice svg {
+    flex-shrink: 0;
+}
 /* The button the note flew into */
 @keyframes columns-button-saved {
     0% {

@@ -476,6 +476,8 @@ class ArrayFacet(Facet):
             source = source_and_config["source"]
             column = _facet_column(source_and_config["config"])
             # https://github.com/simonw/datasette/issues/448
+            # nullif(): json_each('') raises "malformed JSON", so blank
+            # values count as no array, as they do in suggest()
             facet_sql = f"""
                 with inner as ({self.sql}),
                 deduped_array_items as (
@@ -483,7 +485,7 @@ class ArrayFacet(Facet):
                         distinct j.value,
                         inner.*
                     from
-                        json_each([inner].{escape_sqlite(column)}) j
+                        json_each(nullif([inner].{escape_sqlite(column)}, '')) j
                         join inner
                 )
                 select

@@ -72,12 +72,16 @@ from datasette.utils.asgi import BadRequest, Request
         # JSON arraycontains, arraynotcontains
         (
             (("Availability+Info__arraycontains", "yes"),),
-            [':p0 in (select value from json_each("table"."Availability+Info"))'],
+            [
+                ':p0 in (select value from json_each(nullif("table"."Availability+Info", \'\')))'
+            ],
             ["yes"],
         ),
         (
             (("Availability+Info__arraynotcontains", "yes"),),
-            [':p0 not in (select value from json_each("table"."Availability+Info"))'],
+            [
+                ':p0 not in (select value from json_each(nullif("table"."Availability+Info", \'\')))'
+            ],
             ["yes"],
         ),
     ],
@@ -102,7 +106,7 @@ def test_build_where(args, expected_where, expected_params):
         ),
         (
             "has]bracket__arraycontains",
-            ':p0 in (select value from json_each("table"."has]bracket"))',
+            ':p0 in (select value from json_each(nullif("table"."has]bracket", \'\')))',
         ),
     ),
 )
@@ -115,7 +119,9 @@ def test_build_where_escapes_column_names(key, expected_where):
 def test_build_where_escapes_table_name():
     filters = Filters((("tags__arraycontains", "value"),))
     sql_bits, _ = filters.build_where_clauses("items]bracket")
-    assert sql_bits == [':p0 in (select value from json_each("items]bracket"."tags"))']
+    assert sql_bits == [
+        ':p0 in (select value from json_each(nullif("items]bracket"."tags", \'\')))'
+    ]
 
 
 async def test_where_filters_from_request(ds_client):

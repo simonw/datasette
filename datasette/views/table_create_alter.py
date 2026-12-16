@@ -383,20 +383,24 @@ async def _create_table_ui_context(
         "databaseName": database_name,
         "columnTypes": CREATE_TABLE_COLUMN_TYPES,
         "defaultExpressions": default_expression_options(),
-        "canInsertRows": await datasette.allowed(
-            action="insert-row",
-            resource=DatabaseResource(database=database_name),
-            actor=request.actor,
+        "canInsertRows": bool(
+            await datasette.allowed_check(
+                action="insert-row",
+                resource=DatabaseResource(database=database_name),
+                actor=request.actor,
+            )
         ),
         # For offering to drop a table after importing data into it failed
-        "canDropTable": await datasette.allowed(
-            action="drop-table",
-            resource=TableResource(database=database_name, table="__new_table__"),
-            actor=request.actor,
+        "canDropTable": bool(
+            await datasette.allowed_check(
+                action="drop-table",
+                resource=TableResource(database=database_name, table="__new_table__"),
+                actor=request.actor,
+            )
         ),
         "maxPostBodyBytes": datasette.setting("max_post_body_bytes"),
     }
-    can_set_column_type = await datasette.allowed(
+    can_set_column_type = await datasette.allowed_check(
         action="set-column-type",
         resource=TableResource(database=database_name, table="__new_table__"),
         actor=request.actor,
@@ -1293,19 +1297,21 @@ class DatabaseForeignKeyTargetsView(BaseView):
         database_name = db.name
 
         table_name = request.args.get("table")
-        can_create_table = await self.ds.allowed(
-            action="create-table",
-            resource=DatabaseResource(database=database_name),
-            actor=request.actor,
-        )
-        can_alter_table = False
+        # Either permission suffices. Prefer the more specific table permission.
+        can_alter_table = None
         if table_name and await db.table_exists(table_name):
-            can_alter_table = await self.ds.allowed(
+            can_alter_table = await self.ds.allowed_check(
                 action="alter-table",
                 resource=TableResource(database=database_name, table=table_name),
                 actor=request.actor,
             )
-        if not (can_create_table or can_alter_table):
+        if can_alter_table:
+            can_alter_table.used()
+        elif not await self.ds.allowed(
+            action="create-table",
+            resource=DatabaseResource(database=database_name),
+            actor=request.actor,
+        ):
             return Response.error(["Permission denied: need create-table"], 403)
 
         hidden_tables = await db.execute_fn(

@@ -50,9 +50,14 @@ async def can_create_extracted_table(datasette, actor, database):
     # Until the user chooses a name, check insert-row at database scope,
     # just as the Create table dialog does.
     resource = DatabaseResource(database=database)
-    return await datasette.allowed(
-        action="create-table", resource=resource, actor=actor
-    ) and await datasette.allowed(action="insert-row", resource=resource, actor=actor)
+    return bool(
+        await datasette.allowed_check(
+            action="create-table", resource=resource, actor=actor
+        )
+        and await datasette.allowed_check(
+            action="insert-row", resource=resource, actor=actor
+        )
+    )
 
 
 class ExtractRequest(BaseModel):

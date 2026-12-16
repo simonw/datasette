@@ -191,6 +191,12 @@ class IndexView(BaseView):
             "next_url": page_url(page + 1) if page < page_count else None,
         }
 
+    async def _is_private(self, request):
+        # get() already enforced view-instance for this actor.
+        return request.actor is not None and not await self.ds.allowed_check(
+            action="view-instance", actor=None
+        )
+
     async def render_json(self, request):
         context = await self.catalog_context(request, json_urls=True)
         catalog = context["catalog"]
@@ -218,9 +224,7 @@ class IndexView(BaseView):
                 "previous_url": context["previous_url"],
                 "next_url": context["next_url"],
                 "metadata": await self.ds.get_instance_metadata(),
-                "private": not await self.ds.allowed(
-                    action="view-instance", actor=None
-                ),
+                "private": await self._is_private(request),
             },
             default=CustomJSONEncoder().default,
         )
@@ -253,7 +257,7 @@ class IndexView(BaseView):
             context=IndexContext(
                 **context,
                 metadata=await self.ds.get_instance_metadata(),
-                private=not await self.ds.allowed(action="view-instance", actor=None),
+                private=await self._is_private(request),
                 top_homepage=make_slot_function("top_homepage", self.ds, request),
                 homepage_actions=homepage_actions,
                 noindex=alternative_homepage,

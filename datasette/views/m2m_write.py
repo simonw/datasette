@@ -32,6 +32,7 @@ from datasette.m2m import (
     parse_m2m_name,
     resolve_m2m_relation,
 )
+from datasette.permissions import PermissionDecision
 from datasette.resources import TableResource
 from datasette.utils import (
     WriteJsonValueError,
@@ -319,6 +320,8 @@ class M2MWritePlan:
     # The relationship, as the table's pages show it
     displayed: DisplayedM2M
     relation: M2MRelation
+    # Only mark these checks used when the whole request is ready to write.
+    write_checks: list[PermissionDecision] = field(default_factory=list, repr=False)
     # Values of the other table's key to unlink
     remove: list = field(default_factory=list)
     # _LinkItem for each link whose extra columns change
@@ -356,26 +359,29 @@ class M2MWritePlan:
             raise M2MWriteError("Database is immutable", 403)
         add, remove, update = _check_lists(data)
         plan.remove = remove
-        if add and not displayed.can_add:
-            raise M2MWriteError(
-                f"Permission denied: need insert-row on {relation.junction}", 403
-            )
-        if remove and not displayed.can_remove:
-            raise M2MWriteError(
-                f"Permission denied: need delete-row on {relation.junction}", 403
-            )
-        if update and not displayed.can_update:
-            raise M2MWriteError(
-                f"Permission denied: need update-row on {relation.junction}", 403
-            )
+        for changes, action in (
+            (add, "insert-row"),
+            (remove, "delete-row"),
+            (update, "update-row"),
+        ):
+            if not changes:
+                continue
+            check = displayed.junction_checks.get(action)
+            if not check:
+                raise M2MWriteError(
+                    f"Permission denied: need {action} on {relation.junction}", 403
+                )
+            plan.write_checks.append(check)
         wants_create = any(
             isinstance(item, dict) and item.get("create") is not None for item in add
         )
-        if wants_create and displayed.create_label_column and not displayed.can_create:
-            raise M2MWriteError(
-                f"Permission denied: need insert-row on {relation.other_table}",
-                403,
-            )
+        if wants_create and displayed.create_label_column:
+            if not displayed.create_check:
+                raise M2MWriteError(
+                    f"Permission denied: need insert-row on {relation.other_table}",
+                    403,
+                )
+            plan.write_checks.append(displayed.create_check)
 
         extra_columns = {c.name: c for c in displayed.extra_columns}
 
@@ -556,6 +562,8 @@ class M2MWritePlan:
                 f"Row has no value in {relation.table_column} to link from"
             )
         self.resolve_add_values(conn)
+        for check in self.write_checks:
+            check.used()
         junction_sql = escape_sqlite(relation.junction)
         near_sql = escape_sqlite(relation.near_column)
         far_sql = escape_sqlite(relation.far_column)

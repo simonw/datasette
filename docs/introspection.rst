@@ -11,6 +11,19 @@ JSON responses that return an object include an ``"ok": true`` key, consistent w
 
 The introspection endpoints documented on this page are covered by the :ref:`JSON API stability promise <json_api_stability>`, with the exception of the debug endpoints ``/-/threads``, ``/-/tasks`` and ``/-/actions``, whose shapes may change in future releases.
 
+.. _HealthView_health:
+
+/-/health
+---------
+
+Returns HTTP 200 with ``{"ok": true}``. This endpoint does not require authentication, including when Datasette is running in ``--default-deny`` mode, making it suitable for load balancer and container health checks. `Health example <https://latest.datasette.io/-/health>`_:
+
+.. code-block:: json
+
+    {
+        "ok": true
+    }
+
 .. _JsonDataView_versions:
 
 /-/versions

@@ -139,6 +139,7 @@ from .views.special import (
     AutocompleteDebugView,
     CreateTokenView,
     DatabaseSchemaView,
+    HealthView,
     InstanceSchemaView,
     JsonDataView,
     JumpView,
@@ -3196,6 +3197,10 @@ ORDER BY allowed.parent, allowed.child
                 self, "actor.json", self._actor, needs_request=True, permission=None
             ),
             r"/-/actor(\.(?P<format>json))?$",
+        )
+        add_route(
+            HealthView.as_view(self),
+            r"/-/health(\.(?P<format>json))?$",
         )
         add_route(
             JsonDataView.as_view(

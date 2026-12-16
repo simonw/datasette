@@ -406,6 +406,14 @@ async def test_csv_trace(ds_client_with_trace):
     assert "select id, content from simple_primary_key" in soup.find("pre").text
 
 
+async def test_csv_trace_false_value(ds_client_with_trace):
+    response = await ds_client_with_trace.get(
+        "/fixtures/simple_primary_key.csv?_trace=0"
+    )
+    assert response.headers["content-type"] == "text/plain; charset=utf-8"
+    assert response.text == EXPECTED_TABLE_CSV
+
+
 async def test_table_csv_stream_does_not_calculate_facets(ds_client_with_trace):
     response = await ds_client_with_trace.get(
         "/fixtures/simple_primary_key.csv?_trace=1"

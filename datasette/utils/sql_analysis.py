@@ -320,6 +320,9 @@ def analyze_sql_tables(
     can be discovered by analyzing a query against the temporary view.
     """
     operations: dict[OperationKey, set[str]] = {}
+    # Keep the individual callbacks too: grouping by column below would
+    # collapse a requested ROWID read and SQLite's own ROWID lookup.
+    schema_reads = []
 
     def database_for_schema(sqlite_schema):
         if schema_to_database and sqlite_schema in schema_to_database:
@@ -358,6 +361,8 @@ def analyze_sql_tables(
         operation = _ACTION_TO_OPERATION.get(action)
         if operation is not None and arg1 is not None:
             target_type = "schema" if arg1 in _SQLITE_SCHEMA_TABLES else "table"
+            if target_type == "schema" and operation == "read":
+                schema_reads.append((sqlite_schema, arg2, source))
             column = (
                 arg2 if operation in ("read", "update") and arg2 is not None else None
             )
@@ -607,6 +612,15 @@ def analyze_sql_tables(
         and key.operation in {"create", "alter", "drop"}
         for key in operations
     )
+    # SQLite looks up the catalog row it just inserted once per created
+    # table (including sqlite_sequence for the first AUTOINCREMENT table).
+    # CREATE TABLE AS SELECT can also have user-requested catalog reads.
+    # Only exempt the exact bookkeeping reads we expect from SQLite.
+    create_table_reads = [
+        (key.sqlite_schema, "ROWID", None)
+        for key in operations
+        if key.operation == "create" and key.target_type == "table"
+    ]
     dropped_tables_and_views = {
         (key.database, key.table)
         for key in operations
@@ -629,7 +643,11 @@ def analyze_sql_tables(
     )
 
     def operation_is_internal(key: OperationKey) -> bool:
-        if key.internal or (has_schema_operation and key.target_type == "schema"):
+        if key.internal:
+            return True
+        if has_schema_operation and key.target_type == "schema":
+            if key.operation == "read" and create_table_reads:
+                return schema_reads == create_table_reads
             return True
         if key.source is not None and key.source in fts_maintenance_triggers:
             return True

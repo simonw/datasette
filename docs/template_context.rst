@@ -598,6 +598,10 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 
     Human readable description of the sort order, for example ``sorted by name descending``, or an empty string if no sort order was specified.
 
+.. template-var:: table.sortable_columns list
+
+    Names of columns that can be used to sort this table, including hidden columns.
+
 .. template-var:: table.sorted_facet_results list
 
     Facet result dictionaries sorted for display. Each item has the same shape as an entry from ``facet_results['results']``.

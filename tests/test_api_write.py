@@ -4947,6 +4947,7 @@ async def test_api_explorer_allowed_actions_for_restricted_token(ds_explorer):
     token = await ds_explorer.create_token(
         "root",
         restrictions=TokenRestrictions().allow_resource("data", "docs", "insert-row"),
+        handler="signed",
     )
     headers = {"Authorization": f"Bearer {token}"}
     assert (await ds_explorer.client.get("/-/api", headers=headers)).status_code == 403

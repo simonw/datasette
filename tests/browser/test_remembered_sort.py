@@ -82,13 +82,14 @@ def test_links_and_filter_only_submissions_leave_saved_sort_alone(
     page.locator('th[data-column="score"] .column-menu-trigger').click()
     page.get_by_role("menuitem", name="Sort descending").click()
     expect(page).to_have_url(table_url + "?_sort_desc=score")
-    expect(page.locator(".sort-source")).to_have_text("personalized")
+    notice = page.locator(".filter-actions-row .sort-notice")
+    expect(notice).to_be_visible()
     for query in ("?_sort=", "?_sort_desc=title", "?_sort=title"):
         page.goto(table_url + query)
         expect(page).to_have_url(table_url + query)
+        expect(notice).not_to_be_visible()
 
     # Apply a filter to the last link, leaving its sort controls untouched
-    expect(page.locator(".sort-source")).to_have_text("from link")
     page.locator('select[name="_filter_column"]').select_option("id")
     page.locator('select[name="_filter_op"]').select_option("notnull__1")
     page.locator(".filters input[type=submit]").click()
@@ -98,6 +99,26 @@ def test_links_and_filter_only_submissions_leave_saved_sort_alone(
     }
     page.goto(table_url)
     expect(page).to_have_url(table_url + "?_sort_desc=score")
+    expect(notice).not_to_be_visible()
+
+
+@pytest.mark.playwright
+def test_sort_notice_after_each_heading_click(page, datasette_server):
+    from playwright.sync_api import expect
+
+    table_url = datasette_server + "data/projects"
+    page.clock.install()
+    page.goto(table_url)
+    notice = page.locator(".filter-actions-row .sort-notice")
+    expect(notice).not_to_be_visible()
+    for query in ("?_sort=score", "?_sort_desc=score"):
+        page.locator('th[data-column="score"] a').click()
+        expect(page).to_have_url(table_url + query)
+        expect(notice).to_be_visible()
+        expect(notice).to_have_text("Sort order saved in this browser")
+        expect(notice.get_by_role("button")).to_have_count(0)
+        page.clock.fast_forward(6000)
+        expect(notice).not_to_be_visible()
 
 
 @pytest.mark.playwright
@@ -110,10 +131,13 @@ def test_change_and_reset_sort_in_filter_form(page, datasette_server):
     submit = page.locator(".filters input[type=submit]")
     sort.select_option("title")
     submit.click()
+    expect(page.locator(".filter-actions-row .sort-notice")).to_be_visible()
     page.goto(table_url)
     expect(page).to_have_url(table_url + "?_sort=title")
     page.locator("input[name=_sort_by_desc]").check()
     submit.click()
+    expect(page).to_have_url(table_url + "?_sort_desc=title")
+    expect(page.locator(".filter-actions-row .sort-notice")).to_be_visible()
     page.goto(table_url)
     expect(page).to_have_url(table_url + "?_sort_desc=title")
     sort.select_option(label="Default order")
@@ -135,7 +159,7 @@ def test_applying_a_filter_does_not_save_the_default_sort(page, datasette_server
     page.locator('select[name="_filter_op"]').select_option("notnull__1")
     page.locator(".filters input[type=submit]").click()
     expect(page.locator(".table-summary")).to_contain_text("sorted by id")
-    expect(page.locator(".sort-source")).to_be_hidden()
+    expect(page.locator(".sort-notice")).not_to_be_visible()
     page.goto(table_url)
     expect(page).to_have_url(table_url)
 

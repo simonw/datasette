@@ -43,15 +43,20 @@ function sortOrderKey() {
   return "datasette:sort:" + location.pathname;
 }
 
+function sortNoticeKey() {
+  return "datasette:sort-notice:" + location.pathname;
+}
+
 function saveSortOrder(column, descending) {
   try {
     if (column) {
-      localStorage.setItem(
-        sortOrderKey(),
-        JSON.stringify({ column, descending }),
-      );
+      var saved = JSON.stringify({ column, descending });
+      localStorage.setItem(sortOrderKey(), saved);
+      // Only the tab that made the choice should announce it after navigation.
+      sessionStorage.setItem(sortNoticeKey(), saved);
     } else {
       localStorage.removeItem(sortOrderKey());
+      sessionStorage.removeItem(sortNoticeKey());
     }
   } catch (err) {
     // Sorting still works without storage.
@@ -77,29 +82,6 @@ function initSortControls(form) {
   sort.addEventListener("change", function () {
     if (!sort.value) desc.checked = false;
   });
-
-  var source = form.querySelector(".sort-source");
-  var params = getParams();
-  var saved;
-  try {
-    saved = JSON.parse(localStorage.getItem(sortOrderKey()));
-  } catch (err) {
-    // No saved sort order
-  }
-  // Only show "from link" when a link overrides a saved preference.
-  // The filter form also submits the table's default sort.
-  if (source && saved && (params.get("_sort") || params.get("_sort_desc"))) {
-    var personalized =
-      saved.column === initial && saved.descending === descending;
-    source.textContent = personalized ? "personalized" : "from link";
-    source.title = personalized
-      ? "Saved in this browser for this table. Apply Default order to reset."
-      : "Sort order from the link you followed";
-    source.hidden = false;
-    form.addEventListener("change", function () {
-      source.hidden = changed();
-    });
-  }
 
   // Only save after any pending filter lookups have succeeded.
   return function () {
@@ -1650,6 +1632,34 @@ function announceAfterLoad() {
   if (pending) announceColumnsSaved(null);
 }
 
+function announceSortAfterLoad() {
+  var controls = document.querySelector(".filters .filter-actions-row");
+  if (!controls) return;
+  try {
+    var pending = sessionStorage.getItem(sortNoticeKey());
+    if (!pending) return;
+    sessionStorage.removeItem(sortNoticeKey());
+    if (pending !== localStorage.getItem(sortOrderKey())) return;
+    var saved = JSON.parse(pending);
+    var name = saved.descending ? "_sort_desc" : "_sort";
+    if (getParams().get(name) !== saved.column) return;
+  } catch (err) {
+    return;
+  }
+
+  var note = document.createElement("div");
+  note.className = "sort-notice";
+  note.setAttribute("role", "status");
+  controls.appendChild(note);
+  note.innerHTML = `
+    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+      <path d="m2.5 8 3.5 3.5 7.5-7.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <span>Sort order saved in this browser</span>`;
+  setTimeout(() => note.remove(), 6000);
+  window.addEventListener("pagehide", () => note.remove(), { once: true });
+}
+
 // Links and forms added to the page after a change, such as by a plugin,
 // get the new columns when they are used
 document.addEventListener(
@@ -2817,6 +2827,7 @@ document.addEventListener("datasette_init", function (evt) {
 function onTableColumnsReady() {
   updateColumnsButton();
   announceAfterLoad();
+  announceSortAfterLoad();
 }
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", onTableColumnsReady);

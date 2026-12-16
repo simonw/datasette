@@ -2323,8 +2323,7 @@ a.quiet-button:visited {
     margin-right: 0.35rem;
     color: #8a9bb0;
 }
-.columns-button-source,
-.sort-source {
+.columns-button-source {
     padding: 0 0.35rem;
     border-radius: 999px;
     background: #dbe7fb;
@@ -9366,6 +9365,17 @@ table.rows-and-columns.is-column-removing > thead > tr > th.column-drag-cell {
 }
 .columns-saved-note.is-leaving {
     opacity: 0;
+}
+.sort-notice {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    color: #4a6585;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+}
+.sort-notice svg {
+    flex-shrink: 0;
 }
 /* The button the note flew into */
 @keyframes columns-button-saved {

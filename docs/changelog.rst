@@ -4,10 +4,10 @@
 Changelog
 =========
 
-.. _unreleased:
+.. _v1_0_a49:
 
-Unreleased
-----------
+1.0a49 (2026-12-15)
+-------------------
 
 You can now extract columns into another table and see which permissions a request used. The redesigned API explorer lets you search for a table and try out its API. Support for HTTP ``Range`` requests lets browsers seek within audio and video files and resume interrupted database downloads.
 

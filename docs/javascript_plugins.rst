@@ -826,3 +826,34 @@ These are available on the ``selectors`` property of the :ref:`javascript_datase
    :language: javascript
    :start-at: const DOM_SELECTORS = {
    :end-at: };
+
+.. _javascript_plugins_table_headers:
+
+Reading table column names
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+On table pages, use the ``tableHeaders`` selector and read the ``data-column`` attribute to get a displayed column's name.
+This is the original name, including spaces and punctuation, rather than the CSS-safe class name or the visible label with its sort indicator.
+Skip headers marked with ``data-is-link-column="1"``: these are generated row links, not another database column.
+Relationship headers can have no ``data-column`` attribute.
+
+.. code-block:: javascript
+
+    document.addEventListener("datasette_init", ({ detail: { selectors } }) => {
+        const columnNames = Array.from(
+            document.querySelectorAll(selectors.tableHeaders)
+        )
+            .filter(header =>
+                header.hasAttribute("data-column") &&
+                header.dataset.isLinkColumn !== "1"
+            )
+            .map(header => header.dataset.column);
+        console.log(columnNames);
+    });
+
+The resulting array follows the order of the displayed headers.
+It is not a schema listing: columns hidden by the user are not included, and a table without a primary key can display SQLite's implicit ``rowid``.
+A custom template might not render the default table markup.
+
+If your plugin needs to render content above the table rather than inspect its headers, use :ref:`javascript_plugins_makeAboveTablePanelConfigs`.
+Custom templates that replace the table markup should preserve the corresponding class and attributes for plugins that rely on them.

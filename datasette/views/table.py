@@ -180,6 +180,11 @@ class TableContext(Context):
             "help": "The current full-text search from ``?_search=``, or an empty string"
         }
     )
+    search_columns: list = field(
+        metadata={
+            "help": "List of active column-specific full-text searches from ``?_search_<column>=``, each a dictionary with ``column``, ``value`` and ``name`` keys."
+        }
+    )
     extra_wheres_for_ui: list = field(
         metadata={
             "help": "Extra where clauses from ``?_where=`` for display in the UI. Each item has ``text`` for the SQL fragment and ``remove_url`` for a URL that removes that fragment."
@@ -431,9 +436,14 @@ async def _redirect_if_needed(datasette, request, resolved):
                 add=[
                     (key, value) for key, value in redirect_params if value is not None
                 ],
-                # The filter form also submits a blank ?_search= when unused
+                # The filter form also submits a blank ?_search= (or ?_search_<col>=) when unused
                 remove=[key for key, value in redirect_params if value is None]
-                + [("_search", "")],
+                + [("_search", "")]
+                + [
+                    (key, "")
+                    for key in request.args
+                    if key.startswith("_search_") and key != "_searchmode"
+                ],
             ),
             forward_querystring=False,
         )
@@ -2568,6 +2578,7 @@ async def table_view_traced(datasette, request):
             sortable_columns=data["sortable_columns"],
             supports_search=data["supports_search"],
             search=data.get("search") or "",
+            search_columns=data.get("search_columns") or [],
             extra_wheres_for_ui=data["extra_wheres_for_ui"],
             clear_filters_url=data["clear_filters_url"],
             page_position=data["page_position"],

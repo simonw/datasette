@@ -1177,6 +1177,10 @@ class FormHiddenArgsExtra(Extra):
 
     async def resolve(self, context):
         form_hidden_args = []
+        fts_table = context.table_metadata.get(
+            "fts_table"
+        ) or await context.db.fts_table(context.table_name)
+        hide_column_searches = bool(fts_table) and "_search" not in context.request.args
         for key in context.request.args:
             # ?_m2m. filters are rows in the filter form, see m2m_filters,
             # unless relationships are not shown: then they are kept as they
@@ -1188,6 +1192,12 @@ class FormHiddenArgsExtra(Extra):
                 continue
             # As are ?_ref. filters
             if key.startswith(REF_FILTER_PREFIX):
+                continue
+            if (
+                hide_column_searches
+                and key.startswith("_search_")
+                and key != "_searchmode"
+            ):
                 continue
             if (
                 key.startswith("_")

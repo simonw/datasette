@@ -114,6 +114,7 @@ def search_filters(request, database, table, datasette):
                 extra_context["search"] = search
             else:
                 # More complex: search against specific columns
+                search_columns = []
                 for i, (key, search_text) in enumerate(search_args.items()):
                     search_col = key.split("_search_", 1)[1]
                     if search_col not in await db.table_columns(fts_table):
@@ -134,7 +135,10 @@ def search_filters(request, database, table, datasette):
                         f'search column "{search_col}" matches "{search_text}"'
                     )
                     params[f"search_{i}"] = search_text
-                    extra_context["search"] = search_text
+                    search_columns.append(
+                        {"column": search_col, "value": search_text, "name": key}
+                    )
+                extra_context["search_columns"] = search_columns
 
         return FilterArguments(where_clauses, params, human_descriptions, extra_context)
 

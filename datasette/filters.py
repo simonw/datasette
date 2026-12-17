@@ -356,7 +356,7 @@ def _coerce_numeric_filter_value(value):
 
 # Values that SQLite would convert to a number when comparing them to a
 # column with INTEGER, REAL or NUMERIC affinity
-_numeric_literal_re = re.compile(r"[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?")
+_numeric_literal_re = re.compile(r"[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?", re.ASCII)
 
 
 def looks_numeric(value):

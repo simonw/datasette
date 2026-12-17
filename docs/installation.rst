@@ -6,6 +6,8 @@
 
 There are two main options for installing Datasette. You can install it directly on to your machine, or you can install it using Docker.
 
+After installing Datasette, follow :ref:`getting_started_your_computer` to open a database on your machine, or :ref:`getting_started_tutorial` to turn a CSV file into a searchable table.
+
 If you want to start making contributions to the Datasette project by installing a copy that lets you directly modify the code, take a look at our guide to :ref:`devenvironment`.
 
 .. contents::

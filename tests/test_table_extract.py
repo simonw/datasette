@@ -7,6 +7,7 @@ import time
 
 import pytest
 import sqlite_utils
+from bs4 import BeautifulSoup
 
 from datasette.app import Datasette
 from datasette.tokens import TokenRestrictions
@@ -1313,6 +1314,19 @@ async def test_extract_table_action_and_page_data(ds_extract):
     assert '"extractColumns"' in response.text
     assert '"/data/trees/-/extract-columns"' in response.text
     assert "edit-tools-extract.js" in response.text
+
+    html = BeautifulSoup(response.text, "html.parser")
+    loader = html.select_one("script[data-edit-tools-extract-src]")
+    css_url = loader.get("data-edit-tools-extract-css")
+    assert css_url
+    assert html.find("link", href=css_url) is None
+    styles = await ds_extract.client.get(css_url)
+    assert styles.status_code == 200
+    assert styles.headers["content-type"].startswith("text/css")
+    assert "dialog.extract-dialog" in styles.text
+    global_styles = await ds_extract.client.get(ds_extract.urls.static("app.css"))
+    assert global_styles.status_code == 200
+    assert "dialog.extract-dialog" not in global_styles.text
 
     anonymous = await ds_extract.client.get("/data/trees")
     assert 'data-table-action="extract-columns"' not in anonymous.text

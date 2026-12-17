@@ -102,13 +102,13 @@ def _facet_column(config):
     return column
 
 
-def validate_facet_columns(request, table_columns, use_rowid):
+def validate_facet_columns(request, table_columns, use_rowid, rowid_col="rowid"):
     # Facets use the full query, including columns hidden by _col and _nocol.
     # SQLite matches identifiers case-insensitively for ASCII letters only.
     lower = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
     columns = {name.translate(lower) for name in table_columns}
-    if use_rowid:
-        columns.add("rowid")
+    if use_rowid and rowid_col:
+        columns.add(rowid_col.translate(lower))
     configs = load_facet_configs(request, None)
     # Other facets, such as _facet_m2m, need not refer to a column.
     for kind in ("column", "date", "array"):

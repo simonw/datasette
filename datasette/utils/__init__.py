@@ -246,6 +246,7 @@ RUN apt-get update && \
 # Can replace with sqlite-utils when I add that dependency
 SPATIALITE_PATHS = (
     "/usr/lib/x86_64-linux-gnu/mod_spatialite.so",
+    "/usr/lib/aarch64-linux-gnu/mod_spatialite.so",
     "/usr/local/lib/mod_spatialite.dylib",
     "/usr/local/lib/mod_spatialite.so",
     "/opt/homebrew/lib/mod_spatialite.dylib",
@@ -830,9 +831,8 @@ def make_dockerfile(
     apt_get_extras = apt_get_extras_
     if spatialite:
         apt_get_extras.extend(["python3-dev", "gcc", "libsqlite3-mod-spatialite"])
-        environment_variables["SQLITE_EXTENSIONS"] = (
-            "/usr/lib/x86_64-linux-gnu/mod_spatialite.so"
-        )
+        # Resolve the extension inside the image, not on the build host.
+        environment_variables["DATASETTE_LOAD_EXTENSION"] = "spatialite"
     return """
 FROM python:3.11.0-slim-bullseye
 COPY . /app

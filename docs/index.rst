@@ -46,6 +46,7 @@ Contents
    publish
    deploying
    json_api
+   using_python
    sql_queries
    authentication
    performance

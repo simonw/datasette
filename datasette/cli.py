@@ -16,6 +16,7 @@ from click import formatting
 from click.types import CompositeParamType
 from click_default_group import DefaultGroup
 
+from .publish.common import publish_config_option
 from .app import (
     DEFAULT_SETTINGS,
     SETTING_ALIASES,
@@ -208,6 +209,7 @@ def plugins(all, requirements, plugins_dir):
 
 @cli.command()
 @click.argument("files", type=click.Path(exists=True), nargs=-1, required=True)
+@publish_config_option
 @click.option(
     "-t",
     "--tag",
@@ -266,6 +268,7 @@ def package(
     files,
     tag,
     metadata,
+    config,
     extra_options,
     branch,
     template_dir,
@@ -303,6 +306,7 @@ def package(
         secret=secret,
         extra_metadata=extra_metadata,
         port=port,
+        config=config,
     ):
         args = ["docker", "build"]
         if tag:

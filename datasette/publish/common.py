@@ -1,10 +1,19 @@
 import os
 import shutil
 import sys
+from pathlib import Path
 
 import click
 
 from ..utils import StaticMount
+
+
+publish_config_option = click.option(
+    "-c",
+    "--config",
+    type=click.Path(exists=True, dir_okay=False, resolve_path=True, path_type=Path),
+    help="Path to a Datasette JSON/YAML configuration file to include in the deployment",
+)
 
 
 def add_common_publish_arguments_and_options(subcommand):

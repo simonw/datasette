@@ -462,3 +462,30 @@ async def test_content_length_workaround(
     assert "transfer-encoding" not in response.headers
     assert ("content-length" in response.headers) is expect_content_length
     assert datasette.plugin_config("datasette-other-plugin") == {"foo": "bar"}
+
+
+@mock.patch("shutil.which", return_value=True)
+@mock.patch("datasette.publish.cloudrun.check_output", return_value="project")
+@mock.patch("datasette.publish.cloudrun.check_call")
+def test_publish_with_config(mock_call, mock_output, mock_which, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.chdir(tmp_path)
+    Path("test.db").touch()
+    config = b"settings:\n  max_returned_rows: 42\n"
+    Path("deployment.yaml").write_bytes(config)
+
+    def capture(command, **kwargs):
+        if command.startswith("gcloud builds submit"):
+            assert Path("config.yaml").read_bytes() == config
+            assert not Path("config.json").exists()
+            assert "--config config.yaml" in Path("Dockerfile").read_text()
+
+    mock_call.side_effect = capture
+    result = CliRunner().invoke(
+        cli.cli,
+        ["publish", "cloudrun", "test.db", "--service", "test", "--config", "deployment.yaml"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+    assert any(call.args[0].startswith("gcloud builds submit") for call in mock_call.call_args_list)

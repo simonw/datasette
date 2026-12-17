@@ -173,6 +173,7 @@ const datasetteManager = {
       return;
     }
 
+    let disclosure = aboveTablePanel.querySelector(".plugin-panels-disclosure");
     let contents = aboveTablePanel.querySelector(".tab-contents");
     let controls = aboveTablePanel.querySelector(".tab-controls");
 
@@ -195,7 +196,13 @@ const datasetteManager = {
     };
 
     // First render: create wrappers. Otherwise, reuse previous.
-    if (!contents || !controls) {
+    if (!disclosure) {
+      disclosure = document.createElement("details");
+      disclosure.classList.add("plugin-panels-disclosure");
+      disclosure.open = true;
+      const summary = document.createElement("summary");
+      summary.textContent = "Plugin panels";
+      disclosure.appendChild(summary);
       controls = document.createElement("div");
       controls.classList.add("tab-controls");
       controls.setAttribute("role", "tablist");
@@ -230,8 +237,8 @@ const datasetteManager = {
       contents = document.createElement("div");
       contents.classList.add("tab-contents");
 
-      aboveTablePanel.appendChild(controls);
-      aboveTablePanel.appendChild(contents);
+      disclosure.append(controls, contents);
+      aboveTablePanel.appendChild(disclosure);
     }
 
     datasetteManager.plugins.forEach((plugin, pluginName) => {
@@ -287,6 +294,7 @@ const datasetteManager = {
     // Let the first panel be selected by default, keeping any existing
     // selection when more panels are registered later
     const tabs = getTabs();
+    disclosure.hidden = !tabs.length;
     if (
       tabs.length &&
       !tabs.some((tab) => tab.getAttribute("aria-selected") === "true")

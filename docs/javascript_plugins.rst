@@ -190,6 +190,8 @@ The panels are displayed as a set of tabs, one for each panel, with the first pa
 
 The tabs follow the `WAI-ARIA tabs pattern <https://www.w3.org/WAI/ARIA/apg/patterns/tabs/>`__. The tab for the panel that is currently displayed has ``aria-selected="true"`` and is styled as selected, and each panel is a ``role="tabpanel"`` element labelled by its tab. Keyboard users can move between the tabs with the left and right arrow keys and the ``Home`` and ``End`` keys, then press ``Tab`` to move into the selected panel.
 
+The **Plugin panels** disclosure is open by default. Closing it hides all panel tabs and content so the table has more room. Reopening it restores the selected panel without running its render function again.
+
 The ``node`` passed to ``render()`` is that ``role="tabpanel"`` element. Plugins should not change its ``role``, ``id``, ``tabindex``, ``hidden`` or ``aria-labelledby`` attributes.
 
 .. _javascript_plugins_makeColumnActions:

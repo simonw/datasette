@@ -20,6 +20,7 @@ from datasette.utils import (
 from .common import (
     add_common_publish_arguments_and_options,
     fail_if_publish_binary_not_installed,
+    publish_config_option,
 )
 
 
@@ -27,6 +28,7 @@ from .common import (
 def publish_subcommand(publish):
     @publish.command()
     @add_common_publish_arguments_and_options
+    @publish_config_option
     @click.option(
         "-n",
         "--name",
@@ -45,6 +47,7 @@ def publish_subcommand(publish):
     def heroku(
         files,
         metadata,
+        config,
         extra_options,
         branch,
         template_dir,
@@ -119,6 +122,7 @@ def publish_subcommand(publish):
             version_note,
             secret,
             extra_metadata,
+            config=config,
         ):
             if generate_dir:
                 # Recursively copy files from current working directory to it
@@ -177,6 +181,7 @@ def temporary_heroku_directory(
     version_note,
     secret,
     extra_metadata=None,
+    config=None,
 ):
     extra_metadata = extra_metadata or {}
     tmp = tempfile.TemporaryDirectory()
@@ -227,6 +232,10 @@ def temporary_heroku_directory(
             extras.extend(["--version-note", version_note])
         if metadata_content:
             extras.extend(["--metadata", "metadata.json"])
+        if config is not None:
+            config_file = f"config{config.suffix.lower()}"
+            shutil.copyfile(config, config_file)
+            extras.extend(["--config", config_file])
         if extra_options:
             extras.extend(extra_options.split())
         for mount_point, path in static:

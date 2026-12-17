@@ -184,3 +184,20 @@ def test_publish_heroku_generate_dir(
     ):
         with open(path / name) as fp:
             assert fp.read().strip() == expected
+
+
+@mock.patch("shutil.which", return_value=True)
+@mock.patch("datasette.publish.heroku.check_output", return_value=b"heroku-builds")
+def test_publish_with_config(mock_output, mock_which, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    pathlib.Path("test.db").touch()
+    config = b'{"settings": {"max_returned_rows": 42}}'
+    pathlib.Path("deployment.json").write_bytes(config)
+    result = CliRunner().invoke(
+        cli.cli,
+        ["publish", "heroku", "test.db", "--config", "deployment.json", "--generate-dir", str(tmp_path / "generated")],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output
+    assert pathlib.Path("generated/config.json").read_bytes() == config
+    assert "--config config.json" in pathlib.Path("generated/Procfile").read_text()

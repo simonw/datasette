@@ -11,6 +11,7 @@ from ..utils import temporary_docker_directory
 from .common import (
     add_common_publish_arguments_and_options,
     fail_if_publish_binary_not_installed,
+    publish_config_option,
 )
 
 PLUGIN_NAME = "datasette-publish-cloudrun"
@@ -67,6 +68,7 @@ def asgi_wrapper(datasette):
 def publish_subcommand(publish):
     @publish.command()
     @add_common_publish_arguments_and_options
+    @publish_config_option
     @click.option(
         "-n",
         "--name",
@@ -137,6 +139,7 @@ def publish_subcommand(publish):
     def cloudrun(
         files,
         metadata,
+        config,
         extra_options,
         branch,
         template_dir,
@@ -232,7 +235,7 @@ def publish_subcommand(publish):
         # Turn on the Content-Length workaround, unless a config file is
         # already being passed to datasette serve
         config_content = None
-        if not {"-c", "--config"} & set(extra_options.split()):
+        if config is None and not {"-c", "--config"} & set(extra_options.split()):
             config_content = {
                 "plugins": {PLUGIN_NAME: {"content_length_workaround": True}}
             }
@@ -266,6 +269,7 @@ def publish_subcommand(publish):
             extra_metadata,
             environment_variables,
             apt_get_extras=apt_get_extras,
+            config=config,
         ):
             if config_content:
                 with open("config.json", "w") as fp:

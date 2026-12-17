@@ -77,7 +77,7 @@ If you deploy Datasette to Cloud Run in some other way you can enable the same w
         }
     }
 
-``datasette publish cloudrun`` does not add this file if you use ``--extra-options`` to pass your own ``--config`` option.
+``datasette publish cloudrun`` does not add this file when you supply ``--config``, including via ``--extra-options``.
 
 .. _publish_heroku:
 
@@ -218,3 +218,17 @@ You can customize the port that is exposed by the container using the ``--port``
 A full list of options can be seen by running ``datasette package --help``:
 
 See :ref:`cli_help_package___help` for the full list of options for this command.
+
+
+Deploying with a configuration file
+-----------------------------------
+
+Pass ``--config datasette.yaml`` to ``datasette publish cloudrun``,
+``datasette publish heroku``, or ``datasette package`` to include a
+JSON or YAML configuration file in the deployment. You can also pass
+``--metadata metadata.yaml`` in the same command. For example:
+
+.. code-block:: console
+
+    datasette publish cloudrun data.db --service my-service \
+        --config datasette.yaml --metadata metadata.yaml

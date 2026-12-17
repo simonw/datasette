@@ -296,6 +296,8 @@ async def test_in_filter_json_array_status(ds_client, qs, expected_status):
         ("row_count=4.0", ["MI"]),
         # A value that is not a number matches nothing
         ("row_count=four", []),
+        ("row_count=1\uff12", []),
+        ("avg_on_earth__in=\uff11", []),
         # These already worked, because the value is converted in Python
         ("row_count__gt=3", ["CA", "MI"]),
         ("row_count__lte=4", ["MC", "MI"]),

@@ -191,6 +191,24 @@ def _format_undo_entry_dict(
     }
 
 
+def _active_undo_filter(*, has_action=True):
+    """The stack contains only operations whose backups still exist.
+
+    Read-only lookups may run before the expiry sweep or audit log migration.
+    Check for conflicts and permissions only after identifying the top entry.
+    """
+    action_filter = "AND action IN ('update', 'delete')" if has_action else ""
+    return f"""
+        undone_at IS NULL
+        AND (expires_at IS NULL OR expires_at > :now)
+        AND undo_table IN (
+            SELECT name FROM main.sqlite_master
+            WHERE type = 'table' AND name GLOB '{UNDO_TABLE_PREFIX}*'
+        )
+        {action_filter}
+    """
+
+
 async def latest_undoable_for_table(
     datasette,
     db,
@@ -200,9 +218,7 @@ async def latest_undoable_for_table(
     *,
     permissions=None,
 ) -> dict | None:
-    """Pure read-only lookup of the top-of-stack undoable bulk operation for
-    ``table_name``. Returns None if there is no audit log, the latest
-    non-undone bulk operation has expired, or the actor lacks permission."""
+    """Look up the latest retained bulk operation if the actor may undo it."""
     if not db.is_mutable or is_internal_bulk_update_table(table_name):
         return None
     if not await db.table_exists(AUDIT_LOG_TABLE):
@@ -212,7 +228,6 @@ async def latest_undoable_for_table(
     log_cols = set(await db.table_columns(AUDIT_LOG_TABLE))
     has_action = "action" in log_cols
     action_select = "action" if has_action else "'update' AS action"
-    action_filter = "AND action IN ('update', 'delete')" if has_action else ""
 
     log_sql = escape_sqlite(AUDIT_LOG_TABLE)
     res = await db.execute(
@@ -221,27 +236,14 @@ async def latest_undoable_for_table(
                scope_description, columns_json, row_count, sql, undo_table
         FROM {log_sql}
         WHERE table_name = :table_name
-          {action_filter}
-          AND undone_at IS NULL
+          AND {_active_undo_filter(has_action=has_action)}
         ORDER BY id DESC
         LIMIT 1
         """,
-        {"table_name": table_name},
+        {"table_name": table_name, "now": now_iso},
     )
     row = res.first()
     if row is None:
-        return None
-
-    undo_table = row["undo_table"]
-    expires_at = row["expires_at"]
-    if (
-        not undo_table
-        or not str(undo_table).startswith(UNDO_TABLE_PREFIX)
-        or (expires_at is not None and expires_at <= now_iso)
-    ):
-        return None
-
-    if not await db.table_exists(undo_table):
         return None
 
     action = row["action"] or "update"
@@ -2535,27 +2537,6 @@ class TableBulkUpdateUndoView(BaseView):
                     bool(swept),
                 )
 
-            # Enforce strict per-table LIFO undo order so an older backup
-            # cannot clobber a newer bulk update or delete.
-            top_row = conn.execute(
-                f"""
-                SELECT id FROM {log_sql}
-                WHERE table_name = :table_name
-                  AND action IN ('update', 'delete')
-                  AND undone_at IS NULL
-                ORDER BY id DESC
-                LIMIT 1
-                """,
-                {"table_name": table_name},
-            ).fetchone()
-            if top_row is not None and int(top_row[0]) != int(log_id):
-                return (
-                    "error",
-                    409,
-                    f"Undo newer bulk operation #{int(top_row[0])} first before undoing #{int(log_id)}",
-                    bool(swept),
-                )
-
             if not undo_table or not str(undo_table).startswith(UNDO_TABLE_PREFIX):
                 return (
                     "error",
@@ -2578,6 +2559,25 @@ class TableBulkUpdateUndoView(BaseView):
                     410,
                     "Undo backup table has expired and is no longer available",
                     True,
+                )
+
+            # Check availability first so a request for an expired backup
+            # returns 410 even when another backup remains on the stack.
+            top_row = conn.execute(
+                f"""
+                SELECT id FROM {log_sql}
+                WHERE table_name = :table_name AND {_active_undo_filter()}
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                {"table_name": table_name, "now": now_iso},
+            ).fetchone()
+            if top_row is not None and int(top_row[0]) != int(log_id):
+                return (
+                    "error",
+                    409,
+                    f"Undo newer bulk operation #{int(top_row[0])} first before undoing #{int(log_id)}",
+                    bool(swept),
                 )
 
             target_cols = json.loads(columns_json)
@@ -2822,10 +2822,9 @@ class TableBulkUpdateUndoPreviewView(BaseView):
         action = entry["action"]
         sample_limit = 15
         time_limit_ms = db.ds.capped_time_limit_ms(PREVIEW_TIME_LIMIT_MS)
+        log_cols = await db.table_columns(AUDIT_LOG_TABLE)
         after_field = (
-            "after_columns_json"
-            if "after_columns_json" in await db.table_columns(AUDIT_LOG_TABLE)
-            else "NULL"
+            "after_columns_json" if "after_columns_json" in log_cols else "NULL"
         )
 
         def read_preview(conn):
@@ -2875,29 +2874,17 @@ class TableBulkUpdateUndoPreviewView(BaseView):
                 ["Cannot preview undo because the backup or table changed."], 409
             )
 
-        # Count how many unexpired non-undone operations sit on the stack
-        stack_rows = (
+        stack_depth = (
             await db.execute(
                 f"""
-                SELECT id, undo_table, expires_at
+                SELECT count(*)
                 FROM {log_sql}
                 WHERE table_name = :table_name
-                  AND action IN ('update', 'delete')
-                  AND undone_at IS NULL
-                ORDER BY id DESC
-                LIMIT 20
+                  AND {_active_undo_filter(has_action="action" in log_cols)}
                 """,
-                {"table_name": table_name},
+                {"table_name": table_name, "now": now_iso},
             )
-        ).rows
-        stack_depth = 0
-        for sr in stack_rows:
-            if sr["undo_table"] and (
-                sr["expires_at"] is None or sr["expires_at"] > now_iso
-            ):
-                stack_depth += 1
-            else:
-                break
+        ).single_value()
 
         preview_rows = []
         preview_truncated = len(raw_rows) > sample_limit
@@ -2997,48 +2984,27 @@ class TableBulkUpdateHistoryView(BaseView):
             f"""
             SELECT id, action, created_at, expires_at, actor_id, scope_mode,
                    scope_description, columns_json, row_count, sql,
-                   undo_table, undone_at, undone_by
+                   CASE WHEN {_active_undo_filter()} THEN undo_table END AS undo_table,
+                   undone_at, undone_by
             FROM {log_sql}
             WHERE table_name = :table_name
             ORDER BY id DESC
             LIMIT :limit
             """,
-            {"table_name": table_name, "limit": limit},
+            {"table_name": table_name, "limit": limit, "now": now_iso},
         )
 
-        # Identify top-of-stack non-undone update/delete entry for LIFO enforcement
-        top_row = (
-            await db.execute(
-                f"""
-                SELECT id FROM {log_sql}
-                WHERE table_name = :table_name
-                  AND action IN ('update', 'delete')
-                  AND undone_at IS NULL
-                ORDER BY id DESC
-                LIMIT 1
-                """,
-                {"table_name": table_name},
-            )
-        ).first()
-        top_id = int(top_row["id"]) if top_row is not None else None
-
         entries = []
+        top_id = None
         for row in res.rows:
             row_id = int(row["id"])
             action = row["action"] or "update"
             undo_table = row["undo_table"]
-            is_mutation = action in {"update", "delete"}
-            is_top = is_mutation and row_id == top_id
-            blocked_by_id = (
-                top_id
-                if (
-                    is_mutation
-                    and undo_table
-                    and top_id is not None
-                    and row_id != top_id
-                )
-                else None
-            )
+            # History is newest first. Only the first retained backup is on top.
+            if undo_table and top_id is None:
+                top_id = row_id
+            is_top = row_id == top_id
+            blocked_by_id = top_id if undo_table and not is_top else None
             entries.append(
                 {
                     "id": row_id,

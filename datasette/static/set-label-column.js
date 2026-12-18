@@ -469,9 +469,33 @@
     updatePreview();
   }
 
-  function open() {
+  // Leave the link ahead of plugin styles, but fetch it only on the first open.
+  var stylesReady = null;
+  function loadStyles() {
+    var template = document.getElementById("set-label-column-styles");
+    if (template && !stylesReady) {
+      stylesReady = new Promise(function (resolve) {
+        var link = template.content.firstElementChild.cloneNode(true);
+        link.onload = resolve;
+        link.onerror = function () {
+          // The shared modal styles keep the dialog usable. Retry next time.
+          link.remove();
+          stylesReady = null;
+          resolve();
+        };
+        template.after(link);
+      });
+    }
+    return stylesReady;
+  }
+
+  async function open() {
     var info = data();
     if (!info || !window.HTMLDialogElement) {
+      return;
+    }
+    await loadStyles();
+    if (state && state.dialog.open) {
       return;
     }
     ensureDialog();

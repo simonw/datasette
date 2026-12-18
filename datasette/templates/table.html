@@ -2,6 +2,13 @@
 
 {% block title %}{{ database }}: {{ table }}: {% if count_truncated %}{{ "{:,}".format(count - 1) }}+ rows{% elif count or count == 0 %}{{ "{:,}".format(count) }} row{% if count == 1 %}{% else %}s{% endif %}{% endif %}{% if human_description_en %} {{ human_description_en }}{% endif %}{% endblock %}
 
+{% block component_stylesheets %}
+{{ super() }}
+{% if set_label_column_ui %}
+<template id="set-label-column-styles"><link rel="stylesheet" href="{{ static('set-label-column.css') }}"></template>
+{% endif %}
+{% endblock %}
+
 {% block extra_head %}
 {{- super() -}}
 {%- if display_columns %}

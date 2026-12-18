@@ -1407,8 +1407,25 @@ class _UpdateStage:
         return count, [t for t in trackers.values() if t["count"]]
 
 
+def _undo_order_column(backup_pk_cols, target_cols):
+    # The original columns may shadow every alias for SQLite's hidden rowid.
+    taken = {name.lower() for name in backup_pk_cols + target_cols}
+    name = "__undo_order"
+    while name in taken:
+        name += "_"
+    return name
+
+
 def _apply_updates(
-    conn, table_sql, pk_cols, target_cols, source_sql, source_keys, source_values
+    conn,
+    table_sql,
+    pk_cols,
+    target_cols,
+    source_sql,
+    source_keys,
+    source_values,
+    *,
+    undo=False,
 ):
     """Only pass integer rowids through Python. Binding text keys or values
     would replace invalid UTF-8, potentially matching a different row."""
@@ -1416,34 +1433,10 @@ def _apply_updates(
     def columns(names):
         return ", ".join(escape_sqlite(name) for name in names)
 
-    # The staging table has generated names. Undo tables use the original
-    # names and can shadow any of SQLite's aliases for the hidden rowid.
-    taken = {name.lower() for name in source_keys + source_values}
-    rowid = next(
-        (alias for alias in ("rowid", "_rowid_", "oid") if alias not in taken), None
-    )
-    if rowid is None:
-        aliases = [f"c{i}" for i in range(len(source_keys + source_values))]
-        projection = ", ".join(
-            f"+{escape_sqlite(col)} AS {alias}"
-            for col, alias in zip(source_keys + source_values, aliases)
-        )
-        stage = f"temp.bulk_{secrets.token_hex(12)}"
-        conn.execute(
-            f"CREATE TEMP TABLE {stage} AS SELECT {projection} FROM {source_sql}"
-        )
-        sql, count = _apply_updates(
-            conn,
-            table_sql,
-            pk_cols,
-            target_cols,
-            stage,
-            aliases[: len(source_keys)],
-            aliases[len(source_keys) :],
-        )
-        conn.execute(f"DROP TABLE {stage}")
-        return sql, count
-
+    # Retrace successful writes backwards so each step frees any UNIQUE
+    # values needed by an earlier step, e.g. when shifting a list of ranks.
+    rowid = _undo_order_column(source_keys, source_values) if undo else "rowid"
+    direction = "DESC" if undo else "ASC"
     sql = (
         f"UPDATE OR ABORT {table_sql} SET ({columns(target_cols)}) = "
         f"(SELECT {columns(source_values)} FROM {source_sql} WHERE {rowid} = ?1) "
@@ -1451,7 +1444,8 @@ def _apply_updates(
         f"(SELECT {columns(source_keys)} FROM {source_sql} WHERE {rowid} = ?1)"
     )
     count = conn.executemany(
-        sql, conn.execute(f"SELECT {rowid} FROM {source_sql}")
+        sql,
+        conn.execute(f"SELECT {rowid} FROM {source_sql} ORDER BY {rowid} {direction}"),
     ).rowcount
     return sql, count
 
@@ -1567,13 +1561,11 @@ class TableBulkUpdateView(BaseView):
 
         plan = _UpdateStage(pk_cols, compiled_ops)
         stage = plan.name
-        backup_select_sql = ", ".join(
-            f"+{alias} AS {escape_sqlite(name)}"
-            for alias, name in zip(
-                plan.keys + plan.old + plan.new,
-                backup_pk_cols + target_cols + after_cols,
-            )
+        order_col = _undo_order_column(backup_pk_cols, target_cols)
+        backup_columns = ", ".join(
+            escape_sqlite(name) for name in backup_pk_cols + target_cols + after_cols
         )
+        backup_values = ", ".join(plan.keys + plan.old + plan.new)
 
         def stage_update(conn):
             check_structured_write_table(conn, table_name)
@@ -1654,9 +1646,15 @@ class TableBulkUpdateView(BaseView):
                 )
                 log_id = int(log_cursor.lastrowid)
                 undo_table = _choose_undo_table_name(conn, log_id, table_name)
+                # Preserve the write order explicitly, even after VACUUM.
+                # Untyped columns retain the exact SQLite storage classes.
                 conn.execute(
-                    f"CREATE TABLE {escape_sqlite(undo_table)} AS "
-                    f"SELECT {backup_select_sql} FROM {stage}"
+                    f"CREATE TABLE {escape_sqlite(undo_table)} "
+                    f"({order_col} INTEGER PRIMARY KEY, {backup_columns})"
+                )
+                conn.execute(
+                    f"INSERT INTO {escape_sqlite(undo_table)} "
+                    f"SELECT rowid, {backup_values} FROM {stage}"
                 )
                 conn.execute(
                     f"UPDATE {log_sql} SET undo_table = :undo_table, after_columns_json = :after WHERE id = :id",
@@ -2628,6 +2626,7 @@ class TableBulkUpdateUndoView(BaseView):
                     escape_sqlite(undo_table),
                     backup_pk_cols,
                     target_cols,
+                    undo=True,
                 )
 
             if restored != row_count or conn.total_changes - before != row_count:

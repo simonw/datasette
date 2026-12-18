@@ -387,6 +387,9 @@ window._setColumnTypeData = {{ set_column_type_ui|tojson }};
 </script>
 {% endif %}
 {% if set_label_column_ui %}
+<template id="set-label-column-styles" data-app-css="{{ static('app.css') }}">
+    <link rel="stylesheet" href="{{ static('set-label-column.css') }}">
+</template>
 <script>
 window._setLabelColumnData = {{ set_label_column_ui|tojson }};
 </script>

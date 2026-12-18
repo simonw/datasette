@@ -1092,11 +1092,16 @@ async def test_common_prefix_database_names():
         assert db_name == data["database"]
 
 
-async def test_inspect_file_used_for_count(ds_on_disk_immutable_and_inspect_file):
+@pytest.mark.parametrize("table,expected", [("sortable", 100), ("select", 10001)])
+async def test_inspect_file_used_for_count(
+    ds_on_disk_immutable_and_inspect_file, table, expected
+):
     response = await ds_on_disk_immutable_and_inspect_file.client.get(
-        "/fixtures/sortable.json?_extra=count"
+        f"/fixtures/{table}.json?_extra=count"
     )
-    assert response.json()["count"] == 100
+    data = response.json()
+    assert data["count"] == expected
+    assert data["count_truncated"] is False
 
 
 async def test_http_options_request(ds_client):

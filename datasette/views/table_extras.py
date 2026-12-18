@@ -40,6 +40,7 @@ from datasette.resources import DatabaseResource, TableResource
 from datasette.utils import (
     await_me_maybe,
     call_with_supported_arguments,
+    escape_sqlite,
     row_has_null_primary_key,
     table_xinfo_hidden,
     to_css_class,
@@ -168,7 +169,8 @@ class CountExtra(Extra):
         if (
             not context.db.is_mutable
             and context.datasette.inspect_data
-            and context.count_sql == f"select count(*) from {context.table_name} "
+            and context.count_sql
+            == f"select count(*) from {escape_sqlite(context.table_name)} "
         ):
             try:
                 count = context.datasette.inspect_data[context.database_name]["tables"][
@@ -195,7 +197,7 @@ def count_is_truncated(datasette, db, database_name, table_name, count_sql, coun
     if (
         not db.is_mutable
         and datasette.inspect_data
-        and count_sql == f"select count(*) from {table_name} "
+        and count_sql == f"select count(*) from {escape_sqlite(table_name)} "
     ):
         try:
             datasette.inspect_data[database_name]["tables"][table_name]["count"]

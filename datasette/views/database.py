@@ -32,6 +32,7 @@ from datasette.utils import (
 )
 from datasette.utils.asgi import (
     AsgiFileDownload,
+    BadRequest,
     Forbidden,
     NotFound,
     Response,
@@ -822,9 +823,13 @@ class QueryView(View):
         extra_args = {}
         if params.get("_timelimit"):
             # ?_timelimit= can shorten the time limit but not extend it
-            extra_args["custom_time_limit"] = datasette.capped_time_limit_ms(
-                int(params["_timelimit"])
-            )
+            try:
+                timelimit = int(params["_timelimit"])
+                if timelimit < 0:
+                    raise ValueError
+            except ValueError:
+                raise BadRequest("_timelimit must be a positive integer")
+            extra_args["custom_time_limit"] = datasette.capped_time_limit_ms(timelimit)
 
         format_ = request.url_vars.get("format") or "html"
 

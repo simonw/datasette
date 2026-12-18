@@ -73,6 +73,28 @@ def test_inspect_cli_writes_to_file(fixtures_db_in_cwd):
     assert list(data.keys()) == ["fixtures"]
 
 
+def test_inspect_cli_invalid_database(tmp_path):
+    db_path = tmp_path / "not-a-database.db"
+    db_path.write_text("this is not a SQLite database")
+    runner = CliRunner()
+    result = runner.invoke(cli, ["inspect", str(db_path)])
+    assert result.exit_code == 2
+    assert (
+        f"Connection to {db_path} failed check: file is not a database" in result.output
+    )
+
+
+def test_serve_cli_invalid_database(tmp_path):
+    db_path = tmp_path / "not-a-database.db"
+    db_path.write_text("this is not a SQLite database")
+    runner = CliRunner()
+    result = runner.invoke(cli, ["serve", str(db_path)])
+    assert result.exit_code == 2
+    assert (
+        f"Connection to {db_path} failed check: file is not a database" in result.output
+    )
+
+
 def test_serve_with_inspect_file_prepopulates_table_counts_cache():
     inspect_data = {"fixtures": {"tables": {"hithere": {"count": 44}}}}
     with make_ds_on_disk(inspect_data=inspect_data, is_immutable=True) as ds:

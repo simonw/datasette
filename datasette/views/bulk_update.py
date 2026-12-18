@@ -11,6 +11,13 @@ import secrets
 import urllib.parse
 from dataclasses import dataclass
 
+from datasette.bulk_undo import (
+    AUDIT_LOG_TABLE,
+    UNDO_TABLE_PREFIX,
+    drop_undo_backup,
+    protect_backup,
+    undo_guard_error,
+)
 from datasette.column_types import SQLiteType
 from datasette.database import QueryInterrupted
 from datasette.events import DeleteRowsEvent, InsertRowsEvent, UpdateRowsEvent
@@ -48,8 +55,6 @@ from .table import _table_filters, _validate_column_types, row_label_from_table_
 
 logger = logging.getLogger(__name__)
 
-AUDIT_LOG_TABLE = "_bulk_update_log"
-UNDO_TABLE_PREFIX = "__undo_"
 UNDO_EXPIRY_SECONDS = 60 * 60  # 1 hour
 UNDO_SWEEP_INTERVAL_SECONDS = 5 * 60  # 5 minutes
 
@@ -347,6 +352,8 @@ def _ensure_audit_log_table(conn) -> None:
             pk_columns_json TEXT NOT NULL,
             backup_pk_columns_json TEXT NOT NULL,
             after_columns_json TEXT,
+            undo_guard TEXT,
+            identity_state TEXT,
             row_count INTEGER NOT NULL,
             undo_table TEXT,
             undone_at TEXT,
@@ -359,10 +366,11 @@ def _ensure_audit_log_table(conn) -> None:
             f"PRAGMA table_info({escape_sqlite(AUDIT_LOG_TABLE)})"
         ).fetchall()
     }
-    if "after_columns_json" not in existing_cols:
-        conn.execute(
-            f"ALTER TABLE {escape_sqlite(AUDIT_LOG_TABLE)} ADD COLUMN after_columns_json TEXT"
-        )
+    for column in ("after_columns_json", "undo_guard", "identity_state"):
+        if column not in existing_cols:
+            conn.execute(
+                f"ALTER TABLE {escape_sqlite(AUDIT_LOG_TABLE)} ADD COLUMN {column} TEXT"
+            )
     if "action" not in existing_cols:
         conn.execute(
             f"ALTER TABLE {escape_sqlite(AUDIT_LOG_TABLE)} "
@@ -381,13 +389,14 @@ def cleanup_expired_undo_tables(
     log_sql = escape_sqlite(AUDIT_LOG_TABLE)
     expired_rows = conn.execute(
         f"SELECT id, undo_table FROM {log_sql} "
-        f"WHERE undo_table IS NOT NULL AND expires_at IS NOT NULL AND expires_at <= :now",
+        "WHERE undo_table IS NOT NULL AND ((expires_at IS NOT NULL AND expires_at <= :now) "
+        "OR NOT EXISTS (SELECT 1 FROM main.sqlite_master WHERE type='table' AND name=undo_table))",
         {"now": now_iso},
     ).fetchall()
     swept: list[tuple[int, str]] = []
     for log_id, undo_table in expired_rows:
         if isinstance(undo_table, str) and undo_table.startswith(UNDO_TABLE_PREFIX):
-            conn.execute(f"DROP TABLE IF EXISTS {escape_sqlite(undo_table)}")
+            drop_undo_backup(conn, log_id, undo_table)
         conn.execute(
             f"UPDATE {log_sql} SET undo_table = NULL WHERE id = :id",
             {"id": log_id},
@@ -1671,6 +1680,15 @@ class TableBulkUpdateView(BaseView):
                     conn, table_sql, pk_cols, target_cols, stage, plan.keys, plan.new
                 )
                 _check_affected_rows(conn, before, updated, changed_count)
+                protect_backup(
+                    conn,
+                    log_id,
+                    table_name,
+                    undo_table,
+                    pk_cols,
+                    backup_pk_cols,
+                    update=True,
+                )
 
             conn.execute(f"DROP TABLE {stage}")
             return scope_count, updated, log_id, undo_table, bool(swept)
@@ -2108,6 +2126,15 @@ class TableBulkDeleteView(BaseView):
                 )
                 _check_affected_rows(conn, before, cursor.rowcount, scope_count)
                 deleted = cursor.rowcount
+                protect_backup(
+                    conn,
+                    log_id,
+                    table_name,
+                    undo_table,
+                    pk_cols,
+                    backup_pk_cols,
+                    update=False,
+                )
             conn.execute(f"DROP TABLE {stage}")
             return scope_count, deleted, log_id, undo_table, bool(swept)
 
@@ -2367,6 +2394,7 @@ class TableBulkUpdateUndoView(BaseView):
     def _check_backup(
         cls,
         conn,
+        log_id,
         table_name,
         undo_table,
         action,
@@ -2431,6 +2459,16 @@ class TableBulkUpdateUndoView(BaseView):
             raise BulkUpdateError(
                 "Cannot undo because backup rows are missing or ambiguous.", 409
             )
+        error = undo_guard_error(
+            conn,
+            log_id,
+            table_name,
+            undo_table,
+            update=action == "update",
+            use_rowid=not primary_keys,
+        )
+        if error:
+            raise BulkUpdateError(f"Cannot undo. {error} The backup was kept.", 409)
         cls._check_snapshot(
             conn,
             table_name,
@@ -2585,6 +2623,7 @@ class TableBulkUpdateUndoView(BaseView):
             backup_pk_cols = json.loads(backup_pk_columns_json)
             self._check_backup(
                 conn,
+                log_id,
                 table_name,
                 undo_table,
                 orig_action,
@@ -2595,6 +2634,16 @@ class TableBulkUpdateUndoView(BaseView):
                 row_count,
             )
 
+            # Reinstating the exact rows from a newer delete is a continuation
+            # of their original lifetime. Only suspend guards that are still
+            # valid. The write transaction rolls this back on any conflict.
+            if orig_action == "delete":
+                conn.execute(
+                    f"UPDATE {log_sql} SET identity_state = 'restoring' "
+                    "WHERE table_name = ? AND action = 'update' AND undo_table IS NOT NULL "
+                    "AND identity_state IS NULL",
+                    (table_name,),
+                )
             before = conn.total_changes
             restored = 0
 
@@ -2644,7 +2693,13 @@ class TableBulkUpdateUndoView(BaseView):
                 target_cols,
                 target_cols,
             )
-            conn.execute(f"DROP TABLE {escape_sqlite(undo_table)}")
+            if orig_action == "delete":
+                conn.execute(
+                    f"UPDATE {log_sql} SET identity_state = NULL "
+                    "WHERE table_name = ? AND identity_state = 'restoring'",
+                    (table_name,),
+                )
+            drop_undo_backup(conn, log_id, undo_table)
             conn.execute(
                 f"""
                 UPDATE {log_sql}
@@ -2842,6 +2897,7 @@ class TableBulkUpdateUndoPreviewView(BaseView):
                 backup_pk_cols = json.loads(detail[1])
                 after_cols = TableBulkUpdateUndoView._check_backup(
                     conn,
+                    entry["id"],
                     table_name,
                     undo_table,
                     action,

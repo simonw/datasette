@@ -139,11 +139,26 @@ async def test_undo_aborts_on_ignored_write(shop, action):
     await assert_conflict(shop, operation, check_preview=False)
 
 
+async def corrupt_backup(db, operation, statement):
+    # Simulate external damage even though normal SQL writes are now blocked.
+    # Reinstall the trigger so these tests still exercise the data checks.
+    backup = operation["undo_table"]
+    name, sql = (
+        await db.execute(
+            "select name, sql from sqlite_master where type = 'trigger' and tbl_name = ? and name like ?",
+            [backup, "%_" + statement.split()[0]],
+        )
+    ).first()
+    await db.execute_write_script(
+        f'drop trigger "{name}"; {statement.format(backup=backup)}; {sql};'
+    )
+
+
 @pytest.mark.parametrize("action", ["update", "delete"])
 async def test_undo_rejects_incomplete_backup(shop, action):
     _, db = shop
     operation = await mutate(shop, action)
-    await db.execute_write(f'delete from "{operation["undo_table"]}" where id = 2')
+    await corrupt_backup(db, operation, 'delete from "{backup}" where id = 2')
     await assert_conflict(shop, operation)
 
 
@@ -151,9 +166,7 @@ async def test_undo_rejects_incomplete_backup(shop, action):
 async def test_undo_rejects_duplicate_backup_keys(shop, action):
     _, db = shop
     operation = await mutate(shop, action)
-    await db.execute_write(
-        f'update "{operation["undo_table"]}" set id = 1 where id = 2'
-    )
+    await corrupt_backup(db, operation, 'update "{backup}" set id = 1 where id = 2')
     await assert_conflict(shop, operation)
 
 

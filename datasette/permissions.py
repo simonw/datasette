@@ -1,6 +1,6 @@
 import contextvars
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 _SQLITE_IDENTIFIER_CASE = str.maketrans(
@@ -15,10 +15,15 @@ _skip_permission_checks = contextvars.ContextVar(
 # Request-scoped cache of permission check results. The ASGI router sets
 # this to a fresh dict at the start of each request, so cached verdicts
 # never outlive a request or leak between actors. Keys are
-# (actor_json, action, parent, child) tuples, values are booleans.
+# (actor_json, action, parent, child) tuples. Cache the verdict and any
+# derived table source decision, never whether the caller used the result.
 _permission_check_cache: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
     "permission_check_cache", default=None
 )
+
+# One request context holds two collections, debug.checks and hook_checks.
+# They share PermissionCheck objects so both see the effects of .used().
+_permission_request = contextvars.ContextVar("permission_request", default=None)
 
 
 class SkipPermissions:
@@ -142,6 +147,75 @@ class Resource(ABC):
 
         Must return two columns: parent, child
         """
+
+
+@dataclass
+class PermissionCheck:
+    """One permission check in the debug history and request_permission_checks hook."""
+
+    when: str
+    actor: dict[str, Any] | None
+    action: str
+    parent: str | None
+    child: str | None
+    result: bool
+    used: bool = False
+
+
+@dataclass
+class _PermissionHistoryEntry:
+    """One entry in the process-local permission debugger, without the ASGI request."""
+
+    method: str
+    path: str
+    actor_id: str | None = None
+    token_actor: dict | None = None
+    status_code: int | None = None
+    # None while running, then True for a complete response or False on abort.
+    complete: bool | None = None
+    checks: list[PermissionCheck] = field(default_factory=list)
+    truncated: int = 0
+
+
+class _PermissionRequest:
+    def __init__(self, datasette, method, path):
+        self.datasette = datasette
+        # The debugger keeps the first 200 checks across all actors, even
+        # during authentication. Only this entry goes into the 50-request history.
+        self.debug = _PermissionHistoryEntry(method, path)
+        # If a plugin implements the hook, start an uncapped list after
+        # authentication. Include only the request actor, excluding checks
+        # made under SkipPermissions. None means collection is disabled.
+        self.hook_actor = None
+        self.hook_checks: list[PermissionCheck] | None = None
+
+    def add(self, check: PermissionCheck, *, skip: bool):
+        if len(self.debug.checks) < 200:
+            self.debug.checks.append(check)
+        else:
+            self.debug.truncated += 1
+        if self.hook_checks is not None and not skip and check.actor == self.hook_actor:
+            self.hook_checks.append(check)
+
+
+@dataclass(frozen=True)
+class PermissionDecision:
+    """A permission result which can be marked used later in this request."""
+
+    allowed: bool
+    action: str
+    resource: Resource | None
+    actor: dict | None
+    _checks: tuple[PermissionCheck, ...] = field(repr=False, compare=False)
+
+    def __bool__(self):
+        return self.allowed
+
+    def used(self) -> None:
+        """Mark this grant and its prerequisites as used. Safe to call repeatedly."""
+        if self.allowed:
+            for check in self._checks:
+                check.used = True
 
 
 class AllowedResource(NamedTuple):

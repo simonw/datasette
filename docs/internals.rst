@@ -617,6 +617,32 @@ The method returns ``True`` if the permission is granted, ``False`` if denied.
 
 Results are cached for the duration of the current request, so checking the same ``(actor, action, resource)`` combination twice within one request only does the underlying permission resolution work once.
 
+.. _datasette_allowed_check:
+
+await .allowed_check(\*, action, resource, actor=None)
+------------------------------------------------------
+
+Accepts the same arguments as :ref:`datasette_allowed` and returns a ``PermissionDecision`` from ``datasette.permissions``. Test it in an ``if`` statement or read its boolean ``.allowed`` attribute. If you exercise the permission, call ``.used()`` during the same request.
+
+.. code-block:: python
+
+    from datasette.resources import TableResource
+
+    can_view = await datasette.allowed_check(
+        action="view-table",
+        resource=TableResource(
+            database="fixtures", table="places"
+        ),
+        actor=request.actor,
+    )
+    if can_view and return_rows:
+        result["rows"] = await fetch_rows()
+        can_view.used()
+
+If you are deciding whether to show a link or a button, you can test the decision and leave it unmarked. Calling ``.used()`` is synchronous, marks successful prerequisites too, and has no effect on a denied or already used decision. Each call to ``.allowed_check()`` creates a separate decision even if the underlying permission result was cached.
+
+Use :ref:`datasette_allowed_check_many` to check several actions at once. :ref:`datasette_allowed`, :ref:`datasette_allowed_many` and :ref:`datasette_ensure_permission` automatically mark successful checks as used. You can inspect the distinction on ``/-/permissions`` and in the :ref:`plugin_hook_request_permission_checks` hook.
+
 .. _datasette_allowed_many:
 
 await .allowed_many(\*, actions, resource, actor=None)
@@ -648,9 +674,34 @@ Example usage:
     )
     # {"insert-row": True, "delete-row": True, "drop-table": False}
 
-Each result is stored in the per-request permission check cache, so subsequent ``datasette.allowed()`` calls for the same checks within the same request are served from that cache. Datasette uses this before running the ``table_actions`` and ``database_actions`` plugin hooks: it resolves every registered table-level action against the current table and every database-level action against its database first, which means ``allowed()`` calls made by those plugin hooks are usually served from the cache instead of triggering additional queries.
+Each result is stored in the per-request permission check cache, so subsequent ``datasette.allowed()`` calls for the same checks within the same request are served from that cache. Every successful check counts as used. Use :ref:`datasette_allowed_check_many` to record usage selectively.
 
 Actions for which no plugin provides any permission rules are resolved to ``False`` directly, without being included in the SQL query at all.
+
+.. _datasette_allowed_check_many:
+
+await .allowed_check_many(\*, actions, resource=None, actor=None)
+-----------------------------------------------------------------
+
+Accepts the same arguments as :ref:`datasette_allowed_many` and returns a dictionary mapping each requested action name to a :ref:`PermissionDecision <datasette_allowed_check>`. Call ``.used()`` on the decisions you act on. This also marks their successful prerequisites.
+
+For example, a plugin can fetch rows and tell the client whether to show a delete button. Only the permission to view the table was exercised.
+
+.. code-block:: python
+
+    from datasette.resources import TableResource
+
+    decisions = await datasette.allowed_check_many(
+        actions=["view-table", "delete-row"],
+        resource=TableResource("fixtures", "places"),
+        actor=request.actor,
+    )
+    if decisions["view-table"]:
+        result["rows"] = await fetch_rows()
+        decisions["view-table"].used()
+        result["can_delete"] = decisions["delete-row"].allowed
+
+Datasette uses this method to populate the request cache before running the ``table_actions`` and ``database_actions`` plugin hooks. Plugins can check the same actions again without additional queries. Each call gets fresh decisions with independent usage tracking.
 
 .. _datasette_allowed_resources:
 
@@ -945,8 +996,8 @@ Returns a database object for reading and writing to the private :ref:`internal 
 
 .. _datasette_get_set_metadata:
 
-Getting and setting metadata
-----------------------------
+Getting, setting and deleting metadata
+--------------------------------------
 
 Metadata about the instance, databases, tables and columns is stored in tables in :ref:`internals_internal`. The following methods are the supported API for plugins to read and update that stored metadata.
 
@@ -1066,6 +1117,20 @@ await .set_column_metadata(self, database_name, resource_name, column_name, key,
 Adds a new metadata entry for the specified column.
 Any previous column-level metadata entry with the same ``key`` will be overwritten.
 Internally upserts the value into the  the ``metadata_columns`` table inside the :ref:`internal database <internals_internal>`.
+
+.. _datasette_delete_metadata:
+
+Deleting metadata
+~~~~~~~~~~~~~~~~~
+
+Plugins can use these methods to delete stored metadata.
+
+- ``await datasette.delete_instance_metadata(key=None)``
+- ``await datasette.delete_database_metadata(database_name, key=None)``
+- ``await datasette.delete_resource_metadata(database_name, resource_name, key=None)``
+- ``await datasette.delete_column_metadata(database_name, resource_name, column_name, key=None)``
+
+Pass a ``key`` to delete that entry. Omit ``key`` or pass ``None`` to clear the entries at the specified level. Deleting a missing entry succeeds.
 
 .. _datasette_stored_queries:
 
@@ -3118,7 +3183,7 @@ You can also set the ``DATASETTE_INTERNAL`` environment variable to specify this
 
 Datasette maintains tables called ``catalog_databases``, ``catalog_tables``, ``catalog_views``, ``catalog_columns``, ``catalog_indexes``, ``catalog_foreign_keys`` with details of the attached databases and their schemas. The ``hidden`` column on ``catalog_tables`` is ``1`` for :ref:`hidden tables <DatabaseView_hidden>`. These tables should not be considered a stable API - they may change between Datasette releases.
 
-Metadata is stored in tables ``metadata_instance``, ``metadata_databases``, ``metadata_resources`` and ``metadata_columns``. Plugins can interact with these tables via the :ref:`get_*_metadata() and set_*_metadata() methods <datasette_get_set_metadata>`.
+Metadata is stored in tables ``metadata_instance``, ``metadata_databases``, ``metadata_resources`` and ``metadata_columns``. Plugins can interact with these tables via the :ref:`get_*_metadata(), set_*_metadata() and delete_*_metadata() methods <datasette_get_set_metadata>`.
 
 The internal database is not exposed in the Datasette application by default, which means private data can safely be stored without worry of accidentally leaking information through the default Datasette interface and API. However, other plugins do have full read and write access to the internal database.
 

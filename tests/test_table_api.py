@@ -249,12 +249,27 @@ async def test_table_shape_array_and_object(ds_client, path, expected):
     assert response.json() == expected
 
 
-async def test_table_shape_array_nl(ds_client):
+@pytest.mark.parametrize(
+    "nl,enabled",
+    (
+        ("on", True),
+        ("true", True),
+        ("1", True),
+        ("off", False),
+        ("false", False),
+        ("0", False),
+    ),
+)
+async def test_table_shape_array_nl(ds_client, nl, enabled):
     response = await ds_client.get(
-        "/fixtures/simple_primary_key.json?_shape=array&_nl=on"
+        f"/fixtures/simple_primary_key.json?_shape=array&_nl={nl}"
     )
-    lines = response.text.split("\n")
-    results = [json.loads(line) for line in lines]
+    if enabled:
+        assert response.headers["content-type"].startswith("text/plain")
+        results = [json.loads(line) for line in response.text.split("\n")]
+    else:
+        assert response.headers["content-type"].startswith("application/json")
+        results = response.json()
     assert results == [
         {"id": 1, "content": "hello"},
         {"id": 2, "content": "world"},
@@ -1284,6 +1299,16 @@ async def test_infinity(ds_client, querystring, expected_values):
         {"rowid": rowid, "value": value}
         for rowid, value in enumerate(expected_values, 1)
     ]
+
+
+@pytest.mark.parametrize("value", ["", "maybe"])
+async def test_invalid_json_infinity_returns_bad_request(ds_client, value):
+    response = await ds_client.get(f"/fixtures/infinity.json?_json_infinity={value}")
+
+    assert response.status_code == 400
+    content = response.json()
+    assert content["ok"] is False
+    assert "_json_infinity" in content["error"]
 
 
 @pytest.mark.parametrize(

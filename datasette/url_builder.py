@@ -77,9 +77,8 @@ class Urls:
         return self.path(tilde_encode(db.route), format=format)
 
     def database_query(self, database, sql, *, format=None):
-        path = f"{self.database(database)}/-/query?" + urllib.parse.urlencode(
-            {"sql": sql}
-        )
+        path = self.database(database) + "/-/query?"
+        path += urllib.parse.urlencode({"sql": sql})
         return self.path(path, format=format)
 
     def table(self, database, table, *, format=None):

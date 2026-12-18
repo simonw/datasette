@@ -188,7 +188,13 @@ def _format_undo_entry_dict(
 
 
 async def latest_undoable_for_table(
-    datasette, db, table_name: str, actor=None, now_iso: str | None = None
+    datasette,
+    db,
+    table_name: str,
+    actor=None,
+    now_iso: str | None = None,
+    *,
+    permissions=None,
 ) -> dict | None:
     """Pure read-only lookup of the top-of-stack undoable bulk operation for
     ``table_name``. Returns None if there is no audit log, the latest
@@ -236,7 +242,10 @@ async def latest_undoable_for_table(
 
     action = row["action"] or "update"
     required_perm = "delete-row" if action == "delete" else "update-row"
-    if not await datasette.allowed(
+    if permissions is not None:
+        if not permissions.get(required_perm):
+            return None
+    elif not await datasette.allowed(
         action=required_perm,
         resource=TableResource(database=db.name, table=table_name),
         actor=actor,
@@ -282,7 +291,7 @@ async def undo_backup_info_for_table(
     expired = not never_expires and (seconds_remaining is not None and seconds_remaining <= 0)
 
     required_perm = "delete-row" if action == "delete" else "update-row"
-    can_manage = await datasette.allowed(
+    can_manage = await datasette.allowed_check(
         action=required_perm,
         resource=TableResource(database=db.name, table=source_table),
         actor=actor,

@@ -1349,6 +1349,7 @@ async def test_expiring_undo_table_banner_extend_24h_and_never_expire():
     # Ordinary table has no expiry banner
     normal_html = await ds.client.get("/shop_exp_ui/products", actor={"id": "root"})
     assert "undo-expiry-banner" not in normal_html.text
+    assert 'data-table-action="extract-columns"' in normal_html.text
 
     # Viewing the __undo_* table as root shows countdown + both buttons
     root_html = await ds.client.get(
@@ -1356,6 +1357,8 @@ async def test_expiring_undo_table_banner_extend_24h_and_never_expire():
     )
     assert root_html.status_code == 200
     assert "undo-expiry-banner" in root_html.text
+    assert 'data-table-action="alter-table"' not in root_html.text
+    assert 'data-table-action="extract-columns"' not in root_html.text
     assert "Expires in " in root_html.text
     assert "Extend 24 hours" in root_html.text
     assert "Never expire" in root_html.text

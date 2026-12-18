@@ -154,6 +154,10 @@ Related rows from other tables are shown in extra columns: one for each :ref:`ma
 
 The **Columns** button above the table chooses which columns are shown and in what order. Column headings can also be dragged to move them, or onto the "Hide column" area to hide them. Your choice is remembered for that table in your browser, and used whenever you follow a link to the table that does not list columns of its own. A URL with ``?_col=`` always shows exactly the columns it lists, so it can be shared.
 
+Your browser also remembers the last sort order you chose for each table. Click a column heading, use its menu, or change the sort controls and click **Apply filters**. Choose **Default order** and click **Apply filters** to forget the saved sort order.
+
+When you return to the table, Datasette adds your saved columns and sort order to the URL. A link with ``?_sort=`` or ``?_sort_desc=`` uses the order it specifies without changing your saved choice. An empty ``?_sort=`` requests the table's default order. Links to later pages with ``?_next=`` keep their original order.
+
 The filter form can also filter by :ref:`many-to-many relationships <many_to_many_filter_form>`, by choosing a related table from the column list.
 
 You can also use the table page to interactively construct a SQL query - by applying different filters and a sort order for example - and then click the "View and edit SQL" button to see the SQL query that was used for the page and edit and re-submit it.

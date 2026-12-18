@@ -89,6 +89,20 @@ class TableExtraContext:
     scope: ExtraScope = ExtraScope.TABLE
     # {column: other_table} for foreign keys to tables with no label column
     foreign_key_links: dict[str, str] = field(default_factory=dict)
+    # HTML pages precompute these. JSON extras check just what they need.
+    table_action_permissions: dict | None = None
+
+    async def table_action_allowed(self, action):
+        """Check a table permission for display only."""
+        if self.table_action_permissions is not None:
+            return bool(self.table_action_permissions.get(action))
+        return bool(
+            await self.datasette.allowed_check(
+                action=action,
+                resource=TableResource(self.database_name, self.table_name),
+                actor=self.request.actor,
+            )
+        )
 
 
 @dataclass(frozen=True)
@@ -556,21 +570,6 @@ class ActionsExtra(Extra):
             else:
                 kwargs["table"] = context.table_name
                 method = pm.hook.table_actions
-                # Resolve the registered table-level actions for this table
-                # and the database-level actions for its database in two
-                # batched queries, seeding the request permission cache so
-                # that allowed() calls made inside the plugin hooks below
-                # are served from the cache
-                datasette = context.datasette
-                await precompute_table_action_permissions(
-                    datasette,
-                    context.request.actor,
-                    context.database_name,
-                    context.table_name,
-                )
-                await precompute_database_action_permissions(
-                    datasette, context.request.actor, context.database_name
-                )
             for hook in method(**kwargs):
                 extra_links = await await_me_maybe(hook)
                 if extra_links:
@@ -583,7 +582,7 @@ class ActionsExtra(Extra):
 async def precompute_table_action_permissions(
     datasette, actor, database_name, table_name
 ):
-    await datasette.allowed_many(
+    return await datasette.allowed_check_many(
         actions=[
             name
             for name, action in datasette.actions.items()
@@ -595,7 +594,7 @@ async def precompute_table_action_permissions(
 
 
 async def precompute_database_action_permissions(datasette, actor, database_name):
-    await datasette.allowed_many(
+    return await datasette.allowed_check_many(
         actions=[
             name
             for name, action in datasette.actions.items()
@@ -697,6 +696,7 @@ class DisplayColumnsAndRowsProvider(Provider):
             sortable_columns=context.sortable_columns,
             request=context.request,
             foreign_key_links=context.foreign_key_links,
+            row_action_permissions=context.table_action_permissions,
         )
         return {
             "columns": display_columns,
@@ -953,13 +953,7 @@ class SetColumnTypeUiExtra(Extra):
         if context.is_view:
             return None
 
-        if not await context.datasette.allowed(
-            action="set-column-type",
-            resource=TableResource(
-                database=context.database_name, table=context.table_name
-            ),
-            actor=context.request.actor,
-        ):
+        if not await context.table_action_allowed("set-column-type"):
             return None
 
         column_details = await context.datasette._get_resource_column_details(
@@ -1035,13 +1029,7 @@ class SetLabelColumnUiExtra(Extra):
         if context.is_view:
             return None
         datasette = context.datasette
-        if not await datasette.allowed(
-            action="set-label-column",
-            resource=TableResource(
-                database=context.database_name, table=context.table_name
-            ),
-            actor=context.request.actor,
-        ):
+        if not await context.table_action_allowed("set-label-column"):
             return None
         db = datasette.get_database(context.database_name)
         table = context.table_name
@@ -1531,7 +1519,7 @@ class ForeignKeyDetailsExtra(Extra):
         )
         if not foreign_keys:
             return []
-        details = await reference_clear_details(
+        details, _ = await reference_clear_details(
             context.datasette, context.db, context.table_name, context.request.actor
         )
         junctions = await reference_junction_details(
@@ -1620,6 +1608,9 @@ async def reference_clear_details(datasette, db, table, actor):
     ``column`` of ``table``, its ``on_delete`` action, and whether ``actor`` could clear
     it, setting it to null, when the row is deleted: ``can_clear``, with
     ``cannot_clear_reason`` saying why not.
+
+    Also return the per-table update decisions so the delete API can mark
+    just the requested reference changes as used.
     """
     fk_details = await incoming_foreign_key_details(db, table)
     can_update = {}
@@ -1634,7 +1625,7 @@ async def reference_clear_details(datasette, db, table, actor):
             reason = CANNOT_CLEAR_IMMUTABLE
         else:
             if other_table not in can_update:
-                can_update[other_table] = await datasette.allowed(
+                can_update[other_table] = await datasette.allowed_check(
                     action="update-row",
                     resource=TableResource(database=db.name, table=other_table),
                     actor=actor,
@@ -1648,7 +1639,7 @@ async def reference_clear_details(datasette, db, table, actor):
             "can_clear": reason is None,
             "cannot_clear_reason": reason,
         }
-    return details
+    return details, can_update
 
 
 class M2MExtra(Extra):

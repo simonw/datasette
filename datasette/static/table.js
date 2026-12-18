@@ -37,6 +37,58 @@ function sortAscUrl(column) {
   return paramsToUrl(params);
 }
 
+// Like the column layout, only remember choices made on this page. A link
+// to a sorted table can override the saved order without changing it.
+function sortOrderKey() {
+  return "datasette:sort:" + location.pathname;
+}
+
+function sortNoticeKey() {
+  return "datasette:sort-notice:" + location.pathname;
+}
+
+function saveSortOrder(column, descending) {
+  try {
+    if (column) {
+      var saved = JSON.stringify({ column, descending });
+      localStorage.setItem(sortOrderKey(), saved);
+      // Only the tab that made the choice should announce it after navigation.
+      sessionStorage.setItem(sortNoticeKey(), saved);
+    } else {
+      localStorage.removeItem(sortOrderKey());
+      sessionStorage.removeItem(sortNoticeKey());
+    }
+  } catch (err) {
+    // Sorting still works without storage.
+  }
+}
+
+function rememberSortLink(ev) {
+  var params = new URL(ev.currentTarget.href).searchParams;
+  var column = params.get("_sort") || params.get("_sort_desc");
+  if (column) saveSortOrder(column, params.has("_sort_desc"));
+}
+
+function initSortControls(form) {
+  var sort = form.querySelector("select[name=_sort]");
+  var desc = form.querySelector("input[name=_sort_by_desc]");
+  if (!sort || !desc) return function () {};
+  var initial = sort.value;
+  var descending = desc.checked;
+  function changed() {
+    return sort.value !== initial || desc.checked !== descending;
+  }
+
+  sort.addEventListener("change", function () {
+    if (!sort.value) desc.checked = false;
+  });
+
+  // Only save after any pending filter lookups have succeeded.
+  return function () {
+    if (changed()) saveSortOrder(sort.value, desc.checked);
+  };
+}
+
 function facetUrl(column) {
   var params = getParams();
   params.append("_facet", column);
@@ -364,14 +416,43 @@ function openColumnStatistics(th, returnFocusTo) {
     returnFocusTo =
       active && active !== document.body && active.isConnected
         ? active
-        : document.querySelector(".column-actions-mobile") ||
-          th.querySelector(".column-menu-trigger");
+        : th.querySelector(".column-menu-trigger") ||
+          document.querySelector(".columns-button");
   }
   window.DatasetteColumnStats.open({
     column: th.dataset.column,
     columnType: th.dataset.columnType || null,
     returnFocusTo: returnFocusTo,
   });
+}
+
+// Extracting a column moves it into a new table, leaving a foreign key
+// behind: see edit-tools-extract.js
+function canExtractColumn(column) {
+  var data = (window._datasetteTableData || {}).extractColumns;
+  return !!(
+    data &&
+    window.datasetteEditToolsLoader &&
+    data.columns.some(function (candidate) {
+      return candidate.name === column && !candidate.is_pk;
+    })
+  );
+}
+
+function openExtractColumn(th, returnFocusTo) {
+  window.datasetteEditToolsLoader.open(
+    "openExtractColumnsDialog",
+    returnFocusTo || th.querySelector(".column-menu-trigger"),
+    { column: th.dataset.column },
+  );
+}
+
+function openBulkUpdateColumn(th, returnFocusTo) {
+  window.datasetteEditToolsLoader.open(
+    "openBulkUpdateDialog",
+    returnFocusTo || th.querySelector(".column-menu-trigger"),
+    { initialColumn: th.dataset.column },
+  );
 }
 
 function canChooseColumns() {
@@ -412,6 +493,7 @@ function buildColumnActionItems(manager, th, options) {
     columnActions.push({
       label: "Sort ascending",
       href: sortAscUrl(column),
+      onClick: rememberSortLink,
     });
   }
 
@@ -419,6 +501,7 @@ function buildColumnActionItems(manager, th, options) {
     columnActions.push({
       label: "Sort descending",
       href: sortDescUrl(column),
+      onClick: rememberSortLink,
     });
   }
 
@@ -438,6 +521,7 @@ function buildColumnActionItems(manager, th, options) {
     columnActions.push({
       label: "Column statistics",
       href: "#",
+      opensDialog: true,
       onClick:
         options.onColumnStatistics ||
         function (ev) {
@@ -453,6 +537,7 @@ function buildColumnActionItems(manager, th, options) {
     columnActions.push({
       label: setColumnTypeActionLabel(column),
       href: "#",
+      opensDialog: true,
       onClick:
         options.onSetColumnType ||
         function (ev) {
@@ -468,6 +553,7 @@ function buildColumnActionItems(manager, th, options) {
     window._datasetteTableData && window._datasetteTableData.bulkUpdate;
   if (
     bulkUpdateConfig &&
+    window.datasetteEditToolsLoader &&
     !isLinkColumn &&
     th.dataset.isPk !== "1" &&
     Array.isArray(bulkUpdateConfig.columns) &&
@@ -478,22 +564,40 @@ function buildColumnActionItems(manager, th, options) {
     columnActions.push({
       label: "Bulk update this column",
       href: "#",
-      onClick: function (ev) {
-        ev.preventDefault();
-        if (window.DatasetteMenu) window.DatasetteMenu.close();
-        window.setTimeout(function () {
-          if (typeof window.datasetteOpenBulkUpdate === "function") {
-            window.datasetteOpenBulkUpdate({
-              initialColumn: column,
-              returnFocusTo: th.querySelector('button[aria-haspopup="menu"]') || th,
-            });
-          }
-        }, 0);
-      },
+      opensDialog: true,
+      onClick:
+        options.onBulkUpdateColumn ||
+        function (ev) {
+          ev.preventDefault();
+          window.setTimeout(function () {
+            openBulkUpdateColumn(th);
+          }, 0);
+        },
     });
   }
 
-  if (th.dataset.isPk !== "1" && hasMultipleVisibleColumns(manager)) {
+  if (canExtractColumn(column)) {
+    columnActions.push({
+      label: "Extract this column",
+      href: "#",
+      opensDialog: true,
+      onClick:
+        options.onExtractColumn ||
+        function (ev) {
+          ev.preventDefault();
+          window.setTimeout(function () {
+            openExtractColumn(th);
+          }, 0);
+        },
+    });
+  }
+
+  // The "Choose columns" dialog has a checkbox for that instead
+  if (
+    !options.forColumnChooser &&
+    th.dataset.isPk !== "1" &&
+    hasMultipleVisibleColumns(manager)
+  ) {
     columnActions.push({
       label: "Hide this column",
       menuGroupStart: true,
@@ -555,7 +659,11 @@ function buildColumnActionState(manager, th, options) {
   };
 }
 
+// For the "Choose columns" dialog, which is opened from an onclick attribute
+var columnActionsManager = null;
+
 function initializeColumnActions(manager) {
+  columnActionsManager = manager;
   manager.columnActions = {
     buildColumnActionState: function (th, options) {
       return buildColumnActionState(manager, th, options);
@@ -635,6 +743,20 @@ const initDatasetteTable = function (manager) {
           openColumnStatistics(th, trigger);
         }, 0);
       },
+      onBulkUpdateColumn: function (ev) {
+        ev.preventDefault();
+        closeMenu();
+        window.setTimeout(function () {
+          openBulkUpdateColumn(th, trigger);
+        }, 0);
+      },
+      onExtractColumn: function (ev) {
+        ev.preventDefault();
+        closeMenu();
+        window.setTimeout(function () {
+          openExtractColumn(th, trigger);
+        }, 0);
+      },
     });
     var menuList = menu.querySelector("ul.dropdown-actions");
     menuList.innerHTML = "";
@@ -682,8 +804,9 @@ const initDatasetteTable = function (manager) {
   );
   ths.forEach((th) => {
     // Relationship headings are not columns of the table
-    if (th.classList.contains("relationship-col") || !th.querySelector("a"))
-      return;
+    const sortLink = th.querySelector("a");
+    if (th.classList.contains("relationship-col") || !sortLink) return;
+    sortLink.addEventListener("click", rememberSortLink);
     const trigger = document.createElement("button");
     trigger.type = "button";
     trigger.className = "column-menu-trigger";
@@ -1171,8 +1294,9 @@ function resetColumnLayout() {
     the table's own columns and its relationship columns. ?_col= is the
     complete list of columns to show, so there is none for the default
     columns in their default order, and a single empty one for no columns.
-    Without ?_next= unless keepPage is true. Returns {query, isDefault} */
-function columnOrderQuery(cols, keepPage) {
+    Without ?_next= unless keepPage is true. search is the query string to
+    start from, by default the address bar's. Returns {query, isDefault} */
+function columnOrderQuery(cols, keepPage, search) {
   var data = window._columnChooserData;
   var relationships = data.relationships || { choices: [], default: [] };
   var defaultOrder = data.allColumns
@@ -1180,7 +1304,9 @@ function columnOrderQuery(cols, keepPage) {
       return data.primaryKeys.indexOf(col) === -1;
     })
     .concat(relationships.default);
-  var params = new URLSearchParams(location.search);
+  var params = new URLSearchParams(
+    search === undefined ? location.search : search,
+  );
   ["_col", "_nocol"].concat(keepPage ? [] : ["_next"]).forEach(function (key) {
     params.delete(key);
   });
@@ -1548,6 +1674,34 @@ function announceAfterLoad() {
   if (pending) announceColumnsSaved(null);
 }
 
+function announceSortAfterLoad() {
+  var controls = document.querySelector(".filters .filter-actions-row");
+  if (!controls) return;
+  try {
+    var pending = sessionStorage.getItem(sortNoticeKey());
+    if (!pending) return;
+    sessionStorage.removeItem(sortNoticeKey());
+    if (pending !== localStorage.getItem(sortOrderKey())) return;
+    var saved = JSON.parse(pending);
+    var name = saved.descending ? "_sort_desc" : "_sort";
+    if (getParams().get(name) !== saved.column) return;
+  } catch (err) {
+    return;
+  }
+
+  var note = document.createElement("div");
+  note.className = "sort-notice";
+  note.setAttribute("role", "status");
+  controls.appendChild(note);
+  note.innerHTML = `
+    <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+      <path d="m2.5 8 3.5 3.5 7.5-7.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <span>Sort order saved in this browser</span>`;
+  setTimeout(() => note.remove(), 6000);
+  window.addEventListener("pagehide", () => note.remove(), { once: true });
+}
+
 // Links and forms added to the page after a change, such as by a plugin,
 // get the new columns when they are used
 document.addEventListener(
@@ -1611,10 +1765,36 @@ function openColumnChooser() {
     if (items.indexOf(choice.value) === -1) items.push(choice.value);
   });
 
+  // The headings of the columns on the page, which have actions: primary
+  // keys by name, the others by their ?_col= value
+  var headings = {};
+  var fixed = [];
+  document
+    .querySelectorAll("table.rows-and-columns thead th")
+    .forEach(function (th) {
+      if (!th.dataset.column || th.dataset.isLinkColumn === "1") return;
+      if (th.dataset.isPk === "1") {
+        headings[th.dataset.column] = th;
+        fixed.push({ value: th.dataset.column, note: "primary key" });
+      } else if (
+        th.dataset.colValue &&
+        !th.classList.contains("relationship-col")
+      ) {
+        headings[th.dataset.colValue] = th;
+      }
+    });
+
   chooser.open({
     columns: items,
     selected: shown,
     relationships: relationships.choices,
+    fixed: fixed,
+    actions: columnActionsManager
+      ? function (value) {
+          var th = headings[value];
+          return th ? columnChooserActions(chooser, th) : null;
+        }
+      : null,
     onApply: showColumns,
     // Only when there is something to go back from
     onReset:
@@ -1622,6 +1802,74 @@ function openColumnChooser() {
         ? resetColumnLayout
         : null,
   });
+}
+
+/* The actions for a column in the "Choose columns" dialog: the same as its
+   heading's menu, apart from hiding it, which is its checkbox. Links take
+   any columns changed in the dialog but not yet applied with them, and the
+   dialogs they open go on top of it */
+function columnChooserActions(chooser, th) {
+  var state = columnActionsManager.columnActions.buildColumnActionState(th, {
+    forColumnChooser: true,
+    onBulkUpdateColumn: function (ev) {
+      ev.preventDefault();
+      openBulkUpdateColumn(th, ev.currentTarget);
+    },
+    onExtractColumn: function (ev) {
+      ev.preventDefault();
+      openExtractColumn(th, ev.currentTarget);
+    },
+    onColumnStatistics: function (ev) {
+      ev.preventDefault();
+      openColumnStatistics(th, ev.currentTarget);
+    },
+    onSetColumnType: function (ev) {
+      ev.preventDefault();
+      openSetColumnTypeDialog(th);
+    },
+  });
+  var items = state.actionItems.map(function (item) {
+    if (item.opensDialog) {
+      return {
+        label: item.label,
+        onClick: item.onClick,
+        keepOpen: true,
+      };
+    }
+    if (!item.href || item.href === "#") return item;
+    return {
+      label: item.label,
+      href: item.href,
+      onClick: function (ev) {
+        if (item.onClick) item.onClick.call(this, ev);
+        if (ev.defaultPrevented) return;
+        var pending = chooser.pendingColumns();
+        if (!pending) return;
+        ev.preventDefault();
+        location.href = hrefWithColumns(this.getAttribute("href"), pending);
+      },
+    };
+  });
+  return {
+    type: state.columnTypeText,
+    description: state.columnDescription,
+    items: items,
+  };
+}
+
+/** href, showing exactly cols, which are then remembered as Apply would */
+function hrefWithColumns(href, cols) {
+  var url = new URL(href, location.href);
+  var result = columnOrderQuery(cols, false, url.search);
+  if (shouldAnnounce(columnsAreCustom(), !result.isDefault)) {
+    try {
+      sessionStorage.setItem(ANNOUNCE_KEY, "1");
+    } catch (err) {
+      // Nothing to show then
+    }
+  }
+  saveColumnLayout(result.isDefault ? null : cols);
+  return url.pathname + result.query + url.hash;
 }
 
 var tableCount = null;
@@ -2266,6 +2514,7 @@ function initFilterValues(manager) {
     return element.closest(filterRowSelector(manager));
   }
   filterFormManager = manager;
+  var rememberSort = initSortControls(form);
   filterRowsWithControls(manager).forEach(setUpFilterValue);
 
   // Suggested values are counted among the rows the other filters leave.
@@ -2379,6 +2628,7 @@ function initFilterValues(manager) {
       (wrapper) => wrapper.querySelector("input.filter-value").value.trim(),
     );
     if (!pending.length) {
+      if (!ev.defaultPrevented) rememberSort();
       return;
     }
     ev.preventDefault();
@@ -2415,6 +2665,7 @@ function initFilterValues(manager) {
     if (firstProblem) {
       firstProblem.focus();
     } else {
+      rememberSort();
       form.submit();
     }
   });
@@ -2622,6 +2873,7 @@ document.addEventListener("datasette_init", function (evt) {
 function onTableColumnsReady() {
   updateColumnsButton();
   announceAfterLoad();
+  announceSortAfterLoad();
 }
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", onTableColumnsReady);

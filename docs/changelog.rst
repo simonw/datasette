@@ -4,23 +4,68 @@
 Changelog
 =========
 
-Unreleased
-----------
+.. _v1_0_a49:
+
+1.0a49 (2026-12-15)
+-------------------
+
+You can now extract columns into another table and see which permissions a request used. The redesigned API explorer lets you search for a table and try out its API. Support for HTTP ``Range`` requests lets browsers seek within audio and video files and resume interrupted database downloads.
+
+Extracting columns into another table
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Watch `Refactoring tables in Datasette with "extract columns" <https://datasette.io/videos/day-14-extract-columns>`__ for a demo of this new feature.
+
+- New "Extract columns" table action and "Extract this column" item in each column's menu. Move one or more columns into a new or existing table, leaving a single foreign key column in their place. The dialog suggests suitable existing tables and previews the change. It uses the new ``/<database>/<table>/-/extract-columns`` :ref:`JSON API <TableExtractView>`, built on the sqlite-utils `extract mechanism <https://sqlite-utils.datasette.io/en/stable/python-api.html#extracting-columns-into-a-separate-table>`__. (:pr:`3225`)
+
+Permission activity
+~~~~~~~~~~~~~~~~~~~
+
+New methods for distinguishing between permission checks that are just for informational purposes (should the delete button be displayed here?) and permission checks for a feature that was then used.
+
+This provides better debugging insight on the ``/-/permissions`` page, and allows plugins to keep track of which permissions were used.
+
+- Plugins can use :ref:`await datasette.allowed_check() <datasette_allowed_check>` to get a ``PermissionDecision``, test it in an ``if`` statement and call ``decision.used()`` when they use the permission. :ref:`await datasette.allowed_check_many() <datasette_allowed_check_many>` returns a dictionary of decisions keyed by action.
+- New :ref:`request_permission_checks() <plugin_hook_request_permission_checks>` plugin hook. Datasette calls this after sending the response if it checked any permissions for the request's actor. The hook receives all of those checks, including denials, and the HTTP status code.
+- The "Activity" tab on :ref:`/-/permissions <PermissionsDebugView>` now groups permission checks by request, showing the last 50 requests that made checks. Expand a request to see which permissions were "Used", "Checked only" or "Denied". (:pr:`3224`)
+- A "Token" badge on that page can link to information about the calling API token, if the corresponding :ref:`Token handler <plugin_hook_register_token_handler>` implements the new ``token_url()`` method.
 
 API explorer
 ~~~~~~~~~~~~
 
-- The ``/-/api`` API explorer has been rebuilt. Instead of listing example API calls for every table, which was slow on instances with hundreds of tables, it now has a search box that finds a database, table, view or stored query and shows every API endpoint for it. ``?database=``, ``?table=`` and ``?query=`` link directly to those. (:pr:`3199`)
-- Many more endpoints are covered, each with a description, the permissions it needs, a link to its documentation and an example built from the table's real columns. Endpoints the actor is not allowed to use are now listed and marked, where previously they were hidden.
-- Requests can be sent as the signed-in user, anonymously, or with a pasted API token. The page shows who a token acts as, when it expires and what it is restricted to.
-- New ``/-/api.json`` endpoint returning the same endpoints as JSON. Adding ``?action=`` arguments returns whether the actor is allowed each of those actions instead.
+- The rebuilt API explorer at ``/-/api`` lets you search for a database, table, view or stored query and see the API endpoints for it. You can link directly to these using ``?database=``, ``?table=`` and ``?query=``. The page loads much faster on instances with hundreds of tables since it no longer builds examples for every table. (:pr:`3199`)
+- Requests can be sent as the signed-in user, anonymously, or with a pasted API token. The page shows who a token acts as, when it expires and what it is restricted to. The token option is hidden if :ref:`setting_allow_signed_tokens` is turned off. (:pr:`3237`)
+- This change is **backwards incompatible** for custom ``api_explorer.html`` templates.
 
 Range requests
 ~~~~~~~~~~~~~~
 
-- Static files now support HTTP ``Range`` requests, so a browser can seek within a video or audio file served from a ``--static`` directory, and Safari and iOS will play MP4 files from one. This applies to Datasette's own static files and those bundled with plugins as well. A request for a single byte range gets a ``206 Partial Content`` response, and a range that starts beyond the end of the file gets a ``416``. Requests for several ranges at once are answered with the whole file. (:pr:`3200`)
+- Static files now support HTTP ``Range`` requests, so a browser can seek within a video or audio file served from a ``--static`` directory or bundled with plugins, and Safari and iOS will play MP4 files (:pr:`3200`)
 - Database downloads support ``Range`` requests too, so an interrupted download of a large database can be resumed.
 - An ``If-Range`` header is checked against the ``ETag`` of the file or database, and the whole file is returned if it no longer matches.
+
+Other changes
+~~~~~~~~~~~~~
+
+- Your browser now remembers the last sort order you chose for each :ref:`table <TableView>`, along with your choice of columns. Links with ``?_sort=`` or ``?_sort_desc=`` use the specified order without changing your saved preference. Choose "Default order" and click "Apply filters" to forget the saved sort order. (:pr:`3236`)
+- The "Choose columns" dialog now has a "⋯" button for each visible column. It offers the same actions as the column heading menu, including those added by JavaScript plugins using :ref:`makeColumnActions() <javascript_plugins_makeColumnActions>`. This replaces the separate "Column actions" dialog on small screens. (:pr:`3208`)
+- Table and row pages now show foreign key links as pills, matching the links for many-to-many relationships. (:pr:`3217`)
+- Plugins can now :ref:`delete metadata <datasette_delete_metadata>` using ``delete_instance_metadata()``, ``delete_database_metadata()``, ``delete_resource_metadata()`` and ``delete_column_metadata()``. Pass a ``key`` to delete one entry or omit it to clear all metadata at that level. Thanks, `marcelod64 <https://github.com/marcelod6427>`__. (:issue:`3117`, :pr:`3146`)
+
+Security fix
+~~~~~~~~~~~~
+
+- Fixed a security issue where users with the :ref:`execute-write-sql <actions_execute_write_sql>` and :ref:`create-table <actions_create_table>` permissions could see the schemas of tables they did not have permission to view, including column names and types. This did not give them access to the rows in those tables. This affected the :ref:`write SQL interface <pages_execute_write>` introduced in :ref:`1.0a31 <v1_0_a31>`. Thanks for the report, `Ugur Celik <https://github.com/ucsurf>`__. `GHSA-422r-j4gc-jcrf <https://github.com/simonw/datasette/security/advisories/GHSA-422r-j4gc-jcrf>`__
+
+Bug fixes
+~~~~~~~~~
+
+- Renaming or dropping a column using "Alter table" now updates facets, filters, sort order and labels in the URL, without throwing a 500 error. (:pr:`3227`)
+- Malformed JSON in a :ref:`facet <facets>` parameter now returns a 400 error. Column, date and array facets also return a 400 error for a missing or invalid column name. Thanks, `Chen Yufeiyang <https://github.com/feiiiiii5>`__. (:issue:`3124`, :pr:`3126`, :pr:`3227`)
+- The ``__in`` and ``__notin`` filters now match numbers in JSON arrays against text in columns with no declared type. For example, ``?value__in=[1]`` now finds rows where ``value`` is the text ``'1'``. Thanks, `Chen Yufeiyang <https://github.com/feiiiiii5>`__. (:issue:`3123`, :pr:`3125`)
+- ``?_stream=off``, ``?_stream=false`` and ``?_stream=0`` now respect pagination, including ``?_next=``. Thanks, `JiaWei Zhang <https://github.com/zhangjw777>`__. (:pr:`3228`)
+- The :ref:`table autocomplete endpoint <TableAutocompleteView>` now returns a 400 error for an invalid ``?_initial=`` value when no search term is supplied. Thanks, `type-unknown <https://github.com/qwe75983>`__. (:pr:`3213`)
+- Fixed a bug where :ref:`datasette.urls.database_query() <internals_datasette_urls>` added the :ref:`setting_base_url` prefix twice, producing URLs such as ``/prefix/prefix/db/-/query``. Thanks, `NieZhuZhu <https://github.com/NieZhuZhu>`__. (:issue:`2945`, :pr:`3220`)
 
 .. _v1_0_a48:
 

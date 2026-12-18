@@ -20,17 +20,19 @@ from datasette.events import (
     UpsertRowsEvent,
 )
 from datasette.extras import ExtraScope, extra_names_from_request
+from datasette.facets import validate_facet_columns
 from datasette.filters import Filters, column_type_has_no_affinity
 from datasette.labels import LabelTemplateError, label_info
 from datasette.m2m import M2M_PREFIX, through_redirect_query_string
 from datasette.plugins import pm
 from datasette.relationship_columns import REF_FILTER_PREFIX, is_relationship_value
 from datasette.renderer import apply_column_type_transforms, row_as_dict
-from datasette.resources import DatabaseResource, TableResource
+from datasette.resources import TableResource
 from datasette.rows import label_rows
 from datasette.utils import (
     CustomJSONEncoder,
     InvalidSql,
+    ValueAsBooleanError,
     WriteJsonValueError,
     await_me_maybe,
     compound_keys_after_sql,
@@ -83,6 +85,7 @@ from .table_create_alter import (
     default_expression_options,
     m2m_table_search_path,
 )
+from .table_extract import can_create_extracted_table
 from .table_extras import (
     TABLE_EXTRA_BUNDLES,
     TableExtraContext,
@@ -162,6 +165,11 @@ class TableContext(Context):
     filter_columns: list = field(
         metadata={
             "help": "List of column names offered by the filter interface, including currently displayed columns and any hidden columns that can still be filtered."
+        }
+    )
+    sortable_columns: list = field(
+        metadata={
+            "help": "Names of columns that can be used to sort this table, including hidden columns."
         }
     )
     supports_search: bool = field(
@@ -246,7 +254,7 @@ class TableContext(Context):
     )
     table_page_data: dict = field(
         metadata={
-            "help": "JSON data used by JavaScript on the table page. Includes ``database``, ``table`` and ``tableUrl``, plus optional ``foreignKeys`` mapping column names to autocomplete URLs, optional ``insertRow`` data, optional ``alterTable`` data and optional ``executeSql`` data with ``queryUrl`` and ``editorUrl`` keys, present if the current actor can execute custom SQL against this database. ``executeSql`` also has a ``columns`` list of every column in the table with its ``name`` and declared ``type``, and an optional ``filter`` key with the ``where`` clause, ``params`` and human readable ``description`` of the filters currently applied to the table."
+            "help": "JSON data used by JavaScript on the table page. Includes ``database``, ``table`` and ``tableUrl``, plus optional ``foreignKeys`` mapping column names to autocomplete URLs, optional ``insertRow`` data, optional ``alterTable`` data, optional ``extractColumns`` data and optional ``executeSql`` data with ``queryUrl`` and ``editorUrl`` keys, present if the current actor can execute custom SQL against this database. ``executeSql`` also has a ``columns`` list of every column in the table with its ``name`` and declared ``type``, and an optional ``filter`` key with the ``where`` clause, ``params`` and human readable ``description`` of the filters currently applied to the table."
         }
     )
     table_insert_ui: dict = field(
@@ -291,9 +299,13 @@ class TableContext(Context):
 
 
 LINK_WITH_LABEL = (
-    '<a href="{base_url}{database}/{table}/{link_id}">{label}</a>&nbsp;<em>{id}</em>'
+    '<a class="fk-item" href="{base_url}{database}/{table}/{link_id}" '
+    'title="{label}">{label}</a>&nbsp;<em>{id}</em>'
 )
-LINK_WITH_VALUE = '<a href="{base_url}{database}/{table}/{link_id}">{id}</a>'
+LINK_WITH_VALUE = (
+    '<a class="fk-item" href="{base_url}{database}/{table}/{link_id}" '
+    'title="{id_text}">{id}</a>'
+)
 
 
 class Row:
@@ -505,12 +517,11 @@ async def _foreign_key_autocomplete_urls(
             other_column = other_pks[0]
         if len(other_pks) != 1 or other_column != other_pks[0]:
             continue
-        visible, _ = await datasette.check_visibility(
-            request.actor,
+        if not await datasette.allowed_check(
+            actor=request.actor,
             action="view-table",
             resource=TableResource(database=database_name, table=fk["other_table"]),
-        )
-        if not visible:
+        ):
             continue
         autocomplete_urls[fk["column"]] = "{}/-/autocomplete".format(
             datasette.urls.table(database_name, fk["other_table"])
@@ -547,6 +558,22 @@ async def _table_page_data(
         data["bulkDelete"] = table_bulk_delete_ui
     if table_bulk_undo_ui:
         data["bulkUndo"] = table_bulk_undo_ui
+    if table_alter_ui and await can_create_extracted_table(
+        datasette, request.actor, database_name
+    ):
+        data["extractColumns"] = {
+            "path": f"{data['tableUrl']}/-/extract-columns",
+            "tableName": table_name,
+            "columns": [
+                {
+                    "name": column["name"],
+                    "type": column["sqlite_type"],
+                    "is_pk": column["is_pk"],
+                    "is_fk": bool(column["foreign_key"]),
+                }
+                for column in table_alter_ui["columns"]
+            ],
+        }
     if execute_sql_ui:
         data["executeSql"] = execute_sql_ui
     if not is_view:
@@ -558,26 +585,11 @@ async def _table_page_data(
     return data
 
 
-async def _table_insert_ui(
-    datasette, request, db, database_name, table_name, is_view, pks
-):
-    if is_view or not db.is_mutable:
+async def _table_insert_ui(datasette, permissions, db, database_name, table_name, pks):
+    if not permissions.get("insert-row"):
         return None
     if table_name == "_bulk_update_log" or table_name.startswith("__undo_"):
         return None
-
-    if not await datasette.allowed(
-        action="insert-row",
-        resource=TableResource(database=database_name, table=table_name),
-        actor=request.actor,
-    ):
-        return None
-
-    can_update = await datasette.allowed(
-        action="update-row",
-        resource=TableResource(database=database_name, table=table_name),
-        actor=request.actor,
-    )
 
     column_types_map = await datasette.get_column_types(database_name, table_name)
     columns = []
@@ -622,7 +634,7 @@ async def _table_insert_ui(
         "maxInsertRows": datasette.setting("max_insert_rows"),
         "maxPostBodyBytes": datasette.setting("max_post_body_bytes"),
     }
-    if can_update:
+    if permissions.get("update-row"):
         data["upsertPath"] = (
             f"{datasette.urls.table(database_name, table_name)}/-/upsert"
         )
@@ -631,29 +643,21 @@ async def _table_insert_ui(
 
 async def _table_bulk_update_ui(
     datasette,
-    request,
+    permissions,
     db,
     database_name,
     table_name,
-    is_view,
     pks,
     *,
+    can_sql,
     has_filters=False,
     filter_description="",
     row_count=None,
     count_truncated=False,
 ):
-    if is_view or not db.is_mutable:
+    if not permissions.get("update-row"):
         return None
     if table_name == "_bulk_update_log" or table_name.startswith("__undo_"):
-        return None
-
-    resource = TableResource(database=database_name, table=table_name)
-    if not await datasette.allowed(
-        action="update-row",
-        resource=resource,
-        actor=request.actor,
-    ):
         return None
 
     column_details = await db.table_column_details(table_name)
@@ -685,9 +689,7 @@ async def _table_bulk_update_ui(
                 "default": column.default_value,
                 "value_kind": _column_value_kind_for_insert_form(column),
                 "column_type": (
-                    {"type": ct.name, "config": ct.config}
-                    if ct is not None
-                    else None
+                    {"type": ct.name, "config": ct.config} if ct is not None else None
                 ),
                 "foreign_key": fk_map.get(column.name),
             }
@@ -696,11 +698,6 @@ async def _table_bulk_update_ui(
     if not editable_columns:
         return None
 
-    can_sql = await datasette.allowed(
-        action="execute-write-sql",
-        resource=DatabaseResource(database=database_name),
-        actor=request.actor,
-    )
     table_url = datasette.urls.table(database_name, table_name)
     converters = [
         converter.to_metadata()
@@ -724,13 +721,11 @@ async def _table_bulk_update_ui(
     }
 
 
-async def _table_bulk_delete_ui(
+def _table_bulk_delete_ui(
     datasette,
-    request,
-    db,
+    permissions,
     database_name,
     table_name,
-    is_view,
     pks,
     *,
     has_filters=False,
@@ -738,17 +733,9 @@ async def _table_bulk_delete_ui(
     row_count=None,
     count_truncated=False,
 ):
-    if is_view or not db.is_mutable:
+    if not permissions.get("delete-row"):
         return None
     if table_name == "_bulk_update_log" or table_name.startswith("__undo_"):
-        return None
-
-    resource = TableResource(database=database_name, table=table_name)
-    if not await datasette.allowed(
-        action="delete-row",
-        resource=resource,
-        actor=request.actor,
-    ):
         return None
 
     table_url = datasette.urls.table(database_name, table_name)
@@ -766,7 +753,7 @@ async def _table_bulk_delete_ui(
 
 async def _execute_sql_ui(
     datasette,
-    request,
+    allow_execute_sql,
     database_name,
     filter_where=None,
     filter_params=None,
@@ -778,11 +765,7 @@ async def _execute_sql_ui(
     # URLs JavaScript can use to run read-only SQL against this database, used
     # by the column statistics dialog. Only provided if the actor is allowed
     # to execute arbitrary SQL.
-    if not await datasette.allowed(
-        action="execute-sql",
-        resource=DatabaseResource(database=database_name),
-        actor=request.actor,
-    ):
+    if not allow_execute_sql:
         return None
     query_path = f"{datasette.urls.database(database_name)}/-/query"
     data = {
@@ -819,19 +802,10 @@ async def _execute_sql_ui(
     return data
 
 
-async def _table_alter_ui(
-    datasette, request, db, database_name, table_name, is_view, pks
-):
-    if is_view or not db.is_mutable:
+async def _table_alter_ui(datasette, permissions, db, database_name, table_name, pks):
+    if not permissions.get("alter-table"):
         return None
     if table_name == "_bulk_update_log" or table_name.startswith("__undo_"):
-        return None
-
-    if not await datasette.allowed(
-        action="alter-table",
-        resource=TableResource(database=database_name, table=table_name),
-        actor=request.actor,
-    ):
         return None
 
     column_types_map = await datasette.get_column_types(database_name, table_name)
@@ -886,21 +860,11 @@ async def _table_alter_ui(
             urllib.parse.quote(table_name, safe=""),
         ),
     }
-    can_set_column_type = await datasette.allowed(
-        action="set-column-type",
-        resource=TableResource(database=database_name, table=table_name),
-        actor=request.actor,
-    )
-    if can_set_column_type:
+    if permissions.get("set-column-type"):
         data["customColumnTypes"] = _custom_column_type_options_for_create_table(
             datasette
         )
-    can_drop_table = await datasette.allowed(
-        action="drop-table",
-        resource=TableResource(database=database_name, table=table_name),
-        actor=request.actor,
-    )
-    if can_drop_table:
+    if permissions.get("drop-table"):
         data["dropPath"] = f"{datasette.urls.table(database_name, table_name)}/-/drop"
     # Lists, creates and removes many-to-many relationships, see the
     # Relationships section of the dialog
@@ -920,6 +884,7 @@ async def display_columns_and_rows(
     sortable_columns=None,
     request=None,
     foreign_key_links: dict[str, str] | None = None,
+    row_action_permissions=None,
 ):
     """
     Returns columns, rows for specified table - including fancy foreign key treatment
@@ -963,9 +928,10 @@ async def display_columns_and_rows(
     table_label = None
     if link_column:
         table_label = await db.table_label(table_name)
-    row_action_permissions = {}
-    if link_column and request is not None and db.is_mutable:
-        row_action_permissions = await datasette.allowed_many(
+    if not (link_column and request is not None and db.is_mutable):
+        row_action_permissions = {}
+    elif row_action_permissions is None:
+        row_action_permissions = await datasette.allowed_check_many(
             actions=["update-row", "delete-row"],
             resource=TableResource(database=database_name, table=table_name),
             actor=request.actor,
@@ -1140,16 +1106,17 @@ async def display_columns_and_rows(
                     foreign_key_links.get(column) or column_to_foreign_key_table[column]
                 )
                 link_template = LINK_WITH_LABEL if (label != value) else LINK_WITH_VALUE
+                id_text = str(markupsafe.escape(key_value_display(value)))
                 display_value = markupsafe.Markup(
                     link_template.format(
                         database=tilde_encode(database_name),
                         base_url=base_url,
                         table=tilde_encode(other_table),
                         link_id=encode_key_value(value, column in typed_foreign_keys),
+                        id_text=id_text,
                         # A reference to an empty string primary key still
                         # needs something to click on
-                        id=str(markupsafe.escape(key_value_display(value)))
-                        or '<em class="row-link-empty">empty</em>',
+                        id=id_text or '<em class="row-link-empty">empty</em>',
                         label=str(markupsafe.escape(label)) or "-",
                     )
                 )
@@ -2206,13 +2173,10 @@ class TableAutocompleteView(BaseView):
             [escape_sqlite(pk) for pk in pks] + ([label_sql] if label_sql else [])
         )
         q = request.args.get("q") or ""
-        initial_arg = request.args.get("_initial")
-        initial = (
-            not q
-            and initial_arg is not None
-            and initial_arg != ""
-            and value_as_boolean(initial_arg)
-        )
+        try:
+            initial = not q and value_as_boolean(request.args.get("_initial") or "0")
+        except ValueAsBooleanError:
+            return Response.error("_initial must be on, off, true, false, 1 or 0", 400)
         if not q and not initial:
             return Response.json({"ok": True, "rows": []})
         params = {
@@ -2615,9 +2579,7 @@ async def table_view_traced(datasette, request):
         default_labels = True
 
     # ?_stream=1 for a format that can stream fetches the largest pages
-    stream = bool(
-        request.args.get("_stream") and datasette._renderer_can_stream.get(format_)
-    )
+    stream = stream_requested(datasette, request, format_)
     # ... until one of those pages takes too long
     stream_small_pages = False
 
@@ -2688,7 +2650,7 @@ async def table_view_traced(datasette, request):
             error=None,
             fetch_next_page=fetch_next_page,
         )
-        if stream_requested(datasette, request, format_):
+        if stream:
             # Every row is in this response, so there is no next page
             next_url = None
     elif format_ == "html":
@@ -2750,6 +2712,7 @@ async def table_view_traced(datasette, request):
             count_truncated=data["count_truncated"],
             rows=data["rows"],
             filter_columns=data["filter_columns"],
+            sortable_columns=data["sortable_columns"],
             supports_search=data["supports_search"],
             search=data.get("search") or "",
             extra_wheres_for_ui=data["extra_wheres_for_ui"],
@@ -2764,11 +2727,7 @@ async def table_view_traced(datasette, request):
             settings=datasette.settings_dict(),
             alternate_url_json=alternate_url_json,
             is_sortable=any(c["sortable"] for c in data["display_columns"]),
-            allow_execute_sql=await datasette.allowed(
-                action="execute-sql",
-                resource=DatabaseResource(database=resolved.db.name),
-                actor=request.actor,
-            ),
+            allow_execute_sql=data["allow_execute_sql"],
             query_ms=query_ms,
             select_templates=[
                 f"{'*' if template_name == template.name else ''}{template_name}"
@@ -3158,12 +3117,15 @@ async def table_view_data(
     if redirect_response:
         return redirect_response
 
+    table_action_permissions = None
     if context_for_html_hack:
-        await precompute_database_action_permissions(
+        # Share the previews across the HTML controls and extras. These batches
+        # also seed the request cache for calls inside plugin action hooks.
+        database_action_permissions = await precompute_database_action_permissions(
             datasette, request.actor, database_name
         )
         if not is_view:
-            await precompute_table_action_permissions(
+            table_action_permissions = await precompute_table_action_permissions(
                 datasette, request.actor, database_name, table_name
             )
 
@@ -3438,8 +3400,6 @@ async def table_view_data(
         # Extras declared by the output renderer for this format. Any that
         # are not available for tables are skipped when extras are resolved.
         extras.update(renderer_extras)
-    if any(k for k in request.args if k == "_facet" or k.startswith("_facet_")):
-        extras.add("facet_results")
     if request.args.get("_shape") == "object":
         extras.add("primary_keys")
     if "count" in extras:
@@ -3452,6 +3412,10 @@ async def table_view_data(
         arg.startswith("_facet") for arg in request.args
     ):
         raise BadRequest("_facet= is not allowed")
+    if any(k == "_facet" or k.startswith("_facet_") for k in request.args):
+        extras.add("facet_results")
+        if not nofacet:
+            validate_facet_columns(request, table_columns, use_rowid)
 
     for key, values in TABLE_EXTRA_BUNDLES.items():
         if f"_{key}" in extras:
@@ -3494,6 +3458,7 @@ async def table_view_data(
         extras=extras,
         extra_registry=table_extra_registry,
         display_columns_and_rows=display_columns_and_rows,
+        table_action_permissions=table_action_permissions,
         run_sequential=run_sequential,
     )
 
@@ -3531,6 +3496,9 @@ async def table_view_data(
             table_column
             for table_column in table_columns
             if table_column not in columns
+        ]
+        data["sortable_columns"] = [
+            column for column in data["filter_columns"] if column in sortable_columns
         ]
         filter_keys = {key for key, _ in filters.pairs}
         data["clear_filters_url"] = (
@@ -3588,51 +3556,60 @@ async def table_view_data(
                 sort = "rowid"
         data["sort"] = sort
         data["sort_desc"] = sort_desc
-        table_insert_ui = await _table_insert_ui(
-            datasette, request, db, database_name, table_name, is_view, pks
-        )
-        table_alter_ui = await _table_alter_ui(
-            datasette, request, db, database_name, table_name, is_view, pks
-        )
-        table_bulk_update_ui = await _table_bulk_update_ui(
-            datasette,
-            request,
-            db,
-            database_name,
-            table_name,
-            is_view,
-            pks,
-            has_filters=bool(filter_where_sql),
-            filter_description=data.get("filter_description_en") or "",
-            row_count=data.get("count"),
-            count_truncated=bool(data.get("count_truncated")),
-        )
-        table_bulk_delete_ui = await _table_bulk_delete_ui(
-            datasette,
-            request,
-            db,
-            database_name,
-            table_name,
-            is_view,
-            pks,
-            has_filters=bool(filter_where_sql),
-            filter_description=data.get("filter_description_en") or "",
-            row_count=data.get("count"),
-            count_truncated=bool(data.get("count_truncated")),
-        )
-        table_bulk_undo_ui = None
-        if not is_view and db.is_mutable and (table_bulk_update_ui or table_bulk_delete_ui):
-            from .bulk_update import latest_undoable_for_table
-
-            table_bulk_undo_ui = await latest_undoable_for_table(
-                datasette, db, table_name, actor=request.actor
+        table_insert_ui = table_alter_ui = None
+        table_bulk_update_ui = table_bulk_delete_ui = None
+        table_bulk_undo_ui = table_undo_backup_info = None
+        row_mutation_ui = False
+        if not is_view and db.is_mutable:
+            table_insert_ui = await _table_insert_ui(
+                datasette, table_action_permissions, db, database_name, table_name, pks
             )
-        table_undo_backup_info = None
-        if not is_view and db.is_mutable and table_name.startswith("__undo_"):
-            from .bulk_update import undo_backup_info_for_table
+            table_alter_ui = await _table_alter_ui(
+                datasette, table_action_permissions, db, database_name, table_name, pks
+            )
+            bulk_options = {
+                "has_filters": bool(filter_where_sql),
+                "filter_description": data.get("filter_description_en") or "",
+                "row_count": data.get("count"),
+                "count_truncated": bool(data.get("count_truncated")),
+            }
+            table_bulk_update_ui = await _table_bulk_update_ui(
+                datasette,
+                table_action_permissions,
+                db,
+                database_name,
+                table_name,
+                pks,
+                can_sql=bool(database_action_permissions.get("execute-write-sql")),
+                **bulk_options,
+            )
+            table_bulk_delete_ui = _table_bulk_delete_ui(
+                datasette,
+                table_action_permissions,
+                database_name,
+                table_name,
+                pks,
+                **bulk_options,
+            )
+            if table_bulk_update_ui or table_bulk_delete_ui:
+                from .bulk_update import latest_undoable_for_table
 
-            table_undo_backup_info = await undo_backup_info_for_table(
-                datasette, db, table_name, actor=request.actor
+                table_bulk_undo_ui = await latest_undoable_for_table(
+                    datasette,
+                    db,
+                    table_name,
+                    actor=request.actor,
+                    permissions=table_action_permissions,
+                )
+            if table_name.startswith("__undo_"):
+                from .bulk_update import undo_backup_info_for_table
+
+                table_undo_backup_info = await undo_backup_info_for_table(
+                    datasette, db, table_name, actor=request.actor
+                )
+            row_mutation_ui = any(
+                table_action_permissions.get(action)
+                for action in ("update-row", "delete-row")
             )
         data["table_insert_ui"] = table_insert_ui
         data["table_alter_ui"] = table_alter_ui
@@ -3640,15 +3617,8 @@ async def table_view_data(
         data["table_bulk_delete_ui"] = table_bulk_delete_ui
         data["table_bulk_undo_ui"] = table_bulk_undo_ui
         data["table_undo_backup_info"] = table_undo_backup_info
-        row_mutation_ui = False
-        if not is_view and db.is_mutable:
-            row_action_permissions = await datasette.allowed_many(
-                actions=["update-row", "delete-row"],
-                resource=TableResource(database=database_name, table=table_name),
-                actor=request.actor,
-            )
-            row_mutation_ui = any(row_action_permissions.values())
         data["row_mutation_ui"] = row_mutation_ui
+        data["allow_execute_sql"] = bool(database_action_permissions.get("execute-sql"))
         data["table_page_data"] = await _table_page_data(
             datasette=datasette,
             request=request,
@@ -3663,7 +3633,7 @@ async def table_view_data(
             table_bulk_undo_ui=table_bulk_undo_ui,
             execute_sql_ui=await _execute_sql_ui(
                 datasette,
-                request,
+                data["allow_execute_sql"],
                 database_name,
                 filter_where=filter_where_sql,
                 filter_params=from_sql_params,

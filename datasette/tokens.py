@@ -16,6 +16,7 @@ import itsdangerous
 
 if TYPE_CHECKING:
     from datasette.app import Datasette
+    from datasette.utils.asgi import Request
 
 
 class TokenInvalid(Exception):
@@ -152,6 +153,16 @@ class TokenHandler:
         request will fail with a 401 error.
         """
         raise NotImplementedError
+
+    async def token_url(
+        self, datasette: Datasette, request: Request, actor: dict
+    ) -> str | None:
+        """Return a link to this actor's token for the viewer in request.actor.
+
+        Return None for tokens this handler does not recognize or the viewer
+        cannot inspect. The destination must enforce its own access checks.
+        """
+        return None
 
 
 class SignedTokenHandler(TokenHandler):

@@ -532,7 +532,7 @@ class RowView(BaseView):
 
             row_action_permissions = {}
             if is_table and db.is_mutable:
-                row_action_permissions = await self.ds.allowed_many(
+                row_action_permissions = await self.ds.allowed_check_many(
                     actions=["update-row", "delete-row"],
                     resource=TableResource(database=database, table=table),
                     actor=request.actor,
@@ -1149,6 +1149,7 @@ async def _m2m_to_delete(datasette, request, resolved, delete_m2m):
             near_value = resolved.row[relation.table_column]
         except (KeyError, IndexError):
             raise _BodyError(f"Row has no {relation.table_column} column to link with")
+        item.junction_checks["delete-row"].used()
         links.append((item.name, relation, near_value))
     return links
 
@@ -1183,12 +1184,14 @@ async def _references_to_clear(datasette, request, resolved, clear_references, l
         raise _BodyError("Database is immutable", 403)
     # The same references as the foreign_key_details extra: single-column foreign
     # keys from tables the actor can view
-    details = await reference_clear_details(datasette, db, table, request.actor)
+    details, can_update = await reference_clear_details(
+        datasette, db, table, request.actor
+    )
     can_view = {}
     available = {}
     for (other_table, other_column), detail in details.items():
         if other_table not in can_view:
-            can_view[other_table] = await datasette.allowed(
+            can_view[other_table] = await datasette.allowed_check(
                 action="view-table",
                 resource=TableResource(database=db.name, table=other_table),
                 actor=request.actor,
@@ -1242,6 +1245,8 @@ async def _references_to_clear(datasette, request, resolved, clear_references, l
     references = []
     for name in names:
         other_table, other_column, _ = available[name]
+        can_view[other_table].used()
+        can_update[other_table].used()
         referenced_column = details[(other_table, other_column)]["column"]
         if referenced_column is None:
             value = pk_value

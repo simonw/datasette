@@ -57,6 +57,14 @@ async def test_autocomplete_blank_q_returns_no_results():
     assert response.json() == {"ok": True, "rows": []}
 
 
+async def test_autocomplete_invalid_initial(ds_client):
+    response = await ds_client.get(
+        "/fixtures/facet_cities/-/autocomplete?_initial=maybe"
+    )
+    assert response.status_code == 400
+    assert "_initial" in response.json()["error"]
+
+
 async def test_autocomplete_initial_returns_latest_rows():
     ds = Datasette(memory=True)
     db = ds.add_memory_database("autocomplete_initial")

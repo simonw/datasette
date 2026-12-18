@@ -598,6 +598,10 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 
     Human readable description of the sort order, for example ``sorted by name descending``, or an empty string if no sort order was specified.
 
+.. template-var:: table.sortable_columns list
+
+    Names of columns that can be used to sort this table, including hidden columns.
+
 .. template-var:: table.sorted_facet_results list
 
     Facet result dictionaries sorted for display. Each item has the same shape as an entry from ``facet_results['results']``.
@@ -632,7 +636,7 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 
 .. template-var:: table.table_page_data dict
 
-    JSON data used by JavaScript on the table page. Includes ``database``, ``table`` and ``tableUrl``, plus optional ``foreignKeys`` mapping column names to autocomplete URLs, optional ``insertRow`` data, optional ``alterTable`` data and optional ``executeSql`` data with ``queryUrl`` and ``editorUrl`` keys, present if the current actor can execute custom SQL against this database. ``executeSql`` also has a ``columns`` list of every column in the table with its ``name`` and declared ``type``, and an optional ``filter`` key with the ``where`` clause, ``params`` and human readable ``description`` of the filters currently applied to the table.
+    JSON data used by JavaScript on the table page. Includes ``database``, ``table`` and ``tableUrl``, plus optional ``foreignKeys`` mapping column names to autocomplete URLs, optional ``insertRow`` data, optional ``alterTable`` data, optional ``extractColumns`` data and optional ``executeSql`` data with ``queryUrl`` and ``editorUrl`` keys, present if the current actor can execute custom SQL against this database. ``executeSql`` also has a ``columns`` list of every column in the table with its ``name`` and declared ``type``, and an optional ``filter`` key with the ``where`` clause, ``params`` and human readable ``description`` of the filters currently applied to the table.
 
 .. template-var:: table.top_table callable
 
@@ -1193,6 +1197,10 @@ The API explorer, a tool for trying out the JSON API, at ``/-/api``. Rendered us
 
     Every registered action, each with ``name``, ``abbr`` and ``description`` keys. Used to describe the restrictions of an API token that is pasted into the page
 
+.. template-var:: api_explorer.allow_signed_tokens bool
+
+    Whether to offer the API token option under Send as
+
 .. template-var:: api_explorer.api_path Callable
 
     Function that takes one of those endpoints and returns the URL of the API explorer with the form filled in for it
@@ -1340,6 +1348,10 @@ Permissions debug page
 
 The permissions playground at ``/-/permissions``, which lists recent permission checks and has a form for testing a permission check against any actor. Rendered using the ``debug_permissions_playground.html`` template.
 
+.. template-var:: permissions_debug.collapse_duplicates bool
+
+    Whether identical checks within each request are shown once with a count
+
 .. template-var:: permissions_debug.filter str
 
     Which checks are listed, from ``?filter=``: ``all``, ``exclude-yours`` or ``only-yours``
@@ -1350,15 +1362,31 @@ The permissions playground at ``/-/permissions``, which lists recent permission 
 
 .. template-var:: permissions_debug.permission_checks list
 
-    Recent permission checks, most recent first. Each has ``when``, ``actor``, ``action``, ``parent``, ``child`` and ``result`` attributes. ``result`` is None if no rule had an opinion
+    Recent permission checks matching the filters, before collapsing duplicates. Each has ``when``, ``actor``, ``action``, ``parent``, ``child``, ``result`` and ``used`` attributes. ``result`` records whether the check passed and ``used`` records whether the caller used that permission
 
 .. template-var:: permissions_debug.permissions list[dict]
 
     Every registered action, each with ``name``, ``abbr``, ``description``, ``takes_parent`` and ``takes_child`` keys
 
+.. template-var:: permissions_debug.request_groups list[dict] | None
+
+    Requests with matching checks, newest first, or ``None`` for the flat list. Each group has request metadata, including ``actor_id`` and the ``token_actor`` dictionary if a token was used, result counts and ``rows`` of (check, count) pairs. Checks outside requests have no request metadata.
+
+.. template-var:: permissions_debug.result_counts dict[str, int]
+
+    Number of checks in each result filter for the selected actors
+
+.. template-var:: permissions_debug.result_filter str
+
+    The selected ``?result=`` filter, one of ``all``, ``used``, ``checked`` or ``denied``
+
 .. template-var:: permissions_debug.select_templates list[str]
 
     The template names Datasette considered, with an asterisk next to the one that was used
+
+.. template-var:: permissions_debug.token_url Callable
+
+    Call ``token_url(actor)`` with an actor dictionary to get the URL of a token the current viewer can inspect, or ``None`` if no link is available
 
 Allowed resources page
 ~~~~~~~~~~~~~~~~~~~~~~

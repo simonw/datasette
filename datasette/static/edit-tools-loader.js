@@ -27,6 +27,34 @@
     return window._datasetteDatabaseData || {};
   }
 
+  // Keep the elapsed time current on hover and keyboard focus even before
+  // the bulk edit dialogs have loaded.
+  function updateUndoTitle(button) {
+    var entry = tablePageData().bulkUndo;
+    if (!entry) {
+      button.removeAttribute("title");
+      return;
+    }
+    var minutes = Math.floor(
+      (Date.now() - Date.parse(entry.created_at)) / 60000,
+    );
+    var elapsed = "just now";
+    if (minutes >= 1) {
+      var unit = minutes >= 1440 ? "day" : minutes >= 60 ? "hour" : "minute";
+      var size = { day: 1440, hour: 60, minute: 1 }[unit];
+      elapsed = new Intl.RelativeTimeFormat("en").format(
+        -Math.floor(minutes / size),
+        unit,
+      );
+    }
+    button.title = [
+      entry.row_count.toLocaleString("en-US") +
+        (entry.row_count === 1 ? " row" : " rows"),
+      entry.columns.join(", "),
+      elapsed,
+    ].join(" · ");
+  }
+
   // Files the dialogs use which other parts of Datasette use too, mapped
   // to the global each one defines. One that the page has already loaded
   // is not fetched again: the table page loads drag-reorder.js for its
@@ -556,9 +584,19 @@
       return;
     }
 
+    var undoButton = document.querySelector(
+      'button[data-table-action="bulk-undo"]',
+    );
+    if (undoButton) {
+      updateUndoTitle(undoButton);
+    }
+
     function preload(ev) {
       var match = matchAction(ev.target, actions);
       if (match) {
+        if (match.button === undoButton) {
+          updateUndoTitle(undoButton);
+        }
         loadEditTools(match.action).catch(function () {});
       }
     }
@@ -570,6 +608,7 @@
     // action's open function, which is passed options as its third
     // argument. Returns false if the action is not available
     window.datasetteEditToolsLoader = {
+      updateUndoTitle: updateUndoTitle,
       open: function (name, button, options) {
         var action = actions.find(function (candidate) {
           return candidate.open === name;

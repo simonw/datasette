@@ -10674,20 +10674,65 @@ table.rows-and-columns tbody tr.is-bulk-selected > td {
 }
 
 /* Toolbar Bulk Undo Confirmation Dialog */
-dialog.bulk-undo-dialog {
+dialog.bulk-update-dialog.bulk-undo-dialog {
     width: min(740px, calc(100vw - 32px));
-    height: auto;
+    height: fit-content;
     max-height: min(640px, calc(100dvh - 32px));
 }
 
 .bundo-body {
     padding: 16px 20px;
     overflow-y: auto;
-    flex: 1;
+    flex: 0 1 auto;
     min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 12px;
+}
+
+.bundo-body > :empty {
+    display: none;
+}
+
+.bundo-error {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    align-items: baseline;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.bundo-error a,
+.bundo-error span {
+    color: inherit;
+    font-weight: 600;
+}
+
+.bundo-error a {
+    text-decoration: underline;
+}
+
+.bundo-retention {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.bundo-extend-btn {
+    padding: 4px 9px;
+    font-size: 0.8rem;
+    color: var(--ink);
+}
+
+.bundo-extension-status {
+    font-size: 0.8rem;
+    color: #065f46;
+}
+
+.bundo-extension-status.is-error {
+    color: #991b1b;
 }
 
 .bundo-summary-card {
@@ -10696,6 +10741,12 @@ dialog.bulk-undo-dialog {
     display: flex;
     flex-direction: column;
     gap: 5px;
+    overflow-wrap: anywhere;
+}
+
+.bundo-error:not([hidden]) + .bundo-summary .bundo-summary-card {
+    padding-bottom: 0;
+    border-bottom: none;
 }
 
 .bundo-summary-top {
@@ -10748,6 +10799,10 @@ dialog.bulk-undo-dialog {
     align-items: center;
     gap: 10px;
     margin-top: 2px;
+}
+
+.bundo-links-row .bu-history-backup-link {
+    font-family: inherit;
 }
 
 .bundo-section-title {

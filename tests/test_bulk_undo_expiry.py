@@ -76,7 +76,7 @@ async def test_retained_backup_outlives_newer_operation(
 
     # The toolbar and preview must skip unavailable backups even before cleanup.
     page = await client.get(TABLE, actor=ROOT)
-    assert ("Undo delete (1 row)" if delete else "Undo update (1 row)") in page.text
+    assert ("Undo last bulk delete" if delete else "Undo last bulk update") in page.text
     preview = await client.get(BASE + "update/undo-preview", actor=ROOT)
     assert preview.status_code == 200, preview.text
     assert preview.json()["entry"]["id"] == first["log_id"]

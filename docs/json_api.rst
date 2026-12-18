@@ -3301,6 +3301,10 @@ You need the corresponding ``update-row`` or ``delete-row`` permission. The resp
 
 Datasette checks the current rows against the backup when you preview or apply an undo. For an update, it checks the row keys and the values written to the edited columns. For a delete, it checks that the deleted keys are still available. If Datasette detects a conflict, it returns ``409`` and keeps the backup. If the backup has expired, it returns ``410``.
 
+When the backup is still available and you can view the table, a conflict response can also include ``entry`` and ``conflict``. The ``conflict.message`` field explains what prevented the undo. If Datasette can identify a conflicting row, ``conflict.pk_display`` shows its key and ``conflict.row_url`` links to the row when it still exists. These fields can be ``null``.
+
+In the undo dialog, **Check again** requests a fresh preview for the same operation. You can then review the changes before confirming the undo. If you have permission to view the backup, **View backup** opens the saved rows and **Extend backup** adds 24 hours to the expiry time.
+
 These checks can miss changes. For example, if a different row now has the same key and the same values in the edited columns, undo may affect that row. Avoid using undo after replacing a table or reassigning row identifiers.
 
 Datasette rolls back a bulk update, delete or undo if triggers or cascading foreign keys change additional rows outside the backup.
@@ -3310,7 +3314,7 @@ Datasette rolls back a bulk update, delete or undo if triggers or cascading fore
 Keeping a backup for longer
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Send ``POST /<database>/<undo_table>/-/undo-expiry`` to the backup table named by the ``undo_table`` field in the update or delete response. You need permission to view the backup and to perform the original operation on the source table.
+Send ``POST /<database>/<undo_table>/-/undo-expiry`` to the backup table named by the ``undo_table`` field in the update or delete response. You need permission to view the backup and to perform the original operation on the source table. If you have these permissions, the undo preview includes the URL in ``entry.expiry_path``.
 
 .. code-block:: json
 

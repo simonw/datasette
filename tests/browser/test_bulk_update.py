@@ -1,4 +1,5 @@
 import json
+import re
 from urllib.parse import quote
 
 import pytest
@@ -162,16 +163,21 @@ def test_bulk_map_values_previews_loaded_mapping(page, bulk_server):
     expect(dialog.locator(".bu-diff-table")).to_contain_text("Oslo")
 
 
-@pytest.mark.playwright
-def test_backup_is_read_only_and_expiry_controls_work(page, bulk_server):
-    from playwright.sync_api import expect
-
+def _update_london_rows(page, bulk_server):
     page.goto(f"{bulk_server}data/stats_demo?city=London")
     page.locator('[data-table-action="bulk-update"]').click()
     dialog = page.locator("#bulk-update-dialog")
     dialog.locator(".bu-col-select").select_option("city")
     dialog.get_by_role("textbox", name="New value for city").fill("Oslo")
     dialog.get_by_role("button", name="Update 8 rows").click()
+    page.locator(".bu-status-banner").wait_for()
+
+
+@pytest.mark.playwright
+def test_backup_is_read_only_and_expiry_controls_work(page, bulk_server):
+    from playwright.sync_api import expect
+
+    _update_london_rows(page, bulk_server)
     page.locator('.bu-status-banner a[href*="__undo_"]').click()
     banner = page.locator(".undo-expiry-banner")
     expect(banner).to_be_visible()
@@ -182,3 +188,134 @@ def test_backup_is_read_only_and_expiry_controls_work(page, bulk_server):
     expect(banner.locator(".undo-expiry-countdown")).to_have_text("Never expires")
     page.reload()
     expect(banner.locator(".undo-expiry-countdown")).to_have_text("Never expires")
+    banner.get_by_role("link", name="stats_demo").click()
+    page.get_by_role("button", name="Undo last bulk update").click()
+    dialog = page.locator("#bulk-undo-dialog")
+    expect(dialog.locator(".bundo-expiry-pill")).to_have_text("Never expires")
+    expect(dialog.get_by_role("button", name="Extend backup")).to_have_count(0)
+
+
+@pytest.mark.playwright
+def test_undo_checks_again_before_retrying_a_conflict(page, bulk_server):
+    from playwright.sync_api import expect
+
+    _update_london_rows(page, bulk_server)
+    toolbar = page.get_by_role("button", name="Undo last bulk update")
+    toolbar.hover()
+    expect(toolbar).to_have_attribute("title", re.compile("8 rows.*city.*just now"))
+    toolbar.click()
+    dialog = page.locator("#bulk-undo-dialog")
+    submit = dialog.get_by_role("button", name="Undo update (revert 8 rows)")
+    expect(submit).to_be_enabled()
+    extend = dialog.get_by_role("button", name="Extend backup")
+    expect(extend).to_be_enabled()
+
+    # The row changes between the initial preview and confirmation.
+    row_url = f"{bulk_server}data/stats_demo/3/-/update"
+    assert page.request.post(row_url, data={"update": {"city": "Rome"}}).ok
+    submit.click()
+    expect(dialog).to_contain_text("Unable to undo this update")
+    expect(dialog).to_contain_text("No changes were made.")
+    expect(dialog.get_by_role("link", name="View row 3")).to_have_attribute(
+        "href", "/data/stats_demo/3"
+    )
+    expect(dialog.get_by_role("link", name="View backup")).to_have_attribute(
+        "href", re.compile(r"/data/__undo_\d+_stats_demo$")
+    )
+    expect(dialog.locator(".bundo-expiry-pill")).to_contain_text("Expires in")
+    with page.expect_response("**/-/undo-expiry") as extension:
+        extend.click()
+    backup = extension.value.json()
+    assert backup["seconds_remaining"] > 24 * 60 * 60
+    expect(dialog).to_contain_text("Backup extended by 24 hours.")
+    expect(dialog.locator(".bundo-expiry-pill")).to_contain_text("1d")
+
+    # Resolving the conflict makes undo available again. Checking is read-only.
+    assert page.request.post(row_url, data={"update": {"city": "Oslo"}}).ok
+    with page.expect_response("**/bulk-update/undo-preview*") as preview:
+        dialog.get_by_role("button", name="Check again").click()
+    assert preview.value.request.method == "GET"
+    assert f"log_id={backup['log_id']}" in preview.value.url
+    expect(submit).to_be_enabled()
+    expect(dialog.locator(".bundo-expiry-pill")).to_contain_text("1d")
+    count = "select count(*) from stats_demo where city='London'"
+    assert data_query(bulk_server, count) == [[0]]
+    submit.click()
+    expect(dialog).to_be_hidden()
+    assert data_query(bulk_server, count) == [[8]]
+
+
+@pytest.mark.playwright
+def test_missing_undo_row_offers_backup_without_broken_link(page, bulk_server):
+    from playwright.sync_api import expect
+
+    _update_london_rows(page, bulk_server)
+    assert page.request.post(f"{bulk_server}data/stats_demo/4/-/delete", data={}).ok
+    page.reload()
+    toolbar = page.get_by_role("button", name="Undo last bulk update")
+    toolbar.focus()
+    expect(toolbar).to_have_accessible_description(re.compile("8 rows.*city.*just now"))
+    toolbar.click()
+    dialog = page.locator("#bulk-undo-dialog")
+    expect(dialog).to_contain_text("Unable to undo this update")
+    expect(dialog).to_contain_text("Row 4")
+    expect(dialog.get_by_role("link", name="View backup")).to_be_visible()
+    expect(dialog.locator('a[href="/data/stats_demo/4"]')).to_have_count(0)
+    expect(dialog.get_by_role("button", name="Check again")).to_be_enabled()
+
+
+@pytest.mark.playwright
+def test_quick_undo_delete_shows_the_conflicting_row(page, bulk_server):
+    from playwright.sync_api import expect
+
+    page.goto(f"{bulk_server}data/stats_demo?city=London")
+    page.locator('[data-table-action="bulk-delete"]').click()
+    page.locator("#bulk-delete-dialog").get_by_role(
+        "button", name="Delete 8 rows"
+    ).click()
+    toolbar = page.get_by_role("button", name="Undo last bulk delete")
+    toolbar.hover()
+    expect(toolbar).to_have_attribute("title", re.compile("8 rows.*city.*just now"))
+    assert page.request.post(
+        f"{bulk_server}data/stats_demo/-/insert",
+        data={"row": {"id": 5, "city": "Rome"}},
+    ).ok
+    page.locator(".bu-status-banner").get_by_role("button", name="Undo delete").click()
+    dialog = page.locator("#bulk-undo-dialog")
+    expect(dialog).to_contain_text("Unable to undo this delete")
+    expect(dialog).to_contain_text("No changes were made.")
+    expect(dialog.locator('a[href="/data/stats_demo/5"]')).to_be_visible()
+    expect(dialog.get_by_role("button", name="Check again")).to_be_enabled()
+    assert data_query(bulk_server, "select city from stats_demo where id<=8") == [
+        ["Rome"]
+    ]
+
+
+@pytest.mark.playwright
+def test_audit_log_undo_reopens_preview_after_a_conflict(page, bulk_server):
+    from playwright.sync_api import expect
+
+    _update_london_rows(page, bulk_server)
+    page.goto(f"{bulk_server}data/stats_demo")
+    page.locator('[data-table-action="bulk-update"]').click()
+    editor = page.locator("#bulk-update-dialog")
+    editor.get_by_role("tab", name="Audit log").click()
+    history = editor.locator(".bu-history-panel")
+    row_url = f"{bulk_server}data/stats_demo/3/-/update"
+    assert page.request.post(row_url, data={"update": {"city": "Rome"}}).ok
+    history.get_by_role("button", name="Undo", exact=True).click()
+    dialog = page.locator("#bulk-undo-dialog")
+    expect(dialog.get_by_role("link", name="View row 3")).to_be_visible()
+    dialog.locator(".bundo-cancel-btn").click()
+
+    # Even after closing the error, the shortcut must only refresh the preview.
+    assert page.request.post(row_url, data={"update": {"city": "Oslo"}}).ok
+    history.get_by_role("button", name="Check again").click()
+    submit = dialog.get_by_role("button", name="Undo update (revert 8 rows)")
+    expect(submit).to_be_enabled()
+    assert data_query(bulk_server, "select city from stats_demo where id=3") == [
+        ["Oslo"]
+    ]
+    submit.click()
+    expect(dialog).to_be_hidden()
+    expect(history.locator(".bu-history-badge-undone")).to_be_visible()

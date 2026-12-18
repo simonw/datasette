@@ -37,6 +37,7 @@
     if (!btn) {
       return;
     }
+    window.datasetteEditToolsLoader.updateUndoTitle(btn);
     if (!undoEntry) {
       btn.hidden = true;
       return;
@@ -44,12 +45,7 @@
     btn.hidden = false;
     var label = btn.querySelector(".table-bulk-undo-label");
     if (label) {
-      label.textContent =
-        "Undo " +
-        (undoEntry.action || "update") +
-        " (" +
-        pluralize(undoEntry.row_count, "row") +
-        ")";
+      label.textContent = "Undo last bulk " + (undoEntry.action || "update");
     }
   }
 
@@ -1344,45 +1340,7 @@
           text: "Undo",
           attrs: { title: formatRemainingTime(entry.expires_at) },
           on: {
-            click: async function () {
-              undoBtn.disabled = true;
-              undoBtn.textContent = "Undoing…";
-              try {
-                var resp = await fetch(config.undoPath, {
-                  method: "POST",
-                  headers: {
-                    "Content-Type": "application/json",
-                    Accept: "application/json",
-                  },
-                  body: JSON.stringify({
-                    log_id: entry.id,
-                    flash: action === "delete",
-                  }),
-                });
-                var undoData = await resp.json().catch(function () {
-                  return null;
-                });
-                if (!resp.ok || !undoData || undoData.ok === false) {
-                  throw rowMutationRequestError(resp, undoData);
-                }
-                if (action === "delete") {
-                  location.reload();
-                  return;
-                }
-                await refreshTableInPlace(undoData.columns || entry.columns);
-                syncToolbarUndoButton(undoData.next_undo || null);
-                if (onUndone) {
-                  await onUndone();
-                }
-              } catch (err) {
-                undoBtn.disabled = false;
-                undoBtn.textContent = "Undo";
-                DatasetteModal.alert({
-                  message:
-                    "Could not undo: " + (err.message || "Unknown error"),
-                });
-              }
-            },
+            click: quickUndo(config.undoPath, entry.id, action, onUndone),
           },
         });
         controls.appendChild(undoBtn);
@@ -3139,47 +3097,19 @@
         class: "bu-status-btn bu-status-btn-undo",
         text: "Undo update",
         on: {
-          click: async function () {
-            undoBtn.disabled = true;
-            undoBtn.textContent = "Undoing…";
-            try {
-              var resp = await fetch(config.undoPath, {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  Accept: "application/json",
-                },
-                body: JSON.stringify({ log_id: result.log_id }),
-              });
-              var undoData = await resp.json().catch(function () {
-                return null;
-              });
-              if (!resp.ok || !undoData || undoData.ok === false) {
-                throw rowMutationRequestError(resp, undoData);
-              }
-              await refreshTableInPlace(undoData.columns || result.columns);
-              syncToolbarUndoButton(undoData.next_undo || null);
+          click: quickUndo(
+            config.undoPath,
+            result.log_id,
+            "update",
+            function (undoData) {
               msgEl.textContent =
                 "Undid bulk update — restored " +
                 pluralize(undoData.restored, "row") +
-                (undoData.missing
-                  ? " (" +
-                    pluralize(undoData.missing, "row") +
-                    " no longer existed)"
-                  : "") +
                 ".";
               undoBtn.remove();
-              if (backupLink) {
-                backupLink.remove();
-              }
-            } catch (err) {
-              undoBtn.disabled = false;
-              undoBtn.textContent = "Undo update";
-              banner.classList.add("is-error");
-              msgEl.textContent =
-                "Could not undo: " + (err.message || "Unknown error");
-            }
-          },
+              if (backupLink) backupLink.remove();
+            },
+          ),
         },
       });
       actions.appendChild(undoBtn);
@@ -4009,34 +3939,7 @@
         class: "bu-status-btn bu-status-btn-undo",
         text: "Undo delete",
         on: {
-          click: async function () {
-            undoBtn.disabled = true;
-            undoBtn.textContent = "Restoring…";
-            try {
-              var resp = await fetch(config.undoPath, {
-                method: "POST",
-                headers: {
-                  "Content-Type": "application/json",
-                  Accept: "application/json",
-                },
-                body: JSON.stringify({ log_id: result.log_id, flash: true }),
-              });
-              var undoData = await resp.json().catch(function () {
-                return null;
-              });
-              if (!resp.ok || !undoData || undoData.ok === false) {
-                throw rowMutationRequestError(resp, undoData);
-              }
-              location.reload();
-              return;
-            } catch (err) {
-              undoBtn.disabled = false;
-              undoBtn.textContent = "Undo delete";
-              banner.classList.add("is-error");
-              msgEl.textContent =
-                "Could not undo: " + (err.message || "Unknown error");
-            }
-          },
+          click: quickUndo(config.undoPath, result.log_id, "delete"),
         },
       });
       actions.appendChild(undoBtn);
@@ -4252,11 +4155,65 @@
     return seconds + "s";
   }
 
-  function ensureUndoDialog(manager) {
-    if (undoDialogState) {
-      undoDialogState.manager = manager;
-      return undoDialogState;
+  async function requestUndoJson(path, options) {
+    var response = await fetch(path, options);
+    var data = await response.json().catch(function () {
+      return null;
+    });
+    if (!response.ok || !data || data.ok === false) {
+      var error = rowMutationRequestError(response, data);
+      error.status = response.status;
+      error.data = data;
+      throw error;
     }
+    return data;
+  }
+
+  async function applyUndo(path, id, action) {
+    var data = await requestUndoJson(path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({ log_id: id, flash: action === "delete" }),
+    });
+    if (action === "delete") {
+      location.reload();
+      return;
+    }
+    await refreshTableInPlace(data.columns);
+    syncToolbarUndoButton(data.next_undo || null);
+    return data;
+  }
+
+  // The status banner and history panel allow a one-click undo. After a
+  // failure, even reopening from that shortcut must go through a preview.
+  function quickUndo(path, id, action, onUndone) {
+    var checkFirst = false;
+    return async function (event) {
+      var button = event.currentTarget;
+      if (checkFirst) {
+        showUndoDialog(button, id, onUndone);
+        return;
+      }
+      button.disabled = true;
+      button.textContent = "Undoing…";
+      try {
+        var data = await applyUndo(path, id, action);
+      } catch (err) {
+        checkFirst = true;
+        button.textContent = "Check again";
+        button.disabled = false;
+        showUndoDialog(button, id, onUndone, err);
+        return;
+      }
+      if (data && onUndone) await onUndone(data);
+    };
+  }
+
+  function ensureUndoDialog() {
+    if (undoDialogState) return undoDialogState;
     var modal = DatasetteModal.create();
     var dialog = modal.dialog;
     dialog.id = BULK_UNDO_DIALOG_ID;
@@ -4273,10 +4230,10 @@
         </button>
       </div>
       <div class="bundo-body">
+        <div class="bu-builder-error bundo-error" role="alert" hidden></div>
         <div class="bundo-summary"></div>
         <div class="bundo-preview"></div>
         <div class="bundo-sql-wrap"></div>
-        <p class="bu-builder-error bundo-error" role="alert" hidden></p>
       </div>
       <div class="modal-footer bu-footer">
         <div class="bu-footer-left">
@@ -4293,8 +4250,10 @@
     undoDialogState = {
       modal: modal,
       dialog: dialog,
-      manager: manager,
       entry: null,
+      logId: null,
+      onUndone: null,
+      previewController: null,
       expiresAtMs: null,
       countdownTimer: null,
       isSubmitting: false,
@@ -4318,13 +4277,16 @@
       modal.requestClose("cancel");
     });
     undoDialogState.submitBtn.addEventListener("click", function () {
-      submitToolbarUndo(undoDialogState);
+      if (undoDialogState.entry) {
+        submitToolbarUndo(undoDialogState);
+      } else {
+        loadUndoPreview(undoDialogState);
+      }
     });
     dialog.addEventListener("close", function () {
-      if (undoDialogState.countdownTimer) {
-        clearInterval(undoDialogState.countdownTimer);
-        undoDialogState.countdownTimer = null;
-      }
+      if (dialog.open) return;
+      clearUndoContent(undoDialogState);
+      undoDialogState.onUndone = null;
       undoDialogState.isSubmitting = false;
       undoDialogState.modal.busy = false;
     });
@@ -4347,7 +4309,8 @@
         clearInterval(state.countdownTimer);
         state.countdownTimer = null;
       }
-      syncToolbarUndoButton(null);
+      if (state.extendBtn) state.extendBtn.hidden = true;
+      if (bulkUndoEntry()?.id === state.logId) syncToolbarUndoButton(null);
       return;
     }
     state.expiryPill.textContent = "Expires in " + formatCountdown(remaining);
@@ -4355,53 +4318,96 @@
     state.expiryPill.classList.remove("is-expired");
   }
 
-  function renderUndoPreviewDialog(state, data) {
-    var entry = data.entry;
-    state.entry = entry;
-    var action = entry.action || "update";
-    state.title.textContent =
-      action === "delete"
-        ? "Undo bulk delete #" + entry.id
-        : "Undo bulk update #" + entry.id;
+  function setUndoExpiry(state, entry) {
+    clearInterval(state.countdownTimer);
+    state.countdownTimer = null;
+    if (entry.never_expires || !entry.expires_at) {
+      state.expiresAtMs = null;
+      state.expiryPill.textContent = "Never expires";
+      return;
+    }
+    state.expiresAtMs =
+      typeof entry.seconds_remaining === "number"
+        ? Date.now() + entry.seconds_remaining * 1000
+        : Date.parse(entry.expires_at);
+    state.countdownTimer = setInterval(function () {
+      updateUndoCountdown(state);
+    }, 1000);
+    updateUndoCountdown(state);
+  }
 
-    // Summary card
-    state.summary.textContent = "";
+  async function extendUndoBackup(state, entry, status) {
+    if (state.modal.busy || state.extendBtn.disabled) return;
+    state.modal.busy = true;
+    state.extendBtn.disabled = true;
+    state.submitBtn.disabled = true;
+    status.textContent = "Extending backup…";
+    status.classList.remove("is-error");
+    try {
+      var result = await requestUndoJson(entry.expiry_path, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({ action: "extend_24h" }),
+      });
+      setUndoExpiry(state, result);
+      status.textContent = "Backup extended by 24 hours.";
+      // The original status banner may still be visible behind this dialog.
+      document
+        .querySelectorAll(".bu-status-link, .bu-history-backup-link")
+        .forEach(function (link) {
+          if (link.getAttribute("href") === entry.undo_table_url) {
+            link.title =
+              "View backup (" + formatRemainingTime(result.expires_at) + ")";
+          }
+        });
+    } catch (err) {
+      status.classList.add("is-error");
+      status.textContent = err.message || "Could not extend backup.";
+    } finally {
+      state.modal.busy = false;
+      state.extendBtn.disabled = false;
+      state.submitBtn.disabled =
+        state.expiresAtMs !== null && state.expiresAtMs <= Date.now();
+    }
+  }
+
+  function renderUndoSummary(state, entry) {
     var card = _E("div", { class: "bundo-summary-card" });
-
     var topRow = _E("div", { class: "bundo-summary-top" });
     var headline =
-      action === "delete"
-        ? "Restore " +
-          pluralize(entry.row_count, "deleted row") +
-          " into " +
-          (tablePageData().table || "")
-        : "Revert " +
-          pluralize(entry.row_count, "updated row") +
+      entry.action === "delete"
+        ? pluralize(entry.row_count, "deleted row")
+        : pluralize(entry.row_count, "updated row") +
           (entry.columns && entry.columns.length
             ? " (" + entry.columns.join(", ") + ")"
             : "");
     topRow.appendChild(_E("div", { class: "bundo-headline", text: headline }));
 
-    var expiryPill = _E("span", { class: "bundo-expiry-pill" });
-    state.expiryPill = expiryPill;
-    if (state.countdownTimer) {
-      clearInterval(state.countdownTimer);
-      state.countdownTimer = null;
+    state.expiryPill = _E("span", { class: "bundo-expiry-pill" });
+    var retention = _E("div", { class: "bundo-retention" }, state.expiryPill);
+    var status = _E("span", {
+      class: "bundo-extension-status",
+      attrs: { role: "status" },
+    });
+    if (entry.expiry_path && entry.expires_at && !entry.never_expires) {
+      state.extendBtn = _E("button", {
+        type: "button",
+        class: "modal-btn modal-btn-ghost bundo-extend-btn",
+        text: "Extend backup",
+        attrs: { title: "Keep this backup for another 24 hours" },
+        on: {
+          click: function () {
+            extendUndoBackup(state, entry, status);
+          },
+        },
+      });
+      retention.appendChild(state.extendBtn);
     }
-    if (entry.never_expires || !entry.expires_at) {
-      state.expiresAtMs = null;
-      expiryPill.textContent = "Never expires";
-    } else {
-      state.expiresAtMs =
-        typeof entry.seconds_remaining === "number"
-          ? Date.now() + entry.seconds_remaining * 1000
-          : Date.parse(entry.expires_at);
-      updateUndoCountdown(state);
-      state.countdownTimer = setInterval(function () {
-        updateUndoCountdown(state);
-      }, 1000);
-    }
-    topRow.appendChild(expiryPill);
+    setUndoExpiry(state, entry);
+    topRow.appendChild(retention);
     card.appendChild(topRow);
 
     var metaParts = [entry.created_at];
@@ -4421,7 +4427,7 @@
         _E("a", {
           class: "bu-history-backup-link",
           href: entry.undo_table_url,
-          text: "Inspect backup: " + entry.undo_table,
+          text: "View backup",
         }),
       );
     }
@@ -4434,8 +4440,19 @@
         }),
       );
     }
+    linksRow.appendChild(status);
     card.appendChild(linksRow);
     state.summary.appendChild(card);
+  }
+
+  function renderUndoPreviewDialog(state, data) {
+    var entry = data.entry;
+    state.entry = entry;
+    state.logId = entry.id;
+    var action = entry.action || "update";
+    state.title.textContent = "Undo bulk " + action + " #" + entry.id;
+    state.cancelBtn.textContent = "Cancel";
+    renderUndoSummary(state, entry);
 
     // Preview table
     state.preview.textContent = "";
@@ -4582,155 +4599,182 @@
     var entry = state.entry;
     state.isSubmitting = true;
     state.modal.busy = true;
-    state.errorEl.hidden = true;
     state.submitBtn.disabled = true;
+    if (state.extendBtn) state.extendBtn.disabled = true;
     state.submitBtn.textContent = "Undoing…";
 
     try {
-      var resp = await fetch(entry.undo_path, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify({
-          log_id: entry.id,
-          flash: entry.action === "delete",
-        }),
-      });
-      var undoData = await resp.json().catch(function () {
-        return null;
-      });
-      if (!resp.ok || !undoData || undoData.ok === false) {
-        throw rowMutationRequestError(resp, undoData);
-      }
-
-      if (entry.action === "delete") {
-        location.reload();
-        return;
-      }
-
-      await refreshTableInPlace(undoData.columns || entry.columns || []);
+      var undoData = await applyUndo(entry.undo_path, entry.id, entry.action);
+    } catch (err) {
+      showUndoError(state, err);
+      return;
+    } finally {
       state.isSubmitting = false;
       state.modal.busy = false;
-      state.modal.close({ restoreFocus: false });
+    }
+    if (!undoData) return;
+    var onUndone = state.onUndone;
+    state.modal.close({ restoreFocus: false });
+    if (onUndone) {
+      await onUndone(undoData);
+      return;
+    }
 
-      syncToolbarUndoButton(undoData.next_undo || null);
-
-      var banner = document.querySelector(".bu-status-banner");
-      if (banner) {
-        banner.remove();
-      }
-      var nextBanner = _E("div", {
-        class: "bu-status-banner",
-        attrs: { role: "status", "aria-live": "polite", tabindex: "-1" },
-      });
-      var msg =
-        "Undid bulk " +
-        (entry.action || "update") +
-        " #" +
-        entry.id +
-        " — restored " +
-        pluralize(undoData.restored, "row") +
-        (undoData.missing
-          ? " (" + pluralize(undoData.missing, "row") + " skipped)"
-          : "") +
-        ".";
-      var row = _E("div", { class: "bu-status-banner-main" });
-      row.appendChild(_E("span", { class: "bu-status-banner-msg", text: msg }));
-      var bActions = _E("div", { class: "bu-status-banner-actions" });
-      if (entry.audit_log_url) {
-        bActions.appendChild(
-          _E("a", {
-            class: "bu-status-link",
-            href: entry.audit_log_url,
-            text: "Audit log",
-          }),
-        );
-      }
+    var banner = document.querySelector(".bu-status-banner");
+    if (banner) {
+      banner.remove();
+    }
+    var nextBanner = _E("div", {
+      class: "bu-status-banner",
+      attrs: { role: "status", "aria-live": "polite", tabindex: "-1" },
+    });
+    var msg =
+      "Undid bulk " +
+      (entry.action || "update") +
+      " #" +
+      entry.id +
+      " — restored " +
+      pluralize(undoData.restored, "row") +
+      (undoData.missing
+        ? " (" + pluralize(undoData.missing, "row") + " skipped)"
+        : "") +
+      ".";
+    var row = _E("div", { class: "bu-status-banner-main" });
+    row.appendChild(_E("span", { class: "bu-status-banner-msg", text: msg }));
+    var bActions = _E("div", { class: "bu-status-banner-actions" });
+    if (entry.audit_log_url) {
       bActions.appendChild(
-        _E("button", {
-          type: "button",
-          class: "bu-status-dismiss",
-          text: "×",
-          attrs: { "aria-label": "Dismiss" },
-          on: {
-            click: function () {
-              nextBanner.remove();
-            },
-          },
+        _E("a", {
+          class: "bu-status-link",
+          href: entry.audit_log_url,
+          text: "Audit log",
         }),
       );
-      row.appendChild(bActions);
-      nextBanner.appendChild(row);
-      var anchor =
-        document.querySelector(".bulk-select-bar") ||
-        document.querySelector(".table-wrapper");
-      if (anchor && anchor.parentNode) {
-        anchor.parentNode.insertBefore(nextBanner, anchor);
-      }
-      nextBanner.focus({ preventScroll: true });
-    } catch (err) {
-      state.isSubmitting = false;
-      state.modal.busy = false;
-      state.errorEl.hidden = false;
-      state.errorEl.textContent = err.message || "Could not undo operation";
-      state.submitBtn.disabled = false;
-      state.submitBtn.textContent = "Retry undo";
     }
+    bActions.appendChild(
+      _E("button", {
+        type: "button",
+        class: "bu-status-dismiss",
+        text: "×",
+        attrs: { "aria-label": "Dismiss" },
+        on: {
+          click: function () {
+            nextBanner.remove();
+          },
+        },
+      }),
+    );
+    row.appendChild(bActions);
+    nextBanner.appendChild(row);
+    var anchor =
+      document.querySelector(".bulk-select-bar") ||
+      document.querySelector(".table-wrapper");
+    if (anchor && anchor.parentNode) {
+      anchor.parentNode.insertBefore(nextBanner, anchor);
+    }
+    nextBanner.focus({ preventScroll: true });
   }
 
-  async function openBulkUndoDialog(button, manager) {
-    var cached = bulkUndoEntry();
-    var previewUrl =
-      (cached && cached.preview_path) ||
-      tableBaseUrl().pathname.replace(/\/$/, "") +
-        "/-/bulk-update/undo-preview";
-
-    var state = ensureUndoDialog(manager);
+  function clearUndoContent(state) {
+    if (state.previewController) state.previewController.abort();
+    state.previewController = null;
+    clearInterval(state.countdownTimer);
+    state.countdownTimer = null;
     state.entry = null;
     state.expiresAtMs = null;
     state.expiryPill = null;
-    state.tableMeta.textContent = tablePageData().table || "";
-    state.title.textContent = "Undo last bulk operation";
+    state.extendBtn = null;
     state.errorEl.hidden = true;
+    state.errorEl.textContent = "";
     state.stackHint.hidden = true;
-    state.submitBtn.disabled = true;
-    state.submitBtn.textContent = "Loading…";
     state.summary.textContent = "";
     state.preview.textContent = "";
+    state.sqlWrap.textContent = "";
+    state.summary.parentElement.scrollTop = 0;
+  }
+
+  function showUndoError(state, err) {
+    clearUndoContent(state);
+    var data = err.data;
+    var entry = data && data.entry;
+    var conflict = data && data.conflict;
+    state.cancelBtn.textContent = "Close";
+    state.submitBtn.disabled = [403, 404, 410].includes(err.status);
+    state.submitBtn.textContent = state.submitBtn.disabled
+      ? "Unavailable"
+      : "Check again";
+    if (entry && conflict && entry.id === state.logId) {
+      state.title.textContent = "Unable to undo this " + entry.action;
+      state.errorEl.textContent = conflict.message + " No changes were made.";
+      if (conflict.pk_display != null) {
+        var row = conflict.row_url
+          ? _E("a", {
+              href: conflict.row_url,
+              text: "View row " + conflict.pk_display,
+            })
+          : _E("span", { text: "Row " + conflict.pk_display });
+        state.errorEl.appendChild(row);
+      }
+      renderUndoSummary(state, entry);
+    } else {
+      state.title.textContent = "Unable to undo";
+      state.errorEl.textContent = err.message || "Unable to check the backup.";
+      if (
+        (err.status === 404 || err.status === 410) &&
+        bulkUndoEntry()?.id === state.logId
+      ) {
+        syncToolbarUndoButton(null);
+      }
+    }
+    state.errorEl.hidden = false;
+  }
+
+  async function loadUndoPreview(state) {
+    clearUndoContent(state);
+    state.title.textContent = "Undo last bulk operation";
+    state.submitBtn.disabled = true;
+    state.submitBtn.textContent = "Checking…";
     state.preview.appendChild(
       _E("div", { class: "bu-empty-preview", text: "Loading backup preview…" }),
     );
-    state.sqlWrap.textContent = "";
-
-    state.modal.show({
-      returnFocusTo: button,
-      initialFocus: state.cancelBtn,
-    });
-
+    var controller = new AbortController();
+    state.previewController = controller;
+    // A recheck must never switch to another operation, even if the stack changed.
+    var url = new URL(state.previewPath, location.href);
+    if (state.logId != null) url.searchParams.set("log_id", state.logId);
     try {
-      var resp = await fetch(previewUrl, {
+      var data = await requestUndoJson(url, {
         headers: { Accept: "application/json" },
+        cache: "no-store",
+        signal: controller.signal,
       });
-      var data = await resp.json().catch(function () {
-        return null;
-      });
-      if (!resp.ok || !data || data.ok === false) {
-        if (resp.status === 404) {
-          syncToolbarUndoButton(null);
-        }
-        throw rowMutationRequestError(resp, data);
+      if (!controller.signal.aborted && state.dialog.open) {
+        renderUndoPreviewDialog(state, data);
       }
-      renderUndoPreviewDialog(state, data);
     } catch (err) {
-      state.preview.textContent = "";
-      state.errorEl.hidden = false;
-      state.errorEl.textContent =
-        err.message || "No active undo backup is available.";
-      state.submitBtn.disabled = true;
-      state.submitBtn.textContent = "Unavailable";
+      if (!controller.signal.aborted && state.dialog.open)
+        showUndoError(state, err);
     }
+  }
+
+  function showUndoDialog(button, id, onUndone, err) {
+    var state = ensureUndoDialog();
+    if (state.modal.busy) return;
+    state.logId = id;
+    state.onUndone = onUndone;
+    state.previewPath =
+      bulkUndoEntry()?.preview_path ||
+      tableBaseUrl().pathname.replace(/\/$/, "") +
+        "/-/bulk-update/undo-preview";
+    state.tableMeta.textContent = tablePageData().table || "";
+    state.cancelBtn.textContent = "Cancel";
+    state.modal.show({ returnFocusTo: button, initialFocus: state.cancelBtn });
+    if (err) showUndoError(state, err);
+    else return loadUndoPreview(state);
+  }
+
+  function openBulkUndoDialog(button) {
+    return showUndoDialog(button, bulkUndoEntry()?.id);
   }
 
   window.datasetteEditTools = window.datasetteEditTools || {};

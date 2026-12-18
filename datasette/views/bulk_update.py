@@ -21,6 +21,7 @@ from datasette.utils import (
     WriteJsonValueError,
     decode_key_path,
     decode_write_json_row,
+    error_body,
     escape_sqlite,
     key_value_display,
     path_from_row_pks,
@@ -163,10 +164,11 @@ def _format_duration_seconds(seconds: int | None) -> str:
 
 
 def _format_undo_entry_dict(
-    datasette, db_name: str, table_name: str, row_dict: dict
+    datasette, db_name: str, table_name: str, row_dict: dict, *, can_view_backup: bool
 ) -> dict:
     table_url = datasette.urls.table(db_name, table_name)
     undo_table = row_dict["undo_table"]
+    backup_url = datasette.urls.table(db_name, undo_table) if can_view_backup else None
     action = row_dict.get("action") or "update"
     expires_at = row_dict["expires_at"]
     return {
@@ -182,9 +184,8 @@ def _format_undo_entry_dict(
         "row_count": int(row_dict["row_count"]),
         "sql": row_dict.get("sql"),
         "undo_table": undo_table,
-        "undo_table_url": (
-            datasette.urls.table(db_name, undo_table) if undo_table else None
-        ),
+        "undo_table_url": backup_url,
+        "expiry_path": f"{backup_url}/-/undo-expiry" if backup_url else None,
         "audit_log_url": f"{datasette.urls.table(db_name, AUDIT_LOG_TABLE)}?table_name={urllib.parse.quote(table_name)}",
         "undo_path": f"{table_url}/-/bulk-update/undo",
         "preview_path": f"{table_url}/-/bulk-update/undo-preview",
@@ -258,7 +259,14 @@ async def latest_undoable_for_table(
     ):
         return None
 
-    return _format_undo_entry_dict(datasette, db.name, table_name, dict(row))
+    can_view_backup = await datasette.allowed_check(
+        action="view-table",
+        resource=TableResource(database=db.name, table=row["undo_table"]),
+        actor=actor,
+    )
+    return _format_undo_entry_dict(
+        datasette, db.name, table_name, dict(row), can_view_backup=bool(can_view_backup)
+    )
 
 
 async def undo_backup_info_for_table(
@@ -2339,6 +2347,31 @@ class TableBulkDeleteView(BaseView):
         )
 
 
+class _UndoConflict(BulkUpdateError):
+    """The backup is still available, but the whole restore must be refused."""
+
+    def __init__(self, reason, *, pk_display=None, row_path=None):
+        super().__init__(f"Cannot undo. {reason} The backup was kept.", 409)
+        self.reason = reason
+        self.pk_display = pk_display
+        self.row_path = row_path
+
+    def response(self, db, table_name, entry):
+        body = error_body(self.message, self.status)
+        if entry is not None:
+            body["entry"] = entry
+            body["conflict"] = {
+                "message": self.reason,
+                "pk_display": self.pk_display,
+                "row_url": (
+                    db.ds.urls.row(db.name, table_name, self.row_path)
+                    if self.row_path is not None
+                    else None
+                ),
+            }
+        return _json_response(body, self.status)
+
+
 class TableBulkUpdateUndoView(BaseView):
     name = "table-bulk-update-undo"
 
@@ -2354,18 +2387,20 @@ class TableBulkUpdateUndoView(BaseView):
         backup_pk_cols,
         target_cols,
         expected_cols,
+        *,
+        columns=None,
     ):
         """Each backup key must still identify the expected row, or no row for a delete."""
         keys = " AND ".join(
             f"t.{escape_sqlite(pk)} IS +b.{escape_sqlite(bpk)}"
             for pk, bpk in zip(pk_cols, backup_pk_cols)
         )
+        # Null backup keys have already been rejected. A null in the joined
+        # key therefore identifies a missing row, which has no link.
+        found = f"t.{escape_sqlite(pk_cols[0])} IS NOT NULL"
         if expected_cols is None:
-            conflict = "EXISTS"
-            message = "A deleted row's key is already in use."
+            conflict = found
         else:
-            conflict = "NOT EXISTS"
-            message = "A row was changed or removed after the bulk operation."
             # Use the key's normal collation for the indexed lookup above, then
             # compare exact stored keys and values, even on NOCASE columns.
             # A CASE avoids SQLite's expression depth limit on wide tables.
@@ -2377,14 +2412,41 @@ class TableBulkUpdateUndoView(BaseView):
                 expected = f"b.{escape_sqlite(stored)}"
                 mismatches.append(
                     f"WHEN typeof({current}) != typeof({expected})"
-                    f" OR +{current} COLLATE BINARY IS NOT +{expected} THEN 0"
+                    f" OR +{current} COLLATE BINARY IS NOT +{expected} THEN 1"
                 )
-            keys += f" AND CASE {' '.join(mismatches)} ELSE 1 END"
-        if conn.execute(
-            f"SELECT 1 FROM {escape_sqlite(undo_table)} b WHERE {conflict} "
-            f"(SELECT 1 FROM {escape_sqlite(table_name)} t WHERE {keys}) LIMIT 1"
-        ).fetchone():
-            raise BulkUpdateError(f"Cannot undo. {message} The backup was kept.", 409)
+            conflict = f"CASE {' '.join(mismatches)} ELSE 0 END"
+        key_values = ", ".join(
+            f"coalesce(t.{escape_sqlite(pk)}, b.{escape_sqlite(bpk)})"
+            for pk, bpk in zip(pk_cols, backup_pk_cols)
+        )
+        row = conn.execute(
+            f"SELECT {found}, {key_values} FROM {escape_sqlite(undo_table)} b "
+            f"LEFT JOIN {escape_sqlite(table_name)} t ON {keys} "
+            f"WHERE {conflict} LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return
+        if columns is None:
+            # The final verification saw uncommitted data that will roll back.
+            raise _UndoConflict("The original values could not be restored exactly.")
+        if expected_cols is None:
+            reason = "A deleted row's key is already in use."
+        elif row[0]:
+            reason = "This row has changed since the bulk update."
+        else:
+            reason = "This row no longer exists."
+        display = ", ".join(key_value_display(v) or "(empty)" for v in row[1:])
+        path = None
+        # Datasette replaces malformed UTF-8 with U+FFFD on read. A URL
+        # built from such a key could point to an entirely different row.
+        if row[0] and "\ufffd" not in display:
+            path = path_from_row_pks(
+                dict(zip(pk_cols, row[1:])),
+                pk_cols,
+                pk_cols != backup_pk_cols,
+                typed_columns=untyped_columns(columns),
+            )
+        raise _UndoConflict(reason, pk_display=display, row_path=path)
 
     @classmethod
     def _check_backup(
@@ -2415,34 +2477,27 @@ class TableBulkUpdateUndoView(BaseView):
             or not set(target_cols) <= writable
             or (action == "update" and set(target_cols).intersection(pk_cols))
         ):
-            raise BulkUpdateError(
-                "Cannot undo because the table's keys or columns changed.", 409
-            )
+            raise _UndoConflict("The table's keys or columns have changed.")
 
         expected_cols = None
         if action == "update":
             if not after_columns_json:
-                raise BulkUpdateError(
-                    "This backup predates change tracking. Restore it manually to avoid overwriting later edits.",
-                    409,
+                raise _UndoConflict(
+                    "This backup predates change tracking. Restore it manually to avoid overwriting later edits."
                 )
             try:
                 expected_cols = json.loads(after_columns_json)
             except (TypeError, ValueError):
                 expected_cols = None
             if expected_cols != _after_columns(backup_pk_cols, target_cols):
-                raise BulkUpdateError(
-                    "Cannot undo because the backup metadata is incomplete.", 409
-                )
+                raise _UndoConflict("The backup metadata is incomplete.")
 
         undo_sql = escape_sqlite(undo_table)
         required = set(backup_pk_cols + target_cols + (expected_cols or []))
         if action == "update":
             required.add(_undo_order_column(backup_pk_cols, target_cols))
         if not required.issubset(table_column_details(conn, undo_table).names):
-            raise BulkUpdateError(
-                "Cannot undo because backup columns are missing.", 409
-            )
+            raise _UndoConflict("The backup is missing required columns.")
         key_sql = [f"b.{escape_sqlite(c)}" for c in backup_pk_cols]
         null_keys = " OR ".join(f"{key} IS NULL" for key in key_sql)
         if (
@@ -2452,9 +2507,7 @@ class TableBulkUpdateUndoView(BaseView):
                 f"HAVING count(*) != 1 OR {null_keys} LIMIT 1"
             ).fetchone()
         ):
-            raise BulkUpdateError(
-                "Cannot undo because backup rows are missing or ambiguous.", 409
-            )
+            raise _UndoConflict("Some backup rows are missing or ambiguous.")
         cls._check_snapshot(
             conn,
             table_name,
@@ -2463,6 +2516,7 @@ class TableBulkUpdateUndoView(BaseView):
             backup_pk_cols,
             target_cols,
             expected_cols,
+            columns=columns,
         )
         return expected_cols
 
@@ -2654,9 +2708,8 @@ class TableBulkUpdateUndoView(BaseView):
                 )
 
             if restored != row_count or conn.total_changes - before != row_count:
-                raise BulkUpdateError(
-                    "Cannot undo. A trigger or cascading foreign key affected other rows or skipped rows.",
-                    409,
+                raise _UndoConflict(
+                    "A trigger or cascading foreign key affected other rows or skipped rows."
                 )
             # A trigger or a change in column affinity could alter the restored values.
             self._check_snapshot(
@@ -2725,15 +2778,30 @@ class TableBulkUpdateUndoView(BaseView):
 
         try:
             outcome = await db.execute_write_fn(run_restore, request=request)
-        except BulkUpdateError as e:
-            return Response.error([e.message], e.status)
-        except sqlite3.IntegrityError:
-            return Response.error(
-                [
-                    "Cannot undo because a table constraint would be violated. The backup was kept."
-                ],
-                409,
+        except (_UndoConflict, sqlite3.IntegrityError) as e:
+            conflict = (
+                e
+                if isinstance(e, _UndoConflict)
+                else _UndoConflict(
+                    "Restoring the original values would violate a table constraint."
+                )
             )
+            # Undo itself only requires write permission. Showing the preview
+            # entry or a conflicting key requires permission to view the table.
+            entry = None
+            if await self.ds.allowed(
+                action="view-table", resource=resource, actor=request.actor
+            ):
+                entry = await latest_undoable_for_table(
+                    self.ds,
+                    db,
+                    table_name,
+                    actor=request.actor,
+                    permissions=allowed_map,
+                )
+                if entry and entry["id"] != raw_log_id:
+                    entry = None
+            return conflict.response(db, table_name, entry)
         except Exception as e:  # noqa: BLE001
             return Response.error([str(e)], 400)
 
@@ -2889,6 +2957,8 @@ class TableBulkUpdateUndoPreviewView(BaseView):
 
         try:
             n_pks, preview_cols, raw_rows = await db.execute_fn(read_preview)
+        except _UndoConflict as e:
+            return e.response(db, table_name, entry)
         except BulkUpdateError as e:
             return Response.error([e.message], e.status)
         except sqlite3.DatabaseError as e:

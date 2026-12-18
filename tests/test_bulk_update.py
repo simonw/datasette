@@ -810,7 +810,8 @@ async def test_lifo_undo_stack_preview_and_toolbar_button():
     assert html1.status_code == 200
     assert 'data-table-action="bulk-undo"' in html1.text
     assert 'data-table-action="bulk-undo" hidden' not in html1.text
-    assert "Undo delete (1 row)" in html1.text
+    assert "Undo last bulk delete" in html1.text
+    assert 'title="1 row · id, name, category, status, price, url · ' in html1.text
 
     # LIFO: attempting to undo #1 out of order returns 409 Conflict
     ooo = await ds.client.post(
@@ -852,6 +853,9 @@ async def test_lifo_undo_stack_preview_and_toolbar_button():
     assert u2.json()["restored"] == 1
     assert u2.json()["next_undo"]["id"] == id1
     assert u2.json()["next_undo"]["action"] == "update"
+    html = await ds.client.get("/shop_lifo/products", actor={"id": "root"})
+    assert "Undo last bulk update" in html.text
+    assert 'title="2 rows · status · ' in html.text
 
     # Undo preview now previews #1 (update) with current -> restore cells!
     prev1 = await ds.client.get(

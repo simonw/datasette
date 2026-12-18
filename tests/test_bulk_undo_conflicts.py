@@ -2,6 +2,10 @@
 
 import pytest
 
+from datasette.app import Datasette
+
+from .fixtures import get_unprefixed
+
 ROOT = {"id": "root"}
 TABLE = "/data/items/-/"
 
@@ -52,38 +56,56 @@ async def undo(shop, operation):
 async def assert_conflict(shop, operation, *, check_preview=True):
     client, db = shop
     before = await rows(db)
+    responses = []
     if check_preview:
-        r = await client.get(TABLE + "bulk-update/undo-preview", actor=ROOT)
-        assert r.status_code == 409, r.text
-        assert r.json()["errors"]
-    r = await undo(shop, operation)
-    assert r.status_code == 409, r.text
-    assert r.json()["errors"]
+        responses.append(
+            await client.get(TABLE + "bulk-update/undo-preview", actor=ROOT)
+        )
+    responses.append(await undo(shop, operation))
+    for response in responses:
+        assert response.status_code == 409, response.text
+        body = response.json()
+        assert body["errors"] == [body["error"]]
+        assert body["status"] == 409 and not body["ok"]
+        assert body["conflict"]["message"]
+        assert body["entry"]["id"] == operation["log_id"]
+        assert body["entry"]["seconds_remaining"] > 0
+        assert body["entry"]["undo_table_url"] == operation["undo_table_url"]
+        assert (
+            body["entry"]["expiry_path"]
+            == operation["undo_table_url"] + "/-/undo-expiry"
+        )
+    assert responses[0].json()["conflict"] == responses[-1].json()["conflict"]
     assert await rows(db) == before
     assert await db.table_exists(operation["undo_table"])
     log = (await db.execute("select undo_table, undone_at from _bulk_update_log")).rows
     assert [tuple(r) for r in log] == [(operation["undo_table"], None)]
+    return responses[-1].json()["conflict"]
 
 
 @pytest.mark.parametrize(
-    "change",
+    "change, expected_key, expected_url",
     [
-        "delete from items where id = 2",
-        "update items set label = 'edited' where id = 2",
-        "update items set label = 'NEW-TWO' where id = 2",
-        "update _bulk_update_log set after_columns_json = null",
+        ("delete from items where id = 2", "2", None),
+        ("update items set label = 'edited' where id = 2", "2", "/data/items/2"),
+        ("update items set label = 'NEW-TWO' where id = 2", "2", "/data/items/2"),
+        ("update _bulk_update_log set after_columns_json = null", None, None),
         (
-            "alter table items rename to previous;"
-            "create table items (id integer, label text primary key, value);"
-            "insert into items select * from previous"
+            """alter table items rename to previous;
+               create table items (id integer, label text primary key, value);
+               insert into items select * from previous""",
+            None,
+            None,
         ),
     ],
 )
-async def test_undo_update_conflicts(shop, change):
+async def test_undo_update_conflicts(shop, change, expected_key, expected_url):
     _, db = shop
     operation = await mutate(shop)
     await db.execute_write_script(change)
-    await assert_conflict(shop, operation)
+    conflict = await assert_conflict(shop, operation)
+    assert conflict["pk_display"] == expected_key
+    assert conflict["row_url"] == expected_url
 
 
 async def test_undo_checks_storage_class(shop):
@@ -110,7 +132,9 @@ async def test_undo_delete_keeps_backup_on_reused_key_and_can_retry(shop):
     _, db = shop
     operation = await mutate(shop, "delete")
     await db.execute_write("insert into items (id, label) values (2, 'replacement')")
-    await assert_conflict(shop, operation)
+    conflict = await assert_conflict(shop, operation)
+    assert conflict["pk_display"] == "2"
+    assert conflict["row_url"] == "/data/items/2"
     await db.execute_write("delete from items where id = 2")
     r = await undo(shop, operation)
     assert r.status_code == 200, r.text
@@ -124,7 +148,8 @@ async def test_undo_aborts_instead_of_replacing_an_unrelated_row(shop, action):
     operation = await mutate(shop, action)
     # The original value of the second row now belongs to another item.
     await db.execute_write("insert into items (id, label) values (3, 'two')")
-    await assert_conflict(shop, operation, check_preview=False)
+    conflict = await assert_conflict(shop, operation, check_preview=False)
+    assert conflict["pk_display"] is conflict["row_url"] is None
 
 
 @pytest.mark.parametrize("action", ["update", "delete"])
@@ -201,3 +226,101 @@ async def test_undo_with_declared_rowid_primary_key(shop, action):
     assert r.status_code == 200, r.text
     restored = await db.execute("select * from items order by rowid")
     assert [tuple(r) for r in restored.rows] == [("a", "one"), ("b", "two")]
+
+
+@pytest.mark.parametrize(
+    "setup, expected_key, expected_path",
+    [
+        (
+            "create table items(label text); insert into items(rowid,label) values(7,'one')",
+            "7",
+            "7",
+        ),
+        (
+            "create table items(id text primary key, label text); insert into items values('', 'one')",
+            "(empty)",
+            "$empty",
+        ),
+        (
+            """create table items("key 1" text, "key 2", "key 3" blob, label text,
+               primary key("key 1", "key 2", "key 3")) without rowid;
+               insert into items values('a/b,c', 23, X'00AA', 'one')""",
+            "a/b,c, 23, binary 00aa",
+            "a~2Fb~2Cc,i:23,b:00aa",
+        ),
+    ],
+)
+async def test_undo_conflict_row_link_with_base_url(
+    tmp_path, setup, expected_key, expected_path
+):
+    ds = Datasette([tmp_path / "data.db"], settings={"base_url": "/prefix/"})
+    ds.root_enabled = True
+    try:
+        db = ds.get_database("data")
+        await db.execute_write_script(setup)
+        operation = await mutate((ds.client, db))
+        await db.execute_write("update items set label = 'edited'")
+        preview = await ds.client.get(TABLE + "bulk-update/undo-preview", actor=ROOT)
+        r = await undo((ds.client, db), operation)
+        for response in (preview, r):
+            assert response.status_code == 409, response.text
+            conflict = response.json()["conflict"]
+            assert conflict["pk_display"] == expected_key
+            assert conflict["row_url"] == f"/prefix/data/items/{expected_path}"
+        row = await get_unprefixed(ds.client, conflict["row_url"] + ".json", actor=ROOT)
+        assert row.json()["row"]["label"] == "edited"
+        entry = r.json()["entry"]
+        assert (
+            entry["expiry_path"]
+            == f"/prefix/data/{operation['undo_table']}/-/undo-expiry"
+        )
+        extended = await ds.client.request(
+            "POST",
+            entry["expiry_path"],
+            actor=ROOT,
+            json={"action": "extend_24h"},
+            avoid_path_rewrites=True,
+        )
+        assert extended.status_code == 200, extended.text
+        assert extended.json()["seconds_remaining"] > 24 * 3600
+    finally:
+        ds.close()
+
+
+async def test_conflicting_malformed_text_key_has_no_misleading_link(shop):
+    _, db = shop
+    await db.execute_write_script("""
+        drop table items;
+        create table items(id text primary key, label text);
+        insert into items values(cast(X'80' as text), 'one'), (char(65533), 'two');
+    """)
+    operation = await mutate(shop)
+    await db.execute_write("update items set label='changed' where hex(id)='80'")
+    conflict = await assert_conflict(shop, operation)
+    assert conflict["row_url"] is None
+
+
+@pytest.mark.parametrize("can_view", [True, False])
+async def test_undo_conflict_respects_source_and_backup_permissions(shop, can_view):
+    client, db = shop
+    operation = await mutate(shop)
+    await db.execute_write("update items set label = 'later edit' where id = 2")
+    actions = ["update-row"]
+    if can_view:
+        actions.append("view-table")
+    actor = dict(ROOT, _r={"r": {"data": {"items": actions}}})
+    preview = await client.get(TABLE + "bulk-update/undo-preview", actor=actor)
+    response = await client.post(
+        TABLE + "bulk-update/undo", json={"log_id": operation["log_id"]}, actor=actor
+    )
+    assert response.status_code == 409
+    if can_view:
+        assert preview.status_code == 409
+        for data in (preview.json(), response.json()):
+            assert data["conflict"]["row_url"] == "/data/items/2"
+            assert data["entry"]["undo_table_url"] is None
+            assert data["entry"]["expiry_path"] is None
+    else:
+        assert preview.status_code == 403
+        assert "conflict" not in response.json()
+        assert "entry" not in response.json()

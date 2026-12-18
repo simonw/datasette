@@ -180,6 +180,32 @@ def _sqlite_table_list_types(
     return table_types
 
 
+BULK_EDIT_READ_ONLY_ERROR = "Bulk edit backups and history are read-only"
+
+
+def is_bulk_edit_storage(conn, table: str) -> bool:
+    """Recognize the audit log and the backup tables it actually records."""
+    name = table.lower()
+    if name != "_bulk_update_log" and not name.startswith("__undo_"):
+        return False
+    # The database might already have unrelated tables with these names.
+    columns = {r[1] for r in conn.execute("PRAGMA main.table_info('_bulk_update_log')")}
+    if not {"undo_table", "table_name", "backup_pk_columns_json"} <= columns:
+        return False
+    if name == "_bulk_update_log":
+        return True
+    row = conn.execute(
+        "SELECT 1 FROM main._bulk_update_log WHERE undo_table = ? COLLATE NOCASE LIMIT 1",
+        (table,),
+    ).fetchone()
+    return row is not None
+
+
+def check_not_bulk_edit_storage(conn, table: str):
+    if is_bulk_edit_storage(conn, table):
+        raise ValueError(BULK_EDIT_READ_ONLY_ERROR)
+
+
 def check_structured_write_table(conn, table: str, *, allow_missing=False):
     """Validate a row-write target on the connection that will perform the write."""
     # SQLite resolves identifiers case-insensitively. The create API must not
@@ -192,6 +218,7 @@ def check_structured_write_table(conn, table: str, *, allow_missing=False):
     if row is None and allow_missing:
         return
     if row is not None and sqlite_table_type(conn, row[0]) == "table":
+        check_not_bulk_edit_storage(conn, row[0])
         return
     # Virtual table modules can interpret row writes as administrative operations.
     # Their shadow tables are internal storage, not independently writable data.

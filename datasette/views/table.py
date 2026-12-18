@@ -66,7 +66,11 @@ from datasette.utils.asgi import (
     Request,
     Response,
 )
-from datasette.utils.sqlite import check_structured_write_table
+from datasette.utils.sqlite import (
+    BULK_EDIT_READ_ONLY_ERROR,
+    check_not_bulk_edit_storage,
+    check_structured_write_table,
+)
 
 from . import Context, from_extra
 from .base import (
@@ -588,8 +592,6 @@ async def _table_page_data(
 async def _table_insert_ui(datasette, permissions, db, database_name, table_name, pks):
     if not permissions.get("insert-row"):
         return None
-    if table_name == "_bulk_update_log" or table_name.startswith("__undo_"):
-        return None
 
     column_types_map = await datasette.get_column_types(database_name, table_name)
     columns = []
@@ -804,8 +806,6 @@ async def _execute_sql_ui(
 
 async def _table_alter_ui(datasette, permissions, db, database_name, table_name, pks):
     if not permissions.get("alter-table"):
-        return None
-    if table_name == "_bulk_update_log" or table_name.startswith("__undo_"):
         return None
 
     column_types_map = await datasette.get_column_types(database_name, table_name)
@@ -1905,6 +1905,8 @@ class TableDropView(BaseView):
             return Response.error([str(e)], 400)
 
         if not confirm:
+            if await db._is_bulk_edit_storage(table_name):
+                return Response.error([BULK_EDIT_READ_ONLY_ERROR], 400)
             return Response.json(
                 {
                     "ok": True,
@@ -1922,11 +1924,15 @@ class TableDropView(BaseView):
 
         # Drop table
         def drop_table(conn):
+            check_not_bulk_edit_storage(conn, table_name)
             table = sqlite_utils.Database(conn)[table_name]
             table.disable_fts()
             table.drop()
 
-        await db.execute_write_fn(drop_table, request=request)
+        try:
+            await db.execute_write_fn(drop_table, request=request)
+        except ValueError as e:
+            return Response.error([str(e)], 400)
         await self.ds.track_event(
             DropTableEvent(
                 actor=request.actor, database=database_name, table=table_name
@@ -3128,6 +3134,15 @@ async def table_view_data(
             table_action_permissions = await precompute_table_action_permissions(
                 datasette, request.actor, database_name, table_name
             )
+            if await db._is_bulk_edit_storage(table_name):
+                # These previews control both the table toolbar and inline row buttons.
+                table_action_permissions = {
+                    **table_action_permissions,
+                    "update-row": False,
+                    "delete-row": False,
+                    "insert-row": False,
+                    "alter-table": False,
+                }
 
     # Introspect columns and primary keys for table
     pks = await db.primary_keys(table_name)

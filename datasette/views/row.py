@@ -531,7 +531,7 @@ class RowView(BaseView):
                 row_action_label = f"{pk_path} {row_label}"
 
             row_action_permissions = {}
-            if is_table and db.is_mutable:
+            if is_table and db.is_mutable and not await db._is_bulk_edit_storage(table):
                 row_action_permissions = await self.ds.allowed_check_many(
                     actions=["update-row", "delete-row"],
                     resource=TableResource(database=database, table=table),

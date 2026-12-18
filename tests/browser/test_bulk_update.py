@@ -160,3 +160,25 @@ def test_bulk_map_values_previews_loaded_mapping(page, bulk_server):
     dialog = page.locator("#bulk-update-dialog")
     expect(dialog.locator(".bu-submit-btn")).to_have_text("Update 8 rows")
     expect(dialog.locator(".bu-diff-table")).to_contain_text("Oslo")
+
+
+@pytest.mark.playwright
+def test_backup_is_read_only_and_expiry_controls_work(page, bulk_server):
+    from playwright.sync_api import expect
+
+    page.goto(f"{bulk_server}data/stats_demo?city=London")
+    page.locator('[data-table-action="bulk-update"]').click()
+    dialog = page.locator("#bulk-update-dialog")
+    dialog.locator(".bu-col-select").select_option("city")
+    dialog.get_by_role("textbox", name="New value for city").fill("Oslo")
+    dialog.get_by_role("button", name="Update 8 rows").click()
+    page.locator('.bu-status-banner a[href*="__undo_"]').click()
+    banner = page.locator(".undo-expiry-banner")
+    expect(banner).to_be_visible()
+    expect(page.locator("table.rows-and-columns tbody tr")).to_have_count(8)
+    expect(page.locator("[data-row-action]")).to_have_count(0)
+    expect(page.locator('[data-table-action^="bulk-"]')).to_have_count(0)
+    banner.get_by_role("button", name="Never expire").click()
+    expect(banner.locator(".undo-expiry-countdown")).to_have_text("Never expires")
+    page.reload()
+    expect(banner.locator(".undo-expiry-countdown")).to_have_text("Never expires")

@@ -44,6 +44,7 @@ from datasette.utils.permissions import (
     resolve_permissions_with_candidates,
 )
 from datasette.utils.sqlite import (
+    check_not_bulk_edit_storage,
     check_structured_write_table,
     sqlite_hidden_table_names,
 )
@@ -1528,6 +1529,7 @@ class TableAlterView(BaseView):
             return Response.error([e.message], e.status)
 
         def alter_table(conn):
+            check_not_bulk_edit_storage(conn, table_name)
             before_schema = _table_schema_from_conn(conn, table_name)
             # Drop junction tables first, so a new relationship or the
             # table's new name can reuse a dropped junction's name

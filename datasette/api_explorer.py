@@ -36,6 +36,7 @@ class Target:
     # Tables: the first row, and the last part of the URL of its page
     row: dict | None = None
     row_path: str | None = None
+    read_only: bool = False
     # Stored queries
     query: Any = None
 
@@ -45,7 +46,7 @@ class Target:
 
     @property
     def is_mutable(self):
-        return self.db.is_mutable
+        return self.db.is_mutable and not self.read_only
 
     @property
     def label(self):
@@ -139,6 +140,7 @@ async def table_target(datasette, database, table, is_view=False):
     )
     if is_view:
         return target
+    target.read_only = await db._is_bulk_edit_storage(table)
     target.pks = list(await db.primary_keys(table))
     use_rowid = not target.pks
     order_by = ", ".join(escape_sqlite(pk) for pk in target.pks) or "rowid"

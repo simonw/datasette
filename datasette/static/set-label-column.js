@@ -469,7 +469,7 @@
     updatePreview();
   }
 
-  // Leave the link ahead of plugin styles, but fetch it only on the first open.
+  // Fetch on the first open, before plugin or custom styles in the cascade.
   var stylesReady = null;
   function loadStyles() {
     var template = document.getElementById("set-label-column-styles");
@@ -483,7 +483,19 @@
           stylesReady = null;
           resolve();
         };
-        template.after(link);
+        var appUrl = new URL(template.dataset.appCss, document.baseURI).href;
+        var appStyles = Array.from(document.head.querySelectorAll("link")).find(
+          function (element) {
+            return (
+              element.relList.contains("stylesheet") && element.href === appUrl
+            );
+          },
+        );
+        if (appStyles) {
+          appStyles.after(link);
+        } else {
+          document.head.prepend(link);
+        }
       });
     }
     return stylesReady;

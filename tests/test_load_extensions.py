@@ -4,6 +4,7 @@ from unittest import mock
 import pytest
 
 from datasette.app import Datasette
+from datasette.utils import LoadExtension, StaticMount
 
 # not necessarily a full path - the full compiled path looks like "ext.dylib"
 # or another suffix, but sqlite will, under the hood, decide which file
@@ -102,3 +103,71 @@ async def test_sql_cannot_load_additional_extension():
     )
     assert response.status_code == 400
     assert response.json()["error"] == "not authorized"
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("spatialite", "spatialite"),
+        ("/usr/local/lib/mod_spatialite.dylib", "/usr/local/lib/mod_spatialite.dylib"),
+        (
+            "/usr/local/lib/ext.so:sqlite3_ext_init",
+            ("/usr/local/lib/ext.so", "sqlite3_ext_init"),
+        ),
+        ("./ext:sqlite3_ext_b_init", ("./ext", "sqlite3_ext_b_init")),
+        (
+            r"C:\spatialite\mod_spatialite-5.0.1-win-x86\mod_spatialite.dll",
+            r"C:\spatialite\mod_spatialite-5.0.1-win-x86\mod_spatialite.dll",
+        ),
+        (
+            "C:/spatialite/mod_spatialite.dll",
+            "C:/spatialite/mod_spatialite.dll",
+        ),
+        (
+            r"C:\spatialite\mod_spatialite.dll:sqlite3_modspatialite_init",
+            (r"C:\spatialite\mod_spatialite.dll", "sqlite3_modspatialite_init"),
+        ),
+        (
+            "C:/spatialite/mod_spatialite.dll:sqlite3_modspatialite_init",
+            ("C:/spatialite/mod_spatialite.dll", "sqlite3_modspatialite_init"),
+        ),
+        (
+            r"\\?\C:\spatialite\mod_spatialite.dll",
+            r"\\?\C:\spatialite\mod_spatialite.dll",
+        ),
+        (
+            r"\\?\C:\spatialite\mod_spatialite.dll:sqlite3_modspatialite_init",
+            (r"\\?\C:\spatialite\mod_spatialite.dll", "sqlite3_modspatialite_init"),
+        ),
+        (
+            "/tmp/dir:with:colons/ext.so",
+            "/tmp/dir:with:colons/ext.so",
+        ),
+        (
+            "/tmp/dir:with:colons/ext.so:sqlite3_ext_init",
+            ("/tmp/dir:with:colons/ext.so", "sqlite3_ext_init"),
+        ),
+        (
+            ("./ext", "sqlite3_ext_b_init"),
+            ("./ext", "sqlite3_ext_b_init"),
+        ),
+    ],
+)
+def test_load_extension_param_type(value, expected):
+    param_type = LoadExtension()
+    assert param_type.convert(value, None, None) == expected
+
+
+def test_static_mount_windows_drive_path():
+    param_type = StaticMount()
+    win_dir = r"C:\Users\example\static"
+    with (
+        mock.patch("datasette.utils.os.path.abspath", return_value=win_dir) as abspath,
+        mock.patch("datasette.utils.os.path.exists", return_value=True),
+        mock.patch("datasette.utils.os.path.isdir", return_value=True),
+    ):
+        assert param_type.convert(f"assets:{win_dir}", None, None) == (
+            "assets",
+            win_dir,
+        )
+        abspath.assert_called_once_with(win_dir)

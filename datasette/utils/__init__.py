@@ -1379,9 +1379,11 @@ class LoadExtension(click.ParamType):
     name = "path:entrypoint?"
 
     def convert(self, value, param, ctx):
-        if ":" not in value:
+        if not isinstance(value, str) or ":" not in value:
             return value
-        path, entrypoint = value.split(":", 1)
+        path, _, entrypoint = value.rpartition(":")
+        if not path or not entrypoint or "/" in entrypoint or "\\" in entrypoint:
+            return value
         return path, entrypoint
 
 

@@ -3271,11 +3271,11 @@ Bulk update and delete history
 
 ``GET /<database>/<table>/-/bulk-update/history`` lists updates, deletes and undo operations for the table, most recent first. You need :ref:`actions_view_table` and either :ref:`actions_update_row` or :ref:`actions_delete_row`. The ``entries`` list defaults to 25 items. Set ``?limit=100`` to request up to 100.
 
-Each entry includes an ``id``, ``action``, ``created_at``, ``row_count`` and ``undo_available``. To undo an operation, use its ``id`` as the ``log_id``. Undo operations in reverse order, starting with the most recent bulk change to this table that still has a backup. If you extend the lifetime of an older backup, you can still use it after a newer backup expires, provided the rows have no conflicting changes.
+Each entry includes an ``id``, ``action``, ``created_at``, ``row_count`` and ``undo_available``. To undo an operation, use its ``id`` as the ``log_id``. Undo operations in reverse order, starting with the most recent bulk change to this table that still has a backup. An expired backup does not block an older backup that you kept for longer.
 
 Datasette stores the history in ``_bulk_update_log`` in the same database. Each bulk change also creates a backup table with a name starting with ``__undo_``. Backups contain original values, including deleted rows, and expire after one hour by default. For updates, they also store the new values so Datasette can check for later edits. The history remains after backups expire.
 
-You can inspect the backups and history in Datasette. They are read-only in the editing interface and structured write APIs. While a backup exists, Datasette uses SQLite triggers and indexes to protect the backup, identify its source table and detect reuse of updated rows' keys. These objects live in the same database, so tracking continues when Datasette is offline. Datasette removes them when the operation is undone or the backup is cleaned up. Removing these objects by hand can prevent undo or interfere with writes to the source table.
+You can inspect backups and history in Datasette. They are read-only in the editing interface and structured write APIs. Bulk edits leave the schema of the edited table alone and install no triggers or indexes.
 
 .. _TableBulkUpdateUndoPreviewView:
 
@@ -3289,6 +3289,8 @@ Previewing an undo
 Undoing an update or delete
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Undo is intended for quickly reversing your own recent edits on a table that rarely changes. If anyone else may have edited the table, review the backup and the current data before undoing. The undo history is shared by everyone editing the table.
+
 Send the ``log_id`` from an update or delete to ``POST /<database>/<table>/-/bulk-update/undo``. The same endpoint handles both operations. ``POST /<database>/<table>/-/bulk-delete/undo`` is an alias.
 
 .. code-block:: json
@@ -3297,9 +3299,9 @@ Send the ``log_id`` from an update or delete to ``POST /<database>/<table>/-/bul
 
 You need the corresponding ``update-row`` or ``delete-row`` permission. The response includes the number of rows ``restored`` and the next operation available to undo in ``next_undo``. A successful undo removes the backup and records the undo in the history.
 
-Undo restores updated rows in reverse write order so that a change such as shifting a sequence of unique numbers can be reversed. Edits to other columns are preserved.
+Datasette checks the current rows against the backup when you preview or apply an undo. For an update, it checks the row keys and the values written to the edited columns. For a delete, it checks that the deleted keys are still available. If Datasette detects a conflict, it returns ``409`` and keeps the backup. If the backup has expired, it returns ``410``.
 
-If a later change conflicts with the undo, Datasette returns ``409`` and keeps the backup. For example, undoing a delete fails if another row now uses one of the deleted keys. Undoing an update fails if a replacement row inherited an updated row's key, even if its values match. Both operations fail if the original table has been replaced. Backups created before Datasette tracked table and row identity require manual restoration. If the backup has expired, Datasette returns ``410``.
+These checks can miss changes. For example, if a different row now has the same key and the same values in the edited columns, undo may affect that row. Avoid using undo after replacing a table or reassigning row identifiers.
 
 Datasette rolls back a bulk update, delete or undo if triggers or cascading foreign keys change additional rows outside the backup.
 

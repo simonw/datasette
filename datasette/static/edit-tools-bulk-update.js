@@ -4560,8 +4560,9 @@
     if (earlier > 0) {
       state.stackHint.hidden = false;
       state.stackHint.textContent =
+        "Backups available for " +
         pluralize(earlier, "earlier bulk operation") +
-        " will become undoable after this.";
+        ".";
     } else {
       state.stackHint.hidden = true;
     }

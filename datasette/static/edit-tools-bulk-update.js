@@ -61,7 +61,11 @@
   }
 
   function pluralize(count, singular, plural) {
-    return formatNumber(count) + " " + (count === 1 ? singular : plural || singular + "s");
+    return (
+      formatNumber(count) +
+      " " +
+      (count === 1 ? singular : plural || singular + "s")
+    );
   }
 
   function currentFilterQueryString() {
@@ -80,11 +84,17 @@
 
   function renderValueBadge(val, className) {
     if (val === null || typeof val === "undefined") {
-      return _E("span", { class: "bu-val-null" + (className ? " " + className : ""), text: "NULL" });
+      return _E("span", {
+        class: "bu-val-null" + (className ? " " + className : ""),
+        text: "NULL",
+      });
     }
     var text = valueDisplayText(val);
     if (text === "") {
-      return _E("span", { class: "bu-val-empty" + (className ? " " + className : ""), text: "(empty)" });
+      return _E("span", {
+        class: "bu-val-empty" + (className ? " " + className : ""),
+        text: "(empty)",
+      });
     }
     return _E("span", { class: className || "", text: text });
   }
@@ -97,10 +107,14 @@
       prefixLen += 1;
     }
     var suffixLen = 0;
-    var maxSuffix = Math.min(oldStr.length - prefixLen, newStr.length - prefixLen);
+    var maxSuffix = Math.min(
+      oldStr.length - prefixLen,
+      newStr.length - prefixLen,
+    );
     while (
       suffixLen < maxSuffix &&
-      oldStr[oldStr.length - 1 - suffixLen] === newStr[newStr.length - 1 - suffixLen]
+      oldStr[oldStr.length - 1 - suffixLen] ===
+        newStr[newStr.length - 1 - suffixLen]
     ) {
       suffixLen += 1;
     }
@@ -134,7 +148,8 @@
     var oldStr = valueDisplayText(cell.old);
     var newStr = valueDisplayText(cell.new);
     var opType = typeof opInfo === "string" ? opInfo : opInfo && opInfo.op;
-    var convName = opInfo && typeof opInfo === "object" ? opInfo.converter : null;
+    var convName =
+      opInfo && typeof opInfo === "object" ? opInfo.converter : null;
     var useInlineDiff =
       opType === "find_replace" ||
       opType === "trim" ||
@@ -158,7 +173,11 @@
     var wrap = _E("div", { class: "bu-diff-pair" });
     var oldEl = _E("span", { class: "bu-diff-old" });
     oldEl.appendChild(renderValueBadge(cell.old));
-    var arrow = _E("span", { class: "bu-diff-arrow", attrs: { "aria-hidden": "true" }, text: "→" });
+    var arrow = _E("span", {
+      class: "bu-diff-arrow",
+      attrs: { "aria-hidden": "true" },
+      text: "→",
+    });
     var newEl = _E("span", { class: "bu-diff-new" });
     newEl.appendChild(renderValueBadge(cell.new));
     wrap.appendChild(oldEl);
@@ -186,11 +205,16 @@
       'button[data-table-action="toggle-select-rows"]',
     );
     buttons.forEach(function (btn) {
-      btn.setAttribute("aria-pressed", selectionState.active ? "true" : "false");
+      btn.setAttribute(
+        "aria-pressed",
+        selectionState.active ? "true" : "false",
+      );
       btn.classList.toggle("is-active", selectionState.active);
       var label = btn.querySelector("span");
       if (label) {
-        label.textContent = selectionState.active ? "Done selecting" : "Select rows";
+        label.textContent = selectionState.active
+          ? "Done selecting"
+          : "Select rows";
       }
     });
   }
@@ -210,7 +234,9 @@
         cb.checked = isSelected;
       }
     });
-    var headerCb = document.querySelector("table.rows-and-columns thead .bu-select-all-checkbox");
+    var headerCb = document.querySelector(
+      "table.rows-and-columns thead .bu-select-all-checkbox",
+    );
     if (headerCb) {
       headerCb.checked = rows.length > 0 && checkedCount === rows.length;
       headerCb.indeterminate = checkedCount > 0 && checkedCount < rows.length;
@@ -250,7 +276,8 @@
           text: pluralize(selectedCount, "row") + " selected",
         }),
       );
-      var totalCount = config && typeof config.rowCount === "number" ? config.rowCount : null;
+      var totalCount =
+        config && typeof config.rowCount === "number" ? config.rowCount : null;
       var hasMoreMatching =
         pageRowCount > 0 &&
         pageCheckedCount === pageRowCount &&
@@ -259,7 +286,9 @@
       if (hasMoreMatching && canBulkUpdate) {
         var allLabel =
           totalCount !== null
-            ? "Update all " + formatNumber(totalCount) + " matching rows instead"
+            ? "Update all " +
+              formatNumber(totalCount) +
+              " matching rows instead"
             : "Update all matching rows across all pages instead";
         var switchAllBtn = _E("button", {
           type: "button",
@@ -381,7 +410,11 @@
           },
         },
       });
-      var th = _E("th", { class: "bu-select-col", attrs: { scope: "col" } }, selectAllCb);
+      var th = _E(
+        "th",
+        { class: "bu-select-col", attrs: { scope: "col" } },
+        selectAllCb,
+      );
       headerRow.insertBefore(th, headerRow.firstChild);
     }
 
@@ -610,6 +643,9 @@
       return { column: op.column, op: "template", template: op.template };
     }
     if (op.op === "map_values") {
+      if (!op.distinctLoaded || op.distinctLoading || op.distinctError) {
+        return { _incomplete: op.distinctError || "Loading distinct values…" };
+      }
       var entries = [];
       (op.distinctValues || []).forEach(function (dv) {
         var key = distinctEntryKey(dv);
@@ -647,7 +683,10 @@
       if (conv.name === "regex_replace" && !String(convOpts.pattern || "")) {
         return { _incomplete: "Enter a regex pattern for " + op.column };
       }
-      if (conv.name === "split_to_json_array" && !String(convOpts.delimiter || "")) {
+      if (
+        conv.name === "split_to_json_array" &&
+        !String(convOpts.delimiter || "")
+      ) {
         return { _incomplete: "Enter a delimiter for " + op.column };
       }
       return {
@@ -850,7 +889,8 @@
   }
 
   async function fetchColumnSuggestions(config, columnName) {
-    var cacheKey = config.tableName + ":" + columnName + ":" + currentFilterQueryString();
+    var cacheKey =
+      config.tableName + ":" + columnName + ":" + currentFilterQueryString();
     if (columnSuggestionsCache[cacheKey]) {
       return columnSuggestionsCache[cacheKey];
     }
@@ -875,6 +915,8 @@
 
   async function loadDistinctValuesForOp(state, op) {
     var config = state.config;
+    var request = {};
+    op.distinctRequest = request;
     op.distinctLoading = true;
     op.distinctError = null;
     renderOperations(state);
@@ -895,6 +937,9 @@
       var data = await resp.json().catch(function () {
         return null;
       });
+      if (op.distinctRequest !== request || !state.operations.includes(op)) {
+        return;
+      }
       if (!resp.ok || !data || data.ok === false) {
         throw rowMutationRequestError(resp, data);
       }
@@ -918,10 +963,16 @@
       });
       op.mapTargets = nextTargets;
     } catch (err) {
+      if (op.distinctRequest !== request || !state.operations.includes(op)) {
+        return;
+      }
       op.distinctLoading = false;
       op.distinctError = err.message || "Could not load distinct values";
     }
-    renderOperations(state);
+    if (op.op === "map_values" && state.dialog.open) {
+      renderOperations(state);
+      schedulePreview(state, true);
+    }
   }
 
   // OpenRefine-inspired smart clustering: group values differing only by case/whitespace
@@ -1103,6 +1154,7 @@
     });
     dialog.addEventListener("close", function () {
       clearTimeout(dialogState.previewTimer);
+      dialogState.previewSeq++;
       dialogState.isSubmitting = false;
       dialogState.modal.busy = false;
     });
@@ -1138,7 +1190,9 @@
     if (mins >= 60 * 24) {
       var days = Math.floor(mins / (60 * 24));
       var remHours = Math.floor((mins % (60 * 24)) / 60);
-      return "expires in " + days + "d" + (remHours ? " " + remHours + "h" : "");
+      return (
+        "expires in " + days + "d" + (remHours ? " " + remHours + "h" : "")
+      );
     }
     if (mins >= 60) {
       var hours = Math.floor(mins / 60);
@@ -1213,7 +1267,10 @@
       panel.appendChild(
         _E("div", {
           class: "bu-empty-preview",
-          text: "No bulk operations have been executed on " + config.tableName + " yet.",
+          text:
+            "No bulk operations have been executed on " +
+            config.tableName +
+            " yet.",
         }),
       );
       return;
@@ -1242,7 +1299,12 @@
             : "";
       heading.appendChild(
         _E("strong", {
-          text: "#" + entry.id + " · " + pluralize(entry.row_count, "row") + colSummary,
+          text:
+            "#" +
+            entry.id +
+            " · " +
+            pluralize(entry.row_count, "row") +
+            colSummary,
         }),
       );
       meta.appendChild(heading);
@@ -1267,7 +1329,12 @@
               class: "bu-history-backup-link",
               href: entry.undo_table_url,
               text: entry.undo_table,
-              attrs: { title: "Inspect backup table (" + formatRemainingTime(entry.expires_at) + ")" },
+              attrs: {
+                title:
+                  "Inspect backup table (" +
+                  formatRemainingTime(entry.expires_at) +
+                  ")",
+              },
             }),
           );
         }
@@ -1311,7 +1378,8 @@
                 undoBtn.disabled = false;
                 undoBtn.textContent = "Undo";
                 DatasetteModal.alert({
-                  message: "Could not undo: " + (err.message || "Unknown error"),
+                  message:
+                    "Could not undo: " + (err.message || "Unknown error"),
                 });
               }
             },
@@ -1339,7 +1407,12 @@
           _E("span", {
             class: "bu-history-badge bu-history-badge-undone",
             text: "Undone",
-            attrs: { title: "Undone at " + entry.undone_at + (entry.undone_by ? " by " + entry.undone_by : "") },
+            attrs: {
+              title:
+                "Undone at " +
+                entry.undone_at +
+                (entry.undone_by ? " by " + entry.undone_by : ""),
+            },
           }),
         );
       } else if (!isUndoEntry) {
@@ -1370,10 +1443,20 @@
   }
 
   function renderHistoryPanel(state, data) {
-    renderHistoryPanelInto(state.historyPanel, state.config, data, async function () {
-      await loadHistoryPanel(state);
-      schedulePreview(state, true);
-    });
+    renderHistoryPanelInto(
+      state.historyPanel,
+      state.config,
+      data,
+      async function () {
+        if (state.scopeMode === "pks" && !stateSelectedPks(state).length) {
+          state.modal.close();
+          return;
+        }
+        renderScopeStrip(state);
+        schedulePreview(state, true);
+        await loadHistoryPanel(state);
+      },
+    );
   }
 
   function renderScopeStrip(state) {
@@ -1387,7 +1470,10 @@
     left.appendChild(_E("span", { class: "bu-scope-label", text: "Target:" }));
 
     if (selectedCount > 0) {
-      var seg = _E("div", { class: "bu-segmented", attrs: { role: "group", "aria-label": "Update scope" } });
+      var seg = _E("div", {
+        class: "bu-segmented",
+        attrs: { role: "group", "aria-label": "Update scope" },
+      });
       var selBtn = _E("button", {
         type: "button",
         class: "bu-seg-btn" + (state.scopeMode === "pks" ? " is-active" : ""),
@@ -1405,11 +1491,18 @@
         },
       });
       var filterLabel = config.hasFilters
-        ? "Filtered rows" + (typeof config.rowCount === "number" ? " (" + formatNumber(config.rowCount) + ")" : "")
-        : "All rows" + (typeof config.rowCount === "number" ? " (" + formatNumber(config.rowCount) + ")" : "");
+        ? "Filtered rows" +
+          (typeof config.rowCount === "number"
+            ? " (" + formatNumber(config.rowCount) + ")"
+            : "")
+        : "All rows" +
+          (typeof config.rowCount === "number"
+            ? " (" + formatNumber(config.rowCount) + ")"
+            : "");
       var fltBtn = _E("button", {
         type: "button",
-        class: "bu-seg-btn" + (state.scopeMode === "filter" ? " is-active" : ""),
+        class:
+          "bu-seg-btn" + (state.scopeMode === "filter" ? " is-active" : ""),
         text: filterLabel,
         on: {
           click: function () {
@@ -1433,7 +1526,9 @@
       badge.classList.add("bu-scope-pill-selected");
       badge.textContent = explicitPks
         ? "Only the " + pluralize(selectedCount, "specified row")
-        : "Only the " + pluralize(selectedCount, "row") + " checked on this page";
+        : "Only the " +
+          pluralize(selectedCount, "row") +
+          " checked on this page";
     } else if (config.hasFilters) {
       badge.classList.add("bu-scope-pill-filtered");
       badge.textContent = config.filterDescription || "Active table filters";
@@ -1598,7 +1693,11 @@
           } else {
             op.op = val;
             op.converter = "";
-            if (op.op === "map_values" && !op.distinctLoaded && !op.distinctLoading) {
+            if (
+              op.op === "map_values" &&
+              !op.distinctLoaded &&
+              !op.distinctLoading
+            ) {
               loadDistinctValuesForOp(state, op);
             }
           }
@@ -1669,7 +1768,12 @@
             type: "button",
             class: "bu-chip",
             text: vStr.length > 26 ? vStr.slice(0, 25) + "…" : vStr,
-            attrs: { title: "Use " + vStr + (item.count ? " (" + item.count + " rows)" : "") },
+            attrs: {
+              title:
+                "Use " +
+                vStr +
+                (item.count ? " (" + item.count + " rows)" : ""),
+            },
             on: {
               click: function () {
                 op.value = vStr;
@@ -1690,7 +1794,9 @@
         container.appendChild(
           _E("p", {
             class: "bu-op-note bu-op-note-danger",
-            text: col.name + " has a NOT NULL constraint — clearing it will be blocked.",
+            text:
+              col.name +
+              " has a NOT NULL constraint — clearing it will be blocked.",
           }),
         );
       }
@@ -1762,8 +1868,12 @@
           class: "bu-op-note",
           text:
             op.op === "lower"
-              ? "Converts text in " + col.name + " to lowercase (NULLs stay NULL)."
-              : "Converts text in " + col.name + " to UPPERCASE (NULLs stay NULL).",
+              ? "Converts text in " +
+                col.name +
+                " to lowercase (NULLs stay NULL)."
+              : "Converts text in " +
+                col.name +
+                " to UPPERCASE (NULLs stay NULL).",
         }),
       );
       return container;
@@ -1774,8 +1884,12 @@
         type: "text",
         class: "bu-input",
         value: op.value,
-        placeholder: op.op === "prefix" ? "Text to prepend…" : "Text to append…",
-        attrs: { "aria-label": (op.op === "prefix" ? "Prefix" : "Suffix") + " for " + col.name },
+        placeholder:
+          op.op === "prefix" ? "Text to prepend…" : "Text to append…",
+        attrs: {
+          "aria-label":
+            (op.op === "prefix" ? "Prefix" : "Suffix") + " for " + col.name,
+        },
         on: {
           input: function () {
             op.value = textInput.value;
@@ -1795,7 +1909,12 @@
       });
       container.appendChild(textInput);
       container.appendChild(
-        _E("label", { class: "bu-inline-check" }, nullCb, " Also apply to NULL cells"),
+        _E(
+          "label",
+          { class: "bu-inline-check" },
+          nullCb,
+          " Also apply to NULL cells",
+        ),
       );
       return container;
     }
@@ -1856,7 +1975,10 @@
         step: "1",
         class: "bu-input bu-input-compact",
         value: op.round,
-        placeholder: op.operator === "round" ? "Decimal places (0)" : "Round decimals (optional)",
+        placeholder:
+          op.operator === "round"
+            ? "Decimal places (0)"
+            : "Round decimals (optional)",
         attrs: { "aria-label": "Decimal places to round to" },
         on: {
           input: function () {
@@ -1910,12 +2032,19 @@
         },
       });
       container.appendChild(tplInput);
-      container.appendChild(renderColumnChips(config.allColumns || [], tplInput, function (name) {
-        return "{" + name + "}";
-      }, function () {
-        op.template = tplInput.value;
-        schedulePreview(state);
-      }));
+      container.appendChild(
+        renderColumnChips(
+          config.allColumns || [],
+          tplInput,
+          function (name) {
+            return "{" + name + "}";
+          },
+          function () {
+            op.template = tplInput.value;
+            schedulePreview(state);
+          },
+        ),
+      );
       return container;
     }
 
@@ -1990,7 +2119,10 @@
           var inp = _E("input", {
             type: "text",
             class: "bu-input",
-            value: currentVal === null || typeof currentVal === "undefined" ? "" : String(currentVal),
+            value:
+              currentVal === null || typeof currentVal === "undefined"
+                ? ""
+                : String(currentVal),
             placeholder: optDef.placeholder || "",
             attrs: { "aria-label": optDef.label + " for " + col.name },
             on: {
@@ -2014,7 +2146,9 @@
       });
 
       if (conv.uses_python) {
-        var errField = _E("div", { class: "bu-conv-field bu-conv-on-error-field" });
+        var errField = _E("div", {
+          class: "bu-conv-field bu-conv-on-error-field",
+        });
         var errSelect = _E("select", {
           class: "bu-input bu-conv-on-error",
           attrs: { "aria-label": "On conversion error for " + col.name },
@@ -2050,7 +2184,8 @@
         class: "bu-textarea bu-input-mono",
         rows: 2,
         value: op.expression,
-        placeholder: "SQLite expression, e.g. coalesce(" + col.name + ", '') || '!'",
+        placeholder:
+          "SQLite expression, e.g. coalesce(" + col.name + ", '') || '!'",
         attrs: { "aria-label": "SQL expression for " + col.name },
         on: {
           input: function () {
@@ -2060,12 +2195,19 @@
         },
       });
       container.appendChild(sqlArea);
-      container.appendChild(renderColumnChips(config.allColumns || [], sqlArea, function (name) {
-        return '"' + name.replace(/"/g, '""') + '"';
-      }, function () {
-        op.expression = sqlArea.value;
-        schedulePreview(state);
-      }));
+      container.appendChild(
+        renderColumnChips(
+          config.allColumns || [],
+          sqlArea,
+          function (name) {
+            return '"' + name.replace(/"/g, '""') + '"';
+          },
+          function () {
+            op.expression = sqlArea.value;
+            schedulePreview(state);
+          },
+        ),
+      );
       return container;
     }
 
@@ -2087,7 +2229,9 @@
               var start = targetEl.selectionStart || targetEl.value.length;
               var end = targetEl.selectionEnd || start;
               targetEl.value =
-                targetEl.value.slice(0, start) + token + targetEl.value.slice(end);
+                targetEl.value.slice(0, start) +
+                token +
+                targetEl.value.slice(end);
               targetEl.focus();
               var caret = start + token.length;
               if (targetEl.setSelectionRange) {
@@ -2107,13 +2251,19 @@
 
     if (op.distinctLoading) {
       wrap.appendChild(
-        _E("p", { class: "bu-op-note", text: "Loading distinct values in scope…" }),
+        _E("p", {
+          class: "bu-op-note",
+          text: "Loading distinct values in scope…",
+        }),
       );
       return wrap;
     }
     if (op.distinctError) {
       wrap.appendChild(
-        _E("p", { class: "bu-op-note bu-op-note-danger", text: op.distinctError }),
+        _E("p", {
+          class: "bu-op-note bu-op-note-danger",
+          text: op.distinctError,
+        }),
       );
       return wrap;
     }
@@ -2138,7 +2288,9 @@
             if (count > 0) {
               schedulePreview(state, true);
             } else {
-              var msgEl = state.opList.querySelector('[data-op-id="' + op.id + '"] .bu-map-tools-msg');
+              var msgEl = state.opList.querySelector(
+                '[data-op-id="' + op.id + '"] .bu-map-tools-msg',
+              );
               if (msgEl) {
                 msgEl.textContent = "No case/spacing variants found";
               }
@@ -2198,7 +2350,10 @@
       var tr = _E("tr", { class: target.modified ? "is-mapped" : "" });
       var fromTd = _E("td", { class: "bu-map-from" });
       fromTd.appendChild(renderValueBadge(dv.is_null ? null : dv.value));
-      var countTd = _E("td", { class: "bu-map-count-col", text: formatNumber(dv.count) });
+      var countTd = _E("td", {
+        class: "bu-map-count-col",
+        text: formatNumber(dv.count),
+      });
 
       var toTd = _E("td", { class: "bu-map-to" });
       var toInput = _E("input", {
@@ -2211,7 +2366,9 @@
           input: function () {
             target.to = toInput.value;
             target.to_is_null = false;
-            target.modified = dv.is_null ? true : target.to !== String(dv.value);
+            target.modified = dv.is_null
+              ? true
+              : target.to !== String(dv.value);
             tr.classList.toggle("is-mapped", target.modified);
             schedulePreview(state);
           },
@@ -2243,7 +2400,10 @@
               toInput.focus();
             }
             nullBtn.classList.toggle("is-active", target.to_is_null);
-            nullBtn.setAttribute("aria-pressed", target.to_is_null ? "true" : "false");
+            nullBtn.setAttribute(
+              "aria-pressed",
+              target.to_is_null ? "true" : "false",
+            );
             tr.classList.toggle("is-mapped", target.modified);
             schedulePreview(state, true);
           },
@@ -2317,7 +2477,12 @@
       });
 
       config.columns.forEach(function (c) {
-        var label = c.name + " (" + c.declared_type + (c.notnull ? ", NOT NULL" : "") + ")";
+        var label =
+          c.name +
+          " (" +
+          c.declared_type +
+          (c.notnull ? ", NOT NULL" : "") +
+          ")";
         var opt = _E("option", { value: c.name, text: label });
         if (c.name === op.column) {
           opt.selected = true;
@@ -2357,8 +2522,44 @@
   // Live Dry-Run Preview
   // =========================================================================
 
+  // Invalidate the old result as soon as anything changes, including while
+  // waiting for the debounce timer or an incomplete operation to be filled in.
+  function invalidatePreview(state) {
+    state.previewSeq++;
+    state.previewLoading = true;
+    state.previewData = null;
+    state.previewPayload = null;
+    state.previewError = null;
+    state.confirmAllWrap.hidden = true;
+    state.confirmAllCheckbox.checked = false;
+    state.undoHint.hidden = true;
+  }
+
+  function acceptPreview(state, payload, data, renderScope) {
+    state.previewData = data;
+    state.previewPayload = JSON.stringify(payload);
+    if (payload.scope.mode === "filter") {
+      // The query may have changed without a page load. The scope label and
+      // count should describe the same rows as the preview.
+      var description = data.is_unfiltered ? "" : data.scope_description;
+      if (
+        state.config.filterDescription !== description ||
+        state.config.rowCount !== data.scope_count ||
+        state.config.hasFilters !== !data.is_unfiltered
+      ) {
+        state.config.filterDescription = description;
+        state.config.rowCount = data.scope_count;
+        state.config.hasFilters = !data.is_unfiltered;
+        renderScope(state);
+      }
+    }
+  }
+
   function schedulePreview(state, immediate) {
     clearTimeout(state.previewTimer);
+    invalidatePreview(state);
+    state.diffPanel.classList.add("is-loading");
+    updateSubmitButton(state);
     if (immediate) {
       runPreview(state);
       return;
@@ -2389,21 +2590,21 @@
     var built = buildSerializedOperations(state);
     if (built.incomplete.length || !built.operations.length) {
       state.previewLoading = false;
-      state.previewData = null;
-      state.previewError = null;
+      state.diffPanel.classList.remove("is-loading");
       renderPreviewPlaceholder(
         state,
-        built.incomplete[0] || "Configure an update to see a live before/after diff.",
+        built.incomplete[0] ||
+          "Configure an update to see a live before/after diff.",
       );
       updateSubmitButton(state);
       return;
     }
 
-    var seq = ++state.previewSeq;
-    state.previewLoading = true;
-    state.previewError = null;
-    state.diffPanel.classList.add("is-loading");
-    updateSubmitButton(state);
+    var seq = state.previewSeq;
+    var payload = {
+      scope: currentScopePayload(state),
+      operations: built.operations,
+    };
 
     try {
       var resp = await fetch(state.config.path, {
@@ -2414,8 +2615,7 @@
         },
         body: JSON.stringify({
           dry_run: true,
-          scope: currentScopePayload(state),
-          operations: built.operations,
+          ...payload,
           changed_only: state.changedOnly,
           preview_limit: 25,
         }),
@@ -2433,8 +2633,7 @@
         state.previewError = rowMutationRequestError(resp, data).message;
         renderPreviewError(state, state.previewError);
       } else {
-        state.previewData = data;
-        state.previewError = null;
+        acceptPreview(state, payload, data, renderScopeStrip);
         renderPreviewResult(state, data);
       }
     } catch (err) {
@@ -2459,7 +2658,10 @@
     );
     state.sqlPanel.textContent = "";
     state.sqlPanel.appendChild(
-      _E("div", { class: "bu-empty-preview", text: "SQL will appear once an update is configured." }),
+      _E("div", {
+        class: "bu-empty-preview",
+        text: "SQL will appear once an update is configured.",
+      }),
     );
     state.confirmAllWrap.hidden = true;
     state.undoHint.hidden = true;
@@ -2486,8 +2688,7 @@
     summaryLine.appendChild(
       _E("strong", {
         class:
-          "bu-impact-primary" +
-          (data.changed_count > 0 ? " is-changed" : ""),
+          "bu-impact-primary" + (data.changed_count > 0 ? " is-changed" : ""),
         text:
           data.changed_count > 0
             ? pluralize(data.changed_count, "row") + " will change"
@@ -2623,11 +2824,15 @@
 
       var tbody = _E("tbody");
       data.preview_rows.forEach(function (row) {
-        var tr = _E("tr", { class: row.changed ? "is-row-changed" : "is-row-unchanged" });
+        var tr = _E("tr", {
+          class: row.changed ? "is-row-changed" : "is-row-unchanged",
+        });
         var pkTd = _E("td", { class: "bu-diff-pk-cell" });
         pkTd.appendChild(_E("code", { text: row.pk_display }));
         if (row.label) {
-          pkTd.appendChild(_E("span", { class: "bu-diff-row-label", text: row.label }));
+          pkTd.appendChild(
+            _E("span", { class: "bu-diff-row-label", text: row.label }),
+          );
         }
         tr.appendChild(pkTd);
 
@@ -2644,7 +2849,9 @@
       diffPanel.appendChild(tableWrap);
 
       if (data.preview_truncated) {
-        var totalShownBase = state.changedOnly ? data.changed_count : data.scope_count;
+        var totalShownBase = state.changedOnly
+          ? data.changed_count
+          : data.scope_count;
         diffPanel.appendChild(
           _E("p", {
             class: "bu-diff-footnote",
@@ -2710,7 +2917,9 @@
         copyBtn,
       ),
     );
-    panel.appendChild(_E("pre", { class: "bu-sql-code", text: data.sql || "" }));
+    panel.appendChild(
+      _E("pre", { class: "bu-sql-code", text: data.sql || "" }),
+    );
 
     var paramKeys = Object.keys(data.sql_params || {});
     if (paramKeys.length) {
@@ -2719,7 +2928,12 @@
         _E(
           "thead",
           null,
-          _E("tr", null, _E("th", { text: "Parameter" }), _E("th", { text: "Value" })),
+          _E(
+            "tr",
+            null,
+            _E("th", { text: "Parameter" }),
+            _E("th", { text: "Value" }),
+          ),
         ),
       );
       var pBody = _E("tbody");
@@ -2729,7 +2943,11 @@
             "tr",
             null,
             _E("td", null, _E("code", { text: ":" + k })),
-            _E("td", null, _E("code", { text: JSON.stringify(data.sql_params[k]) })),
+            _E(
+              "td",
+              null,
+              _E("code", { text: JSON.stringify(data.sql_params[k]) }),
+            ),
           ),
         );
       });
@@ -2750,9 +2968,11 @@
       state.submitBtn.textContent = "Update rows";
       return;
     }
-    var hasConversionBlocker = (data.conversion_errors || []).some(function (ce) {
-      return ce.on_error === "fail" && ce.count > 0;
-    });
+    var hasConversionBlocker = (data.conversion_errors || []).some(
+      function (ce) {
+        return ce.on_error === "fail" && ce.count > 0;
+      },
+    );
     var hasBlockers =
       (data.null_violations && data.null_violations.length > 0) ||
       (data.column_type_errors && data.column_type_errors.length > 0) ||
@@ -2772,12 +2992,64 @@
   // Execute Bulk Update, In-Place Table Refresh, and One-Click Undo
   // =========================================================================
 
+  // The filter can match a different set of rows after a write or an undo.
+  // Read counts and pagination from the same response as the new table body.
+  function refreshTableCounts(doc, table) {
+    document.title = doc.title;
+    var wrapper = table.closest(".table-wrapper") || table;
+    var newExport = doc.querySelector("#export-dialog");
+    var total = newExport && newExport.dataset.rowsTotal;
+    [bulkConfig(), bulkDeleteConfig()].forEach(function (config) {
+      if (config) config.rowCount = total ? Number(total) : null;
+    });
+    var oldExport = document.querySelector("#export-dialog");
+    if (newExport && oldExport) {
+      ["rowsPage", "rowsMore", "rowsTotal", "countUrl"].forEach(function (key) {
+        if (key in newExport.dataset)
+          oldExport.dataset[key] = newExport.dataset[key];
+        else delete oldExport.dataset[key];
+      });
+      oldExport
+        .querySelectorAll("[data-export-rows]")
+        .forEach(function (label) {
+          var next = doc.getElementById(label.id);
+          if (next) label.replaceWith(next);
+        });
+    }
+    [
+      ".table-summary",
+      ".facet-results",
+      ".page-position:not(.page-position-footer)",
+      ".page-position-footer",
+      ".zero-results",
+    ].forEach(function (selector) {
+      var old = document.querySelector(selector);
+      var next = doc.querySelector(selector);
+      if (old && next) old.replaceWith(next);
+      else if (old) old.remove();
+      else if (next) {
+        if (next.matches(".page-position-footer, .zero-results"))
+          wrapper.after(next);
+        else wrapper.before(next);
+      }
+    });
+    window.tableCount = null;
+    if (window.initCountAll) window.initCountAll();
+    if (window.initPagePosition) window.initPagePosition();
+  }
+
   async function refreshTableInPlace(updatedColumns) {
+    // Clear the backing set as well as the checkboxes. A selected row can
+    // have moved to another page or stopped matching the filters entirely.
+    selectionState.selected.clear();
+    selectionState.lastClickedIndex = null;
+    if (selectionState.active) syncRowCheckboxes();
+    columnSuggestionsCache = {};
     var url = tableBaseUrl();
-    url.pathname = url.pathname.replace(/\/$/, "") + "/-/fragment";
     url.search = location.search;
     try {
       var resp = await fetch(url.toString(), {
+        cache: "no-store",
         headers: { Accept: "text/html" },
       });
       if (!resp.ok) {
@@ -2790,6 +3062,7 @@
       var oldTable = document.querySelector("table.rows-and-columns");
       var oldTbody = oldTable && oldTable.querySelector("tbody");
       if (newTbody && oldTbody) {
+        refreshTableCounts(doc, oldTable);
         // Replace tbody in-place so thead column action cogs, sort links,
         // and drag-reorder listeners stay intact
         oldTbody.replaceWith(newTbody);
@@ -2811,9 +3084,11 @@
             }
           });
           matchedClassNames.forEach(function (cls) {
-            newTbody.querySelectorAll("td." + CSS.escape(cls)).forEach(function (td) {
-              td.classList.add("bu-cell-flash");
-            });
+            newTbody
+              .querySelectorAll("td." + CSS.escape(cls))
+              .forEach(function (td) {
+                td.classList.add("bu-cell-flash");
+              });
           });
         }
       } else {
@@ -2888,7 +3163,9 @@
                 "Undid bulk update — restored " +
                 pluralize(undoData.restored, "row") +
                 (undoData.missing
-                  ? " (" + pluralize(undoData.missing, "row") + " no longer existed)"
+                  ? " (" +
+                    pluralize(undoData.missing, "row") +
+                    " no longer existed)"
                   : "") +
                 ".";
               undoBtn.remove();
@@ -2899,7 +3176,8 @@
               undoBtn.disabled = false;
               undoBtn.textContent = "Undo update";
               banner.classList.add("is-error");
-              msgEl.textContent = "Could not undo: " + (err.message || "Unknown error");
+              msgEl.textContent =
+                "Could not undo: " + (err.message || "Unknown error");
             }
           },
         },
@@ -2919,7 +3197,11 @@
 
     var sqlDetail = null;
     if (result.sql) {
-      sqlDetail = _E("pre", { class: "bu-status-sql", text: result.sql, hidden: true });
+      sqlDetail = _E("pre", {
+        class: "bu-status-sql",
+        text: result.sql,
+        hidden: true,
+      });
       var sqlBtn = _E("button", {
         type: "button",
         class: "bu-status-btn",
@@ -2956,7 +3238,11 @@
 
     var anchor =
       document.querySelector(".bulk-select-bar") ||
-      document.querySelector(manager && manager.selectors ? manager.selectors.tableWrapper : ".table-wrapper") ||
+      document.querySelector(
+        manager && manager.selectors
+          ? manager.selectors.tableWrapper
+          : ".table-wrapper",
+      ) ||
       document.querySelector("section.content");
     if (anchor && anchor.classList && anchor.classList.contains("content")) {
       anchor.insertBefore(banner, anchor.firstChild);
@@ -2973,11 +3259,24 @@
       return;
     }
     var built = buildSerializedOperations(state);
-    if (!built.operations.length || built.incomplete.length) {
+    var payload = {
+      scope: currentScopePayload(state),
+      operations: built.operations,
+    };
+    if (
+      !built.operations.length ||
+      built.incomplete.length ||
+      state.previewPayload !== JSON.stringify(payload)
+    ) {
+      schedulePreview(state, true);
       return;
     }
     var data = state.previewData;
-    var needsConfirmAll = !!(data && data.is_unfiltered && data.changed_count > 0);
+    var needsConfirmAll = !!(
+      data &&
+      data.is_unfiltered &&
+      data.changed_count > 0
+    );
     if (needsConfirmAll && !state.confirmAllCheckbox.checked) {
       return;
     }
@@ -2996,8 +3295,7 @@
         },
         body: JSON.stringify({
           dry_run: false,
-          scope: currentScopePayload(state),
-          operations: built.operations,
+          ...payload,
           confirm_all_rows: needsConfirmAll && state.confirmAllCheckbox.checked,
         }),
       });
@@ -3008,14 +3306,11 @@
         throw rowMutationRequestError(resp, result);
       }
 
-      // Clear column suggestions cache since values changed
-      columnSuggestionsCache = {};
-
+      await refreshTableInPlace(result.columns || []);
       state.isSubmitting = false;
       state.modal.busy = false;
       state.modal.close({ restoreFocus: false });
 
-      await refreshTableInPlace(result.columns || []);
       syncToolbarUndoButton(result.undo_entry || null);
       showBulkUpdateStatusBanner(state.manager, state.config, result);
     } catch (err) {
@@ -3059,7 +3354,8 @@
     var config = bulkConfig();
     if (!config || !config.columns || !config.columns.length) {
       DatasetteModal.alert({
-        message: "This table has no editable non-primary-key columns to bulk update.",
+        message:
+          "This table has no editable non-primary-key columns to bulk update.",
       });
       return;
     }
@@ -3255,13 +3551,17 @@
         setDeleteActiveTab(deleteDialogState, tab.getAttribute("data-bd-tab"));
       });
     });
-    deleteDialogState.confirmAllCheckbox.addEventListener("change", function () {
-      updateDeleteSubmitButton(deleteDialogState);
-    });
+    deleteDialogState.confirmAllCheckbox.addEventListener(
+      "change",
+      function () {
+        updateDeleteSubmitButton(deleteDialogState);
+      },
+    );
     deleteDialogState.submitBtn.addEventListener("click", function () {
       submitBulkDelete(deleteDialogState);
     });
     dialog.addEventListener("close", function () {
+      deleteDialogState.previewSeq++;
       deleteDialogState.isSubmitting = false;
       deleteDialogState.modal.busy = false;
     });
@@ -3305,8 +3605,13 @@
         throw rowMutationRequestError(resp, data);
       }
       renderHistoryPanelInto(panel, config, data, async function () {
+        if (state.scopeMode === "pks" && !stateSelectedPks(state).length) {
+          state.modal.close();
+          return;
+        }
+        renderDeleteScopeStrip(state);
+        runDeletePreview(state);
         await loadDeleteHistoryPanel(state);
-        await runDeletePreview(state);
       });
     } catch (err) {
       panel.textContent = "";
@@ -3352,12 +3657,19 @@
         }),
       );
       var filterLabel = config.hasFilters
-        ? "Filtered rows" + (typeof config.rowCount === "number" ? " (" + formatNumber(config.rowCount) + ")" : "")
-        : "All rows" + (typeof config.rowCount === "number" ? " (" + formatNumber(config.rowCount) + ")" : "");
+        ? "Filtered rows" +
+          (typeof config.rowCount === "number"
+            ? " (" + formatNumber(config.rowCount) + ")"
+            : "")
+        : "All rows" +
+          (typeof config.rowCount === "number"
+            ? " (" + formatNumber(config.rowCount) + ")"
+            : "");
       seg.appendChild(
         _E("button", {
           type: "button",
-          class: "bu-seg-btn" + (state.scopeMode === "filter" ? " is-active" : ""),
+          class:
+            "bu-seg-btn" + (state.scopeMode === "filter" ? " is-active" : ""),
           text: filterLabel,
           on: {
             click: function () {
@@ -3379,7 +3691,9 @@
       badge.classList.add("bu-scope-pill-selected");
       badge.textContent = explicitPks
         ? "Only the " + pluralize(selectedCount, "specified row")
-        : "Only the " + pluralize(selectedCount, "row") + " checked on this page";
+        : "Only the " +
+          pluralize(selectedCount, "row") +
+          " checked on this page";
     } else if (config.hasFilters) {
       badge.classList.add("bu-scope-pill-filtered");
       badge.textContent = config.filterDescription || "Active table filters";
@@ -3392,9 +3706,9 @@
   }
 
   async function runDeletePreview(state) {
-    var seq = ++state.previewSeq;
-    state.previewLoading = true;
-    state.previewError = null;
+    invalidatePreview(state);
+    var seq = state.previewSeq;
+    var payload = { scope: currentScopePayload(state) };
     state.errorEl.hidden = true;
     state.rowsPanel.classList.add("is-loading");
     updateDeleteSubmitButton(state);
@@ -3408,7 +3722,7 @@
         },
         body: JSON.stringify({
           dry_run: true,
-          scope: currentScopePayload(state),
+          ...payload,
           preview_limit: 25,
         }),
       });
@@ -3426,13 +3740,15 @@
         state.impactBar.textContent = "";
         state.alerts.textContent = "";
         state.alerts.appendChild(
-          _E("div", { class: "bu-alert bu-alert-error", text: state.previewError }),
+          _E("div", {
+            class: "bu-alert bu-alert-error",
+            text: state.previewError,
+          }),
         );
         state.rowsPanel.textContent = "";
         state.sqlPanel.textContent = "";
       } else {
-        state.previewData = data;
-        state.previewError = null;
+        acceptPreview(state, payload, data, renderDeleteScopeStrip);
         renderDeletePreviewResult(state, data);
       }
     } catch (err) {
@@ -3445,7 +3761,10 @@
       state.previewError = err.message || "Preview failed";
       state.alerts.textContent = "";
       state.alerts.appendChild(
-        _E("div", { class: "bu-alert bu-alert-error", text: state.previewError }),
+        _E("div", {
+          class: "bu-alert bu-alert-error",
+          text: state.previewError,
+        }),
       );
     }
     updateDeleteSubmitButton(state);
@@ -3455,8 +3774,13 @@
     state.impactBar.textContent = "";
     var card = _E(
       "div",
-      { class: "bd-impact-summary" + (data.scope_count > 0 ? " is-danger" : "") },
-      _E("div", { class: "bd-impact-count", text: pluralize(data.scope_count, "row") + " will be deleted" }),
+      {
+        class: "bd-impact-summary" + (data.scope_count > 0 ? " is-danger" : ""),
+      },
+      _E("div", {
+        class: "bd-impact-count",
+        text: pluralize(data.scope_count, "row") + " will be deleted",
+      }),
       _E("div", {
         class: "bd-impact-sub",
         text:
@@ -3471,7 +3795,9 @@
     (data.warnings || []).forEach(function (w) {
       state.alerts.appendChild(
         _E("div", {
-          class: data.is_unfiltered ? "bu-alert bu-alert-error" : "bu-alert bu-alert-warn",
+          class: data.is_unfiltered
+            ? "bu-alert bu-alert-error"
+            : "bu-alert bu-alert-warn",
           text: w,
         }),
       );
@@ -3482,7 +3808,10 @@
     panel.textContent = "";
     if (!data.preview_rows || !data.preview_rows.length) {
       panel.appendChild(
-        _E("div", { class: "bu-empty-preview", text: "No rows match the current scope." }),
+        _E("div", {
+          class: "bu-empty-preview",
+          text: "No rows match the current scope.",
+        }),
       );
     } else {
       var wrap = _E("div", { class: "bu-diff-table-wrap" });
@@ -3500,7 +3829,9 @@
         var pkTd = _E("td", { class: "bu-diff-pk-cell" });
         pkTd.appendChild(_E("code", { text: row.pk_display }));
         if (row.label) {
-          pkTd.appendChild(_E("span", { class: "bu-diff-row-label", text: row.label }));
+          pkTd.appendChild(
+            _E("span", { class: "bu-diff-row-label", text: row.label }),
+          );
         }
         tr.appendChild(pkTd);
         cols.forEach(function (c) {
@@ -3530,11 +3861,7 @@
     }
 
     // Generated SQL panel
-    renderSqlPanelInto(
-      state.sqlPanel,
-      data,
-      "DELETE statement",
-    );
+    renderSqlPanelInto(state.sqlPanel, data, "DELETE statement");
 
     // Footer safety
     var needsConfirmAll = !!(data.is_unfiltered && data.scope_count > 0);
@@ -3582,7 +3909,9 @@
         copyBtn,
       ),
     );
-    panel.appendChild(_E("pre", { class: "bu-sql-code", text: data.sql || "" }));
+    panel.appendChild(
+      _E("pre", { class: "bu-sql-code", text: data.sql || "" }),
+    );
 
     var paramKeys = Object.keys(data.sql_params || {});
     if (paramKeys.length) {
@@ -3591,7 +3920,12 @@
         _E(
           "thead",
           null,
-          _E("tr", null, _E("th", { text: "Parameter" }), _E("th", { text: "Value" })),
+          _E(
+            "tr",
+            null,
+            _E("th", { text: "Parameter" }),
+            _E("th", { text: "Value" }),
+          ),
         ),
       );
       var pBody = _E("tbody");
@@ -3601,7 +3935,11 @@
             "tr",
             null,
             _E("td", null, _E("code", { text: ":" + k })),
-            _E("td", null, _E("code", { text: JSON.stringify(data.sql_params[k]) })),
+            _E(
+              "td",
+              null,
+              _E("code", { text: JSON.stringify(data.sql_params[k]) }),
+            ),
           ),
         );
       });
@@ -3644,7 +3982,12 @@
     var mainRow = _E("div", { class: "bu-status-banner-main" });
     var msgEl = _E("span", {
       class: "bu-status-banner-msg",
-      text: "Deleted " + pluralize(result.deleted, "row") + " from " + config.tableName + ".",
+      text:
+        "Deleted " +
+        pluralize(result.deleted, "row") +
+        " from " +
+        config.tableName +
+        ".",
     });
     mainRow.appendChild(msgEl);
 
@@ -3690,7 +4033,8 @@
               undoBtn.disabled = false;
               undoBtn.textContent = "Undo delete";
               banner.classList.add("is-error");
-              msgEl.textContent = "Could not undo: " + (err.message || "Unknown error");
+              msgEl.textContent =
+                "Could not undo: " + (err.message || "Unknown error");
             }
           },
         },
@@ -3710,7 +4054,11 @@
 
     var sqlDetail = null;
     if (result.sql) {
-      sqlDetail = _E("pre", { class: "bu-status-sql", text: result.sql, hidden: true });
+      sqlDetail = _E("pre", {
+        class: "bu-status-sql",
+        text: result.sql,
+        hidden: true,
+      });
       var sqlBtn = _E("button", {
         type: "button",
         class: "bu-status-btn",
@@ -3747,7 +4095,11 @@
 
     var anchor =
       document.querySelector(".bulk-select-bar") ||
-      document.querySelector(manager && manager.selectors ? manager.selectors.tableWrapper : ".table-wrapper") ||
+      document.querySelector(
+        manager && manager.selectors
+          ? manager.selectors.tableWrapper
+          : ".table-wrapper",
+      ) ||
       document.querySelector("section.content");
     if (anchor && anchor.classList && anchor.classList.contains("content")) {
       anchor.insertBefore(banner, anchor.firstChild);
@@ -3763,8 +4115,17 @@
     if (state.isSubmitting || state.submitBtn.disabled) {
       return;
     }
+    var payload = { scope: currentScopePayload(state) };
+    if (state.previewPayload !== JSON.stringify(payload)) {
+      runDeletePreview(state);
+      return;
+    }
     var data = state.previewData;
-    var needsConfirmAll = !!(data && data.is_unfiltered && data.scope_count > 0);
+    var needsConfirmAll = !!(
+      data &&
+      data.is_unfiltered &&
+      data.scope_count > 0
+    );
     if (needsConfirmAll && !state.confirmAllCheckbox.checked) {
       return;
     }
@@ -3783,7 +4144,7 @@
         },
         body: JSON.stringify({
           dry_run: false,
-          scope: currentScopePayload(state),
+          ...payload,
           confirm_all_rows: needsConfirmAll && state.confirmAllCheckbox.checked,
         }),
       });
@@ -3794,17 +4155,11 @@
         throw rowMutationRequestError(resp, result);
       }
 
-      columnSuggestionsCache = {};
-      if (state.scopeMode === "pks") {
-        selectionState.selected.clear();
-        selectionState.lastClickedIndex = null;
-      }
-
+      await refreshTableInPlace([]);
       state.isSubmitting = false;
       state.modal.busy = false;
       state.modal.close({ restoreFocus: false });
 
-      await refreshTableInPlace([]);
       syncToolbarUndoButton(result.undo_entry || null);
       showBulkDeleteStatusBanner(state.manager, state.config, result);
     } catch (err) {
@@ -3887,7 +4242,9 @@
       return days + "d";
     }
     if (hours > 0) {
-      return hours + "h " + minutes + "m " + String(seconds).padStart(2, "0") + "s";
+      return (
+        hours + "h " + minutes + "m " + String(seconds).padStart(2, "0") + "s"
+      );
     }
     if (minutes > 0) {
       return minutes + "m " + String(seconds).padStart(2, "0") + "s";
@@ -4014,7 +4371,10 @@
     var topRow = _E("div", { class: "bundo-summary-top" });
     var headline =
       action === "delete"
-        ? "Restore " + pluralize(entry.row_count, "deleted row") + " into " + (tablePageData().table || "")
+        ? "Restore " +
+          pluralize(entry.row_count, "deleted row") +
+          " into " +
+          (tablePageData().table || "")
         : "Revert " +
           pluralize(entry.row_count, "updated row") +
           (entry.columns && entry.columns.length
@@ -4051,7 +4411,9 @@
     if (entry.scope_description) {
       metaParts.push(entry.scope_description);
     }
-    card.appendChild(_E("div", { class: "bundo-meta-line", text: metaParts.join(" · ") }));
+    card.appendChild(
+      _E("div", { class: "bundo-meta-line", text: metaParts.join(" · ") }),
+    );
 
     var linksRow = _E("div", { class: "bundo-links-row" });
     if (entry.undo_table && entry.undo_table_url) {
@@ -4091,7 +4453,8 @@
       );
       var wrap = _E("div", { class: "bu-diff-table-wrap" });
       var table = _E("table", {
-        class: "bu-diff-table" + (action === "delete" ? " bundo-restore-table" : ""),
+        class:
+          "bu-diff-table" + (action === "delete" ? " bundo-restore-table" : ""),
       });
       var headRow = _E("tr", null, _E("th", { text: "Row" }));
       cols.forEach(function (c) {
@@ -4101,12 +4464,17 @@
 
       var tbody = _E("tbody");
       rows.forEach(function (r) {
-        var tr = _E("tr", { class: action === "delete" ? "bundo-row-restore" : "" });
+        var tr = _E("tr", {
+          class: action === "delete" ? "bundo-row-restore" : "",
+        });
         var pkTd = _E("td", { class: "bu-diff-pk-cell" });
         pkTd.appendChild(_E("code", { text: r.pk_display }));
         if (action === "update" && r.row_exists === false) {
           pkTd.appendChild(
-            _E("span", { class: "bu-diff-row-label", text: "(row deleted since)" }),
+            _E("span", {
+              class: "bu-diff-row-label",
+              text: "(row deleted since)",
+            }),
           );
         }
         tr.appendChild(pkTd);
@@ -4124,7 +4492,12 @@
             if (!cell) {
               td.appendChild(renderValueBadge(null));
             } else if (r.row_exists === false) {
-              td.appendChild(_E("span", { class: "bu-cell-unchanged", text: "Skipped (missing)" }));
+              td.appendChild(
+                _E("span", {
+                  class: "bu-cell-unchanged",
+                  text: "Skipped (missing)",
+                }),
+              );
             } else if (!cell.changed) {
               var same = _E("div", { class: "bu-cell-unchanged" });
               same.appendChild(renderValueBadge(cell.restore));
@@ -4133,7 +4506,11 @@
               var pair = _E("div", { class: "bu-diff-pair" });
               var curEl = _E("span", { class: "bu-diff-old" });
               curEl.appendChild(renderValueBadge(cell.current));
-              var arrow = _E("span", { class: "bu-diff-arrow", attrs: { "aria-hidden": "true" }, text: "→" });
+              var arrow = _E("span", {
+                class: "bu-diff-arrow",
+                attrs: { "aria-hidden": "true" },
+                text: "→",
+              });
               var resEl = _E("span", { class: "bu-diff-new" });
               resEl.appendChild(renderValueBadge(cell.restore));
               pair.appendChild(curEl);
@@ -4232,12 +4609,11 @@
         return;
       }
 
-      columnSuggestionsCache = {};
+      await refreshTableInPlace(undoData.columns || entry.columns || []);
       state.isSubmitting = false;
       state.modal.busy = false;
       state.modal.close({ restoreFocus: false });
 
-      await refreshTableInPlace(undoData.columns || entry.columns || []);
       syncToolbarUndoButton(undoData.next_undo || null);
 
       var banner = document.querySelector(".bu-status-banner");
@@ -4307,7 +4683,8 @@
     var cached = bulkUndoEntry();
     var previewUrl =
       (cached && cached.preview_path) ||
-      tableBaseUrl().pathname.replace(/\/$/, "") + "/-/bulk-update/undo-preview";
+      tableBaseUrl().pathname.replace(/\/$/, "") +
+        "/-/bulk-update/undo-preview";
 
     var state = ensureUndoDialog(manager);
     state.entry = null;

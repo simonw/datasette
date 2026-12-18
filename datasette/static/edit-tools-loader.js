@@ -605,17 +605,33 @@
     if (bulkUpdateAction) {
       window.datasetteOpenBulkUpdate = function (options) {
         var opts = options || {};
-        openDialog(bulkUpdateAction, opts.returnFocusTo || null, function (tools) {
-          return tools.openBulkUpdateDialog(opts.returnFocusTo || null, manager, opts);
-        });
+        openDialog(
+          bulkUpdateAction,
+          opts.returnFocusTo || null,
+          function (tools) {
+            return tools.openBulkUpdateDialog(
+              opts.returnFocusTo || null,
+              manager,
+              opts,
+            );
+          },
+        );
       };
     }
     if (bulkDeleteAction) {
       window.datasetteOpenBulkDelete = function (options) {
         var opts = options || {};
-        openDialog(bulkDeleteAction, opts.returnFocusTo || null, function (tools) {
-          return tools.openBulkDeleteDialog(opts.returnFocusTo || null, manager, opts);
-        });
+        openDialog(
+          bulkDeleteAction,
+          opts.returnFocusTo || null,
+          function (tools) {
+            return tools.openBulkDeleteDialog(
+              opts.returnFocusTo || null,
+              manager,
+              opts,
+            );
+          },
+        );
       };
     }
 
@@ -641,10 +657,15 @@
       var raw = "";
       if (hash === "#bulk-update" || hash.indexOf("#bulk-update=") === 0) {
         action = bulkUpdateAction;
-        raw = hash.indexOf("=") !== -1 ? hash.slice("#bulk-update=".length) : "";
-      } else if (hash === "#bulk-delete" || hash.indexOf("#bulk-delete=") === 0) {
+        raw =
+          hash.indexOf("=") !== -1 ? hash.slice("#bulk-update=".length) : "";
+      } else if (
+        hash === "#bulk-delete" ||
+        hash.indexOf("#bulk-delete=") === 0
+      ) {
         action = bulkDeleteAction;
-        raw = hash.indexOf("=") !== -1 ? hash.slice("#bulk-delete=".length) : "";
+        raw =
+          hash.indexOf("=") !== -1 ? hash.slice("#bulk-delete=".length) : "";
       } else {
         return;
       }
@@ -665,7 +686,8 @@
       var payload = parseBulkHashPayload(raw);
       if (payload === null) {
         window.DatasetteModal.alert({
-          message: "Could not read the bulk operation configuration from this URL.",
+          message:
+            "Could not read the bulk operation configuration from this URL.",
         });
         return;
       }

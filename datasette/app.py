@@ -127,11 +127,6 @@ from .utils.sqlite import (
 )
 from .version import __version__
 from .views import Context
-from .views.database import (
-    DatabaseView,
-    QueryView,
-    database_download,
-)
 from .views.bulk_update import (
     TableBulkDeleteView,
     TableBulkUpdateDistinctView,
@@ -140,6 +135,11 @@ from .views.bulk_update import (
     TableBulkUpdateUndoView,
     TableBulkUpdateView,
     TableUndoExpiryView,
+)
+from .views.database import (
+    DatabaseView,
+    QueryView,
+    database_download,
 )
 from .views.execute_write import ExecuteWriteAnalyzeView, ExecuteWriteView
 from .views.index import IndexView

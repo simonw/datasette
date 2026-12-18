@@ -3178,6 +3178,140 @@ Errors are ``400`` for a value that is not a list of names, a name that is not a
 
 Each changed row records an ``update-row`` :ref:`event <plugin_event_tracking>`.
 
+.. _TableBulkUpdateView:
+
+Updating multiple rows
+~~~~~~~~~~~~~~~~~~~~~~
+
+Use ``POST /<database>/<table>/-/bulk-update`` to change one or more columns of the rows that match a filter, a selection of rows, or the entire table. You need :ref:`actions_view_table` and :ref:`actions_update_row` on the table.
+
+This request previews a 10% price increase for products in the kitchen category, rounding prices to two decimal places and trimming spaces from product names.
+
+::
+
+    POST /shop/products/-/bulk-update
+    Content-Type: application/json
+    Authorization: Bearer dstok_<rest-of-token>
+
+.. code-block:: json
+
+    {
+        "dry_run": true,
+        "scope": {"mode": "filter", "query_string": "category=kitchen"},
+        "operations": [
+            {"column": "price", "op": "math", "operator": "percent", "value": 10, "round": 2},
+            {"column": "name", "op": "convert", "converter": "trim"}
+        ]
+    }
+
+``scope`` selects the rows to update or :ref:`delete <TableBulkDeleteView>`.
+
+- ``{"mode": "filter", "query_string": "category=kitchen"}`` uses the :ref:`table filters <table_arguments>` from a table URL. Pagination, sorting and column selection are ignored. The operation applies to matching rows across all pages.
+- ``{"mode": "pks", "pks": ["1", "3"]}`` selects rows by their :ref:`row URL identifiers <RowUpdateView>`, passed as strings. For a compound primary key, use one string per row, such as ``"en,123"``. The selection can include up to 450 primary key values in total, so a two-column key allows up to 225 rows.
+- ``{"mode": "all"}`` selects every row. An omitted ``scope`` or an empty filter also selects every row. To apply an unfiltered update or delete, include ``"confirm_all_rows": true`` in the request body.
+
+Datasette needs a unique identifier for each row so it can undo changes. Bulk writes fail if the selection includes a null primary key or if a table has no primary key and a column named ``rowid`` hides SQLite's row identifier.
+
+**Preview first.** With ``"dry_run": true``, Datasette returns ``scope_count``, the number of matching rows, and ``changed_count``, the number that would change. Check ``warnings``, ``null_violations``, ``column_type_errors`` and ``conversion_errors``. Each row in ``preview_rows`` has a ``pk_path`` and a ``cells`` object with the old and new values for each column. The preview shows up to 25 changed rows by default. Use ``preview_limit`` to change the sample size, up to 100. Set ``changed_only`` to ``false`` to include unchanged rows. Column type validation during the preview covers only the sample. Datasette validates all changed rows when applying the update.
+
+To apply the update, send the request again with ``"dry_run": false``. This is the default. Datasette evaluates the selection again, so changes to the table after the preview can affect the result. The response includes ``updated``, the number of rows updated, and a ``log_id`` for :ref:`undo <TableBulkUpdateUndoView>` if any rows changed. A successful change records an ``update-rows`` :ref:`event <events>`.
+
+Operations
+^^^^^^^^^^
+
+Each item in ``operations`` names a ``column`` and an ``op``. You can change up to 50 columns in one request. Each column can appear only once. Primary keys, hidden columns and generated columns cannot be updated.
+
+- ``set`` sets the column to ``value``. ``fill_empty`` sets it only where the current value is ``null`` or an empty string. Both support the :ref:`binary value JSON format <binary_json_format>`. ``set_null`` sets the column to ``null``.
+- ``find_replace`` replaces occurrences of ``find`` with ``replace``. ``prefix`` and ``suffix`` add ``value`` to the beginning or end of the text. Pass ``"apply_to_null": true`` to treat nulls as empty strings when adding a prefix or suffix.
+- ``convert`` runs a named ``converter``, such as ``trim`` or ``parse_number``, with optional ``options``. Plugins can :ref:`register converters <plugin_hook_register_value_converters>`. For Python converters, ``on_error`` can be ``"keep"`` to leave an unconvertible value alone (the default), ``"null"`` to replace it with a null, or ``"fail"`` to reject the entire update.
+- ``math`` takes an ``operator`` of ``add``, ``subtract``, ``multiply``, ``divide`` or ``percent`` and a numeric ``value``. Set ``round`` to the number of decimal places to keep, from 0 to 10. Use ``"operator": "round"`` to round without any other calculation.
+- ``copy_column`` copies the value from ``source_column``. ``template`` builds text using other columns, for example ``"template": "{first_name} {last_name}"``. Write ``{{`` and ``}}`` for literal braces.
+- ``map_values`` takes an ``entries`` list, for example ``[{"from": "CA", "to": "California"}]``. Use ``null`` for a null value. Unmatched values are kept by default. Set ``else_mode`` to ``"null"`` to clear them or ``"value"`` to replace them with ``else_value``.
+- ``sql`` takes an SQL ``expression``, such as ``"round(price * 1.1, 2)"``. This requires :ref:`actions_execute_write_sql` on the database.
+
+.. _TableBulkUpdateDistinctView:
+
+Counting values before an update
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Send ``POST /<database>/<table>/-/bulk-update/distinct`` with a ``column`` and optional ``scope`` to get the most frequent values for use with ``map_values``.
+
+.. code-block:: json
+
+    {
+        "column": "state",
+        "scope": {"mode": "filter", "query_string": "country=US"},
+        "limit": 10
+    }
+
+The ``values`` list contains objects such as ``{"value": "CA", "is_null": false, "count": 81}``. Nulls and empty strings are counted separately. The default ``limit`` is 50 and the maximum is 200. ``truncated`` is true if more values are available.
+
+.. _TableBulkDeleteView:
+
+Deleting multiple rows
+~~~~~~~~~~~~~~~~~~~~~~
+
+Use ``POST /<database>/<table>/-/bulk-delete`` with the same ``scope``, ``dry_run`` and ``confirm_all_rows`` options as :ref:`bulk update <TableBulkUpdateView>`. You need :ref:`actions_view_table` and :ref:`actions_delete_row` on the table.
+
+.. code-block:: json
+
+    {
+        "dry_run": true,
+        "scope": {"mode": "pks", "pks": ["1", "3"]}
+    }
+
+The preview returns ``scope_count``, a sample of rows in ``preview_rows`` and any ``warnings``. Check for references from other tables before deleting rows. Related rows can be left pointing to missing records.
+
+Send the request with ``"dry_run": false`` to delete the matching rows. The response includes ``deleted`` and, if any rows were deleted, a ``log_id`` for :ref:`undo <TableBulkUpdateUndoView>`. A successful deletion records a ``delete-rows`` :ref:`event <events>`.
+
+.. _TableBulkUpdateHistoryView:
+
+Bulk update and delete history
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``GET /<database>/<table>/-/bulk-update/history`` lists updates, deletes and undo operations for the table, most recent first. You need :ref:`actions_view_table` and either :ref:`actions_update_row` or :ref:`actions_delete_row`. The ``entries`` list defaults to 25 items. Set ``?limit=100`` to request up to 100.
+
+Each entry includes an ``id``, ``action``, ``created_at``, ``row_count`` and ``undo_available``. To undo an operation, use its ``id`` as the ``log_id``. Undo operations in reverse order, starting with the most recent bulk change to this table.
+
+Datasette stores the history in ``_bulk_update_log`` in the same database. Each bulk change also creates a backup table with a name starting with ``__undo_``. Backups contain original values, including deleted rows, and expire after one hour by default. For updates, they also store the new values so Datasette can check for later edits. The history remains after backups expire.
+
+.. _TableBulkUpdateUndoPreviewView:
+
+Previewing an undo
+^^^^^^^^^^^^^^^^^^
+
+``GET /<database>/<table>/-/bulk-update/undo-preview`` returns the latest operation you can undo in ``entry`` and a sample of rows in ``preview_rows``. It returns a ``404`` if no backup is available. Add ``?log_id=42`` to preview a specific operation. If another operation must be undone first, the response has status ``409``.
+
+.. _TableBulkUpdateUndoView:
+
+Undoing an update or delete
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Send the ``log_id`` from an update or delete to ``POST /<database>/<table>/-/bulk-update/undo``. The same endpoint handles both operations. ``POST /<database>/<table>/-/bulk-delete/undo`` is an alias.
+
+.. code-block:: json
+
+    {"log_id": 42}
+
+You need the corresponding ``update-row`` or ``delete-row`` permission. The response includes the number of rows ``restored`` and the next operation available to undo in ``next_undo``. A successful undo removes the backup and records the undo in the history.
+
+If a later change conflicts with the undo, Datasette returns ``409`` and keeps the backup. For example, undoing a delete fails if another row now uses one of the deleted keys. Older update backups that lack the new values also return ``409`` and require manual restoration. If the backup has expired, Datasette returns ``410``.
+
+Datasette rolls back a bulk update, delete or undo if triggers or cascading foreign keys change additional rows outside the backup.
+
+.. _TableUndoExpiryView:
+
+Keeping a backup for longer
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Send ``POST /<database>/<undo_table>/-/undo-expiry`` to the backup table named by the ``undo_table`` field in the update or delete response. You need permission to view the backup and to perform the original operation on the source table.
+
+.. code-block:: json
+
+    {"action": "extend_24h"}
+
+``extend_24h`` adds 24 hours to the expiry time. Use ``{"action": "never_expire"}`` to keep the backup until the operation is undone. The response includes the new ``expires_at`` time in UTC, or ``null`` for a backup with no expiry.
+
 .. _M2MWriteView:
 
 Adding and removing many-to-many links

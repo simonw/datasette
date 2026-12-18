@@ -1210,6 +1210,60 @@ Column types are assigned to columns via the :ref:`column_types <table_configura
 
 Datasette includes four built-in column types: ``url``, ``email``, ``json``, and ``textarea``. The ``textarea`` type is an editing hint that causes Datasette's insert/edit forms to use a multiline ``<textarea>`` control for that column.
 
+.. _plugin_hook_register_value_converters:
+
+register_value_converters(datasette)
+------------------------------------
+
+Return a list of ``ValueConverter`` subclasses or instances to add operations to the **Bulk update** dialog and the :ref:`bulk update API <TableBulkUpdateView>`.
+
+This plugin removes a specified prefix from a text column.
+
+.. code-block:: python
+
+    from datasette import hookimpl
+    from datasette.value_converters import (
+        ConverterOption,
+        ValueConverter,
+    )
+
+
+    class RemovePrefix(ValueConverter):
+        name = "remove_prefix"
+        label = "Remove prefix"
+        category = "Text"
+        options = (ConverterOption("prefix", "Prefix"),)
+
+        def convert(self, value, options):
+            if not isinstance(value, str):
+                raise ValueError("Expected text")
+            return value.removeprefix(options["prefix"])
+
+
+    @hookimpl
+    def register_value_converters(datasette):
+        return [RemovePrefix]
+
+The dialog displays a text input labelled "Prefix". To use the same converter in an API request, include an operation like this in ``operations``.
+
+.. code-block:: json
+
+    {
+        "column": "code",
+        "op": "convert",
+        "converter": "remove_prefix",
+        "options": {"prefix": "SKU-"},
+        "on_error": "fail"
+    }
+
+Give each converter a unique ``name`` and a human-readable ``label``. The optional ``category`` groups related converters in the dialog and ``description`` explains what they do. ``datasette.get_value_converters()`` returns a dictionary mapping names to converter instances.
+
+``ConverterOption`` takes a ``name``, a ``label`` and an optional ``type`` of ``"text"`` (the default), ``"checkbox"`` or ``"select"``. You can supply ``default``, ``placeholder`` and ``help``. For a select, provide ``choices`` as a tuple of ``(value, label)`` pairs and set ``default`` to one of their values. Override ``validate_options(self, raw_options)`` to check additional constraints. Call ``super().validate_options(raw_options)`` to apply the defaults and raise ``ValueError`` for invalid options.
+
+``convert(self, value, options)`` returns the new SQLite value. Nulls pass through unchanged unless you set ``handle_null = True``. Raise ``ValueError`` if a value cannot be converted. The request's ``on_error`` option determines whether Datasette keeps the value, sets it to null or fails the update. To prepare work once per operation, implement ``make_converter(self, options)`` and return a callable that accepts one value. These methods run synchronously and may be called more than once for a given value, including during previews. Avoid side effects.
+
+For a conversion implemented in SQL, set ``uses_python = False`` and implement ``sql_expression(self, column_sql, options, alloc_param)``. Return a SQL expression using ``column_sql`` for the quoted column name. Use ``alloc_param(value)`` to obtain a bound parameter for each option value so that user input stays separate from the SQL.
+
 .. _plugin_asgi_wrapper:
 
 asgi_wrapper(datasette)

@@ -58,7 +58,7 @@ class ValueConverter:
         if raw_options is None:
             raw_options = {}
         if not isinstance(raw_options, dict):
-            raise ValueError("Converter options must be an object")
+            raise ValueError("Converter options must be an object")  # noqa: TRY004
         validated = {}
         for opt in self.options:
             val = raw_options.get(opt.name, opt.default)
@@ -66,10 +66,8 @@ class ValueConverter:
                 validated[opt.name] = bool(val)
             elif opt.type == "select":
                 valid_values = {choice[0] for choice in opt.choices}
-                if val not in valid_values:
-                    raise ValueError(
-                        f"Invalid value {val!r} for option {opt.name!r}"
-                    )
+                if not isinstance(val, str) or val not in valid_values:
+                    raise ValueError(f"Invalid value {val!r} for option {opt.name!r}")
                 validated[opt.name] = val
             else:
                 if val is None:
@@ -79,9 +77,7 @@ class ValueConverter:
                 validated[opt.name] = val
         return validated
 
-    def sql_expression(
-        self, column_sql: str, options: dict, alloc_param
-    ) -> str | None:
+    def sql_expression(self, column_sql: str, options: dict, alloc_param) -> str | None:
         return None
 
     def make_converter(self, options: dict):

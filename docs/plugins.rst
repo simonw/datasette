@@ -317,6 +317,15 @@ If you run ``datasette plugins --all`` it will include default plugins that ship
             ]
         },
         {
+            "name": "datasette.default_value_converters",
+            "static": false,
+            "templates": false,
+            "version": null,
+            "hooks": [
+                "register_value_converters"
+            ]
+        },
+        {
             "name": "datasette.events",
             "static": false,
             "templates": false,

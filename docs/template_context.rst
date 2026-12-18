@@ -622,6 +622,18 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 
     Information needed to enable the alter table UI, or ``None`` if altering this table is not available to the current actor. When present it has ``path``, ``tableName``, ``columns``, ``primaryKeys``, ``columnTypes``, ``defaultExpressions`` and ``foreignKeyTargetsPath`` keys, plus ``m2mPath``, the :ref:`many-to-many relationships API <M2MRelationshipsView>` for the table, ``m2mTableSearchPath``, the :ref:`jump API <JumpView>` URL that the Relationships section searches the database's tables with, and optional ``customColumnTypes`` and ``dropPath`` keys.
 
+.. template-var:: table.table_bulk_delete_ui dict
+
+    Information needed to enable the bulk delete UI, or ``None`` if bulk deleting from this table is not available to the current actor.
+
+.. template-var:: table.table_bulk_undo_ui dict
+
+    Top-of-stack active undoable bulk operation for this table, or ``None`` if none is currently available.
+
+.. template-var:: table.table_bulk_update_ui dict
+
+    Information needed to enable the bulk update UI, or ``None`` if bulk updating this table is not available to the current actor.
+
 .. template-var:: table.table_columns list
 
     Every column of the HTML table, in order: the table's own columns, its many-to-many relationships and the tables with an indexed foreign key that points at it, mixed in the order ``?_col=`` gives. Each column has a ``kind`` - ``col``, ``m2m`` or ``ref`` - its ``?_col=`` ``value``, a ``label`` and ``via``, such as ``people`` and ``via movie_actors``, and its ``header``: the display column, or the relationship. Each display row gets a matching ``table_cells`` list of ``kind`` and ``cell``.
@@ -637,6 +649,10 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 .. template-var:: table.table_page_data dict
 
     JSON data used by JavaScript on the table page. Includes ``database``, ``table`` and ``tableUrl``, plus optional ``foreignKeys`` mapping column names to autocomplete URLs, optional ``insertRow`` data, optional ``alterTable`` data, optional ``extractColumns`` data and optional ``executeSql`` data with ``queryUrl`` and ``editorUrl`` keys, present if the current actor can execute custom SQL against this database. ``executeSql`` also has a ``columns`` list of every column in the table with its ``name`` and declared ``type``, and an optional ``filter`` key with the ``where`` clause, ``params`` and human readable ``description`` of the filters currently applied to the table.
+
+.. template-var:: table.table_undo_backup_info dict
+
+    Expiry details when viewing an active ``__undo_*`` backup table, or ``None`` for ordinary tables.
 
 .. template-var:: table.top_table callable
 

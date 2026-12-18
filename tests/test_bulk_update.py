@@ -1,5 +1,7 @@
 import json
+
 import pytest
+
 from datasette.app import Datasette
 from datasette.views.bulk_update import AUDIT_LOG_TABLE, cleanup_expired_undo_tables
 
@@ -19,8 +21,7 @@ async def _make_ds(*, permissions=None, root_enabled=True, db_name="shop"):
     ).rows
     for row in existing:
         await db.execute_write(f'DROP TABLE IF EXISTS "{row[0]}"')
-    await db.execute_write(
-        """
+    await db.execute_write("""
         CREATE TABLE products (
             id INTEGER PRIMARY KEY,
             name TEXT NOT NULL,
@@ -29,17 +30,14 @@ async def _make_ds(*, permissions=None, root_enabled=True, db_name="shop"):
             price REAL NOT NULL,
             url TEXT
         )
-        """
-    )
-    await db.execute_write(
-        """
+        """)
+    await db.execute_write("""
         INSERT INTO products (id, name, category, status, price, url) VALUES
             (1, '  Mug  ', 'kitchen', 'draft', 10.0, 'http://example.com/mug'),
             (2, 'Apron', 'Kitchen', 'draft', 20.0, 'http://example.com/apron'),
             (3, 'Cap', NULL, 'active', 15.0, NULL),
             (4, 'Tote', '', 'active', 30.0, 'https://example.com/tote')
-        """
-    )
+        """)
     return ds, db
 
 
@@ -153,9 +151,7 @@ async def test_bulk_update_sqlite_undo_table_and_audit_log():
     # Audit log table exists and recorded everything
     assert await db.table_exists(AUDIT_LOG_TABLE)
     log_row = (
-        await db.execute(
-            f'SELECT * FROM "{AUDIT_LOG_TABLE}" WHERE id = ?', [log_id]
-        )
+        await db.execute(f'SELECT * FROM "{AUDIT_LOG_TABLE}" WHERE id = ?', [log_id])
     ).first()
     assert log_row["table_name"] == "products"
     assert log_row["actor_id"] == "root"
@@ -164,7 +160,7 @@ async def test_bulk_update_sqlite_undo_table_and_audit_log():
     assert log_row["undo_table"] == undo_table
     assert log_row["undone_at"] is None
     assert json.loads(log_row["columns_json"]) == ["status", "price"]
-    assert "UPDATE products" in log_row["sql"]
+    assert "UPDATE OR ABORT products" in log_row["sql"]
 
     # Both tables are automatically hidden by Datasette
     hidden = await db.hidden_table_names()
@@ -327,7 +323,7 @@ async def test_bulk_update_undo_table_expiration_clears_audit_column():
     assert log_row["row_count"] == 2
     assert log_row["undo_table"] is None
     assert log_row["undone_at"] is None
-    assert "UPDATE products" in log_row["sql"]
+    assert "UPDATE OR ABORT products" in log_row["sql"]
 
     # History endpoint also sweeps expired tables automatically
     resp2 = await ds.client.post(
@@ -589,9 +585,7 @@ async def test_bulk_update_distinct_values_and_sql_expression_security():
         json={
             "dry_run": True,
             "scope": {"mode": "all"},
-            "operations": [
-                {"column": "price", "op": "sql", "expression": "price * 2"}
-            ],
+            "operations": [{"column": "price", "op": "sql", "expression": "price * 2"}],
         },
     )
     assert sql_denied.status_code == 403
@@ -623,14 +617,20 @@ async def test_bulk_delete_filtered_selected_undo_and_audit_log():
     # Anonymous cannot bulk delete
     anon = await ds.client.post(
         "/shop_delete/products/-/bulk-delete",
-        json={"dry_run": True, "scope": {"mode": "filter", "query_string": "status=draft"}},
+        json={
+            "dry_run": True,
+            "scope": {"mode": "filter", "query_string": "status=draft"},
+        },
     )
     assert anon.status_code == 403
 
     # Dry run on filtered rows (status=draft)
     dry = await ds.client.post(
         "/shop_delete/products/-/bulk-delete",
-        json={"dry_run": True, "scope": {"mode": "filter", "query_string": "status=draft"}},
+        json={
+            "dry_run": True,
+            "scope": {"mode": "filter", "query_string": "status=draft"},
+        },
         actor={"id": "root"},
     )
     assert dry.status_code == 200, dry.text
@@ -655,7 +655,10 @@ async def test_bulk_delete_filtered_selected_undo_and_audit_log():
     # Execute filtered bulk delete
     exec_resp = await ds.client.post(
         "/shop_delete/products/-/bulk-delete",
-        json={"dry_run": False, "scope": {"mode": "filter", "query_string": "status=draft"}},
+        json={
+            "dry_run": False,
+            "scope": {"mode": "filter", "query_string": "status=draft"},
+        },
         actor={"id": "root"},
     )
     assert exec_resp.status_code == 200, exec_resp.text
@@ -673,7 +676,8 @@ async def test_bulk_delete_filtered_selected_undo_and_audit_log():
     assert remaining_ids == [3, 4]
     assert await db.table_exists(undo_table)
     backup_ids = [
-        r[0] for r in (await db.execute(f'SELECT id FROM "{undo_table}" ORDER BY id')).rows
+        r[0]
+        for r in (await db.execute(f'SELECT id FROM "{undo_table}" ORDER BY id')).rows
     ]
     assert backup_ids == [1, 2]
 
@@ -772,7 +776,7 @@ async def test_bulk_delete_selected_pks_and_rowid_undo():
 
 @pytest.mark.asyncio
 async def test_lifo_undo_stack_preview_and_toolbar_button():
-    ds, db = await _make_ds(db_name="shop_lifo")
+    ds, _ = await _make_ds(db_name="shop_lifo")
 
     # Initially toolbar undo button is hidden on the table page
     html0 = await ds.client.get("/shop_lifo/products", actor={"id": "root"})
@@ -901,8 +905,7 @@ async def test_normalize_date_converter_modes_and_error_handling():
     await db.execute_write(
         "CREATE TABLE events (id INTEGER PRIMARY KEY, raw_date TEXT)"
     )
-    await db.execute_write(
-        """
+    await db.execute_write("""
         INSERT INTO events (id, raw_date) VALUES
             (1, 'March 15, 2024'),
             (2, '2024/03/15 14:30'),
@@ -910,8 +913,7 @@ async def test_normalize_date_converter_modes_and_error_handling():
             (4, '05/04/2024'),
             (5, 'TBD'),
             (6, NULL)
-        """
-    )
+        """)
 
     # Dry run in auto mode with on_error='keep'
     dry = await ds.client.post(
@@ -1090,8 +1092,7 @@ async def test_builtin_value_converters():
     ds.root_enabled = True
     db = ds.add_memory_database("conv_db")
     await db.execute_write("DROP TABLE IF EXISTS items")
-    await db.execute_write(
-        """
+    await db.execute_write("""
         CREATE TABLE items (
             id INTEGER PRIMARY KEY,
             ts TEXT,
@@ -1104,10 +1105,8 @@ async def test_builtin_value_converters():
             payload TEXT,
             link TEXT
         )
-        """
-    )
-    await db.execute_write(
-        """
+        """)
+    await db.execute_write("""
         INSERT INTO items VALUES (
             1,
             '1700000000',
@@ -1120,8 +1119,7 @@ async def test_builtin_value_converters():
             '{"b": 1, "a": 2}',
             'https://www.Example.com/post?id=42&utm_source=x&fbclid=abc#frag'
         )
-        """
-    )
+        """)
 
     async def preview(col, converter, options=None):
         resp = await ds.client.post(
@@ -1144,7 +1142,10 @@ async def test_builtin_value_converters():
         assert resp.status_code == 200, resp.text
         return resp.json()["preview_rows"][0]["cells"][col]["new"]
 
-    assert await preview("ts", "unix_timestamp", {"mode": "datetime"}) == "2023-11-14 22:13:20"
+    assert (
+        await preview("ts", "unix_timestamp", {"mode": "datetime"})
+        == "2023-11-14 22:13:20"
+    )
     assert await preview("ts", "unix_timestamp", {"mode": "date"}) == "2023-11-14"
     assert await preview("title", "trim", {"side": "both"}) == "hello   café\tWORLD"
     assert await preview("title", "collapse_whitespace") == "hello café WORLD"
@@ -1160,19 +1161,17 @@ async def test_builtin_value_converters():
     )
     assert await preview("html_col", "strip_html") == "Hello & world"
     assert await preview("empty_col", "empty_to_null") is None
-    assert await preview("price_text", "parse_number") == 1234.5
-    assert await preview("flag", "parse_boolean") == 1
+    # Both columns have TEXT affinity, so SQLite stores the numbers as text.
+    assert await preview("price_text", "parse_number") == "1234.5"
+    assert await preview("flag", "parse_boolean") == "1"
     assert (
         await preview("tags", "split_to_json_array", {"delimiter": ","})
         == '["python", "sqlite", "datasette"]'
     )
     assert (
-        await preview("payload", "format_json", {"style": "compact"})
-        == '{"b":1,"a":2}'
+        await preview("payload", "format_json", {"style": "compact"}) == '{"b":1,"a":2}'
     )
-    assert (
-        await preview("link", "extract_domain", {"strip_www": True}) == "example.com"
-    )
+    assert await preview("link", "extract_domain", {"strip_www": True}) == "example.com"
     assert (
         await preview("link", "clean_url", {"strip_tracking": True})
         == "https://www.example.com/post?id=42#frag"
@@ -1279,6 +1278,7 @@ async def test_undo_delete_sets_flash_message_when_requested():
 @pytest.mark.asyncio
 async def test_bulk_fragment_url_helpers():
     import urllib.parse
+
     from datasette.views.bulk_update import bulk_delete_url, bulk_update_url
 
     ds, _ = await _make_ds(db_name="shop_urls")
@@ -1314,14 +1314,18 @@ async def test_bulk_fragment_url_helpers():
         note="Remove draft items",
     )
     assert del_url.startswith("/shop_urls/products?status=draft#bulk-delete=")
-    del_decoded = json.loads(
-        urllib.parse.unquote(del_url.split("#bulk-delete=", 1)[1])
-    )
+    del_decoded = json.loads(urllib.parse.unquote(del_url.split("#bulk-delete=", 1)[1]))
     assert del_decoded == {"pks": ["1", "2"], "note": "Remove draft items"}
 
     # Bare fragments when no payload options are passed
-    assert bulk_update_url(ds, "shop_urls", "products") == "/shop_urls/products#bulk-update"
-    assert bulk_delete_url(ds, "shop_urls", "products") == "/shop_urls/products#bulk-delete"
+    assert (
+        bulk_update_url(ds, "shop_urls", "products")
+        == "/shop_urls/products#bulk-update"
+    )
+    assert (
+        bulk_delete_url(ds, "shop_urls", "products")
+        == "/shop_urls/products#bulk-delete"
+    )
 
 
 @pytest.mark.asyncio
@@ -1352,9 +1356,7 @@ async def test_expiring_undo_table_banner_extend_24h_and_never_expire():
     assert 'data-table-action="extract-columns"' in normal_html.text
 
     # Viewing the __undo_* table as root shows countdown + both buttons
-    root_html = await ds.client.get(
-        f"/shop_exp_ui/{undo_table}", actor={"id": "root"}
-    )
+    root_html = await ds.client.get(f"/shop_exp_ui/{undo_table}", actor={"id": "root"})
     assert root_html.status_code == 200
     assert "undo-expiry-banner" in root_html.text
     assert 'data-table-action="alter-table"' not in root_html.text
@@ -1426,9 +1428,7 @@ async def test_expiring_undo_table_banner_extend_24h_and_never_expire():
     assert await db.table_exists(undo_table)
 
     # Viewing the table now shows "Never expires" without the action buttons
-    perm_html = await ds.client.get(
-        f"/shop_exp_ui/{undo_table}", actor={"id": "root"}
-    )
+    perm_html = await ds.client.get(f"/shop_exp_ui/{undo_table}", actor={"id": "root"})
     assert "Never expires" in perm_html.text
     assert "is-permanent" in perm_html.text
     assert "Extend 24 hours" not in perm_html.text
@@ -1451,7 +1451,3 @@ async def test_expiring_undo_table_banner_extend_24h_and_never_expire():
     assert undo.status_code == 200, undo.text
     assert undo.json()["restored"] == 2
     assert not await db.table_exists(undo_table)
-
-
-
-

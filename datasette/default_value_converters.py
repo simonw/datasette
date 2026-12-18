@@ -2,16 +2,16 @@ from __future__ import annotations
 
 import datetime
 import html
-from html.parser import HTMLParser
 import json
 import math
 import re
 import unicodedata
 import urllib.parse
+from decimal import Decimal, InvalidOperation
+from html.parser import HTMLParser
 
 from datasette import hookimpl
 from datasette.value_converters import ConverterOption, ValueConverter
-
 
 _DATE_DEFAULT_A = datetime.datetime(1900, 1, 1, 0, 0, 0)
 _DATE_DEFAULT_B = datetime.datetime(1900, 1, 1, 12, 34, 56)
@@ -24,9 +24,7 @@ _FALSE_STRINGS = frozenset({"0", "false", "f", "no", "n", "off"})
 class NormalizeDateConverter(ValueConverter):
     name = "normalize_date"
     label = "Normalize date / datetime"
-    description = (
-        "Normalize dates and datetimes to YYYY-MM-DD or YYYY-MM-DD HH:MM:SS."
-    )
+    description = "Normalize dates and datetimes to YYYY-MM-DD or YYYY-MM-DD HH:MM:SS."
     category = "Dates & times"
     options = (
         ConverterOption(
@@ -63,7 +61,7 @@ class NormalizeDateConverter(ValueConverter):
 
         def _convert(value):
             if isinstance(value, bytes):
-                raise ValueError("Cannot parse binary data as date")
+                raise ValueError("Cannot parse binary data as date")  # noqa: TRY004
             text = str(value).strip()
             if not text:
                 return value
@@ -115,7 +113,7 @@ class UnixTimestampConverter(ValueConverter):
 
         def _convert(value):
             if isinstance(value, (bool, bytes)):
-                raise ValueError("Not a timestamp")
+                raise ValueError("Not a timestamp")  # noqa: TRY004
             text = str(value).strip()
             if not text:
                 return value
@@ -125,7 +123,7 @@ class UnixTimestampConverter(ValueConverter):
             # Auto-detect milliseconds
             if abs(ts) >= 1e11:
                 ts /= 1000.0
-            dt = datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc)
+            dt = datetime.datetime.fromtimestamp(ts, tz=datetime.UTC)
             return dt.strftime(fmt)
 
         return _convert
@@ -186,7 +184,7 @@ class CollapseWhitespaceConverter(ValueConverter):
 
     def convert(self, value, options: dict):
         if isinstance(value, bytes):
-            raise ValueError("Cannot collapse whitespace on binary data")
+            raise TypeError("Cannot collapse whitespace on binary data")
         return re.sub(r"\s+", " ", str(value)).strip()
 
 
@@ -198,7 +196,7 @@ class TitleCaseConverter(ValueConverter):
 
     def convert(self, value, options: dict):
         if isinstance(value, bytes):
-            raise ValueError("Cannot title-case binary data")
+            raise TypeError("Cannot title-case binary data")
         return str(value).title()
 
 
@@ -210,7 +208,7 @@ class SlugifyConverter(ValueConverter):
 
     def convert(self, value, options: dict):
         if isinstance(value, bytes):
-            raise ValueError("Cannot slugify binary data")
+            raise TypeError("Cannot slugify binary data")
         text = unicodedata.normalize("NFKD", str(value))
         text = text.encode("ascii", "ignore").decode("ascii").lower()
         return re.sub(r"[^a-z0-9]+", "-", text).strip("-")
@@ -219,7 +217,9 @@ class SlugifyConverter(ValueConverter):
 class RegexReplaceConverter(ValueConverter):
     name = "regex_replace"
     label = "Regex find & replace"
-    description = "Replace text matching a regular expression (supports \\1 backreferences)."
+    description = (
+        "Replace text matching a regular expression (supports \\1 backreferences)."
+    )
     category = "Text"
     options = (
         ConverterOption(
@@ -262,7 +262,7 @@ class RegexReplaceConverter(ValueConverter):
 
         def _convert(value):
             if isinstance(value, bytes):
-                raise ValueError("Cannot run regex on binary data")
+                raise TypeError("Cannot run regex on binary data")
             return compiled.sub(replacement, str(value))
 
         return _convert
@@ -288,7 +288,7 @@ class StripHtmlConverter(ValueConverter):
 
     def convert(self, value, options: dict):
         if isinstance(value, bytes):
-            raise ValueError("Cannot strip HTML from binary data")
+            raise TypeError("Cannot strip HTML from binary data")
         stripper = _HTMLStripper()
         stripper.feed(str(value))
         stripper.close()
@@ -312,14 +312,16 @@ class EmptyToNullConverter(ValueConverter):
 class ParseNumberConverter(ValueConverter):
     name = "parse_number"
     label = "Parse number / currency"
-    description = "Strip currency symbols, commas, and percent signs into an integer or float."
+    description = (
+        "Strip currency symbols, commas, and percent signs into an integer or float."
+    )
     category = "Numbers & nulls"
 
     def convert(self, value, options: dict):
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             return value
         if isinstance(value, (bool, bytes)):
-            raise ValueError("Not a number")
+            raise TypeError("Not a number")
         text = str(value).strip()
         if not text:
             return value
@@ -331,14 +333,25 @@ class ParseNumberConverter(ValueConverter):
         cleaned = re.sub(r"[\s,$£€¥%]+", "", text)
         if not cleaned:
             raise ValueError(f"Could not parse number from {value!r}")
-        num = float(cleaned)
-        if not math.isfinite(num):
+        # Going through float first would round integers above 2**53.
+        try:
+            num = Decimal(cleaned)
+        except InvalidOperation as ex:
+            raise ValueError(f"Could not parse number from {value!r}") from ex
+        if not num.is_finite():
             raise ValueError(f"Non-finite number {value!r}")
         if negative:
-            num = -num
-        if num.is_integer():
+            num = num.copy_negate()
+        if num == num.to_integral_value():
+            # Raise here so the converter's on_error policy applies before
+            # Python tries to return an out-of-range integer to SQLite.
+            if not -(2**63) <= num < 2**63:
+                raise ValueError(f"Integer outside SQLite range: {value!r}")
             return int(num)
-        return num
+        result = float(num)
+        if not math.isfinite(result):
+            raise ValueError(f"Non-finite number {value!r}")
+        return result
 
 
 class ParseBooleanConverter(ValueConverter):
@@ -349,7 +362,7 @@ class ParseBooleanConverter(ValueConverter):
 
     def convert(self, value, options: dict):
         if isinstance(value, bytes):
-            raise ValueError("Cannot parse binary data as boolean")
+            raise TypeError("Cannot parse binary data as boolean")
         text = str(value).strip().lower()
         if not text:
             return value
@@ -400,7 +413,7 @@ class SplitToJsonArrayConverter(ValueConverter):
 
         def _convert(value):
             if isinstance(value, bytes):
-                raise ValueError("Cannot split binary data")
+                raise TypeError("Cannot split binary data")
             text = str(value)
             # If already a valid JSON array, keep it normalized
             stripped = text.strip()
@@ -444,7 +457,7 @@ class FormatJsonConverter(ValueConverter):
 
         def _convert(value):
             if isinstance(value, bytes):
-                raise ValueError("Cannot parse binary data as JSON")
+                raise TypeError("Cannot parse binary data as JSON")
             text = str(value).strip()
             if not text:
                 return value
@@ -475,7 +488,7 @@ class ExtractDomainConverter(ValueConverter):
 
         def _convert(value):
             if isinstance(value, bytes):
-                raise ValueError("Cannot parse binary data as URL")
+                raise TypeError("Cannot parse binary data as URL")
             text = str(value).strip()
             if not text:
                 return value
@@ -510,7 +523,7 @@ class CleanUrlConverter(ValueConverter):
 
         def _convert(value):
             if isinstance(value, bytes):
-                raise ValueError("Cannot clean binary data as URL")
+                raise TypeError("Cannot clean binary data as URL")
             text = str(value).strip()
             if not text:
                 return value
@@ -532,7 +545,13 @@ class CleanUrlConverter(ValueConverter):
                 ]
                 query = urllib.parse.urlencode(kept)
             return urllib.parse.urlunsplit(
-                (parsed.scheme, parsed.netloc.lower(), parsed.path, query, parsed.fragment)
+                (
+                    parsed.scheme,
+                    parsed.netloc.lower(),
+                    parsed.path,
+                    query,
+                    parsed.fragment,
+                )
             )
 
         return _convert

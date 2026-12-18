@@ -52,7 +52,6 @@ from datasette.utils import (
     request_wants_json,
     row_has_null_primary_key,
     sqlite3,
-    tilde_encode,
     to_css_class,
     truncate_url,
     untyped_columns,
@@ -275,13 +274,9 @@ class TableContext(Context):
 
 
 LINK_WITH_LABEL = (
-    '<a class="fk-item" href="{base_url}{database}/{table}/{link_id}" '
-    'title="{label}">{label}</a>&nbsp;<em>{id}</em>'
+    '<a class="fk-item" href="{url}" title="{label}">{label}</a>&nbsp;<em>{id}</em>'
 )
-LINK_WITH_VALUE = (
-    '<a class="fk-item" href="{base_url}{database}/{table}/{link_id}" '
-    'title="{id_text}">{id}</a>'
-)
+LINK_WITH_VALUE = '<a class="fk-item" href="{url}" title="{id_text}">{id}</a>'
 
 
 class Row:
@@ -830,7 +825,6 @@ async def display_columns_and_rows(
     cell_rows = []
     # Columns with at least one cell displayed as a link to a foreign key row
     fk_link_columns = set()
-    base_url = datasette.setting("base_url")
     for row in rows:
         cells = []
         null_pk = row_has_null_primary_key(row, pks)
@@ -962,10 +956,11 @@ async def display_columns_and_rows(
                 id_text = str(markupsafe.escape(key_value_display(value)))
                 display_value = markupsafe.Markup(
                     link_template.format(
-                        database=tilde_encode(database_name),
-                        base_url=base_url,
-                        table=tilde_encode(other_table),
-                        link_id=encode_key_value(value, column in typed_foreign_keys),
+                        url=datasette.urls.row(
+                            database_name,
+                            other_table,
+                            encode_key_value(value, column in typed_foreign_keys),
+                        ),
                         id_text=id_text,
                         # A reference to an empty string primary key still
                         # needs something to click on

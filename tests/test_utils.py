@@ -925,6 +925,9 @@ def test_tilde_encoding(original, expected):
         ("https://example.com/", 5, "http…"),
         ("https://example.com/foo/bar", 15, "https://exampl…"),
         ("https://example.com/foo/bar/baz.jpg", 30, "https://example.com/foo/ba….jpg"),
+        ("https://example.com/file.html", 4, "htt…"),
+        ("https://example.com/file.html", 5, "http…"),
+        ("https://example.com/file.jpg", 3, "ht…"),
         # Extensions longer than 4 characters are not treated specially:
         ("https://example.com/foo/bar/baz.jpeg2", 30, "https://example.com/foo/bar/b…"),
         (

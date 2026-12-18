@@ -3137,9 +3137,13 @@ async def table_view_data(
 
     if request.args.get("_timelimit"):
         # ?_timelimit= can shorten the time limit but not extend it
-        extra_args["custom_time_limit"] = datasette.capped_time_limit_ms(
-            int(request.args.get("_timelimit"))
-        )
+        try:
+            timelimit = int(request.args.get("_timelimit"))
+            if timelimit < 0:
+                raise ValueError
+        except ValueError:
+            raise BadRequest("_timelimit must be a positive integer")
+        extra_args["custom_time_limit"] = datasette.capped_time_limit_ms(timelimit)
 
     # Execute the main query!
     try:

@@ -1,9 +1,7 @@
-import pytest
 from datasette.app import Datasette
 from datasette.resources import DatabaseResource, TableResource
 
 
-@pytest.mark.asyncio
 async def test_default_deny_denies_default_permissions():
     """Test that default_deny=True denies default permissions"""
     # Without default_deny, anonymous users can view instance/database/tables
@@ -45,7 +43,6 @@ async def test_default_deny_denies_default_permissions():
     assert response.status_code == 403
 
 
-@pytest.mark.asyncio
 async def test_default_deny_with_root_user():
     """Test that root user still has access when default_deny=True"""
     ds = Datasette(default_deny=True)
@@ -80,7 +77,6 @@ async def test_default_deny_with_root_user():
     )
 
 
-@pytest.mark.asyncio
 async def test_default_deny_with_config_allow():
     """Test that config allow rules still work with default_deny=True"""
     ds = Datasette(default_deny=True, config={"allow": {"id": "user1"}})
@@ -96,7 +92,6 @@ async def test_default_deny_with_config_allow():
     assert await ds.allowed(action="view-instance", actor={"id": "user2"}) is False
 
 
-@pytest.mark.asyncio
 async def test_default_deny_basic_permissions():
     """Test that default_deny=True denies basic permissions"""
     ds = Datasette(default_deny=True)
@@ -127,3 +122,22 @@ async def test_default_deny_basic_permissions():
 
     # Authenticated user without explicit permission should also be denied
     assert await ds.allowed(action="view-instance", actor={"id": "user"}) is False
+
+
+async def test_default_deny_root_no_config_index_does_not_500():
+    # https://github.com/simonw/datasette/issues/2644
+    # --default-deny --root with no config file must not 500 on the index
+    # pages. Rendering those pages computes is_private (include_is_private),
+    # which references the anon_rules CTE - that CTE must still be defined
+    # even when there are no anonymous permission rules at all.
+    ds = Datasette(default_deny=True)
+    ds.root_enabled = True
+    await ds.invoke_startup()
+    db = ds.add_memory_database("test_db_2644")
+    await db.execute_write("create table test_table (id integer primary key)")
+    await ds._refresh_schemas()
+
+    cookie = ds.sign({"a": {"id": "root"}}, "actor")
+    for path in ("/", "/test_db_2644", "/test_db_2644/test_table"):
+        response = await ds.client.get(path, cookies={"ds_actor": cookie})
+        assert response.status_code == 200, f"{path} returned {response.status_code}"

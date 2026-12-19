@@ -78,11 +78,13 @@ write_wrapper(datasette, database, request, transaction)
 ``transaction`` - bool
     ``True`` if the write will be wrapped in a database transaction.
 
-Return a generator function that accepts a ``conn`` argument (a SQLite connection object).  The generator should ``yield`` exactly once.  Code before the ``yield`` runs before the write function executes; code after the ``yield`` runs after it completes.
+Return a generator function that accepts a ``conn`` argument (a SQLite connection object) and optionally a ``track_event`` argument.  The generator should ``yield`` exactly once.  Code before the ``yield`` runs before the write function executes; code after the ``yield`` runs after it completes.
 
 The result of the write function is sent back through the ``yield``, so you can capture it with ``result = yield``.
 
 If the write function raises an exception, it is thrown into the generator so you can handle it with a ``try`` / ``except`` around the ``yield``.
+
+If your generator accepts ``track_event``, you can call ``track_event(event)`` to queue an event that will be dispatched via :ref:`datasette.track_event() <datasette_track_event>` after the write commits successfully.  Events are discarded if the write raises an exception.
 
 Return ``None`` to skip wrapping for this particular write.
 
@@ -207,7 +209,7 @@ Extra template variables that should be made available in the rendered template 
     The names of the database columns that will be displayed on this page. ``None`` if the page does not contain a table.
 
 ``view_name`` - string
-    The name of the view being displayed. (``index``, ``database``, ``table``, and ``row`` are the most important ones.)
+    The name of the view being displayed. (``index``, ``database``, ``table``, ``row`` and ``query`` are the most important ones.) ``query`` is used for both arbitrary SQL queries and stored queries.
 
 ``request`` - :ref:`internals_request` or None
     The current HTTP request. This can be ``None`` if the request object is not available.
@@ -215,7 +217,7 @@ Extra template variables that should be made available in the rendered template 
 ``datasette`` - :ref:`internals_datasette`
     You can use this to access plugin configuration options via ``datasette.plugin_config(your_plugin_name)``
 
-This hook can return one of three different types:
+This hook supports the following return values:
 
 Dictionary
     If you return a dictionary its keys and values will be merged into the template context.
@@ -226,7 +228,14 @@ Function that returns a dictionary
 Function that returns an awaitable function that returns a dictionary
     You can also return a function which returns an awaitable function which returns a dictionary.
 
+``None``
+    The hook itself, or a function or awaitable it returns, can return ``None`` when no extra variables are needed. Variables returned by other plugins are still included.
+
 Datasette runs Jinja2 in `async mode <https://jinja.palletsprojects.com/en/2.10.x/api/#async-support>`__, which means you can add awaitable functions to the template scope and they will be automatically awaited when they are rendered by the template.
+
+.. warning::
+
+   Be careful not to accidentally define a variable that conflicts with one that Datasette is already using for something else. Check :ref:`the template context documentation <template_context>` to see the variables defined by Datasette core.
 
 Here's an example plugin that adds a ``"user_agent"`` variable to the template context containing the current request's User-Agent header:
 
@@ -248,8 +257,6 @@ This example returns an awaitable function which adds a list of ``hidden_table_n
                 return {
                     "hidden_table_names": await db.hidden_table_names()
                 }
-            else:
-                return {}
 
         return hidden_table_names
 
@@ -474,25 +481,25 @@ Examples: `datasette-publish-fly <https://datasette.io/plugins/datasette-publish
 
 .. _plugin_hook_render_cell:
 
-render_cell(row, value, column, table, pks, database, datasette, request)
--------------------------------------------------------------------------
+render_cell(row, value, column, table, pks, database, datasette, request, column_type)
+--------------------------------------------------------------------------------------
 
 Lets you customize the display of values within table cells in the HTML table view.
 
-``row`` - ``sqlite.Row``
-    The SQLite row object that the value being rendered is part of
+``row`` - :ref:`Row <internals_row>`
+    The row that the value being rendered is part of. ``row["other_column"]`` returns the value of another column in that row.
 
 ``value`` - string, integer, float, bytes or None
-    The value that was loaded from the database
+    The value that was loaded from the database. For a foreign key column this is the stored key, not the label of the row it refers to.
 
 ``column`` - string
     The name of the column being rendered
 
 ``table`` - string or None
-    The name of the table - or ``None`` if this is a custom SQL query
+    The name of the table or view - or ``None`` if this is a custom SQL query
 
 ``pks`` - list of strings
-    The primary key column names for the table being rendered. For tables without an explicitly defined primary key, this will be ``["rowid"]``. For custom SQL queries and views (where ``table`` is ``None``), this will be an empty list ``[]``.
+    The primary key column names for the table being rendered. For tables without an explicitly defined primary key, this will be ``["rowid"]``. For custom SQL queries and views, this will be an empty list ``[]``.
 
 ``database`` - string
     The name of the database
@@ -503,6 +510,11 @@ Lets you customize the display of values within table cells in the HTML table vi
 ``request`` - :ref:`internals_request`
     The current request object
 
+``column_type`` - :ref:`ColumnType <datasette_column_types>` subclass instance or None
+    The :ref:`ColumnType <datasette_column_types>` subclass instance assigned to this column (with ``.config`` populated), or ``None`` if no column type is assigned. You can access ``column_type.name``, ``column_type.config``, etc.
+
+If a column has a :ref:`column type <datasette_column_types>` assigned and that column type's ``render_cell`` method returns a non-``None`` value, it will take priority over this plugin hook.
+
 If your hook returns ``None``, it will be ignored. Use this to indicate that your hook is not able to custom render this particular value.
 
 If the hook returns a string, that string will be rendered in the table cell.
@@ -512,6 +524,20 @@ If you want to return HTML markup you can do so by returning a ``jinja2.Markup``
 You can also return an awaitable function which returns a value.
 
 Datasette will loop through all available ``render_cell`` hooks and display the value returned by the first one that does not return ``None``.
+
+``row`` and ``value`` are the same kind of object on table pages, row pages and for the results of SQL queries. ``value`` is always the value stored in the database.
+
+Where Datasette has resolved a foreign key to the label of the row it refers to, that label is available in the ``row.labels`` dictionary, keyed by column name. A column is only present in ``row.labels`` if a label was found for the value in this row:
+
+.. code-block:: python
+
+    @hookimpl
+    def render_cell(row, value, column):
+        label = row.labels.get(column)
+        if label is not None:
+            return f"{label} (#{value})"
+
+``row.columns[column]`` is a :ref:`Column <internals_row_columns>` describing the column. On table and row pages this includes details of the column in its table, such as its declared ``.type`` and whether it is ``.notnull``.
 
 Here is an example of a custom ``render_cell()`` plugin which looks for values that are a JSON string matching the following format::
 
@@ -585,7 +611,61 @@ This will register ``render_demo`` to be called when paths with the extension ``
 
 ``render_demo`` is a Python function. It can be a regular function or an ``async def render_demo()`` awaitable function, depending on if it needs to make any asynchronous calls.
 
-``can_render_demo`` is a Python function (or ``async def`` function) which accepts the same arguments as ``render_demo`` but just returns ``True`` or ``False``. It lets Datasette know if the current SQL query can be represented by the plugin - and hence influence if a link to this output format is displayed in the user interface. If you omit the ``"can_render"`` key from the dictionary every query will be treated as being supported by the plugin.
+``can_render_demo`` is a Python function (or ``async def`` function) which accepts the same arguments as ``render_demo``, apart from ``page``, but just returns ``True`` or ``False``. It lets Datasette know if the current SQL query can be represented by the plugin - and hence influence if a link to this output format is displayed in the user interface. If you omit the ``"can_render"`` key from the dictionary every query will be treated as being supported by the plugin.
+
+The dictionary can also include these optional keys, which control how the format is shown in the :ref:`Export data dialog <csv_export>`:
+
+``label`` - string
+    The name to show for the format, such as ``"Markdown table"``. Defaults to the extension.
+
+``description`` - string
+    A short description shown under the name, such as ``"For pasting into GitHub issues"``.
+
+``is_binary`` - boolean
+    Set this to ``True`` if the format returns binary data, such as a spreadsheet or compressed file. The dialog then offers just **Download** and **Copy URL**, since binary data cannot be copied to the clipboard or usefully viewed in the browser.
+
+``is_webpage`` - boolean
+    Set this to ``True`` if the format returns an HTML page for people to use, rather than data. The dialog then offers just **View** and **Copy URL**.
+
+Formats that set neither option are offered with all four actions: **Copy**, **View**, **Download** and **Copy URL**. Setting both is an error. If a format that does not set ``is_webpage`` returns an HTML page, **Copy** reports that it is a web page rather than copying its HTML.
+
+.. code-block:: python
+
+    @hookimpl
+    def register_output_renderer(datasette):
+        return {
+            "extension": "xlsx",
+            "render": render_xlsx,
+            "label": "Excel spreadsheet",
+            "description": "An .xlsx file for Microsoft Excel",
+            "is_binary": True,
+        }
+
+The dictionary can also include an optional ``"extras"`` key, listing the :ref:`extras <json_api_extra>` the format needs. These are the same names that can be passed to ``?_extra=`` in the JSON API. Datasette calculates them and passes them to the ``"render"`` function in the ``page`` argument described below:
+
+.. code-block:: python
+
+    def render_summary(rows, page):
+        return Response.text(
+            "Showing {} of {} rows {}".format(
+                len(rows),
+                page.get("count"),
+                page.get("human_description_en") or "",
+            )
+        )
+
+
+    @hookimpl
+    def register_output_renderer(datasette):
+        return {
+            "extension": "summary",
+            "render": render_summary,
+            "extras": ["count", "human_description_en"],
+        }
+
+Extras are only calculated for the format that declared them, so a format that lists ``"count"`` does not make any other format slower.
+
+Not every extra is available on every page: ``count`` and ``human_description_en`` exist for tables but not for arbitrary SQL queries, for example. An extra that is not available for the current page is left out of the ``page`` dictionary, so use ``page.get(name)`` unless you know the extra is available everywhere your format is used.
 
 When a request is received, the ``"render"`` callback function is called with zero or more of the following arguments. Datasette will inspect your callback function and pass arguments that match its function signature.
 
@@ -595,14 +675,17 @@ When a request is received, the ``"render"`` callback function is called with ze
 ``columns`` - list of strings
     The names of the columns returned by this query.
 
-``rows`` - list of ``sqlite3.Row`` objects
-    The rows returned by the query.
+``rows`` - list of :ref:`Row <internals_row>` objects
+    The rows returned by the query. For a table this is the rows on the current page. If the request used ``?_labels=on`` or ``?_label=column``, the labels for the foreign keys that were expanded are in the ``row.labels`` dictionary of each row.
+
+``row_stream`` - async iterator
+    An async iterator over the rows to render. This is the rows on the current page, or every row if the request has ``?_stream=1``. See :ref:`plugin_register_output_renderer_streaming`.
 
 ``sql`` - string
     The SQL query that was executed.
 
 ``query_name`` - string or None
-    If this was the execution of a :ref:`canned query <canned_queries>`, the name of that query.
+    If this was the execution of a :ref:`stored query <stored_queries>`, the name of that query.
 
 ``database`` - string
     The name of the database.
@@ -613,6 +696,12 @@ When a request is received, the ``"render"`` callback function is called with ze
 ``request`` - :ref:`internals_request`
     The current HTTP request.
 
+``path`` - string
+    The path to the HTML version of this page, without the ``.extension`` - for example ``/fixtures/facetable`` for a request to ``/fixtures/facetable.test``. This includes the :ref:`setting_base_url` prefix if one is configured.
+
+``full_path`` - string
+    The same as ``path`` but with the query string included, if there was one - for example ``/fixtures/facetable?_sort=pk``. Use ``datasette.absolute_url(request, full_path)`` to turn this into a full URL.
+
 ``error`` - string or None
     If an error occurred this string will contain the error message.
 
@@ -620,23 +709,12 @@ When a request is received, the ``"render"`` callback function is called with ze
     If the query response was truncated - for example a SQL query returning more than 1,000 results where pagination is not available - this will be ``True``.
 
 ``view_name`` - string
-    The name of the current view being called. ``index``, ``database``, ``table``, and ``row`` are the most important ones.
+    The name of the current view being called: ``table``, ``row`` or ``query``. ``query`` is used for both arbitrary SQL queries and stored queries. ``can_render`` is passed the same value.
 
-The callback function can return ``None``, if it is unable to render the data, or a :ref:`internals_response` that will be returned to the caller.
+``page`` - dictionary
+    Everything the JSON version of this page returns alongside its rows: the :ref:`extras <json_api_extra>` this format declared using its ``"extras"`` key, any that were requested using ``?_extra=`` in the URL, and the keys that type of page always includes. For table pages those are ``next``, the token for the next page of results, and ``next_url``, the URL of that page in this format - both are ``None`` on the last page. Extras that are not available for the current page are omitted.
 
-It can also return a dictionary with the following keys. This format is **deprecated** as-of Datasette 0.49 and will be removed by Datasette 1.0.
-
-``body`` - string or bytes, optional
-    The response body, default empty
-
-``content_type`` - string, optional
-    The Content-Type header, default ``text/plain``
-
-``status_code`` - integer, optional
-    The HTTP status code, default 200
-
-``headers`` - dictionary, optional
-    Extra HTTP headers to be returned in the response.
+The callback function can return ``None``, if it is unable to render the data, or a :ref:`internals_response` that will be returned to the caller. Returning anything else is an error.
 
 An example of an output renderer callback function:
 
@@ -675,6 +753,48 @@ And here is an example ``can_render`` function which returns ``True`` only if th
         }.issubset(columns)
 
 Examples: `datasette-atom <https://datasette.io/plugins/datasette-atom>`_, `datasette-ics <https://datasette.io/plugins/datasette-ics>`_, `datasette-geojson <https://datasette.io/plugins/datasette-geojson>`__, `datasette-copyable <https://datasette.io/plugins/datasette-copyable>`__
+
+
+.. _plugin_register_output_renderer_streaming:
+
+Streaming every row
+~~~~~~~~~~~~~~~~~~~
+
+A table can have far more rows than fit on one page. A ``"render"`` function that accepts the ``row_stream`` argument can output all of them, without loading them all into memory, by returning a :ref:`streaming response <internals_response_stream>`:
+
+.. code-block:: python
+
+    import json
+
+
+    def render_ndjson(columns, row_stream):
+        async def body():
+            async for row in row_stream:
+                yield json.dumps(dict(zip(columns, row))) + "\n"
+
+        return Response.stream(
+            body(), content_type="application/x-ndjson"
+        )
+
+
+    @hookimpl
+    def register_output_renderer(datasette):
+        return {"extension": "ndjson", "render": render_ndjson}
+
+``row_stream`` yields the rows on the current page. If the URL includes ``?_stream=1`` it carries on past the end of that page, fetching one page at a time, until it has yielded every row in the table or view. Your function does not need to know which of those is happening.
+
+Use ``async for rows in row_stream.pages()`` to receive a list of rows for each page instead of one row at a time. When streaming every row those pages are up to :ref:`setting_max_returned_rows` rows each, unless the URL sets a different ``?_size=``.
+
+The :ref:`Export data dialog <csv_export>` lists formats that accept ``row_stream`` in the same group as TSV and CSV, so that its "Include all rows" and "Expand labels" options apply to them. Like TSV and CSV, their links in the dialog use ``?_size=max``.
+
+Datasette's own :ref:`CSV and TSV export <csv_export>` is implemented this way. Some things to be aware of:
+
+- ``?_stream=1`` is ignored by formats that do not accept ``row_stream``.
+- Only tables and views have more than one page. For a row, or the results of a SQL query, ``row_stream`` yields the same rows as ``rows``.
+- ``rows``, ``page`` and the other arguments describe the first page. Everything that could result in an error page - an invalid filter, a permission check - has already happened by the time your function is called.
+- :ref:`setting_default_allow_stream` and :ref:`setting_max_stream_mb` apply to every format, not only CSV. A streamed response that grows larger than ``max_stream_mb`` is cut off by dropping the connection, as described in :ref:`internals_response_stream`.
+
+Any format can be downloaded as a file by adding ``?_dl=1`` to the URL, which adds a ``content-disposition: attachment`` header with a filename ending in the format's extension. A response that sets its own ``content-disposition`` header is left alone.
 
 .. _plugin_register_routes:
 
@@ -807,14 +927,17 @@ Each Facet subclass implements a new type of facet operation. The class should l
         async def suggest(self):
             # Use self.sql and self.params to suggest some facets
             suggested_facets = []
+            # If this runs a query per column, check
+            # self.suggest_time_exceeded() before each query and
+            # stop once it returns True
             suggested_facets.append(
                 {
                     "name": column,  # Or other unique name
                     # Construct the URL that will enable this facet:
                     "toggle_url": self.ds.absolute_url(
                         self.request,
-                        path_with_added_args(
-                            self.request, {"_facet": column}
+                        self.ds.urls.modify(
+                            self.request, add={"_facet": column}
                         ),
                     ),
                 }
@@ -885,13 +1008,15 @@ Actions define what operations can be performed on resources (like viewing a tab
         """A collection of documents."""
 
         name = "document-collection"
-        parent_name = None
+        parent_class = None
 
         def __init__(self, collection: str):
             super().__init__(parent=collection, child=None)
 
         @classmethod
-        def resources_sql(cls) -> str:
+        async def resources_sql(
+            cls, datasette, actor=None
+        ) -> str:
             return """
                 SELECT collection_name AS parent, NULL AS child
                 FROM document_collections
@@ -902,13 +1027,15 @@ Actions define what operations can be performed on resources (like viewing a tab
         """A document in a collection."""
 
         name = "document"
-        parent_name = "document-collection"
+        parent_class = DocumentCollectionResource
 
         def __init__(self, collection: str, document: str):
             super().__init__(parent=collection, child=document)
 
         @classmethod
-        def resources_sql(cls) -> str:
+        async def resources_sql(
+            cls, datasette, actor=None
+        ) -> str:
             return """
                 SELECT collection_name AS parent, document_id AS child
                 FROM documents
@@ -954,32 +1081,28 @@ The fields of the ``Action`` dataclass are as follows:
 
     - Define a ``name`` class attribute (e.g., ``"document"``)
     - Define a ``parent_class`` class attribute (``None`` for top-level resources like databases, or the parent ``Resource`` subclass for child resources)
-    - Implement a ``resources_sql()`` classmethod that returns SQL returning all resources as ``(parent, child)`` columns
+    - Implement an async ``resources_sql(cls, datasette, actor=None)`` classmethod that returns SQL returning all resources as ``(parent, child)`` columns
     - Have an ``__init__`` method that accepts appropriate parameters and calls ``super().__init__(parent=..., child=...)``
 
-Checking a registered action
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-To check one of these actions in your plugin code, call
-``datasette.allowed()`` with both the action name and a resource instance.
-For example, this checks if the current actor can view a specific
-``DocumentResource``:
+To check one of these actions, pass its name and an instance of its resource class to :ref:`datasette.allowed() <datasette_allowed>`. This example checks if an actor can view a specific document:
 
 .. code-block:: python
 
     async def can_view_document(
-        datasette, actor, collection, document_id
+        datasette, actor, collection, document
     ):
         return await datasette.allowed(
-            actor,
-            "view-document",
-            resource=DocumentResource(collection, document_id),
+            action="view-document",
+            resource=DocumentResource(collection, document),
+            actor=actor,
         )
 
-The ``resources_sql()`` method
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.. _plugin_resources_sql:
 
-The ``resources_sql()`` classmethod returns a SQL query that lists all resources of that type that exist in the system.
+The ``resources_sql(datasette, actor)`` method
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The ``resources_sql()`` classmethod returns a SQL query that lists all resources of that type that exist in the system. It can be async because Datasette calls it with ``await``, and it receives the current ``datasette`` instance plus an optional ``actor`` argument.
 
 This query is used by Datasette to efficiently check permissions across multiple resources at once. When a user requests a list of resources (like tables, documents, or other entities), Datasette uses this SQL to:
 
@@ -998,7 +1121,7 @@ For example, if you're building a document management plugin with collections an
 .. code-block:: python
 
     @classmethod
-    def resources_sql(cls) -> str:
+    async def resources_sql(cls, datasette, actor=None) -> str:
         return """
             SELECT collection_name AS parent, document_id AS child
             FROM documents
@@ -1007,6 +1130,98 @@ For example, if you're building a document management plugin with collections an
 This tells Datasette "here's how to find all documents in the system - look in the documents table and get the collection name and document ID for each one."
 
 The permission system then uses this query along with rules from plugins to determine which documents each user can access, all efficiently in SQL rather than loading everything into Python.
+
+.. _plugin_register_column_types:
+
+register_column_types(datasette)
+--------------------------------
+
+Return a list of :ref:`ColumnType <datasette_column_types>` **subclasses** (not instances) to register custom column types. Column types define how values in specific columns are rendered, validated, and transformed.
+
+.. code-block:: python
+
+    from datasette import hookimpl
+    from datasette.column_types import ColumnType, SQLiteType
+    import markupsafe
+
+
+    class ColorColumnType(ColumnType):
+        name = "color"
+        description = "CSS color value"
+        sqlite_types = (SQLiteType.TEXT,)
+
+        async def render_cell(
+            self,
+            value,
+            column,
+            table,
+            database,
+            datasette,
+            request,
+        ):
+            if value:
+                return markupsafe.Markup(
+                    '<span style="background-color: {color}">'
+                    "{color}</span>"
+                ).format(color=markupsafe.escape(value))
+            return None
+
+        async def validate(self, value, datasette):
+            if value and not value.startswith("#"):
+                return "Color must start with #"
+            return None
+
+        async def transform_value(self, value, datasette):
+            # Normalize to uppercase
+            if isinstance(value, str):
+                return value.upper()
+            return value
+
+
+    @hookimpl
+    def register_column_types(datasette):
+        return [ColorColumnType]
+
+Each ``ColumnType`` subclass must define the following class attributes:
+
+``name`` - string
+    Unique identifier for the column type, e.g. ``"color"``. Must be unique across all plugins.
+
+``description`` - string
+    Human-readable label, e.g. ``"CSS color value"``.
+
+``sqlite_types`` - tuple of ``SQLiteType`` values, optional
+    Restrict assignments of this column type to columns with matching SQLite types, e.g. ``(SQLiteType.TEXT,)``. If omitted, the column type can be assigned to any column.
+
+And the following methods, all optional:
+
+``render_cell(self, value, column, table, database, datasette, request)``
+    Return an HTML string to render this cell value, or ``None`` to fall through to the default ``render_cell`` plugin hook chain. When a column type provides rendering, it takes priority over the ``render_cell`` plugin hook.
+
+``validate(self, value, datasette)``
+    Validate a value before it is written via the insert, update, or upsert API endpoints. Return ``None`` if valid, or a string error message if invalid. Null values and empty strings skip validation.
+
+``transform_value(self, value, datasette)``
+    Transform a value before it appears in JSON API output. Return the transformed value. The default implementation returns the value unchanged.
+
+Per-column configuration is available via ``self.config`` in all methods. When a column type is looked up for a specific column (via :ref:`get_column_type <datasette_get_column_type>` or :ref:`get_column_types <datasette_get_column_types>`), the returned instance has ``config`` set to the parsed JSON config dict for that column assignment, or ``None`` if no config was provided.
+
+Column types are assigned to columns via the :ref:`column_types <table_configuration_column_types>` table configuration option:
+
+.. code-block:: yaml
+
+    databases:
+      mydb:
+        tables:
+          mytable:
+            column_types:
+              bg_color: color
+              highlight:
+                type: color
+                config:
+                  format: rgb
+
+Datasette includes four built-in column types: ``url``, ``email``, ``json``, and ``textarea``. The ``textarea`` type is an editing hint that causes Datasette's insert/edit forms to use a multiline ``<textarea>`` control for that column.
 
 .. _plugin_asgi_wrapper:
 
@@ -1017,7 +1232,7 @@ Return an `ASGI <https://asgi.readthedocs.io/>`__ middleware wrapper function th
 
 This is a very powerful hook. You can use it to manipulate the entire Datasette response, or even to configure new URL routes that will be handled by your own custom code.
 
-You can write your ASGI code directly against the low-level specification, or you can use the middleware utilities provided by an ASGI framework such as `Starlette <https://www.starlette.io/middleware/>`__.
+You can write your ASGI code directly against the low-level specification, or you can use the middleware utilities provided by an ASGI framework such as `Starlette <https://starlette.dev/middleware/>`__.
 
 This example plugin adds a ``x-databases`` HTTP header listing the currently attached databases:
 
@@ -1067,7 +1282,7 @@ Examples: `datasette-cors <https://datasette.io/plugins/datasette-cors>`__, `dat
 startup(datasette)
 ------------------
 
-This hook fires when the Datasette application server first starts up.
+This hook fires when the Datasette application server first starts up. It runs on the same event loop that goes on to serve requests, so it is safe to create loop-bound primitives and register background work here — see :ref:`datasette_lifecycle` for the full guarantee and the three ways startup can be triggered.
 
 Here is an example that validates required plugin configuration. The server will fail to start and show an error if the validation check fails:
 
@@ -1105,6 +1320,7 @@ Potential use-cases:
 * Create database tables that a plugin needs on startup
 * Validate the configuration for a plugin on startup, and raise an error if it is invalid
 * Raise a ``datasette.utils.StartupError("message")`` exception to prevent Datasette from starting and display that message to the user.
+* Register supervised long-lived background work using :ref:`datasette_add_background_task`, which core launches once every plugin's ``startup()`` hook has finished.
 
 .. note::
 
@@ -1121,84 +1337,30 @@ Potential use-cases:
 
 Examples: `datasette-saved-queries <https://datasette.io/plugins/datasette-saved-queries>`__, `datasette-init <https://datasette.io/plugins/datasette-init>`__
 
-.. _plugin_hook_canned_queries:
+.. _plugin_hook_shutdown:
 
-canned_queries(datasette, database, actor)
-------------------------------------------
+shutdown(datasette)
+-------------------
 
-``datasette`` - :ref:`internals_datasette`
-    You can use this to access plugin configuration options via ``datasette.plugin_config(your_plugin_name)``, or to execute SQL queries.
+This hook fires once, when the Datasette application server is shutting down gracefully - triggered by the ASGI ``lifespan.shutdown`` event, which includes pressing Ctrl-C or sending ``SIGTERM`` to a ``datasette serve`` process. It is not called on a hard kill (``SIGKILL``), since there is no opportunity to run any code in that case.
 
-``database`` - string
-    The name of the database.
+Like ``startup()``, this can be a regular function or it can return an async function to be awaited.
 
-``actor`` - dictionary or None
-    The currently authenticated :ref:`actor <authentication_actor>`.
-
-Use this hook to return a dictionary of additional :ref:`canned query <canned_queries>` definitions for the specified database. The return value should be the same shape as the JSON described in the :ref:`canned query <canned_queries>` documentation.
+It runs before Datasette cancels any background tasks it is supervising (see :ref:`datasette_add_background_task`) and before it closes its database connections, so you can use it to tell your plugin's own background work to stop gracefully while a database connection is still available to write out any final state. See :ref:`datasette_lifecycle` for exactly where this fits into the full startup-to-shutdown sequence:
 
 .. code-block:: python
 
-    from datasette import hookimpl
-
-
     @hookimpl
-    def canned_queries(datasette, database):
-        if database == "mydb":
-            return {
-                "my_query": {
-                    "sql": "select * from my_table where id > :min_id"
-                }
-            }
-
-The hook can alternatively return an awaitable function that returns a list. Here's an example that returns queries that have been stored in the ``saved_queries`` database table, if one exists:
-
-.. code-block:: python
-
-    from datasette import hookimpl
-
-
-    @hookimpl
-    def canned_queries(datasette, database):
+    def shutdown(datasette):
         async def inner():
-            db = datasette.get_database(database)
-            if await db.table_exists("saved_queries"):
-                results = await db.execute(
-                    "select name, sql from saved_queries"
-                )
-                return {
-                    result["name"]: {"sql": result["sql"]}
-                    for result in results
-                }
+            db = datasette.get_database()
+            await db.execute_write(
+                "insert into shutdown_log (at) values (datetime('now'))"
+            )
 
         return inner
 
-The actor parameter can be used to include the currently authenticated actor in your decision. Here's an example that returns saved queries that were saved by that actor:
-
-.. code-block:: python
-
-    from datasette import hookimpl
-
-
-    @hookimpl
-    def canned_queries(datasette, database, actor):
-        async def inner():
-            db = datasette.get_database(database)
-            if actor is not None and await db.table_exists(
-                "saved_queries"
-            ):
-                results = await db.execute(
-                    "select name, sql from saved_queries where actor_id = :id",
-                    {"id": actor["id"]},
-                )
-                return {
-                    result["name"]: {"sql": result["sql"]}
-                    for result in results
-                }
-
-        return inner
-
-Example: `datasette-saved-queries <https://datasette.io/plugins/datasette-saved-queries>`__
+If your ``shutdown()`` hook raises an exception it will be logged but not re-raised, so one plugin's broken shutdown code cannot prevent other plugins - or Datasette itself - from finishing their own teardown.
 
 .. _plugin_hook_actor_from_request:
 
@@ -1446,10 +1608,11 @@ Datasette's action-based permission resolver calls this hook to gather SQL rows 
 resources an actor may access (``allow = 1``) or should be denied (``allow = 0``) for a specific action.
 Each SQL snippet should return ``parent``, ``child``, ``allow`` and ``reason`` columns.
 
-**Parameter naming convention:** Plugin parameters in ``PermissionSQL.params`` should use unique names
-to avoid conflicts with other plugins. The recommended convention is to prefix parameters with your
-plugin's source name (e.g., ``myplugin_user_id``). The system reserves these parameter names:
-``:actor``, ``:actor_id``, ``:action``, and ``:filter_parent``.
+**Parameter names:** Datasette renames the parameters in ``PermissionSQL.params`` before it combines your SQL
+with the SQL from other plugins, so a name you choose cannot clash with a parameter used by another plugin
+or by Datasette itself. Refer to each parameter in your SQL as ``:name``. Datasette provides these
+parameters to every SQL snippet: ``:actor`` (the actor as JSON, or ``NULL``), ``:actor_id`` and ``:action``.
+A value you supply in ``params`` under one of those three names is used in place of Datasette's, for your SQL only.
 
 You can also use return ``PermissionSQL.allow(reason="reason goes here")`` or ``PermissionSQL.deny(reason="reason goes here")`` as shortcuts for simple root-level allow or deny rules. These will create SQL snippets that look like this:
 
@@ -1610,6 +1773,32 @@ The resolver will automatically apply the most specific rule.
 The ``UNION ALL`` ensures the deny rule is always present, while the second row
 adds the exception for trusted users.
 
+.. _plugin_hook_request_permission_checks:
+
+request_permission_checks(datasette, request, checks, status_code)
+------------------------------------------------------------------
+
+Datasette calls this hook once after sending the complete response if it made any individual or batched permission checks for the request's actor. This includes requests where every check was denied. The hook can return an awaitable and cannot change the authorization decision or the response.
+
+``status_code`` is the integer HTTP status sent to the client, including redirects and errors. For streamed responses, the hook runs after the last chunk and includes checks made while streaming. If the stream fails before completion, the hook does not run.
+
+``checks`` is a tuple of ``PermissionCheck`` objects. Each has ``action``, ``parent``, ``child``, ``actor``, ``when``, ``result`` and ``used`` attributes. A denied check has ``result=False`` and ``used=False``. A grant has ``result=True`` even if the request later returns an error.
+
+For example, this plugin reports denied checks for any response status.
+
+.. code-block:: python
+
+    from datasette import hookimpl
+
+
+    @hookimpl
+    def request_permission_checks(checks, status_code):
+        for check in checks:
+            if not check.result:
+                print(status_code, "Denied", check.action)
+
+Checks can repeat, including cache hits. :ref:`datasette_allowed_check` and :ref:`datasette_allowed_check_many` distinguish checking access from using it. The existing ``allowed()``, ``allowed_many()`` and ``ensure_permission()`` methods count successful decisions as used, so this data can include permissions that only affected the UI. Prerequisites are included. Skipped checks, checks for other actors and the results of bulk resource listings are excluded.
+
 .. _plugin_hook_register_magic_parameters:
 
 register_magic_parameters(datasette)
@@ -1618,7 +1807,7 @@ register_magic_parameters(datasette)
 ``datasette`` - :ref:`internals_datasette`
     You can use this to access plugin configuration options via ``datasette.plugin_config(your_plugin_name)``.
 
-:ref:`canned_queries_magic_parameters` can be used to add automatic parameters to :ref:`canned queries <canned_queries>`. This plugin hook allows additional magic parameters to be defined by plugins.
+:ref:`queries_magic_parameters` can be used to add automatic parameters to :ref:`configured queries <queries>`. This plugin hook allows additional magic parameters to be defined by plugins.
 
 Magic parameters all take this format: ``_prefix_rest_of_parameter``. The prefix indicates which magic parameter function should be called - the rest of the parameter is passed as an argument to that function.
 
@@ -1673,6 +1862,8 @@ forbidden(datasette, request, message)
     A message hinting at why the request was forbidden.
 
 Plugins can use this to customize how Datasette responds when a 403 Forbidden error occurs - usually because a page failed a permission check, see :ref:`authentication_permissions`.
+
+Datasette's default behavior returns the :ref:`standard JSON error format <json_api_errors>` with a 403 status when the request path ends in ``.json`` or the request has an ``Accept: application/json`` or ``Content-Type: application/json`` header; other requests get an HTML error page.
 
 If a plugin hook wishes to react to the error, it should return a :ref:`Response object <internals_response>`.
 
@@ -1751,31 +1942,6 @@ This example logs an error to `Sentry <https://sentry.io/>`__ and then renders a
 
 Example: `datasette-sentry <https://datasette.io/plugins/datasette-sentry>`_
 
-.. _plugin_hook_skip_csrf:
-
-skip_csrf(datasette, scope)
----------------------------
-
-``datasette`` - :ref:`internals_datasette`
-    You can use this to access plugin configuration options via ``datasette.plugin_config(your_plugin_name)``, or to execute SQL queries.
-
-``scope`` - dictionary
-    The `ASGI scope <https://asgi.readthedocs.io/en/latest/specs/www.html#http-connection-scope>`__ for the incoming HTTP request.
-
-This hook can be used to skip :ref:`internals_csrf` for a specific incoming request. For example, you might have a custom path at ``/submit-comment`` which is designed to accept comments from anywhere, whether or not the incoming request originated on the site and has an accompanying CSRF token.
-
-This example will disable CSRF protection for that specific URL path:
-
-.. code-block:: python
-
-    from datasette import hookimpl
-
-
-    @hookimpl
-    def skip_csrf(scope):
-        return scope["path"] == "/submit-comment"
-
-If any of the currently active ``skip_csrf()`` plugin hooks return ``True``, CSRF protection will be skipped for the request.
 
 .. _plugin_hook_menu_links:
 
@@ -1820,6 +1986,108 @@ Using :ref:`internals_datasette_urls` here ensures that links in the menu will t
 
 Examples: `datasette-search-all <https://datasette.io/plugins/datasette-search-all>`_, `datasette-graphql <https://datasette.io/plugins/datasette-graphql>`_
 
+.. _plugin_hook_jump_items_sql:
+
+jump_items_sql(datasette, actor, request)
+-----------------------------------------
+
+``datasette`` - :ref:`internals_datasette`
+    You can use this to access plugin configuration options via ``datasette.plugin_config(your_plugin_name)``, or to execute SQL queries.
+
+``actor`` - dictionary or None
+    The currently authenticated :ref:`actor <authentication_actor>`.
+
+``request`` - :ref:`internals_request`
+    The current HTTP request.
+
+This hook allows plugins to add extra results to Datasette's ``/`` jump menu, which is powered by the ``/-/jump`` JSON endpoint.
+
+Items with a ``type`` other than ``database``, ``table``, ``view`` or ``query`` are also included in the results when someone searches on the :ref:`homepage <IndexView>`, under "Other matches".
+
+Return a ``datasette.jump.JumpSQL`` object, or a list of ``JumpSQL`` objects. Each ``JumpSQL`` object wraps a SQL query to be searched alongside Datasette's own databases, tables, views and stored query results. The hook can also be an ``async def`` function, or return an awaitable that resolves to one of these values.
+
+``JumpSQL`` queries run against Datasette's internal database by default. To run a query against another database, pass its name as the optional ``database=`` argument. For example, ``JumpSQL(database="content", sql="...")`` runs against the ``content`` database.
+
+Datasette groups ``JumpSQL`` queries by database and executes one ``UNION ALL`` query for each database.
+
+The SQL query must return these columns:
+
+``type``
+    A short type string for the result, for example ``"app"`` or ``"dashboard"``. The jump menu displays this above the item as a category label.
+
+``label``
+    The stable name for the result. This is returned as ``name`` in the JSON API and is used for sorting.
+
+``description``
+    Optional longer text describing this individual item, or ``NULL``. The jump menu displays this below the item's URL when it is present.
+
+``url``
+    The URL to navigate to when the item is selected. This can be either a string starting with ``/`` or a JSON object describing a call to one of the :ref:`internals_datasette_urls` methods. For example, ``json_object('method', 'table', 'database', 'fixtures', 'table', 'facetable')`` calls ``datasette.urls.table(database='fixtures', table='facetable')``. Unknown methods or invalid named arguments will result in an error. The named arguments (other than ``format``) are also returned as fields on the item in the JSON API, for example ``"database": "fixtures", "table": "facetable"``. Use a ``database`` argument for items that belong to a database: the ``?database=`` parameter of ``/-/jump`` returns only items whose ``database`` matches.
+
+``search_text``
+    Text that should be searched by the ``?q=`` parameter.
+
+``display_name``
+    A human-readable label for the result, or ``NULL``. Datasette returns this as ``display_name`` in the JSON API, and the jump menu shows it as the primary readable label with ``name`` shown underneath.
+
+Use ``params=`` to pass SQL parameters. Datasette will automatically namespace those parameters before adding the SQL fragment to the per-database ``UNION ALL`` query.
+
+This example returns a SQL fragment that searches rows from a ``dashboards`` table in the ``content`` database. The ``url`` column uses ``json_object()`` to describe a call to ``datasette.urls.row(database='content', table='dashboards', row_path=[slug])``. Passing the primary key values as a JSON array means Datasette will tilde-encode them:
+
+.. code-block:: python
+
+    from datasette import hookimpl
+    from datasette.jump import JumpSQL
+
+
+    @hookimpl
+    def jump_items_sql(datasette, actor, request):
+        if not actor:
+            return None
+        return JumpSQL(
+            sql="""
+            SELECT
+                'dashboard' AS type,
+                slug AS label,
+                description,
+                json_object(
+                    'method', 'row',
+                    'database', 'content',
+                    'table', 'dashboards',
+                    'row_path', json_array(slug)
+                ) AS url,
+                slug || ' ' || COALESCE(title, '') || ' ' || COALESCE(description, '') AS search_text,
+                title AS display_name
+            FROM dashboards
+            WHERE owner_id = :actor_id
+            """,
+            params={"actor_id": actor["id"]},
+            database="content",
+        )
+
+This example uses the ``JumpSQL.menu_item()`` shortcut to add a single "Plugin dashboard" result for signed-in users:
+
+.. code-block:: python
+
+    from datasette import hookimpl
+    from datasette.jump import JumpSQL
+
+
+    @hookimpl
+    def jump_items_sql(datasette, actor, request):
+        if not actor:
+            return None
+        return JumpSQL.menu_item(
+            item_type="dashboard",
+            label="plugin-dashboard",
+            description="Review plugin status and configuration.",
+            url="/-/plugin-dashboard",
+            search_text="plugin dashboard",
+            display_name="Plugin dashboard",
+        )
+
+``JumpSQL.menu_item(...)`` is a shortcut for adding a single jump menu item from Python code. It accepts the keyword arguments shown above.
+
 .. _plugin_actions:
 
 Action hooks
@@ -1827,7 +2095,79 @@ Action hooks
 
 Action hooks can be used to add items to the action menus that appear at the top of different pages within Datasette. Unlike :ref:`menu_links() <plugin_hook_menu_links>`, actions which are displayed on every page, actions should only be relevant to the page the user is currently viewing.
 
-Each of these hooks should return return a list of ``{"href": "...", "label": "..."}`` menu items, with optional ``"description": "..."`` keys describing each action in more detail.
+Each of these hooks should return a list of menu items, with optional ``"description": "..."`` keys describing each action in more detail.
+
+The most common action item is a link to another page:
+
+.. code-block:: python
+
+    {
+        "href": datasette.urls.path("/-/custom-action"),
+        "label": "Custom action",
+        "description": "Run this action on a separate page.",
+    }
+
+Plugins can also return button actions for JavaScript-backed interactions:
+
+.. code-block:: python
+
+    {
+        "type": "button",
+        "label": "Open custom dialog",
+        "description": "Show a dialog without leaving this page.",
+        "attrs": {
+            "aria-label": "Open custom dialog",
+            "data-plugin-action": "open-custom-dialog",
+        },
+    }
+
+These are rendered as ``<button type="button" class="button-as-link action-menu-button" role="menuitem" tabindex="-1">``. The optional ``attrs`` dictionary is added to the button, and is useful for ``data-*`` attributes that your plugin's JavaScript can use to attach event handlers.
+
+Here is a minimal plugin example that adds a button to a table page and loads JavaScript to handle clicks on that button:
+
+.. code-block:: python
+
+    from datasette import hookimpl
+
+
+    @hookimpl
+    def table_actions(datasette, database, table):
+        return [
+            {
+                "type": "button",
+                "label": "Show table name",
+                "description": "Open a JavaScript-powered plugin action.",
+                "attrs": {
+                    "aria-label": "Show table name",
+                    "data-plugin-action": "show-table-name",
+                    "data-database": database,
+                    "data-table": table,
+                },
+            }
+        ]
+
+
+    @hookimpl
+    def extra_js_urls(datasette):
+        return [
+            datasette.static(
+                "show-table.js", plugin="datasette_show_table"
+            )
+        ]
+
+The ``static/show-table.js`` file in that plugin could look like this:
+
+.. code-block:: javascript
+
+    document.addEventListener("click", (event) => {
+      const button = event.target.closest(
+        "button[data-plugin-action='show-table-name']"
+      );
+      if (!button) {
+        return;
+      }
+      alert(`${button.dataset.database}.${button.dataset.table}`);
+    });
 
 They can alternatively return an ``async def`` awaitable function which, when called, returns a list of those menu items.
 
@@ -1912,7 +2252,7 @@ query_actions(datasette, actor, database, query_name, request, sql, params)
     The name of the database.
 
 ``query_name`` - string or None
-    The name of the canned query, or ``None`` if this is an arbitrary SQL query.
+    The name of the stored query, or ``None`` if this is an arbitrary SQL query.
 
 ``request`` - :ref:`internals_request`
     The current HTTP request.
@@ -1923,7 +2263,7 @@ query_actions(datasette, actor, database, query_name, request, sql, params)
 ``params`` - dictionary
     The parameters passed to the SQL query, if any.
 
-Populates a "Query actions" menu on the canned query and arbitrary SQL query pages.
+Populates a "Query actions" menu on the stored query and arbitrary SQL query pages.
 
 This example adds a new query action linking to a page for explaining a query:
 
@@ -1974,8 +2314,8 @@ row_actions(datasette, actor, request, database, table, row)
 ``table`` - string
     The name of the table.
 
-``row`` - ``sqlite.Row``
-    The SQLite row object being displayed on the page.
+``row`` - :ref:`Row <internals_row>`
+    The row being displayed on the page.
 
 Return links for the "Row actions" menu shown at the top of the row page.
 
@@ -2163,8 +2503,8 @@ top_row(datasette, request, database, table, row)
 ``table`` - string
     The name of the table.
 
-``row`` - ``sqlite.Row``
-    The SQLite row object being displayed.
+``row`` - :ref:`Row <internals_row>`
+    The row being displayed.
 
 Returns HTML to be displayed at the top of the row page.
 
@@ -2187,9 +2527,9 @@ top_query(datasette, request, database, sql)
 
 Returns HTML to be displayed at the top of the query results page.
 
-.. _plugin_hook_top_canned_query:
+.. _plugin_hook_top_stored_query:
 
-top_canned_query(datasette, request, database, query_name)
+top_stored_query(datasette, request, database, query_name)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``datasette`` - :ref:`internals_datasette`
@@ -2202,9 +2542,9 @@ top_canned_query(datasette, request, database, query_name)
     The name of the database.
 
 ``query_name`` - string
-    The name of the canned query.
+    The name of the stored query.
 
-Returns HTML to be displayed at the top of the canned query page.
+Returns HTML to be displayed at the top of the stored query page.
 
 .. _plugin_event_tracking:
 
@@ -2379,13 +2719,17 @@ The default ``SignedTokenHandler`` uses itsdangerous signed tokens (``dstok_`` p
             actor_id,
             *,
             expires_after=None,
-            restrictions=None
+            restrictions=None,
         ):
             # Store token in database and return token string
             ...
 
         async def verify_token(self, datasette, token):
             # Look up token in database, return actor dict or None
+            # if this handler does not recognize the token. Raise
+            # datasette.TokenInvalid for a token this handler
+            # recognizes but rejects (revoked, expired) - Datasette
+            # will respond with a 401 error.
             ...
 
 
@@ -2412,3 +2756,25 @@ Tokens can then be created and verified using :ref:`datasette.create_token() <da
 
 If no handlers are registered, ``create_token()`` raises ``RuntimeError``. If the requested ``handler`` name is not found, it raises ``ValueError``.
 
+Token handlers can optionally implement ``async def token_url(self, datasette, request, actor)`` to link the **Token** badge in ``/-/permissions`` to a token detail page. The ``actor`` argument is the actor dictionary recorded for the request or check. The person viewing the debugger is ``request.actor``. Return ``None`` if your handler does not recognize the actor or the viewer cannot inspect the token.
+
+This example offers an owner a link for tokens whose ``verify_token()`` result includes ``"token": "database"`` and an integer ``token_id``.
+
+.. code-block:: python
+
+    async def token_url(self, datasette, request, actor):
+        if actor.get("token") != "database":
+            return None
+        owner_id = actor.get("id")
+        if owner_id is None or owner_id != (
+            request.actor or {}
+        ).get("id"):
+            return None
+        token_id = actor.get("token_id")
+        if type(token_id) is int:
+            return datasette.urls.path(
+                f"/-/my-tokens/{token_id}"
+            )
+        return None
+
+The default implementation returns ``None``. Datasette tries handlers that override it in registration hook order until one returns a URL. It caches the result, including ``None``, for each distinct token actor during that page render. The token detail page must check access independently. A check can come from the permissions simulator, where the actor dictionary is supplied by the user.

@@ -2,8 +2,8 @@ from datasette import hookimpl
 from datasette.permissions import Action
 from datasette.resources import (
     DatabaseResource,
-    TableResource,
     QueryResource,
+    TableResource,
 )
 
 
@@ -49,10 +49,37 @@ def register_actions():
             also_requires="view-database",
         ),
         Action(
+            name="execute-write-sql",
+            abbr="ews",
+            description="Execute writable SQL queries",
+            resource_class=DatabaseResource,
+            also_requires="view-database",
+        ),
+        Action(
             name="create-table",
             abbr="ct",
             description="Create tables",
             resource_class=DatabaseResource,
+        ),
+        Action(
+            name="create-view",
+            abbr="cv",
+            description="Create views",
+            resource_class=DatabaseResource,
+        ),
+        Action(
+            name="store-query",
+            abbr="sq",
+            description="Create stored queries",
+            resource_class=DatabaseResource,
+            also_requires="execute-sql",
+        ),
+        Action(
+            name="trust-query",
+            abbr="tq",
+            description="Create and edit trusted stored queries",
+            resource_class=DatabaseResource,
+            also_requires="store-query",
         ),
         # Table-level actions (child-level)
         Action(
@@ -86,9 +113,27 @@ def register_actions():
             resource_class=TableResource,
         ),
         Action(
+            name="set-column-type",
+            abbr="sct",
+            description="Set column type",
+            resource_class=TableResource,
+        ),
+        Action(
+            name="set-label-column",
+            abbr="slc",
+            description="Set the label column of a table",
+            resource_class=TableResource,
+        ),
+        Action(
             name="drop-table",
             abbr="dt",
             description="Drop tables",
+            resource_class=TableResource,
+        ),
+        Action(
+            name="drop-view",
+            abbr="dv",
+            description="Drop views",
             resource_class=TableResource,
         ),
         # Query-level actions (child-level)
@@ -96,6 +141,18 @@ def register_actions():
             name="view-query",
             abbr="vq",
             description="View named query results",
+            resource_class=QueryResource,
+        ),
+        Action(
+            name="update-query",
+            abbr="uq",
+            description="Update stored queries",
+            resource_class=QueryResource,
+        ),
+        Action(
+            name="delete-query",
+            abbr="dq",
+            description="Delete stored queries",
             resource_class=QueryResource,
         ),
     )

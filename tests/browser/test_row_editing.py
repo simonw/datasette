@@ -37,12 +37,12 @@ def test_edit_tools_js_loaded_on_demand(page, datasette_server):
     page.goto(f"{datasette_server}data/projects")
     page.wait_for_load_state("networkidle")
     assert requested == []
-    assert page.evaluate("typeof window.datasetteEditTools") == "undefined"
+    assert page.evaluate("window.datasetteEditTools.openRowInsertDialog.loadsFirst")
 
     page.locator('button[data-table-action="insert-row"]').click()
     page.locator("#row-edit-dialog").wait_for()
     assert len(requested) == 1
-    assert page.evaluate("typeof window.datasetteEditTools") == "object"
+    assert not page.evaluate("window.datasetteEditTools.openRowInsertDialog.loadsFirst")
 
 
 @pytest.mark.playwright

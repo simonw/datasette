@@ -1470,6 +1470,7 @@ class ForeignKeyTablesExtra(Extra):
             context.database_name,
             context.table_name,
             context.pk_values,
+            context.rows[0],
             actor=context.request.actor,
         )
 

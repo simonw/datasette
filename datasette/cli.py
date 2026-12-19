@@ -18,6 +18,7 @@ from click_default_group import DefaultGroup
 
 from .app import (
     DEFAULT_SETTINGS,
+    SETTING_ALIASES,
     SETTINGS,
     SQLITE_LIMIT_ATTACHED,
     Datasette,
@@ -42,7 +43,6 @@ from .utils import (
     value_as_boolean,
 )
 from .utils.sqlite import sqlite3
-from .utils.testing import TestClient
 from .version import __version__
 
 
@@ -72,6 +72,8 @@ class Setting(CompositeParamType):
 
     def convert(self, config, param, ctx):
         name, value = config
+        # A renamed setting can still be set using its previous name
+        name = SETTING_ALIASES.get(name, name)
         if name in DEFAULT_SETTINGS:
             # For backwards compatibility with how this worked prior to
             # Datasette 1.0, we turn bare setting names into setting.name
@@ -157,7 +159,11 @@ async def inspect_(files, sqlite_extensions):
     app = Datasette([], immutables=files, sqlite_extensions=sqlite_extensions)
     data = {}
     for name, database in app.databases.items():
-        tables = await database.execute_fn(lambda conn: inspect_tables(conn, {}))
+
+        def _inspect_tables(conn):
+            return inspect_tables(conn, {})
+
+        tables = await database.execute_fn(_inspect_tables)
         data[name] = {
             "hash": database.hash,
             "size": database.size,
@@ -497,6 +503,7 @@ def uninstall(packages, yes):
     "--internal",
     type=click.Path(),
     help="Path to a persistent Datasette internal SQLite database",
+    envvar="DATASETTE_INTERNAL",
 )
 def serve(
     files,
@@ -663,16 +670,6 @@ def serve(
         # Private utility mechanism for writing unit tests
         return ds
 
-    # Run async soundness checks before startup hooks, since invoke_startup
-    # now populates internal tables which requires querying each database
-    run_sync(lambda: check_databases(ds))
-
-    # Run the "startup" plugin hooks
-    try:
-        run_sync(ds.invoke_startup)
-    except StartupError as e:
-        raise click.ClickException(e.args[0])
-
     if headers and not get:
         raise click.ClickException("--headers can only be used with --get")
 
@@ -680,18 +677,39 @@ def serve(
         raise click.ClickException("--token can only be used with --get")
 
     if get:
-        client = TestClient(ds)
+        # --get means we don't run Uvicorn at all
+        run_sync(lambda: check_databases(ds))
+
+        try:
+            run_sync(ds.invoke_startup)
+        except StartupError as e:
+            raise click.ClickException(e.args[0])
+
+        # --get never launches background tasks: the request below flows
+        # through the full ASGI stack, including the AsgiRunOnFirstRequest
+        # fallback, which would otherwise launch them.
+        ds._suppress_background_tasks = True
+
         request_headers = {}
         if token:
             request_headers["Authorization"] = f"Bearer {token}"
         cookies = {}
         if actor:
-            cookies["ds_actor"] = client.actor_cookie(json.loads(actor))
-        response = client.get(get, headers=request_headers, cookies=cookies)
+            cookies["ds_actor"] = ds.client.actor_cookie(json.loads(actor))
+        response = run_sync(
+            lambda: ds.client.request(
+                "GET",
+                get,
+                headers=request_headers,
+                cookies=cookies,
+                # Request the path exactly as given, without the base_url prefix
+                avoid_path_rewrites=True,
+            )
+        )
 
         if headers:
             # Output HTTP status code, headers, two newlines, then the response body
-            click.echo(f"HTTP/1.1 {response.status}")
+            click.echo(f"HTTP/1.1 {response.status_code}")
             for key, value in response.headers.items():
                 click.echo(f"{key}: {value}")
             if response.text:
@@ -700,38 +718,58 @@ def serve(
         else:
             click.echo(response.text)
 
-        exit_code = 0 if response.status == 200 else 1
+        exit_code = 0 if response.status_code == 200 else 1
         sys.exit(exit_code)
         return
 
-    # Start the server
-    url = None
-    if root:
-        ds.root_enabled = True
-        url = "http://{}:{}{}?token={}".format(
-            host, port, ds.urls.path("-/auth-token"), ds._root_token
-        )
-        click.echo(url)
-    if open_browser:
-        if url is None:
-            # Figure out most convenient URL - to table, database or homepage
-            path = run_sync(lambda: initial_path_for_datasette(ds))
-            url = f"http://{host}:{port}{path}"
-        webbrowser.open(url)
-    uvicorn_kwargs = {
-        "host": host,
-        "port": port,
-        "log_level": "info",
-        "lifespan": "on",
-        "workers": 1,
-    }
-    if uds:
-        uvicorn_kwargs["uds"] = uds
-    if ssl_keyfile:
-        uvicorn_kwargs["ssl_keyfile"] = ssl_keyfile
-    if ssl_certfile:
-        uvicorn_kwargs["ssl_certfile"] = ssl_certfile
-    uvicorn.run(ds.app(), **uvicorn_kwargs)
+    # check_databases, invoke_startup() and the uvicorn server all run on a
+    # single event loop, so that anything a plugin's "startup" hook schedules
+    # on the loop (asyncio.create_task, Lock/Queue/Event objects, ...) is
+    # still alive when the server starts handling requests.
+    async def _serve_async():
+        # Populate internal catalog tables before invoke_startup
+        await check_databases(ds)
+
+        # Run the full startup sequence (immutable-database table-count
+        # precompute + the "startup" plugin hooks) via the same entry point
+        # AsgiLifespan/AsgiRunOnFirstRequest use, so it's not skipped when
+        # uvicorn's lifespan.startup fires moments later.
+        try:
+            await ds._startup_sequence()
+        except StartupError as e:
+            raise click.ClickException(e.args[0])
+
+        # Start the server
+        url = None
+        if root:
+            ds.root_enabled = True
+            url = "http://{}:{}{}?token={}".format(
+                host, port, ds.urls.path("-/auth-token"), ds._root_token
+            )
+            click.echo(url)
+        if open_browser:
+            if url is None:
+                # Figure out most convenient URL - to table, database or homepage
+                path = await initial_path_for_datasette(ds)
+                url = f"http://{host}:{port}{path}"
+            webbrowser.open(url)
+        uvicorn_kwargs = {
+            "host": host,
+            "port": port,
+            "log_level": "info",
+            "lifespan": "on",
+            "workers": 1,
+        }
+        if uds:
+            uvicorn_kwargs["uds"] = uds
+        if ssl_keyfile:
+            uvicorn_kwargs["ssl_keyfile"] = ssl_keyfile
+        if ssl_certfile:
+            uvicorn_kwargs["ssl_certfile"] = ssl_certfile
+        server = uvicorn.Server(uvicorn.Config(ds.app(), **uvicorn_kwargs))
+        await server.serve()
+
+    asyncio.run(_serve_async())
 
 
 @cli.command()

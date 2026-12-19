@@ -50,7 +50,7 @@ The one exception is the "root" account, which you can sign into while using Dat
 The ``--root`` flag is designed for local development and testing. When you start Datasette with ``--root``, the root user automatically receives every permission, including:
 
 * All view permissions (``view-instance``, ``view-database``, ``view-table``, etc.)
-* All write permissions (``insert-row``, ``update-row``, ``delete-row``, ``create-table``, ``create-view``, ``alter-table``, ``set-column-type``, ``drop-table``, ``drop-view``)
+* All write permissions (``insert-row``, ``update-row``, ``delete-row``, ``create-table``, ``create-view``, ``alter-table``, ``set-column-type``, ``set-label-column``, ``drop-table``, ``drop-view``)
 * Debug permissions (``permissions-debug``, ``debug-menu``)
 * Any custom permissions defined by plugins
 
@@ -158,6 +158,15 @@ Datasette resolves matching rules from most specific to least specific:
 
 This means a resource-level allow can provide an exception to a parent-level deny. It also means that two plugins which disagree at the same level resolve to deny.
 
+For table and view permissions, resource names use SQLite's case-insensitive
+identifier matching: ``Secret``, ``secret`` and ``SECRET`` identify the same
+table. This applies to configuration rules, plugin rules and token restrictions.
+Only ASCII letters are case-insensitive; non-ASCII characters remain distinct.
+Conflicting rules for different spellings of the same name follow the usual
+deny-wins rule at the same scope. Names retain their original spelling in
+resource listings and permission explanations. Database names, stored query
+names and other resource types remain case-sensitive.
+
 .. list-table:: Permission rule examples
    :header-rows: 1
 
@@ -181,6 +190,18 @@ This means a resource-level allow can provide an exception to a parent-level den
      - Permissions default to deny when no rule applies.
 
 The built-in public defaults are global allow rules for actions such as ``view-instance``, ``view-database`` and ``view-table``. They follow the same precedence rules as configuration and plugin rules. The ``--default-deny`` option prevents Datasette from contributing those default allow rules.
+
+The built-in ``datasette.default_permissions.sqlite_statistics`` plugin denies
+``view-table`` for ``sqlite_stat1``, ``sqlite_stat2``, ``sqlite_stat3`` and
+``sqlite_stat4``. These table-level denials also apply to root users and take
+precedence over configuration or plugin allow rules at the same scope.
+This controls table access and listings, without changing ``execute-sql`` or
+SQLite's internal use of statistics.
+
+A plugin can replace this policy by unregistering
+``datasette.default_permissions.sqlite_statistics`` through ``datasette.pm``
+and registering its own permission hook. Plugin registration is process-wide:
+replacing this policy affects every Datasette instance in that process.
 
 Datasette performs checks using :ref:`datasette_allowed`, which accepts keyword arguments for ``action``, ``resource`` and an optional ``actor``.
 
@@ -696,7 +717,7 @@ To limit access to the ``users`` table in your ``bakery.db`` database:
 This works for SQL views as well - you can list their names in the ``"tables"`` block above in the same way as regular tables.
 
 .. warning::
-    Restricting access to tables and views in this way will NOT prevent users from querying them using arbitrary SQL queries, `like this <https://latest.datasette.io/fixtures?sql=select+*+from+facetable>`__ for example.
+    Restricting access to tables and views in this way will NOT prevent users from querying them using arbitrary SQL queries, `like this <https://latest.datasette.io/fixtures/-/query?sql=select+*+from+facetable>`__ for example.
 
     If you are restricting access to specific tables you should also use the ``"allow_sql"`` block to prevent users from bypassing the limit with their own SQL queries - see :ref:`authentication_permissions_execute_sql`.
 
@@ -770,6 +791,8 @@ Controlling the ability to execute arbitrary SQL
 Datasette defaults to allowing any site visitor to execute their own custom SQL queries, for example using the form on `the database page <https://latest.datasette.io/fixtures>`__ or by appending a ``?_where=`` parameter to the table page `like this <https://latest.datasette.io/fixtures/facetable?_where=_city_id=1>`__.
 
 Access to this ability is controlled by the :ref:`actions_execute_sql` permission.
+
+This permission does not apply to structured table-browsing operations where Datasette constructs the SQL, such as sorting, column filters and :ref:`facets`. Faceting is controlled separately by the :ref:`setting_default_allow_facet` setting.
 
 The easiest way to disable arbitrary SQL queries is using the :ref:`default_allow_sql setting <setting_default_allow_sql>` when you first start Datasette running.
 
@@ -947,7 +970,7 @@ To grant ``create-table`` to the user with ``id`` of ``editor`` for the ``docs``
         }
 .. [[[end]]]
 
-Other table-scoped write permissions, including ``set-column-type``, can be configured in the same place.
+Other table-scoped write permissions, including ``set-column-type`` and ``set-label-column``, can be configured in the same place.
 
 And for ``insert-row`` against the ``reports`` table in that ``docs`` database:
 
@@ -1007,9 +1030,11 @@ API Tokens
 
 Datasette includes a default mechanism for generating API tokens that can be used to authenticate requests.
 
-Authenticated users can create new API tokens using a form on the ``/-/create-token`` page.
+Authenticated users can create new API tokens using a form on the ``/-/create-token`` page. Users who can use that page will see a "Create API token" link to it in the application menu.
 
-Tokens created in this way can be further restricted to only allow access to specific actions, or to limit those actions to specific databases, tables or queries.
+The form sets when the token expires, if ever, and what it can do: either everything the user can do, or only the actions they choose. Actions can be granted everywhere, or limited to specific databases, tables or stored queries, found with a search box. Choosing an action that needs another one, such as :ref:`actions_execute_sql`, which also needs :ref:`actions_view_database`, adds that one too. A token can never do more than the user who created it.
+
+Once the token has been created the page shows it with a button to copy it, when it expires, what it can do and an example ``curl`` command that uses it. Datasette does not store tokens, so this is the only time the token is shown.
 
 Created tokens can then be passed in the ``Authorization: Bearer $token`` header of HTTP requests to Datasette.
 
@@ -1207,6 +1232,25 @@ These tools are designed to help administrators and plugin authors understand an
 
 These debug endpoints are exempt from the :ref:`JSON API stability promise <json_api_stability>` - their JSON shapes may change in future releases.
 
+Permission activity
+-------------------
+
+The **Activity** tab at ``/-/permissions`` shows the last 50 requests that made permission checks in this Datasette process, most recently finished first. Expand a request to see its checks. Each summary shows the HTTP method and path (without the query string), response status, time of the first check in UTC, request actor and counts by result. Refreshing this page does not use up a slot in the request history.
+
+You can filter by actor and result together. For example, choose **Exclude yours** and **Used** to see which permissions other actors used. Actor filters apply to each check, since a request can check permissions for several actors.
+
+Expand an ID in the **Actor** column to see the full actor JSON. A **Token** badge next to the ID indicates that a token acted on behalf of that actor. If the actor has a ``token_id``, the badge includes it. An underlined badge links to the token's details when the :ref:`token handler <plugin_hook_register_token_handler>` provides a URL for you.
+
+* **Used** (``?result=used``) means the check passed and the caller recorded use. Successful checks with ``datasette.allowed()``, ``datasette.allowed_many()`` and ``datasette.ensure_permission()`` count automatically. With :ref:`datasette_allowed_check` and :ref:`datasette_allowed_check_many`, the caller marks individual decisions with ``.used()``. A recorded use does not guarantee that the operation succeeded.
+* **Checked only** (``?result=checked``) means the permission was granted but no use was recorded. For example, rendering a table can check whether to show a delete button without deleting a row.
+* **Denied** (``?result=denied``) means the permission check failed.
+
+Choose **Collapse duplicates** (``?collapse=1``) to show repeated checks with the same actor, action, resource and result once per request. The row shows the latest check and a repetition count. The result totals still count each check.
+
+Datasette keeps the first 200 checks per request and shows how many more were omitted. **Outside requests** lists the last 200 checks made outside a request. **Flat list** (``?group=flat``) shows the last 200 individual checks across the whole process, including checks made by the debug page itself. These limits apply only to the debugger.
+
+To try this, open **Raw simulator**, select ``view-instance`` and run the check. Follow **Refresh activity to see this check** and expand ``POST /-/permissions``. If the check passed, the simulated decision appears under **Checked only**.
+
 .. _AllowedResourcesView:
 
 Allowed resources view
@@ -1359,6 +1403,12 @@ view-table
 
 Actor is allowed to view a table (or view) page, e.g. https://latest.datasette.io/fixtures/complex_foreign_keys
 
+Derived implementation tables require access to their immediate source: FTS and RTree shadow tables require access to their virtual table, external-content FTS tables require access to their content table, and FTS vocabulary tables (``fts5vocab`` and ``fts4aux``) require access to their FTS table. The derived table's own permission rules also apply.
+
+Access is always denied if the source table is itself derived, or if a vocabulary table's source cannot be identified.
+
+The same rules apply to individual permission checks and table listings, including whether they are private. If a database error prevents dependency discovery, the check or listing fails with an error instead of ignoring the dependencies. Failed discovery results are not cached, so later checks can retry.
+
 ``resource`` - ``datasette.resources.TableResource(database, table)``
     ``database`` is the name of the database (string)
 
@@ -1382,6 +1432,18 @@ store-query
 -----------
 
 Actor is allowed to create stored queries against a database.
+
+``resource`` - ``datasette.resources.DatabaseResource(database)``
+    ``database`` is the name of the database (string)
+
+.. _actions_trust_query:
+
+trust-query
+-----------
+
+Actor is allowed to create :ref:`trusted stored queries <trusted_stored_queries>` against a database, to mark existing stored queries as trusted and to edit trusted stored queries that were created by users. Also requires ``store-query``.
+
+Anyone who can view a trusted stored query can run it, whatever their other permissions. This permission should only be granted to actors who are trusted to decide what other users of the database can read and write. No actor has it by default, other than the :ref:`root actor <authentication_root>`.
 
 ``resource`` - ``datasette.resources.DatabaseResource(database)``
     ``database`` is the name of the database (string)
@@ -1490,6 +1552,18 @@ Actor is allowed to set assigned :ref:`column types <table_configuration_column_
 
     ``table`` is the name of the table (string)
 
+.. _actions_set_label_column:
+
+set-label-column
+----------------
+
+Actor is allowed to set the :ref:`label column <table_configuration_label_column>` of a table, using the :ref:`set label column API <TableSetLabelColumnView>` or the "Set label column" table action.
+
+``resource`` - ``datasette.resources.TableResource(database, table)``
+    ``database`` is the name of the database (string)
+
+    ``table`` is the name of the table (string)
+
 .. _actions_drop_table:
 
 drop-table
@@ -1521,6 +1595,8 @@ execute-sql
 
 Actor is allowed to run arbitrary read-only SQL queries against a specific database using the :ref:`custom SQL query page <pages_custom_sql_queries>`, e.g. https://latest.datasette.io/fixtures/-/query?sql=select+100
 
+This action also controls raw SQL supplied using ``?_where=``. It does not control structured table-browsing features such as :ref:`facets`, which use SQL generated by Datasette and are controlled by :ref:`setting_default_allow_facet`.
+
 ``resource`` - ``datasette.resources.DatabaseResource(database)``
     ``database`` is the name of the database (string)
 
@@ -1541,7 +1617,7 @@ Actor is allowed to run arbitrary writable SQL queries against a specific databa
 permissions-debug
 -----------------
 
-Actor is allowed to view the ``/-/permissions`` debug tools.
+Actor is allowed to view the ``/-/permissions`` debug tools, and the :ref:`/-/config <JsonDataView_config>`, :ref:`/-/threads <JsonDataView_threads>`, ``/-/tasks`` and ``/-/actions`` introspection endpoints.
 
 .. _actions_debug_menu:
 

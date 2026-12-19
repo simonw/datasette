@@ -1,16 +1,26 @@
+import datetime
 import json
 import logging
 import secrets
 import urllib
+from collections.abc import Callable
+from dataclasses import dataclass, field
 
+from datasette.api_explorer import (
+    Target,
+    allowed_actions,
+    endpoints_for,
+    grouped,
+    table_target,
+)
 from datasette.events import CreateTokenEvent, LoginEvent, LogoutEvent
 from datasette.jump import JumpSQL, namespace_sql_params
 from datasette.plugins import pm
-from datasette.resources import DatabaseResource, TableResource
+from datasette.resources import DatabaseResource, QueryResource, TableResource
+from datasette.tokens import TokenHandler, create_token_forbidden_reason
 from datasette.utils import (
     UNSTABLE_API_MESSAGE,
     actor_matches_allow,
-    add_cors_headers,
     await_me_maybe,
     error_body,
     parse_size_limit,
@@ -19,6 +29,7 @@ from datasette.utils import (
 )
 from datasette.utils.asgi import Forbidden, Response
 
+from . import Context, alternate_url_json_field, select_templates_field
 from .base import BaseView, View
 
 logger = logging.getLogger(__name__)
@@ -30,6 +41,31 @@ def _resource_path(parent, child):
     if child is None:
         return f"/{parent}"
     return f"/{parent}/{child}"
+
+
+@dataclass
+class JsonDataContext(Context):
+    "The pages that display JSON describing the instance, such as ``/-/versions``, ``/-/plugins``, ``/-/settings``, ``/-/config``, ``/-/databases``, ``/-/threads`` and ``/-/actor``. ``/-/actions`` uses the same variables with the ``debug_actions.html`` template."
+
+    documented_template = "show_json.html"
+    documented_title = "JSON data pages"
+
+    filename: str = field(
+        metadata={
+            "help": "Name of the JSON file for this page, such as ``versions.json``, used as the page title"
+        }
+    )
+    data: dict | list = field(
+        metadata={"help": "The data for this page, as returned by its JSON API"}
+    )
+    data_json: str = field(metadata={"help": "That data as a string of indented JSON"})
+    has_debug_permission: bool = field(
+        metadata={
+            "help": "True if this page requires the ``permissions-debug`` permission, in which case links to the other permission debugging tools are shown"
+        }
+    )
+    select_templates: list[str] = select_templates_field()
+    alternate_url_json: str = alternate_url_json_field()
 
 
 class JsonDataView(BaseView):
@@ -65,24 +101,20 @@ class JsonDataView(BaseView):
         as_format = request.url_vars.get("format")
         if as_format:
             headers = {}
-            if self.ds.cors:
-                add_cors_headers(headers)
+            self.ds.add_cors_headers(request, headers)
             if isinstance(data, dict):
                 data = {"ok": True, **data}
             return Response.json(data, headers=headers)
         else:
-            context = {
-                "filename": self.filename,
-                "data": data,
-                "data_json": json.dumps(data, indent=2, default=repr),
-            }
-            # Add has_debug_permission if this view requires permissions-debug
-            if self.permission == "permissions-debug":
-                context["has_debug_permission"] = True
             return await self.render(
                 [self.template],
                 request=request,
-                context=context,
+                context=JsonDataContext(
+                    filename=self.filename,
+                    data=data,
+                    data_json=json.dumps(data, indent=2, default=repr),
+                    has_debug_permission=self.permission == "permissions-debug",
+                ),
             )
 
 
@@ -91,11 +123,65 @@ class PatternPortfolioView(View):
         await datasette.ensure_permission(action="view-instance", actor=request.actor)
         return Response.html(
             await datasette.render_template(
-                "patterns.html",
+                (
+                    "patterns_menus.html"
+                    if request.url_vars.get("pattern") == "menus"
+                    else "patterns.html"
+                ),
                 request=request,
                 view_name="patterns",
             )
         )
+
+
+@dataclass
+class AutocompleteDebugContext(Context):
+    "A tool for trying out the autocomplete for the rows of a table, at ``/-/debug/autocomplete``."
+
+    documented_template = "debug_autocomplete.html"
+    stable = False
+
+    database_name: str | None = field(
+        metadata={"help": "Name of the database from ``?database=``, or None"}
+    )
+    table_name: str | None = field(
+        metadata={"help": "Name of the table from ``?table=``, or None"}
+    )
+    error: str | None = field(
+        default=None,
+        metadata={
+            "help": "Error message if the database or table could not be found, otherwise None"
+        },
+    )
+    autocomplete_url: str | None = field(
+        default=None,
+        metadata={
+            "help": "URL of the autocomplete API for the table, or None if no table has been selected"
+        },
+    )
+    label_column: str | None = field(
+        default=None,
+        metadata={
+            "help": "The label column for the table, which autocomplete searches against, or None"
+        },
+    )
+    suggestions: list[dict] = field(
+        default_factory=list,
+        metadata={
+            "help": "Up to five tables with a label column to try, shown if no table has been selected. Each has ``database``, ``table``, ``label_column`` and ``url`` keys"
+        },
+    )
+    scanned: int = field(
+        default=0,
+        metadata={"help": "Number of tables examined while looking for suggestions"},
+    )
+    reached_scan_limit: bool = field(
+        default=False,
+        metadata={
+            "help": "True if the search for suggestions stopped because it reached its limit of 100 tables"
+        },
+    )
+    select_templates: list[str] = select_templates_field()
 
 
 class AutocompleteDebugView(BaseView):
@@ -128,7 +214,8 @@ class AutocompleteDebugView(BaseView):
                     if scanned >= 100:
                         break
                     continue
-                label_column = await db.label_column_for_table(table_name)
+                label = await db.table_label(table_name)
+                label_column = label.spec if label else None
                 if label_column:
                     suggestions.append(
                         {
@@ -179,10 +266,11 @@ class AutocompleteDebugView(BaseView):
                         ),
                         actor=request.actor,
                     )
+                    label = await db.table_label(table_name)
                     context.update(
                         {
                             "autocomplete_url": f"{self.ds.urls.table(database_name, table_name)}/-/autocomplete",
-                            "label_column": await db.label_column_for_table(table_name),
+                            "label_column": label.spec if label else None,
                         }
                     )
         else:
@@ -197,7 +285,9 @@ class AutocompleteDebugView(BaseView):
                 }
             )
 
-        return await self.render(["debug_autocomplete.html"], request, context)
+        return await self.render(
+            ["debug_autocomplete.html"], request, AutocompleteDebugContext(**context)
+        )
 
 
 class AuthTokenView(BaseView):
@@ -222,6 +312,15 @@ class AuthTokenView(BaseView):
             raise Forbidden("Invalid token")
 
 
+@dataclass
+class LogoutContext(Context):
+    "The page asking the actor to confirm that they want to log out, at ``/-/logout``. It has no variables of its own - the actor is the ``actor`` variable available on every page."
+
+    documented_template = "logout.html"
+
+    select_templates: list[str] = select_templates_field()
+
+
 class LogoutView(BaseView):
     name = "logout"
     has_json_alternate = False
@@ -229,11 +328,7 @@ class LogoutView(BaseView):
     async def get(self, request):
         if not request.actor:
             return Response.redirect(self.ds.urls.instance())
-        return await self.render(
-            ["logout.html"],
-            request,
-            {"actor": request.actor},
-        )
+        return await self.render(["logout.html"], request, LogoutContext())
 
     async def post(self, request):
         response = Response.redirect(self.ds.urls.instance())
@@ -241,6 +336,106 @@ class LogoutView(BaseView):
         self.ds.add_message(request, "You are now logged out", self.ds.WARNING)
         await self.ds.track_event(LogoutEvent(actor=request.actor))
         return response
+
+
+def _permission_rows(checks, collapse):
+    """Count identical checks within one request, keeping the most recent time."""
+    if not collapse:
+        return [(check, 1) for check in checks]
+    rows = {}
+    for check in checks:
+        key = (
+            json.dumps(check.actor, sort_keys=True, default=repr),
+            check.action,
+            check.parent,
+            check.child,
+            check.result,
+            check.used,
+        )
+        first, count = rows.get(key, (check, 0))
+        rows[key] = (first, count + 1)
+    return list(rows.values())
+
+
+def _token_url_for_request(datasette, request):
+    """Resolve token links once per actor, only for this viewer and page."""
+    handlers = [
+        handler
+        for handler in datasette._token_handlers()
+        if type(handler).token_url is not TokenHandler.token_url
+    ]
+    cache = {}
+
+    async def token_url(actor):
+        if not handlers or not actor or not actor.get("token"):
+            return None
+        # Handlers may use any actor field. Token IDs alone are not unique
+        # across handlers, and some token actors have no ID for the token.
+        key = json.dumps(actor, sort_keys=True, default=repr)
+        if key not in cache:
+            for handler in handlers:
+                url = await handler.token_url(datasette, request, actor)
+                if url is not None:
+                    break
+            cache[key] = url
+        return cache[key]
+
+    return token_url
+
+
+@dataclass
+class PermissionsDebugContext(Context):
+    "The permissions playground at ``/-/permissions``, which lists recent permission checks and has a form for testing a permission check against any actor."
+
+    documented_template = "debug_permissions_playground.html"
+    stable = False
+
+    permission_checks: list = field(
+        metadata={
+            "help": "Recent permission checks matching the filters, before collapsing duplicates. Each has ``when``, ``actor``, ``action``, ``parent``, ``child``, ``result`` and ``used`` attributes. ``result`` records whether the check passed and ``used`` records whether the caller used that permission"
+        }
+    )
+    request_groups: list[dict] | None = field(
+        metadata={
+            "help": "Requests with matching checks, newest first, or ``None`` for the flat list. Each group has request metadata, including ``actor_id`` and the ``token_actor`` dictionary if a token was used, result counts and ``rows`` of (check, count) pairs. Checks outside requests have no request metadata."
+        }
+    )
+    token_url: Callable = field(
+        metadata={
+            "help": "Call ``token_url(actor)`` with an actor dictionary to get the URL of a token the current viewer can inspect, or ``None`` if no link is available"
+        }
+    )
+    collapse_duplicates: bool = field(
+        metadata={
+            "help": "Whether identical checks within each request are shown once with a count"
+        }
+    )
+    filter: str = field(
+        metadata={
+            "help": "Which checks are listed, from ``?filter=``: ``all``, ``exclude-yours`` or ``only-yours``"
+        }
+    )
+    result_filter: str = field(
+        metadata={
+            "help": "The selected ``?result=`` filter, one of ``all``, ``used``, ``checked`` or ``denied``"
+        }
+    )
+    result_counts: dict[str, int] = field(
+        metadata={
+            "help": "Number of checks in each result filter for the selected actors"
+        }
+    )
+    permissions: list[dict] = field(
+        metadata={
+            "help": "Every registered action, each with ``name``, ``abbr``, ``description``, ``takes_parent`` and ``takes_child`` keys"
+        }
+    )
+    has_debug_permission: bool = field(
+        metadata={
+            "help": "True if the actor has the ``permissions-debug`` permission, in which case links to the other permission debugging tools are shown"
+        }
+    )
+    select_templates: list[str] = select_templates_field()
 
 
 class PermissionsDebugView(BaseView):
@@ -251,28 +446,74 @@ class PermissionsDebugView(BaseView):
         await self.ds.ensure_permission(action="view-instance", actor=request.actor)
         await self.ds.ensure_permission(action="permissions-debug", actor=request.actor)
         filter_ = request.args.get("filter") or "all"
-        permission_checks = list(reversed(self.ds._permission_checks))
-        if filter_ == "exclude-yours":
-            permission_checks = [
-                check
-                for check in permission_checks
-                if (check.actor or {}).get("id") != request.actor["id"]
-            ]
-        elif filter_ == "only-yours":
-            permission_checks = [
-                check
-                for check in permission_checks
-                if (check.actor or {}).get("id") == request.actor["id"]
-            ]
+        if filter_ not in ("exclude-yours", "only-yours"):
+            filter_ = "all"
+        actor_id = (request.actor or {}).get("id")
+        counts = dict.fromkeys(("all", "used", "checked", "denied"), 0)
+        result_filter = request.args.get("result")
+        if result_filter not in counts:
+            result_filter = "all"
+        grouped = request.args.get("group") != "flat"
+        collapse = grouped and request.args.get("collapse") == "1"
+        if grouped:
+            histories = [(r, r.checks) for r in reversed(self.ds._permission_requests)]
+            histories.append((None, self.ds._permission_checks_outside_requests))
+        else:
+            histories = [(None, self.ds._permission_checks)]
+
+        groups = []
+        checks = []
+        for activity, history in histories:
+            matched = []
+            totals = {"used": 0, "checked": 0, "denied": 0}
+            for check in reversed(history):
+                # One request can check several actors, e.g. a simulation.
+                yours = (check.actor or {}).get("id") == actor_id
+                if (filter_ == "exclude-yours" and yours) or (
+                    filter_ == "only-yours" and not yours
+                ):
+                    continue
+                result = (
+                    "used" if check.used else "checked" if check.result else "denied"
+                )
+                counts["all"] += 1
+                counts[result] += 1
+                if result_filter in ("all", result):
+                    matched.append(check)
+                    totals[result] += 1
+            checks.extend(matched)
+            if grouped and matched:
+                groups.append(
+                    {
+                        "method": activity.method if activity else None,
+                        "path": activity.path if activity else None,
+                        "actor_id": activity.actor_id if activity else None,
+                        "token_actor": activity.token_actor if activity else None,
+                        "status_code": activity.status_code if activity else None,
+                        "when": history[0].when,
+                        "complete": activity.complete if activity else None,
+                        "truncated": activity.truncated if activity else 0,
+                        "counts": totals,
+                        "rows": _permission_rows(
+                            matched, collapse and activity is not None
+                        ),
+                    }
+                )
         return await self.render(
             ["debug_permissions_playground.html"],
             request,
-            # list() avoids error if check is performed during template render:
-            {
-                "permission_checks": permission_checks,
-                "filter": filter_,
-                "has_debug_permission": True,
-                "permissions": [
+            PermissionsDebugContext(
+                # A list, so checks performed while the template renders
+                # do not change it
+                permission_checks=checks,
+                request_groups=groups if grouped else None,
+                token_url=_token_url_for_request(self.ds, request),
+                collapse_duplicates=collapse,
+                filter=filter_,
+                result_filter=result_filter,
+                result_counts=counts,
+                has_debug_permission=True,
+                permissions=[
                     {
                         "name": p.name,
                         "abbr": p.abbr,
@@ -282,7 +523,7 @@ class PermissionsDebugView(BaseView):
                     }
                     for p in self.ds.actions.values()
                 ],
-            },
+            ),
         )
 
     async def post(self, request):
@@ -306,11 +547,32 @@ class PermissionsDebugView(BaseView):
         return Response.json(response, status=status)
 
 
+@dataclass
+class AllowedResourcesContext(Context):
+    "A tool for listing the resources the current actor can access for a given action, at ``/-/allowed``."
+
+    documented_template = "debug_allowed.html"
+    stable = False
+
+    supported_actions: list[str] = field(
+        metadata={
+            "help": "Names of every registered action, with the most commonly used ones first"
+        }
+    )
+    has_debug_permission: bool = field(
+        metadata={
+            "help": "True if the actor has the ``permissions-debug`` permission, in which case links to the other permission debugging tools are shown"
+        }
+    )
+    select_templates: list[str] = select_templates_field()
+
+
 class AllowedResourcesView(BaseView):
     name = "allowed"
     has_json_alternate = False
 
     async def get(self, request):
+        await self.ds.ensure_permission(action="view-instance", actor=request.actor)
         await self.ds.refresh_schemas()
 
         # Check if user has permissions-debug (to show sensitive fields)
@@ -344,16 +606,15 @@ class AllowedResourcesView(BaseView):
             return await self.render(
                 ["debug_allowed.html"],
                 request,
-                {
-                    "supported_actions": sorted_actions,
-                    "has_debug_permission": has_debug_permission,
-                },
+                AllowedResourcesContext(
+                    supported_actions=sorted_actions,
+                    has_debug_permission=has_debug_permission,
+                ),
             )
 
         payload, status = await self._allowed_payload(request, has_debug_permission)
         headers = {}
-        if self.ds.cors:
-            add_cors_headers(headers)
+        self.ds.add_cors_headers(request, headers)
         return Response.json(payload, status=status, headers=headers)
 
     async def _allowed_payload(self, request, has_debug_permission):
@@ -479,6 +740,24 @@ class AllowedResourcesView(BaseView):
         return response, 200
 
 
+@dataclass
+class PermissionRulesContext(Context):
+    "A tool for viewing the permission rules that apply to the current actor for a given action, at ``/-/rules``."
+
+    documented_template = "debug_rules.html"
+    stable = False
+
+    sorted_actions: list[str] = field(
+        metadata={"help": "Names of every registered action, in alphabetical order"}
+    )
+    has_debug_permission: bool = field(
+        metadata={
+            "help": "True if the actor has the ``permissions-debug`` permission, in which case links to the other permission debugging tools are shown"
+        }
+    )
+    select_templates: list[str] = select_templates_field()
+
+
 class PermissionRulesView(BaseView):
     name = "permission_rules"
     has_json_alternate = False
@@ -495,10 +774,10 @@ class PermissionRulesView(BaseView):
             return await self.render(
                 ["debug_rules.html"],
                 request,
-                {
-                    "sorted_actions": sorted(self.ds.actions.keys()),
-                    "has_debug_permission": True,
-                },
+                PermissionRulesContext(
+                    sorted_actions=sorted(self.ds.actions.keys()),
+                    has_debug_permission=True,
+                ),
             )
 
         # JSON API - action parameter is required
@@ -597,8 +876,7 @@ class PermissionRulesView(BaseView):
             response["previous_url"] = build_page_url(page - 1)
 
         headers = {}
-        if self.ds.cors:
-            add_cors_headers(headers)
+        self.ds.add_cors_headers(request, headers)
         return Response.json(response, headers=headers)
 
 
@@ -630,7 +908,8 @@ async def _check_permission_for_actor(ds, action, parent, child, actor):
         # This shouldn't happen given validation in Action.__post_init__
         return error_body(f"Invalid action configuration: {action}", 500), 500
 
-    allowed = await ds.allowed(action=action, resource=resource_obj, actor=actor)
+    # Simulating a check does not exercise the permission being tested.
+    allowed = await ds.allowed_check(action=action, resource=resource_obj, actor=actor)
 
     from datasette.utils.actions_sql import explain_permission_for_resource
 
@@ -662,6 +941,31 @@ async def _check_permission_for_actor(ds, action, parent, child, actor):
     return response, 200
 
 
+@dataclass
+class PermissionCheckContext(Context):
+    "A tool for testing whether an actor can perform an action against a resource, with an explanation of the result, at ``/-/check``."
+
+    documented_template = "debug_check.html"
+    stable = False
+
+    actions: list[dict] = field(
+        metadata={
+            "help": "Every registered action in alphabetical order, each with ``name``, ``description``, ``takes_parent``, ``takes_child`` and ``also_requires`` keys"
+        }
+    )
+    actor_json: str = field(
+        metadata={
+            "help": "JSON for the actor to test, from ``?actor=`` or otherwise the current actor"
+        }
+    )
+    has_debug_permission: bool = field(
+        metadata={
+            "help": "True if the actor has the ``permissions-debug`` permission, in which case links to the other permission debugging tools are shown"
+        }
+    )
+    select_templates: list[str] = select_templates_field()
+
+
 class PermissionCheckView(BaseView):
     name = "permission_check"
     has_json_alternate = False
@@ -686,12 +990,12 @@ class PermissionCheckView(BaseView):
             return await self.render(
                 ["debug_check.html"],
                 request,
-                {
-                    "actions": actions,
-                    "actor_json": request.args.get("actor")
+                PermissionCheckContext(
+                    actions=actions,
+                    actor_json=request.args.get("actor")
                     or json.dumps(request.actor, indent=2),
-                    "has_debug_permission": True,
-                },
+                    has_debug_permission=True,
+                ),
             )
 
         # JSON API - action parameter is required
@@ -715,6 +1019,37 @@ class PermissionCheckView(BaseView):
             self.ds, action, parent, child, actor
         )
         return Response.json(response, status=status)
+
+
+@dataclass
+class AllowDebugContext(Context):
+    "A tool for testing an actor against an ``allow`` block, at ``/-/allow-debug``."
+
+    documented_template = "allow_debug.html"
+    stable = False
+
+    actor_input: str = field(
+        metadata={"help": "JSON for the actor to test, from ``?actor=``"}
+    )
+    allow_input: str = field(
+        metadata={"help": "JSON for the allow block to test, from ``?allow=``"}
+    )
+    result: str | None = field(
+        metadata={
+            "help": '``"True"`` if the actor matches the allow block, ``"False"`` if it does not, or None if either input was not valid JSON'
+        }
+    )
+    error: str = field(
+        metadata={
+            "help": "Error messages for input that was not valid JSON, or an empty string"
+        }
+    )
+    has_debug_permission: bool = field(
+        metadata={
+            "help": "True if the actor has the ``permissions-debug`` permission, in which case links to the other permission debugging tools are shown"
+        }
+    )
+    select_templates: list[str] = select_templates_field()
 
 
 class AllowDebugView(BaseView):
@@ -743,16 +1078,26 @@ class AllowDebugView(BaseView):
         return await self.render(
             ["allow_debug.html"],
             request,
-            {
-                "result": result,
-                "error": "\n\n".join(errors) if errors else "",
-                "actor_input": actor_input,
-                "allow_input": allow_input,
-                "has_debug_permission": await self.ds.allowed(
+            AllowDebugContext(
+                result=result,
+                error="\n\n".join(errors) if errors else "",
+                actor_input=actor_input,
+                allow_input=allow_input,
+                has_debug_permission=await self.ds.allowed(
                     action="permissions-debug", actor=request.actor
                 ),
-            },
+            ),
         )
+
+
+@dataclass
+class MessagesDebugContext(Context):
+    "A tool for setting a message to be shown on the next page, at ``/-/messages``. It has no variables of its own."
+
+    documented_template = "messages_debug.html"
+    stable = False
+
+    select_templates: list[str] = select_templates_field()
 
 
 class MessagesDebugView(BaseView):
@@ -761,7 +1106,9 @@ class MessagesDebugView(BaseView):
 
     async def get(self, request):
         await self.ds.ensure_permission(action="view-instance", actor=request.actor)
-        return await self.render(["messages_debug.html"], request)
+        return await self.render(
+            ["messages_debug.html"], request, MessagesDebugContext()
+        )
 
     async def post(self, request):
         await self.ds.ensure_permission(action="view-instance", actor=request.actor)
@@ -779,61 +1126,140 @@ class MessagesDebugView(BaseView):
         return Response.redirect(self.ds.urls.instance())
 
 
+@dataclass
+class CreateTokenContext(Context):
+    "The form for creating an API token, at ``/-/create-token``."
+
+    documented_template = "create_token.html"
+
+    all_actions: list[str] = field(
+        metadata={
+            "help": "Names of every action, which the token can be restricted to across the whole instance"
+        }
+    )
+    database_actions: list[str] = field(
+        metadata={
+            "help": "Names of the actions that can be restricted to a specific database"
+        }
+    )
+    child_actions: list[str] = field(
+        metadata={
+            "help": "Names of the actions that can be restricted to a specific table or other resource in a database"
+        }
+    )
+    database_with_tables: list[dict] = field(
+        metadata={
+            "help": "The databases the actor can see. Each has ``name``, ``encoded`` (the name encoded for use in a form field), ``tables`` and ``queries``, lists of dictionaries with ``name`` and ``encoded`` keys for the tables and stored queries the actor can see"
+        }
+    )
+    actions: list[dict] = field(
+        default_factory=list,
+        metadata={
+            "help": "Every action, as dictionaries with ``name``, ``description``, ``scope`` (the most specific thing the action can be restricted to: ``instance``, ``database``, ``table``, ``query``, or ``child`` for some other kind of resource inside a database) and ``also_requires`` (the name of another action this one needs, or None) keys"
+        },
+    )
+    form: dict = field(
+        default_factory=dict,
+        metadata={
+            "help": "The submitted form values, used to fill the form in again after an error"
+        },
+    )
+    errors: list[str] = field(
+        default_factory=list,
+        metadata={"help": "Error messages from validating the submitted form"},
+    )
+    token: str | None = field(
+        default=None,
+        metadata={
+            "help": "The token that was created, or None if the form has not been successfully submitted"
+        },
+    )
+    token_bits: dict | None = field(
+        default=None,
+        metadata={
+            "help": "The decoded contents of the token that was created, or None"
+        },
+    )
+    token_expires: str | None = field(
+        default=None,
+        metadata={
+            "help": "When the token that was created expires, as an ISO 8601 UTC timestamp, or None if it never expires"
+        },
+    )
+    token_access: list[dict] | None = field(
+        default=None,
+        metadata={
+            "help": "What the token that was created is restricted to, or None if it has every permission of the actor that created it. Each item has ``actions``, a list of action descriptions, and a ``label`` naming the database or ``database / table`` they apply to, or None if they apply everywhere"
+        },
+    )
+    example_url: str | None = field(
+        default=None,
+        metadata={
+            "help": "Absolute URL of the ``/-/actor.json`` page, for an example of using the token"
+        },
+    )
+    select_templates: list[str] = select_templates_field()
+
+
+def _action_scope(action):
+    resource_class = action.resource_class
+    if resource_class is None:
+        return "instance"
+    if resource_class is DatabaseResource:
+        return "database"
+    if resource_class is TableResource:
+        return "table"
+    if resource_class is QueryResource:
+        return "query"
+    # A plugin's own resource type: offer it where the matching core one is
+    return (
+        "database" if getattr(resource_class, "parent_class", None) is None else "child"
+    )
+
+
 class CreateTokenView(BaseView):
     name = "create_token"
     has_json_alternate = False
 
     def check_permission(self, request):
-        if not self.ds.setting("allow_signed_tokens"):
-            raise Forbidden("Signed tokens are not enabled for this Datasette instance")
-        if not request.actor:
-            raise Forbidden("You must be logged in to create a token")
-        if not request.actor.get("id"):
-            raise Forbidden(
-                "You must be logged in as an actor with an ID to create a token"
-            )
-        if request.actor.get("token"):
-            raise Forbidden(
-                "Token authentication cannot be used to create additional tokens"
-            )
+        reason = create_token_forbidden_reason(self.ds, request.actor)
+        if reason:
+            raise Forbidden(reason)
 
     async def shared(self, request):
         self.check_permission(request)
-        # Build list of databases and tables the user has permission to view
+        # Databases, tables and stored queries the actor has permission to view
         db_page = await self.ds.allowed_resources("view-database", request.actor)
         allowed_databases = [r async for r in db_page.all()]
 
         table_page = await self.ds.allowed_resources("view-table", request.actor)
         allowed_tables = [r async for r in table_page.all()]
 
-        # Build database -> tables mapping
+        query_page = await self.ds.allowed_resources("view-query", request.actor)
+        allowed_queries = [r async for r in query_page.all()]
+
+        def named(resources, database_name):
+            return [
+                {"name": r.child, "encoded": tilde_encode(r.child)}
+                for r in resources
+                if r.parent == database_name
+            ]
+
         database_with_tables = []
         for db_resource in allowed_databases:
             database_name = db_resource.parent
             if database_name == "_memory":
                 continue
-
-            # Find tables for this database
-            tables = []
-            for table_resource in allowed_tables:
-                if table_resource.parent == database_name:
-                    tables.append(
-                        {
-                            "name": table_resource.child,
-                            "encoded": tilde_encode(table_resource.child),
-                        }
-                    )
-
             database_with_tables.append(
                 {
                     "name": database_name,
                     "encoded": tilde_encode(database_name),
-                    "tables": tables,
+                    "tables": named(allowed_tables, database_name),
+                    "queries": named(allowed_queries, database_name),
                 }
             )
         return {
-            "actor": request.actor,
-            "all_actions": self.ds.actions.keys(),
+            "all_actions": list(self.ds.actions.keys()),
             "database_actions": [
                 key for key, value in self.ds.actions.items() if value.takes_parent
             ],
@@ -841,21 +1267,56 @@ class CreateTokenView(BaseView):
                 key for key, value in self.ds.actions.items() if value.takes_child
             ],
             "database_with_tables": database_with_tables,
+            "actions": [
+                {
+                    "name": action.name,
+                    "description": action.description,
+                    "scope": _action_scope(action),
+                    "also_requires": action.also_requires,
+                }
+                for action in self.ds.actions.values()
+            ],
         }
 
     async def get(self, request):
         self.check_permission(request)
         return await self.render(
-            ["create_token.html"], request, await self.shared(request)
+            ["create_token.html"],
+            request,
+            CreateTokenContext(**await self.shared(request)),
         )
+
+    def _describe_access(self, restrictions):
+        def describe(names):
+            descriptions = []
+            for name in names:
+                action = self.ds.actions.get(name)
+                descriptions.append(
+                    action.description if action and action.description else name
+                )
+            return descriptions
+
+        access = []
+        if restrictions.all:
+            access.append({"label": None, "actions": describe(restrictions.all)})
+        for database, names in restrictions.database.items():
+            access.append({"label": database, "actions": describe(names)})
+        for database, resources in restrictions.resource.items():
+            for resource, names in resources.items():
+                access.append(
+                    {"label": f"{database} / {resource}", "actions": describe(names)}
+                )
+        return access
 
     async def post(self, request):
         self.check_permission(request)
         form = await request.form()
         errors = []
         expires_after = None
-        if form.get("expire_type"):
-            duration_string = form.get("expire_duration")
+        # "expires" is "never" or "after". Forms without it set expire_type
+        # only when the token should expire.
+        if form.get("expires") != "never" and form.get("expire_type"):
+            duration_string = (form.get("expire_duration") or "").strip()
             if (
                 not duration_string
                 or not duration_string.isdigit()
@@ -873,22 +1334,44 @@ class CreateTokenView(BaseView):
                 else:
                     errors.append("Invalid expire duration unit")
 
-        # Are there any restrictions?
+        # Are there any restrictions? "access" is "all" or "only". Forms
+        # without it restrict the token if any actions are checked.
         from datasette.tokens import TokenRestrictions
 
         restrictions = TokenRestrictions()
 
-        for key in form:
-            if key.startswith("all:") and key.count(":") == 1:
-                restrictions.allow_all(key.split(":")[1])
-            elif key.startswith("database:") and key.count(":") == 2:
-                bits = key.split(":")
-                restrictions.allow_database(tilde_decode(bits[1]), bits[2])
-            elif key.startswith("resource:") and key.count(":") == 3:
-                bits = key.split(":")
-                restrictions.allow_resource(
-                    tilde_decode(bits[1]), tilde_decode(bits[2]), bits[3]
-                )
+        if form.get("access") != "all":
+            for key in form:
+                if key.startswith("all:") and key.count(":") == 1:
+                    restrictions.allow_all(key.split(":")[1])
+                elif key.startswith("database:") and key.count(":") == 2:
+                    bits = key.split(":")
+                    restrictions.allow_database(tilde_decode(bits[1]), bits[2])
+                elif key.startswith("resource:") and key.count(":") == 3:
+                    bits = key.split(":")
+                    restrictions.allow_resource(
+                        tilde_decode(bits[1]), tilde_decode(bits[2]), bits[3]
+                    )
+        has_restrictions = bool(
+            restrictions.all or restrictions.database or restrictions.resource
+        )
+        if form.get("access") == "only" and not has_restrictions:
+            # Without this the token would be able to do everything
+            errors.append(
+                "Choose at least one thing this token can do, or choose "
+                '"Everything you can do"'
+            )
+
+        if errors:
+            return await self.render(
+                ["create_token.html"],
+                request,
+                CreateTokenContext(
+                    **await self.shared(request),
+                    errors=errors,
+                    form={key: form.get(key) for key in form},
+                ),
+            )
 
         token = await self.ds.create_token(
             request.actor["id"],
@@ -906,145 +1389,154 @@ class CreateTokenView(BaseView):
                 restrict_resource=restrictions.resource,
             )
         )
-        context = await self.shared(request)
-        context.update({"errors": errors, "token": token, "token_bits": token_bits})
-        return await self.render(["create_token.html"], request, context)
+        token_expires = None
+        if token_bits.get("d"):
+            token_expires = (
+                datetime.datetime.fromtimestamp(
+                    token_bits["t"] + token_bits["d"], datetime.UTC
+                )
+                .replace(microsecond=0)
+                .isoformat()
+                .replace("+00:00", "Z")
+            )
+        return await self.render(
+            ["create_token.html"],
+            request,
+            CreateTokenContext(
+                **await self.shared(request),
+                errors=errors,
+                token=token,
+                token_bits=token_bits,
+                token_expires=token_expires,
+                token_access=(
+                    self._describe_access(restrictions) if has_restrictions else None
+                ),
+                example_url=self.ds.absolute_url(
+                    request, self.ds.urls.path("/-/actor.json")
+                ),
+            ),
+        )
+
+
+@dataclass
+class ApiExplorerContext(Context):
+    "The API explorer, a tool for trying out the JSON API, at ``/-/api``."
+
+    documented_template = "api_explorer.html"
+    documented_title = "API explorer page"
+
+    target: dict = field(
+        metadata={
+            "help": "What the page is showing the API endpoints of: the whole instance, or the database, table, view or stored query chosen with ``?database=``, ``?table=`` and ``?query=``. Has ``kind`` (``instance``, ``database``, ``table``, ``view`` or ``query``), ``database``, ``name``, ``label`` and ``url`` keys"
+        }
+    )
+    target_error: str | None = field(
+        metadata={
+            "help": "Why nothing is shown, such as ``Table not found``, if the database, table or query does not exist or the actor cannot see it. Otherwise None"
+        }
+    )
+    groups: list[dict] = field(
+        metadata={
+            "help": "The API endpoints for the target, as a list of groups with ``title`` and ``endpoints`` keys. Each endpoint has ``method``, ``path``, ``title``, ``description``, ``actions`` (the names of the actions it needs permission for), ``allowed`` (whether the actor has them), ``docs`` (a page and anchor in the Datasette documentation) and, for endpoints that take one, ``json`` holding an example request body. Every endpoint is included whether or not the actor is allowed to use it, apart from write APIs for immutable databases"
+        }
+    )
+    databases: list[str] = field(
+        metadata={"help": "Names of the databases the actor can see"}
+    )
+    allow_signed_tokens: bool = field(
+        metadata={"help": "Whether to offer the API token option under Send as"}
+    )
+    api_path: Callable = field(
+        metadata={
+            "help": "Function that takes one of those endpoints and returns the URL of the API explorer with the form filled in for it"
+        }
+    )
+    actions: list[dict] = field(
+        metadata={
+            "help": "Every registered action, each with ``name``, ``abbr`` and ``description`` keys. Used to describe the restrictions of an API token that is pasted into the page"
+        }
+    )
+    private: bool = field(
+        metadata={"help": "True if anonymous users cannot view this instance"}
+    )
+    select_templates: list[str] = select_templates_field()
 
 
 class ApiExplorerView(BaseView):
     name = "api_explorer"
     has_json_alternate = False
 
-    async def example_links(self, request):
-        databases = []
-        for name, db in self.ds.databases.items():
-            database_visible, _ = await self.ds.check_visibility(
-                request.actor,
-                action="view-database",
-                resource=DatabaseResource(database=name),
+    async def resolve_target(self, request):
+        """
+        Returns (target, error) for ?database=, ?table= and ?query=. Something
+        the actor cannot see is reported the same way as something that does
+        not exist.
+        """
+        name = request.args.get("database")
+        table = request.args.get("table")
+        query_name = request.args.get("query")
+        if not name:
+            return Target(self.ds, "instance"), None
+        db = self.ds.databases.get(name)
+        if db is None:
+            return None, "Database not found"
+        visible, _ = await self.ds.check_visibility(
+            request.actor,
+            action="view-database",
+            resource=DatabaseResource(database=name),
+        )
+        if not visible:
+            return None, "Database not found"
+        if query_name:
+            query = await self.ds.get_query(name, query_name)
+            if query is not None:
+                visible, _ = await self.ds.check_visibility(
+                    request.actor,
+                    action="view-query",
+                    resource=QueryResource(database=name, query=query_name),
+                )
+            if query is None or not visible:
+                return None, "Query not found"
+            return (
+                Target(self.ds, "query", database=name, name=query_name, query=query),
+                None,
             )
-            if not database_visible:
-                continue
-            tables = []
-            table_names = await db.table_names()
-            for table in table_names:
+        if table:
+            is_view = await db.view_exists(table)
+            visible = is_view or await db.table_exists(table)
+            if visible:
                 visible, _ = await self.ds.check_visibility(
                     request.actor,
                     action="view-table",
                     resource=TableResource(database=name, table=table),
                 )
-                if not visible:
-                    continue
-                table_links = []
-                tables.append({"name": table, "links": table_links})
-                table_links.append(
-                    {
-                        "label": f"Get rows for {table}",
-                        "method": "GET",
-                        "path": self.ds.urls.table(name, table, format="json"),
-                    }
-                )
-                # If not mutable don't show any write APIs
-                if not db.is_mutable:
-                    continue
-
-                if await self.ds.allowed(
-                    action="insert-row",
-                    resource=TableResource(database=name, table=table),
-                    actor=request.actor,
-                ):
-                    pks = await db.primary_keys(table)
-                    table_links.extend(
-                        [
-                            {
-                                "path": self.ds.urls.table(name, table) + "/-/insert",
-                                "method": "POST",
-                                "label": f"Insert rows into {table}",
-                                "json": {
-                                    "rows": [
-                                        {
-                                            column: None
-                                            for column in await db.table_columns(table)
-                                            if column not in pks
-                                        }
-                                    ]
-                                },
-                            },
-                            {
-                                "path": self.ds.urls.table(name, table) + "/-/upsert",
-                                "method": "POST",
-                                "label": f"Upsert rows into {table}",
-                                "json": {
-                                    "rows": [
-                                        {
-                                            column: "<{}{}>".format(
-                                                column,
-                                                (
-                                                    " (primary key)"
-                                                    if column in (pks or ["rowid"])
-                                                    else ""
-                                                ),
-                                            )
-                                            for column in (
-                                                (["rowid"] if not pks else [])
-                                                + await db.table_columns(table)
-                                            )
-                                        }
-                                    ]
-                                },
-                            },
-                        ]
-                    )
-                if await self.ds.allowed(
-                    action="drop-table",
-                    resource=TableResource(database=name, table=table),
-                    actor=request.actor,
-                ):
-                    table_links.append(
-                        {
-                            "path": self.ds.urls.table(name, table) + "/-/drop",
-                            "label": f"Drop table {table}",
-                            "json": {"confirm": False},
-                            "method": "POST",
-                        }
-                    )
-            database_links = []
-            if (
-                await self.ds.allowed(
-                    action="create-table",
-                    resource=DatabaseResource(database=name),
-                    actor=request.actor,
-                )
-                and db.is_mutable
-            ):
-                database_links.append(
-                    {
-                        "path": self.ds.urls.database(name) + "/-/create",
-                        "label": f"Create table in {name}",
-                        "json": {
-                            "table": "new_table",
-                            "columns": [
-                                {"name": "id", "type": "integer"},
-                                {"name": "name", "type": "text"},
-                            ],
-                            "pk": "id",
-                        },
-                        "method": "POST",
-                    }
-                )
-            if database_links or tables:
-                databases.append(
-                    {
-                        "name": name,
-                        "links": database_links,
-                        "tables": tables,
-                    }
-                )
-        # Sort so that mutable databases are first
-        databases.sort(key=lambda d: not self.ds.databases[d["name"]].is_mutable)
-        return databases
+            if not visible:
+                return None, "Table not found"
+            return await table_target(self.ds, name, table, is_view=is_view), None
+        return Target(self.ds, "database", database=name), None
 
     async def get(self, request):
+        is_json = request.url_vars.get("format") == "json"
+        action_names = request.args.getlist("action")
+        if is_json and action_names:
+            # Which of these actions the actor is allowed. The page asks this
+            # as whoever its requests are sent as, such as the owner of an API
+            # token, who may not be able to view the instance - so it is
+            # answered for any actor, about that actor alone
+            return Response.json(
+                {
+                    "ok": True,
+                    "allowed": await allowed_actions(
+                        self.ds,
+                        request.actor,
+                        action_names[:100],
+                        request.args.get("database"),
+                        request.args.get("table"),
+                        request.args.get("query"),
+                    ),
+                }
+            )
+
         visible, private = await self.ds.check_visibility(
             request.actor,
             action="view-instance",
@@ -1052,27 +1544,73 @@ class ApiExplorerView(BaseView):
         if not visible:
             raise Forbidden("You do not have permission to view this instance")
 
-        def api_path(link):
-            return "{}#{}".format(
-                self.ds.urls.path("/-/api"),
-                urllib.parse.urlencode(
-                    {
-                        key: json.dumps(value, indent=2) if key == "json" else value
-                        for key, value in link.items()
-                        if key in ("path", "method", "json")
-                    }
-                ),
+        target, error = await self.resolve_target(request)
+        groups = []
+        if target is not None:
+            groups = grouped(await endpoints_for(self.ds, target, request.actor))
+
+        if is_json:
+            if error:
+                return Response.json({"ok": False, "error": error}, status=404)
+            return Response.json(
+                {
+                    "ok": True,
+                    "target": target.as_dict(),
+                    "groups": [
+                        {
+                            "title": group["title"],
+                            "endpoints": [
+                                endpoint.as_dict() for endpoint in group["endpoints"]
+                            ],
+                        }
+                        for group in groups
+                    ],
+                }
             )
 
-        return await self.render(
+        explorer_path = self.ds.urls.path("/-/api")
+        if target is not None and target.params:
+            explorer_path += "?" + urllib.parse.urlencode(target.params)
+
+        def api_path(endpoint):
+            "URL of the API explorer with the form filled in for the endpoint"
+            fragment = {"path": endpoint.path, "method": endpoint.method}
+            if endpoint.json is not None:
+                fragment["json"] = json.dumps(endpoint.json, indent=2)
+            return f"{explorer_path}#{urllib.parse.urlencode(fragment)}"
+
+        databases_page = await self.ds.allowed_resources("view-database", request.actor)
+        allowed_databases = {resource.parent async for resource in databases_page.all()}
+        response = await self.render(
             ["api_explorer.html"],
             request,
-            {
-                "example_links": await self.example_links(request),
-                "api_path": api_path,
-                "private": private,
-            },
+            ApiExplorerContext(
+                target=(
+                    target.as_dict()
+                    if target is not None
+                    else Target(self.ds, "instance").as_dict()
+                ),
+                target_error=error,
+                groups=groups,
+                databases=[
+                    name for name in self.ds.databases if name in allowed_databases
+                ],
+                allow_signed_tokens=self.ds.setting("allow_signed_tokens"),
+                api_path=api_path,
+                actions=[
+                    {
+                        "name": action.name,
+                        "abbr": action.abbr,
+                        "description": action.description,
+                    }
+                    for action in self.ds.actions.values()
+                ],
+                private=private,
+            ),
         )
+        if error:
+            response.status = 404
+        return response
 
 
 class JumpView(BaseView):
@@ -1107,8 +1645,9 @@ class JumpView(BaseView):
         return fragments
 
     def _resolve_url(self, url):
+        """Returns (url, kwargs) - kwargs are the datasette.urls arguments, if any"""
         if not url or url.startswith("/"):
-            return url
+            return url, {}
 
         descriptor = json.loads(url)
         if not isinstance(descriptor, dict):
@@ -1128,14 +1667,16 @@ class JumpView(BaseView):
             raise TypeError(f"datasette.urls.{method_name} is not callable")
         kwargs = {key: value for key, value in descriptor.items() if key != "method"}
         try:
-            return method(**kwargs)
+            return method(**kwargs), kwargs
         except TypeError as ex:
             raise TypeError(
                 f"Invalid arguments for datasette.urls.{method_name}(): {ex}"
             ) from ex
 
     def _sort_key(self, row, q):
-        display_label = row["display_name"] or row["label"]
+        # The display name or label, without the database name it starts
+        # with if ?database= was used
+        display_label = row["rank_label"]
         display_label_lower = display_label.lower()
         q_lower = q.lower()
         if display_label_lower == q_lower:
@@ -1152,7 +1693,16 @@ class JumpView(BaseView):
         }.get(row["type"], 50)
         return (relevance, type_sort, len(display_label), row["label"])
 
-    async def _rows_for_database(self, database_name, indexed_fragments, q, pattern):
+    async def _rows_for_database(
+        self,
+        database_name,
+        indexed_fragments,
+        q,
+        pattern,
+        types=None,
+        exclude_types=None,
+        databases=None,
+    ):
         params = {"q": q, "pattern": pattern}
         union_parts = []
         for index, fragment in indexed_fragments:
@@ -1174,9 +1724,63 @@ class JumpView(BaseView):
                 )
             """)
             params.update(fragment_params)
+        types_clause = ""
+        if types:
+            types_clause = "\n        AND type IN (SELECT value FROM json_each(:types))"
+            params["types"] = json.dumps(types)
+        if exclude_types:
+            types_clause += "\n        AND type NOT IN (SELECT value FROM json_each(:exclude_types))"
+            params["exclude_types"] = json.dumps(exclude_types)
+        if databases:
+            # The database an item belongs to is the database argument of its
+            # datasette.urls descriptor - items with a plain URL have none
+            item_database = (
+                "CASE WHEN json_valid(url) THEN json_extract(url, '$.database') END"
+            )
+            types_clause += "\n        AND item_database IN (SELECT value FROM json_each(:databases))"
+            params["databases"] = json.dumps(databases)
+        else:
+            item_database = "NULL"
+        # With ?database= every item would match the database's name, so an
+        # item's text and label are searched and ranked without the database
+        # name they start with, such as "fixtures facetable" and
+        # "fixtures: facetable"
         sql = f"""
         WITH jump_items AS (
             {" UNION ALL ".join(union_parts)}
+        ),
+        items AS (
+            SELECT
+                type,
+                label,
+                description,
+                url,
+                search_text,
+                display_name,
+                {item_database} AS item_database
+            FROM jump_items
+        ),
+        named_items AS (
+            SELECT
+                *,
+                CASE
+                    WHEN item_database IS NOT NULL
+                     AND substr(search_text, 1, length(item_database) + 1)
+                         = item_database || ' '
+                    THEN substr(search_text, length(item_database) + 2)
+                    ELSE search_text
+                END AS match_text,
+                COALESCE(
+                    display_name,
+                    CASE
+                        WHEN item_database IS NOT NULL
+                         AND substr(label, 1, length(item_database) + 2)
+                             = item_database || ': '
+                        THEN substr(label, length(item_database) + 3)
+                        ELSE label
+                    END
+                ) AS rank_label
+            FROM items
         )
         SELECT
             type,
@@ -1184,14 +1788,17 @@ class JumpView(BaseView):
             description,
             url,
             search_text,
-            display_name
-        FROM jump_items
-        WHERE :q = ''
-           OR search_text LIKE :pattern COLLATE NOCASE
+            display_name,
+            rank_label
+        FROM named_items
+        WHERE (
+            :q = ''
+            OR match_text LIKE :pattern COLLATE NOCASE
+        ){types_clause}
         ORDER BY
             CASE
-                WHEN lower(COALESCE(display_name, label)) = lower(:q) THEN 0
-                WHEN lower(COALESCE(display_name, label)) LIKE lower(:q || '%') THEN 1
+                WHEN lower(rank_label) = lower(:q) THEN 0
+                WHEN lower(rank_label) LIKE lower(:q || '%') THEN 1
                 ELSE 2
             END,
             CASE type
@@ -1201,7 +1808,7 @@ class JumpView(BaseView):
                 WHEN 'query' THEN 30
                 ELSE 50
             END,
-            length(COALESCE(display_name, label)),
+            length(rank_label),
             label
         LIMIT 101
         """
@@ -1213,8 +1820,23 @@ class JumpView(BaseView):
         result = await db.execute(sql, params)
         return list(result.rows)
 
-    async def get(self, request):
-        q = request.args.get("q", "").strip()
+    async def matches(
+        self,
+        request,
+        q,
+        *,
+        types=None,
+        exclude_types=None,
+        databases=None,
+        limit=100,
+    ):
+        """
+        Jump items matching q that request.actor can see, best first.
+
+        Returns (matches, truncated). Also used by the homepage search to
+        include items that plugins add with jump_items_sql.
+        """
+        q = (q or "").strip()
         terms = q.split()
         pattern = "%" + "%".join(terms) + "%" if terms else "%"
         fragments = await self._fragments(request)
@@ -1229,7 +1851,13 @@ class JumpView(BaseView):
         truncated = False
         for database_name, indexed_fragments in fragments_by_database.items():
             database_rows = await self._rows_for_database(
-                database_name, indexed_fragments, q, pattern
+                database_name,
+                indexed_fragments,
+                q,
+                pattern,
+                types,
+                exclude_types,
+                databases,
             )
             if len(database_rows) > 100:
                 truncated = True
@@ -1237,23 +1865,55 @@ class JumpView(BaseView):
             rows.extend(database_rows)
         rows.sort(key=lambda row: self._sort_key(row, q))
 
-        if len(rows) > 100:
+        if len(rows) > limit:
             truncated = True
-            rows = rows[:100]
+            rows = rows[:limit]
 
         matches = []
         for row in rows:
+            url, url_kwargs = self._resolve_url(row["url"])
             match = {
                 "name": row["label"],
-                "url": self._resolve_url(row["url"]),
+                "url": url,
                 "type": row["type"],
                 "description": row["description"],
             }
             if row["display_name"]:
                 match["display_name"] = row["display_name"]
+            # Expose datasette.urls arguments such as database and table as fields
+            for key, value in url_kwargs.items():
+                if key not in match and key != "format":
+                    match[key] = value
             matches.append(match)
+        return matches, truncated
 
+    async def get(self, request):
+        types = [t.strip() for t in request.args.getlist("type") if t.strip()]
+        databases = [d for d in request.args.getlist("database") if d]
+        matches, truncated = await self.matches(
+            request, request.args.get("q", ""), types=types, databases=databases
+        )
         return Response.json({"ok": True, "matches": matches, "truncated": truncated})
+
+
+@dataclass
+class SchemaContext(Context):
+    "The schema pages: ``/-/schema`` for every database, ``/<database>/-/schema`` for one database and ``/<database>/<table>/-/schema`` for one table."
+
+    documented_template = "schema.html"
+
+    schemas: list[dict] = field(
+        metadata={
+            "help": "One dictionary per database, with ``database`` (its name) and ``schema`` (the SQL that creates the tables and views the actor can see). The table page has a single item holding the SQL for just that table"
+        }
+    )
+    is_instance: bool = field(
+        metadata={"help": "True on the page showing the schema of every database"}
+    )
+    table_name: str | None = field(
+        metadata={"help": "Name of the table on the page for a single table, or None"}
+    )
+    select_templates: list[str] = select_templates_field()
 
 
 class SchemaBaseView(BaseView):
@@ -1261,28 +1921,33 @@ class SchemaBaseView(BaseView):
 
     has_json_alternate = False
 
-    async def get_database_schema(self, database_name):
+    async def get_database_schema(self, database_name, actor):
         """Get schema SQL for a database."""
         db = self.ds.databases[database_name]
-        result = await db.execute(
-            "select group_concat(sql, ';' || CHAR(10)) as schema from sqlite_master where sql is not null"
+        allowed_tables_page = await self.ds.allowed_resources(
+            "view-table", actor, parent=database_name
         )
-        row = result.first()
-        return row["schema"] if row and row["schema"] else ""
+        allowed_table_names = {
+            resource.child async for resource in allowed_tables_page.all()
+        }
+        result = await db.execute(
+            "select tbl_name, sql from sqlite_master where sql is not null"
+        )
+        return ";\n".join(
+            row["sql"] for row in result.rows if row["tbl_name"] in allowed_table_names
+        )
 
-    def format_json_response(self, data):
+    def format_json_response(self, request, data):
         """Format data as JSON response with CORS headers if needed."""
         headers = {}
-        if self.ds.cors:
-            add_cors_headers(headers)
+        self.ds.add_cors_headers(request, headers)
         return Response.json({"ok": True, **data}, headers=headers)
 
-    def format_error_response(self, error_message, format_, status=404):
+    def format_error_response(self, request, error_message, format_, status=404):
         """Format error response based on requested format."""
         if format_ == "json":
             headers = {}
-            if self.ds.cors:
-                add_cors_headers(headers)
+            self.ds.add_cors_headers(request, headers)
             return Response.json(
                 error_body(error_message, status), status=status, headers=headers
             )
@@ -1300,13 +1965,15 @@ class SchemaBaseView(BaseView):
         self, request, schemas, is_instance=False, table_name=None
     ):
         """Format schema as HTML response."""
-        context = {
-            "schemas": schemas,
-            "is_instance": is_instance,
-        }
-        if table_name:
-            context["table_name"] = table_name
-        return await self.render(["schema.html"], request=request, context=context)
+        return await self.render(
+            ["schema.html"],
+            request=request,
+            context=SchemaContext(
+                schemas=schemas,
+                is_instance=is_instance,
+                table_name=table_name or None,
+            ),
+        )
 
 
 class InstanceSchemaView(SchemaBaseView):
@@ -1330,11 +1997,11 @@ class InstanceSchemaView(SchemaBaseView):
         # Get schema for each database
         schemas = []
         for database_name in allowed_databases:
-            schema = await self.get_database_schema(database_name)
+            schema = await self.get_database_schema(database_name, request.actor)
             schemas.append({"database": database_name, "schema": schema})
 
         if format_ == "json":
-            return self.format_json_response({"schemas": schemas})
+            return self.format_json_response(request, {"schemas": schemas})
         elif format_ == "md":
             md_parts = [
                 f"# Schema for {item['database']}\n\n```sql\n{item['schema']}\n```"
@@ -1357,7 +2024,8 @@ class DatabaseSchemaView(SchemaBaseView):
     name = "database_schema"
 
     async def get(self, request):
-        database_name = request.url_vars["database"]
+        # Database names are tilde-encoded in URLs, as on the database page
+        database_name = tilde_decode(request.url_vars["database"])
         format_ = request.url_vars.get("format") or "html"
 
         # Permission check comes first, so actors without view-database
@@ -1369,13 +2037,13 @@ class DatabaseSchemaView(SchemaBaseView):
         )
 
         if database_name not in self.ds.databases:
-            return self.format_error_response("Database not found", format_)
+            return self.format_error_response(request, "Database not found", format_)
 
-        schema = await self.get_database_schema(database_name)
+        schema = await self.get_database_schema(database_name, request.actor)
 
         if format_ == "json":
             return self.format_json_response(
-                {"database": database_name, "schema": schema}
+                request, {"database": database_name, "schema": schema}
             )
         elif format_ == "md":
             return self.format_markdown_response(f"Schema for {database_name}", schema)
@@ -1393,8 +2061,9 @@ class TableSchemaView(SchemaBaseView):
     name = "table_schema"
 
     async def get(self, request):
-        database_name = request.url_vars["database"]
-        table_name = request.url_vars["table"]
+        database_name = tilde_decode(request.url_vars["database"])
+        # Table names are tilde-encoded in URLs, as on the table page
+        table_name = tilde_decode(request.url_vars["table"])
         format_ = request.url_vars.get("format") or "html"
 
         # Check view-table permission
@@ -1405,25 +2074,27 @@ class TableSchemaView(SchemaBaseView):
         )
 
         if database_name not in self.ds.databases:
-            return self.format_error_response("Database not found", format_)
+            return self.format_error_response(request, "Database not found", format_)
 
         # Get schema for the table
         db = self.ds.databases[database_name]
         result = await db.execute(
-            "select sql from sqlite_master where name = ? and sql is not null",
+            "select sql from sqlite_master where name = ? "
+            "and type in ('table', 'view') and sql is not null",
             [table_name],
         )
         row = result.first()
 
         # Return 404 if table doesn't exist
         if not row or not row["sql"]:
-            return self.format_error_response("Table not found", format_)
+            return self.format_error_response(request, "Table not found", format_)
 
         schema = row["sql"]
 
         if format_ == "json":
             return self.format_json_response(
-                {"database": database_name, "table": table_name, "schema": schema}
+                request,
+                {"database": database_name, "table": table_name, "schema": schema},
             )
         elif format_ == "md":
             return self.format_markdown_response(

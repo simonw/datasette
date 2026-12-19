@@ -20,7 +20,7 @@ General guidelines
 Setting up a development environment
 ------------------------------------
 
-If you have Python 3.10 or higher installed on your computer (on OS X the quickest way to do this `is using homebrew <https://docs.python-guide.org/starting/install3/osx/>`__) you can install an editable copy of Datasette using the following steps.
+If you have Python 3.11 or higher installed on your computer (on OS X the quickest way to do this `is using homebrew <https://docs.python-guide.org/starting/install3/osx/>`__) you can install an editable copy of Datasette using the following steps.
 
 If you want to use GitHub to publish your changes, first `create a fork of datasette <https://github.com/simonw/datasette/fork>`__ under your own GitHub account.
 
@@ -62,6 +62,79 @@ You can run the tests faster using multiple CPU cores with `pytest-xdist <https:
 
     uv run pytest -m "serial"
 
+.. _contributing_playwright:
+
+Running Playwright tests
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Datasette includes browser automation tests using Playwright_. They live in
+the ``tests/browser/`` directory, one file per feature, with the fixtures that
+start a Datasette server in ``tests/browser/conftest.py`` and shared helper
+functions in ``tests/browser/helpers.py``. These tests are skipped by default,
+so you can run the main test suite with ``uv run pytest`` without installing
+Playwright or any browser binaries.
+
+.. _Playwright: https://playwright.dev/python/
+
+The Playwright tests use a separate dependency group. The easiest way to run
+them is using ``just``. First install the browser engine you want to test
+against. Chromium is used by default:
+
+.. code-block:: bash
+
+    just playwright-install
+
+Then run the Playwright tests:
+
+.. code-block:: bash
+
+    just playwright
+
+You can also run the same tests against Firefox or WebKit by installing that
+browser engine and passing it to ``just playwright``:
+
+.. code-block:: bash
+
+    just playwright-install firefox
+    just playwright firefox
+
+    just playwright-install webkit
+    just playwright webkit
+
+To install every supported browser engine and run the tests against all of
+them, use:
+
+.. code-block:: bash
+
+    just playwright-install-all
+    just playwright-all
+
+You can pass extra ``pytest`` options after the browser name:
+
+.. code-block:: bash
+
+    just playwright chromium -k permissions
+    just playwright-all -x
+
+You can add the ``--headed`` option to have Playwright open a browser window that you can see while it runs the tests. This only works if you specify a browser, for example:
+
+.. code-block:: bash
+
+    just playwright firefox --headed
+
+Combine this with ``-k`` to watch a specific test:
+
+.. code-block:: bash
+
+    just playwright chromium --headed -k test_insert_row
+
+If you are not using ``just``, the equivalent ``uv run`` commands are:
+
+.. code-block:: bash
+
+    uv run --group playwright playwright install chromium
+    uv run --group playwright pytest tests/browser --playwright --browser chromium
+
 .. _contributing_using_fixtures:
 
 Using fixtures
@@ -87,23 +160,22 @@ If you want to change Datasette's Python code you can use the ``--reload`` optio
 
     uv run datasette --reload fixtures.db
 
-You can also use the ``fixtures.py`` script to recreate the testing version of ``metadata.json`` used by the unit tests. To do that::
+This also enables development mode for static asset cache busting, described in
+:ref:`customization_static_files`.
 
-    uv run python tests/fixtures.py fixtures.db fixtures-metadata.json
-Or to output the plugins used by the tests, run this::
+You can also use the ``fixtures.py`` script to write the configuration and metadata used by the unit tests. The configuration filename comes before the metadata filename::
 
-    uv run python tests/fixtures.py fixtures.db fixtures-metadata.json fixtures-plugins
-    Test tables written to fixtures.db
-    - metadata written to fixtures-metadata.json
-    Wrote plugin: fixtures-plugins/register_output_renderer.py
-    Wrote plugin: fixtures-plugins/view_name.py
-    Wrote plugin: fixtures-plugins/my_plugin.py
-    Wrote plugin: fixtures-plugins/messages_output_renderer.py
-    Wrote plugin: fixtures-plugins/my_plugin_2.py
+    uv run python tests/fixtures.py fixtures.db fixtures-config.json fixtures-metadata.json --recreate
 
-Then run Datasette like this::
+The ``--recreate`` option replaces the ``fixtures.db`` created above. Omit it if you are creating a new database.
 
-    uv run datasette fixtures.db -m fixtures-metadata.json --plugins-dir=fixtures-plugins/
+To also output the plugins used by the tests, add the plugins directory as the final argument::
+
+    uv run python tests/fixtures.py fixtures.db fixtures-config.json fixtures-metadata.json fixtures-plugins --recreate
+
+Then run Datasette with both files and the plugins directory::
+
+    uv run datasette fixtures.db -c fixtures-config.json -m fixtures-metadata.json --plugins-dir=fixtures-plugins/
 
 .. _contributing_debugging:
 
@@ -238,6 +310,36 @@ To update these pages, run the following command::
 
     uv run cog -r docs/*.rst
 
+.. _contributing_documentation_screenshots:
+
+Documentation screenshots
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Screenshots in the documentation are defined in ``docs/shots.yml`` and taken using `shot-scraper <https://shot-scraper.datasette.io/>`__. That file starts a Datasette server that loads JavaScript from ``docs/shots/``, then saves each screenshot as a WebP image in ``docs/images/``.
+
+To take any screenshots that do not exist yet, run::
+
+    just shots
+
+``just docs`` runs this too. Existing images are skipped. To replace a screenshot, delete its image file and run ``just shots`` again.
+
+.. _contributing_template_contexts:
+
+Documented template contexts
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Datasette's documented template contexts are part of the public API for custom templates. They are defined as dataclasses next to the view code that renders them, for example ``DatabaseContext`` and ``QueryContext`` in ``datasette/views/database.py``.
+
+Every documented context class inherits from ``datasette.views.Context``. Fields that are added directly by view code should be declared as dataclass fields with ``help`` metadata, which is used to generate :ref:`template_context` and is shown on the ``?_context=1`` :ref:`template debug page <setting_template_debug>`. Fields resolved through the page extras system should use ``from_extra()`` so their documentation comes from the matching ``Extra`` class.
+
+Views that render using ``BaseView.render()`` can pass it an instance of their context class. That method fills in ``select_templates`` and, for views with a JSON alternate, ``alternate_url_json``, so the class must declare those as its last fields using ``select_templates_field()`` and ``alternate_url_json_field()`` from ``datasette.views``.
+
+Use ``documented_template`` on each context class to record the canonical template named in the generated documentation. This should be a string such as ``"database.html"``. The heading for the page in the documentation comes from the class name, so ``QueryListContext`` becomes "Query list page" - set ``documented_title`` to override that.
+
+Pages that are debugging tools should set ``stable = False`` on their context class. Their variables are still documented and shown on the ``?_context=1`` page, but they are listed in a separate section of the documentation that is not covered by the promise of stability until the next major version. Runtime template selection still happens in the view code, since most pages consider more specific template names before falling back to the canonical one.
+
+When a context field contains repeated structured data, prefer a small nested dataclass over an anonymous dictionary. For example, a field containing table summaries should be annotated as ``list[DatabaseTable]`` where ``DatabaseTable`` is a dataclass describing the keys and value types. This keeps the Python contract and generated documentation clear. JSON responses and the ``?_context=1`` and ``?_context_json=1`` debug output will convert nested dataclasses back to JSON objects at the response boundary.
+
 .. _contributing_continuous_deployment:
 
 Continuously deployed demo instances
@@ -295,7 +397,7 @@ Don't forget to create the release from the correct branch - usually ``main``, b
 
 While the release is running you can confirm that the correct commits made it into the release using the https://github.com/simonw/datasette/compare/0.64.6...0.64.7 URL.
 
-Finally, post a news item about the release on `datasette.io <https://datasette.io/>`__ by editing the `news.yaml <https://github.com/simonw/datasette.io/blob/main/news.yaml>`__ file in that site's repository.
+Finally, post a news item about the release on `datasette.io <https://datasette.io/>`__ by editing the `news.yaml <https://github.com/simonw/datasette.io/blob/main/news.yaml>`__ file in that site's repository. Use `this preview tool <https://tools.simonwillison.net/datasette-io-preview>`__ to preview the edits to the YAML.
 
 .. _contributing_alpha_beta:
 

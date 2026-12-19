@@ -2,7 +2,6 @@
 orphan: true
 ---
 
-(upgrade_guide_v1_a20)=
 # Datasette 1.0a20 plugin upgrade guide
 
 Datasette 1.0a20 makes some breaking changes to Datasette's permission system. Plugins need to be updated if they use **any of the following**:
@@ -95,8 +94,11 @@ from datasette.permissions import PermissionSQL
 
 @hookimpl
 def permission_resources_sql(action):
-    return PermissionSQL.allow(reason="datasette-allow-permissions-debug")
+    if action == "permissions-debug":
+        return PermissionSQL.allow(reason="datasette-allow-permissions-debug")
 ```
+The `if action == ...` check is essential. This hook is called for every action, and `PermissionSQL.allow()` with no conditions allows the action for every actor, including anonymous users. A hook that returns it without checking `action` first allows every action that no other rule explicitly denies, including write actions such as `insert-row` and `drop-table`.
+
 A `.deny(reason="")` class method is also available.
 
 For more complex permission checks consult the documentation for that plugin hook:
@@ -245,7 +247,7 @@ except (KeyError, TypeError):
 New code:
 ```python
 try:
-    query_info = await datasette.get_canned_query(database, query_name, request.actor)
+    query_info = await datasette.get_query(database, query_name)
     if query_info and "title" in query_info:
         title = query_info["title"]
 except (KeyError, TypeError):
@@ -254,7 +256,7 @@ except (KeyError, TypeError):
 
 ### Update render functions to async
 
-If your plugin's render function needs to call `datasette.get_canned_query()` or other async Datasette methods, it must be declared as async:
+If your plugin's render function needs to call `datasette.get_query()` or other async Datasette methods, it must be declared as async:
 
 Old code:
 ```python
@@ -269,7 +271,7 @@ New code:
 async def render_atom(datasette, request, sql, columns, rows, database, table, query_name, view_name, data):
     # ...
     if query_name:
-        query_info = await datasette.get_canned_query(database, query_name, request.actor)
+        query_info = await datasette.get_query(database, query_name)
         if query_info and "title" in query_info:
             title = query_info["title"]
 ```

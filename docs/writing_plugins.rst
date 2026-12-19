@@ -66,7 +66,7 @@ Starting an installable plugin using cookiecutter
 
 Plugins that can be installed should be written as Python packages, typically configured using a ``pyproject.toml`` file.
 
-The quickest way to start writing one an installable plugin is to use the `datasette-plugin <https://github.com/simonw/datasette-plugin>`__ cookiecutter template. This creates a new plugin structure for you complete with an example test and GitHub Actions workflows for testing and publishing your plugin.
+The quickest way to start writing an installable plugin is to use the `datasette-plugin <https://github.com/simonw/datasette-plugin>`__ cookiecutter template. This creates a new plugin structure for you complete with an example test and GitHub Actions workflows for testing and publishing your plugin.
 
 `Install cookiecutter <https://cookiecutter.readthedocs.io/en/stable/installation.html>`__ and then run this command to start building a plugin using the template::
 
@@ -81,12 +81,12 @@ Packaging a plugin
 
 Plugins can be packaged as standard Python projects. You can see an example of a packaged plugin at https://github.com/simonw/datasette-plugin-demos
 
-A modern plugin package uses a ``pyproject.toml`` file that defines the plugin metadata and entry point:
+In a new directory, create a ``README.md`` file with a short description of your plugin. Add a ``pyproject.toml`` file that defines the plugin metadata and entry point:
 
 .. code-block:: toml
 
     [build-system]
-    requires = ["setuptools>=61"]
+    requires = ["setuptools>=77.0.3"]
     build-backend = "setuptools.build_meta"
 
     [project]
@@ -94,13 +94,13 @@ A modern plugin package uses a ``pyproject.toml`` file that defines the plugin m
     version = "0.1"
     description = "Examples of plugins for Datasette"
     readme = "README.md"
-    license = {text = "Apache License, Version 2.0"}
+    license = "Apache-2.0"
     dependencies = ["datasette"]
 
     [project.entry-points.datasette]
     plugin_demos = "datasette_plugin_demos"
 
-And a Python module file, ``datasette_plugin_demos.py``, that implements the plugin:
+In the same directory, create ``datasette_plugin_demos.py`` to implement the plugin:
 
 .. code-block:: python
 
@@ -119,7 +119,9 @@ And a Python module file, ``datasette_plugin_demos.py``, that implements the plu
             "random_integer", 2, random.randint
         )
 
-Having built a plugin in this way you can turn it into an installable package using the following command::
+Install the build tool in your virtual environment and build the package from that directory::
+
+    python3 -m pip install build
 
     python3 -m build
 
@@ -127,7 +129,7 @@ This will create a source distribution and wheel in the ``dist/`` directory.
 
 You can then install your new plugin into a Datasette virtual environment or Docker container using ``pip``::
 
-    pip install datasette-plugin-demos-0.1.tar.gz
+    python3 -m pip install dist/datasette_plugin_demos-0.1-py3-none-any.whl
 
 To learn how to upload your plugin to `PyPI <https://pypi.org/>`_ for use by other people, read the PyPA guide to `Packaging and distributing projects <https://packaging.python.org/tutorials/distributing-packages/>`_.
 
@@ -140,7 +142,16 @@ If your plugin has a ``static/`` directory, Datasette will automatically configu
 
     /-/static-plugins/NAME_OF_PLUGIN_PACKAGE/yourfile.js
 
-Use the ``datasette.urls.static_plugins(plugin_name, path)`` method to generate URLs to that asset that take the ``base_url`` setting into account, see :ref:`internals_datasette_urls`.
+Use the ``datasette.static(path, plugin=plugin_name)`` method to generate
+cache-busting URLs to those assets that take the ``base_url`` setting into
+account, see :ref:`datasette_static`.
+
+This can also be used from plugin templates as the ``static()`` template
+function:
+
+.. code-block:: html+jinja
+
+    <script src="{{ static('plugin.js', plugin='datasette_plugin_name') }}" defer></script>
 
 To bundle static assets for a plugin in the package that you publish to PyPI, add package data configuration to ``pyproject.toml``:
 
@@ -170,14 +181,48 @@ The priority order for template loading is:
 
 See :ref:`customization` for more details on how to write custom templates, including which filenames to use to customize which parts of the Datasette UI.
 
-Templates should be bundled for distribution using the same package data mechanism in ``pyproject.toml`` described for static assets above, for example:
+To bundle templates alongside static assets, include both paths in the same ``[tool.setuptools.package-data]`` section in ``pyproject.toml``:
 
 .. code-block:: toml
 
     [tool.setuptools.package-data]
-    datasette_plugin_name = ["templates/my_template.html"]
+    datasette_plugin_name = ["static/plugin.js", "templates/my_template.html"]
 
 You can also use wildcards here such as ``templates/*.html``. See `datasette-edit-schema <https://github.com/simonw/datasette-edit-schema>`__ for an example of this pattern.
+
+.. _writing_plugins_custom_templates_breadcrumbs:
+
+Adding breadcrumbs
+~~~~~~~~~~~~~~~~~~
+
+Plugin templates that extend ``base.html`` can use the ``crumbs.nav()`` macro to display breadcrumb links back to the Datasette homepage, and optionally to a database and a table. Override the ``crumbs`` block to specify which links to include:
+
+.. code-block:: html+jinja
+
+    {% extends "base.html" %}
+
+    {% block title %}Manage {{ table }}{% endblock %}
+
+    {% block crumbs %}
+    <!-- For home / database / table -->
+    {{ crumbs.nav(request=request, database=database, table=table) }}
+    <!-- For home / database -->
+    {{ crumbs.nav(request=request, database=database) }}
+    {% endblock %}
+
+    {% block content %}
+    <h1>Manage {{ table }}</h1>
+    {% endblock %}
+
+The macro accepts these arguments:
+
+* ``request``: the current request, used to check the actor's permissions.
+* ``database``: an optional database name, as a string
+* ``table``: an optional table name, as a string. If you pass ``table``, you must also pass ``database``.
+
+For a database-level plugin page, use ``{{ crumbs.nav(request=request, database=database) }}``. For a page with just a homepage link, use ``{{ crumbs.nav(request=request) }}``, which is also the default provided by ``base.html`` if you do not override the block.
+
+The table-level example renders links in the form ``home / database / table``. Each link is only included if the current actor has permission to view that resource.
 
 .. _writing_plugins_configuration:
 

@@ -1,14 +1,14 @@
 import asyncio
-from datasette import hookimpl
-from datasette.facets import Facet
-from datasette import tracer
-from datasette.permissions import Action
-from datasette.resources import DatabaseResource
-from datasette.utils import path_with_added_args
-from datasette.utils.asgi import asgi_send_json, Response
 import base64
 import json
 import urllib.parse
+
+from datasette import hookimpl, tracer
+from datasette.facets import Facet
+from datasette.permissions import Action
+from datasette.resources import DatabaseResource
+from datasette.tokens import TokenHandler
+from datasette.utils.asgi import Response, asgi_send_json
 
 
 @hookimpl
@@ -104,7 +104,7 @@ def extra_body_script(
 
 
 @hookimpl
-def render_cell(row, value, column, table, database, datasette, request):
+def render_cell(row, value, column, table, pks, database, datasette, request):
     async def inner():
         # Render some debug output in cell with value RENDER_CELL_DEMO
         if value == "RENDER_CELL_DEMO":
@@ -113,6 +113,7 @@ def render_cell(row, value, column, table, database, datasette, request):
                 "column": column,
                 "table": table,
                 "database": database,
+                "pks": pks,
                 "config": datasette.plugin_config(
                     "name-of-plugin",
                     database=database,
@@ -176,7 +177,7 @@ class DummyFacet(Facet):
                     "name": column,
                     "toggle_url": self.ds.absolute_url(
                         self.request,
-                        path_with_added_args(self.request, {"_facet_dummy": column}),
+                        self.ds.urls.modify(self.request, add={"_facet_dummy": column}),
                     ),
                     "type": "dummy",
                 }
@@ -260,8 +261,7 @@ def register_routes():
             response = Response.redirect("/")
             datasette.set_actor_cookie(response, {"id": "root"})
             return response
-        return Response.html(
-            """
+        return Response.html("""
             <form action="{}" method="POST">
                 <p>
                     <input type="hidden" name="csrftoken" value="{}">
@@ -270,10 +270,7 @@ def register_routes():
                       style="font-size: 2em; padding: 0.1em 0.5em;">
                 </p>
             </form>
-        """.format(
-                request.path, request.scope["csrftoken"]()
-            )
-        )
+        """.format(request.path, request.scope["csrftoken"]()))
 
     def asgi_scope(scope):
         return Response.json(scope, default=repr)
@@ -307,18 +304,9 @@ def startup(datasette):
     datasette._startup_hook_fired = True
 
     # And test some import shortcuts too
-    from datasette import Response
-    from datasette import Forbidden
-    from datasette import NotFound
-    from datasette import hookimpl
-    from datasette import actor_matches_allow
+    from datasette import Forbidden, NotFound, Response, actor_matches_allow, hookimpl
 
     _ = (Response, Forbidden, NotFound, hookimpl, actor_matches_allow)
-
-
-@hookimpl
-def canned_queries(datasette, database, actor):
-    return {"from_hook": f"select 1, '{actor['id'] if actor else 'null'}' as actor_id"}
 
 
 @hookimpl
@@ -364,15 +352,30 @@ def menu_links(datasette, actor, request):
 
 
 @hookimpl
-def table_actions(datasette, database, table, actor):
+def table_actions(datasette, database, table, actor, request):
     if actor:
-        return [
+        actions = [
             {
                 "href": datasette.urls.instance(),
                 "label": f"Database: {database}",
             },
             {"href": datasette.urls.instance(), "label": f"Table: {table}"},
         ]
+        if request.args.get("_button"):
+            actions.append(
+                {
+                    "type": "button",
+                    "label": "Plugin button",
+                    "description": "Runs JavaScript from a plugin",
+                    "attrs": {
+                        "aria-label": f"Plugin button for {table}",
+                        "data-plugin-action": "plugin-button",
+                        "data-database": database,
+                        "data-table": table,
+                    },
+                }
+            )
+        return actions
 
 
 @hookimpl
@@ -389,8 +392,8 @@ def view_actions(datasette, database, view, actor):
 
 @hookimpl
 def query_actions(datasette, database, query_name, sql):
-    # Don't explain an explain
-    if sql.lower().startswith("explain"):
+    # Don't explain an explain (or a missing query)
+    if not sql or sql.lower().startswith("explain"):
         return
     return [
         {
@@ -444,11 +447,6 @@ def homepage_actions(datasette, actor, request):
                 "label": label,
             }
         ]
-
-
-@hookimpl
-def skip_csrf(scope):
-    return scope["path"] == "/skip-csrf"
 
 
 @hookimpl
@@ -589,3 +587,29 @@ def permission_resources_sql(datasette, actor, action):
             return PermissionSQL.allow(reason=f"todomvc actor allowed for {action}")
 
     return None
+
+
+class HardcodedTokenHandler(TokenHandler):
+    name = "hardcoded"
+    _counter = 0
+
+    async def create_token(
+        self,
+        datasette,
+        actor_id,
+        *,
+        expires_after=None,
+        restrictions=None,
+    ):
+        HardcodedTokenHandler._counter += 1
+        return f"dstok_hardcoded_token_{HardcodedTokenHandler._counter}"
+
+    async def verify_token(self, datasette, token):
+        if token.startswith("dstok_hardcoded_token_"):
+            return {"id": "hardcoded-actor", "token": "hardcoded"}
+        return None
+
+
+@hookimpl
+def register_token_handler(datasette):
+    return HardcodedTokenHandler()

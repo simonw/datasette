@@ -140,7 +140,7 @@ This should output the following:
 Seeing what plugins are installed
 ---------------------------------
 
-You can see a list of installed plugins by navigating to the ``/-/plugins`` page of your Datasette instance - for example: https://fivethirtyeight.datasettes.com/-/plugins
+You can see a list of installed plugins by navigating to the ``/-/plugins`` page of your Datasette instance - for example: https://latest.datasette.io/-/plugins
 
 You can also use the ``datasette plugins`` command::
 
@@ -199,12 +199,57 @@ If you run ``datasette plugins --all`` it will include default plugins that ship
             ]
         },
         {
+            "name": "datasette.csv_renderer",
+            "static": false,
+            "templates": false,
+            "version": null,
+            "hooks": [
+                "register_output_renderer"
+            ]
+        },
+        {
             "name": "datasette.default_actions",
             "static": false,
             "templates": false,
             "version": null,
             "hooks": [
                 "register_actions"
+            ]
+        },
+        {
+            "name": "datasette.default_column_types",
+            "static": false,
+            "templates": false,
+            "version": null,
+            "hooks": [
+                "register_column_types"
+            ]
+        },
+        {
+            "name": "datasette.default_database_actions",
+            "static": false,
+            "templates": false,
+            "version": null,
+            "hooks": [
+                "database_actions"
+            ]
+        },
+        {
+            "name": "datasette.default_debug_menu",
+            "static": false,
+            "templates": false,
+            "version": null,
+            "hooks": [
+                "jump_items_sql"
+            ]
+        },
+        {
+            "name": "datasette.default_jump_items",
+            "static": false,
+            "templates": false,
+            "version": null,
+            "hooks": [
+                "jump_items_sql"
             ]
         },
         {
@@ -231,10 +276,44 @@ If you run ``datasette plugins --all`` it will include default plugins that ship
             "templates": false,
             "version": null,
             "hooks": [
+                "permission_resources_sql"
+            ]
+        },
+        {
+            "name": "datasette.default_permissions.sqlite_statistics",
+            "static": false,
+            "templates": false,
+            "version": null,
+            "hooks": [
+                "permission_resources_sql"
+            ]
+        },
+        {
+            "name": "datasette.default_permissions.tokens",
+            "static": false,
+            "templates": false,
+            "version": null,
+            "hooks": [
                 "actor_from_request",
-                "canned_queries",
-                "permission_resources_sql",
-                "skip_csrf"
+                "register_token_handler"
+            ]
+        },
+        {
+            "name": "datasette.default_query_actions",
+            "static": false,
+            "templates": false,
+            "version": null,
+            "hooks": [
+                "query_actions"
+            ]
+        },
+        {
+            "name": "datasette.default_table_actions",
+            "static": false,
+            "templates": false,
+            "version": null,
+            "hooks": [
+                "table_actions"
             ]
         },
         {
@@ -243,7 +322,8 @@ If you run ``datasette plugins --all`` it will include default plugins that ship
             "templates": false,
             "version": null,
             "hooks": [
-                "register_events"
+                "register_events",
+                "write_wrapper"
             ]
         },
         {
@@ -288,6 +368,7 @@ If you run ``datasette plugins --all`` it will include default plugins that ship
             "templates": false,
             "version": null,
             "hooks": [
+                "asgi_wrapper",
                 "publish_subcommand"
             ]
         },
@@ -405,6 +486,8 @@ Secret configuration values
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Some plugins may need configuration that should stay secret - API keys for example. There are two ways in which you can store secret configuration values.
+
+The :ref:`/-/config <JsonDataView_config>` introspection endpoint redacts the values of any configuration keys whose names contain one of these substrings: ``secret``, ``key``, ``password``, ``token``, ``hash`` or ``dsn``. Name your plugin's secret configuration keys accordingly - for example ``api_key`` or ``client_secret`` - so they are automatically redacted there.
 
 **As environment variables**. If your secret lives in an environment variable that is available to the Datasette process, you can indicate that the configuration value should be read from that environment variable like so:
 

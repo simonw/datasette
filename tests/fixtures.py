@@ -1,18 +1,23 @@
-from datasette.app import Datasette
-from datasette.utils.sqlite import sqlite3
-from datasette.utils.testing import TestClient
-import click
 import contextlib
-import itertools
 import json
 import os
 import pathlib
-import pytest
-import random
-import string
+import secrets
 import tempfile
 import textwrap
 
+import click
+import pytest
+import pytest_asyncio
+
+from datasette.app import Datasette
+from datasette.database import Database
+from datasette.fixtures import (
+    EXTRA_DATABASE_SQL,
+    populate_fixture_database,
+    write_extra_database,
+    write_fixture_database,
+)
 
 # This temp file is used by one of the plugin config tests
 TEMP_PLUGIN_SECRET_FILE = os.path.join(tempfile.gettempdir(), "plugin-secret")
@@ -35,7 +40,6 @@ EXPECTED_PLUGINS = [
         "hooks": [
             "actor_from_request",
             "asgi_wrapper",
-            "canned_queries",
             "database_actions",
             "extra_body_script",
             "extra_css_urls",
@@ -52,9 +56,9 @@ EXPECTED_PLUGINS = [
             "register_facet_classes",
             "register_magic_parameters",
             "register_routes",
+            "register_token_handler",
             "render_cell",
             "row_actions",
-            "skip_csrf",
             "startup",
             "table_actions",
             "view_actions",
@@ -68,7 +72,6 @@ EXPECTED_PLUGINS = [
         "hooks": [
             "actor_from_request",
             "asgi_wrapper",
-            "canned_queries",
             "extra_js_urls",
             "extra_template_vars",
             "handle_exception",
@@ -105,7 +108,7 @@ EXPECTED_PLUGINS = [
 
 
 @contextlib.contextmanager
-def make_app_client(
+def make_ds_on_disk(
     sql_time_limit_ms=None,
     max_returned_rows=None,
     cors=False,
@@ -121,6 +124,14 @@ def make_app_client(
     metadata=None,
     crossdb=False,
 ):
+    """
+    Context manager yielding a Datasette instance that serves the fixtures
+    database from a file in a temporary directory, for tests that need a real
+    database file: immutable databases, database downloads, cross-database
+    queries. Use ``make_ds()`` for everything else, since it is much cheaper.
+
+    ``extra_databases`` is a dictionary mapping filenames to SQL scripts.
+    """
     with tempfile.TemporaryDirectory() as tmpdir:
         filepath = os.path.join(tmpdir, filename)
         if is_immutable:
@@ -129,22 +140,20 @@ def make_app_client(
         else:
             files = [filepath]
             immutables = []
-        conn = sqlite3.connect(filepath)
-        conn.executescript(TABLES)
-        for sql, params in TABLE_PARAMETERIZED_SQL:
-            with conn:
-                conn.execute(sql, params)
-        # Close the connection to avoid "too many open files" errors
-        conn.close()
+        write_fixture_database(filepath)
         if extra_databases is not None:
             for extra_filename, extra_sql in extra_databases.items():
                 extra_filepath = os.path.join(tmpdir, extra_filename)
-                c2 = sqlite3.connect(extra_filepath)
-                c2.executescript(extra_sql)
-                c2.close()
+                if extra_sql == EXTRA_DATABASE_SQL:
+                    write_extra_database(extra_filepath)
+                else:
+                    from datasette.utils.sqlite import sqlite3
+
+                    c2 = sqlite3.connect(extra_filepath)
+                    c2.executescript(extra_sql)
+                    c2.close()
                 # Insert at start to help test /-/databases ordering:
                 files.insert(0, extra_filepath)
-        os.chdir(os.path.dirname(filepath))
         settings = settings or {}
         for key, value in {
             "default_page_size": 50,
@@ -170,135 +179,138 @@ def make_app_client(
             template_dir=template_dir,
             crossdb=crossdb,
         )
-        yield TestClient(ds)
-        # Close as many database connections as possible
-        # to try and avoid too many open files error
-        for db in ds.databases.values():
-            if not db.is_memory:
-                db.close()
+        try:
+            yield ds
+        finally:
+            ds.close()
+
+
+async def make_ds(
+    settings=None,
+    config=None,
+    metadata=None,
+    extra_databases=None,
+    **kwargs,
+):
+    """
+    Return a Datasette instance serving an in-memory copy of the fixtures
+    database, for tests that make requests using ``ds.client``.
+
+    Nothing is written to disk, so it is cheap enough to call from individual
+    tests. Use ``make_ds_on_disk()``, which has the same default settings,
+    config, metadata and plugins, for tests that need a real database file,
+    for example immutable databases or database downloads.
+
+    ``extra_databases`` is a dictionary mapping database names to SQL scripts.
+    Other keyword arguments are passed to the ``Datasette`` constructor.
+
+    Instances created inside a test are closed automatically at the end of it.
+    """
+    settings = {
+        "default_page_size": 50,
+        "max_returned_rows": 100,
+        "sql_time_limit_ms": 200,
+        # Default is 3 but this results in "too many open files"
+        # errors when running the full test suite:
+        "num_sql_threads": 1,
+        **(settings or {}),
+    }
+    ds = Datasette(
+        metadata=metadata or METADATA,
+        config=config or CONFIG,
+        settings=settings,
+        **{"plugins_dir": PLUGINS_DIR, **kwargs},
+    )
+    # Extra databases are added first, like make_ds_on_disk(), so that they
+    # come before fixtures in /-/databases
+    for name, sql in (extra_databases or {}).items():
+        extra_db = ds.add_database(
+            Database(ds, memory_name=f"{name}_{secrets.token_hex(8)}"), name=name
+        )
+        await extra_db.execute_write_script(sql)
+    # A unique memory_name avoids collisions between Datasette instances in
+    # the same process - the database is still served as /fixtures
+    db = ds.add_database(
+        Database(ds, memory_name=f"fixtures_{secrets.token_hex(8)}"), name="fixtures"
+    )
+    if not kwargs.get("memory"):
+        ds.remove_database("_memory")
+    await db.execute_write_fn(populate_fixture_database)
+    await ds.invoke_startup()
+    return ds
+
+
+async def get_unprefixed(client, path, **kwargs):
+    """
+    GET a path using datasette.client without it adding the base_url prefix,
+    for tests that need to control exactly which path is requested.
+    """
+    return await client.request("GET", path, avoid_path_rewrites=True, **kwargs)
+
+
+def _session_ds_client(**kwargs):
+    # Builds a session-scoped fixture that yields the datasette.client
+    # of an in-memory fixtures instance created with make_ds(**kwargs)
+    @pytest_asyncio.fixture(scope="session", loop_scope="session")
+    async def fixture():
+        ds = await make_ds(**kwargs)
+        try:
+            yield ds.client
+        finally:
+            ds.close()
+
+    return fixture
+
+
+ds_client_with_trace = _session_ds_client(settings={"trace_debug": True})
+ds_client_with_cors = _session_ds_client(cors=True)
+ds_client_shorter_time_limit = _session_ds_client(settings={"sql_time_limit_ms": 20})
+ds_client_base_url_prefix = _session_ds_client(settings={"base_url": "/prefix/"})
+ds_client_two_attached_databases = _session_ds_client(
+    extra_databases={"extra database": EXTRA_DATABASE_SQL}
+)
 
 
 @pytest.fixture(scope="session")
-def app_client():
-    with make_app_client() as client:
-        yield client
+def ds_on_disk():
+    with make_ds_on_disk() as ds:
+        yield ds
 
 
 @pytest.fixture(scope="session")
-def app_client_no_files():
-    ds = Datasette([])
-    yield TestClient(ds)
-
-
-@pytest.fixture(scope="session")
-def app_client_base_url_prefix():
-    with make_app_client(settings={"base_url": "/prefix/"}) as client:
-        yield client
-
-
-@pytest.fixture(scope="session")
-def app_client_two_attached_databases():
-    with make_app_client(
-        extra_databases={"extra database.db": EXTRA_DATABASE_SQL}
-    ) as client:
-        yield client
-
-
-@pytest.fixture(scope="session")
-def app_client_two_attached_databases_crossdb_enabled():
-    with make_app_client(
+def ds_on_disk_two_databases_crossdb():
+    with make_ds_on_disk(
         extra_databases={"extra database.db": EXTRA_DATABASE_SQL},
         crossdb=True,
-    ) as client:
-        yield client
+    ) as ds:
+        yield ds
 
 
 @pytest.fixture(scope="session")
-def app_client_conflicting_database_names():
-    with make_app_client(
-        extra_databases={"foo.db": EXTRA_DATABASE_SQL, "foo-bar.db": EXTRA_DATABASE_SQL}
-    ) as client:
-        yield client
-
-
-@pytest.fixture(scope="session")
-def app_client_two_attached_databases_one_immutable():
-    with make_app_client(
+def ds_on_disk_two_databases_one_immutable():
+    with make_ds_on_disk(
         is_immutable=True, extra_databases={"extra database.db": EXTRA_DATABASE_SQL}
-    ) as client:
-        yield client
+    ) as ds:
+        yield ds
 
 
 @pytest.fixture(scope="session")
-def app_client_with_trace():
-    with make_app_client(settings={"trace_debug": True}, is_immutable=True) as client:
-        yield client
+def ds_on_disk_with_dot():
+    with make_ds_on_disk(filename="fixtures.dot.db") as ds:
+        yield ds
 
 
 @pytest.fixture(scope="session")
-def app_client_shorter_time_limit():
-    with make_app_client(20) as client:
-        yield client
+def ds_on_disk_with_cors():
+    with make_ds_on_disk(is_immutable=True, cors=True) as ds:
+        yield ds
 
 
 @pytest.fixture(scope="session")
-def app_client_returned_rows_matches_page_size():
-    with make_app_client(max_returned_rows=50) as client:
-        yield client
-
-
-@pytest.fixture(scope="session")
-def app_client_larger_cache_size():
-    with make_app_client(settings={"cache_size_kb": 2500}) as client:
-        yield client
-
-
-@pytest.fixture(scope="session")
-def app_client_csv_max_mb_one():
-    with make_app_client(settings={"max_csv_mb": 1}) as client:
-        yield client
-
-
-@pytest.fixture(scope="session")
-def app_client_with_dot():
-    with make_app_client(filename="fixtures.dot.db") as client:
-        yield client
-
-
-@pytest.fixture(scope="session")
-def app_client_with_cors():
-    with make_app_client(is_immutable=True, cors=True) as client:
-        yield client
-
-
-@pytest.fixture(scope="session")
-def app_client_immutable_and_inspect_file():
+def ds_on_disk_immutable_and_inspect_file():
     inspect_data = {"fixtures": {"tables": {"sortable": {"count": 100}}}}
-    with make_app_client(is_immutable=True, inspect_data=inspect_data) as client:
-        yield client
-
-
-def generate_compound_rows(num):
-    for a, b, c in itertools.islice(
-        itertools.product(string.ascii_lowercase, repeat=3), num
-    ):
-        yield a, b, c, f"{a}-{b}-{c}"
-
-
-def generate_sortable_rows(num):
-    rand = random.Random(42)
-    for a, b in itertools.islice(
-        itertools.product(string.ascii_lowercase, repeat=2), num
-    ):
-        yield {
-            "pk1": a,
-            "pk2": b,
-            "content": f"{a}-{b}",
-            "sortable": rand.randint(-100, 100),
-            "sortable_with_nulls": rand.choice([None, rand.random(), rand.random()]),
-            "sortable_with_nulls_2": rand.choice([None, rand.random(), rand.random()]),
-            "text": rand.choice(["$null", "$blah"]),
-        }
+    with make_ds_on_disk(is_immutable=True, inspect_data=inspect_data) as ds:
+        yield ds
 
 
 CONFIG = {
@@ -331,16 +343,14 @@ CONFIG = {
                     "sql": "select :_header_user_agent as user_agent, :_now_datetime_utc as datetime",
                 },
                 "neighborhood_search": {
-                    "sql": textwrap.dedent(
-                        """
+                    "sql": textwrap.dedent("""
                         select _neighborhood, facet_cities.name, state
                         from facetable
                             join facet_cities
                                 on facetable._city_id = facet_cities.id
                         where _neighborhood like '%' || :text || '%'
                         order by _neighborhood;
-                    """
-                    ),
+                    """),
                     "title": "Search neighborhoods",
                     "description_html": "<b>Demonstrating</b> simple like search",
                     "fragment": "fragment-goes-here",
@@ -399,352 +409,6 @@ METADATA = {
         }
     },
 }
-
-TABLES = (
-    """
-CREATE TABLE simple_primary_key (
-  id integer primary key,
-  content text
-);
-
-CREATE TABLE primary_key_multiple_columns (
-  id varchar(30) primary key,
-  content text,
-  content2 text
-);
-
-CREATE TABLE primary_key_multiple_columns_explicit_label (
-  id varchar(30) primary key,
-  content text,
-  content2 text
-);
-
-CREATE TABLE compound_primary_key (
-  pk1 varchar(30),
-  pk2 varchar(30),
-  content text,
-  PRIMARY KEY (pk1, pk2)
-);
-
-INSERT INTO compound_primary_key VALUES ('a', 'b', 'c');
-INSERT INTO compound_primary_key VALUES ('a/b', '.c-d', 'c');
-
-CREATE TABLE compound_three_primary_keys (
-  pk1 varchar(30),
-  pk2 varchar(30),
-  pk3 varchar(30),
-  content text,
-  PRIMARY KEY (pk1, pk2, pk3)
-);
-CREATE INDEX idx_compound_three_primary_keys_content ON compound_three_primary_keys(content);
-
-CREATE TABLE foreign_key_references (
-  pk varchar(30) primary key,
-  foreign_key_with_label integer,
-  foreign_key_with_blank_label integer,
-  foreign_key_with_no_label varchar(30),
-  foreign_key_compound_pk1 varchar(30),
-  foreign_key_compound_pk2 varchar(30),
-  FOREIGN KEY (foreign_key_with_label) REFERENCES simple_primary_key(id),
-  FOREIGN KEY (foreign_key_with_blank_label) REFERENCES simple_primary_key(id),
-  FOREIGN KEY (foreign_key_with_no_label) REFERENCES primary_key_multiple_columns(id)
-  FOREIGN KEY (foreign_key_compound_pk1, foreign_key_compound_pk2) REFERENCES compound_primary_key(pk1, pk2)
-);
-
-CREATE TABLE sortable (
-  pk1 varchar(30),
-  pk2 varchar(30),
-  content text,
-  sortable integer,
-  sortable_with_nulls real,
-  sortable_with_nulls_2 real,
-  text text,
-  PRIMARY KEY (pk1, pk2)
-);
-
-CREATE TABLE no_primary_key (
-  content text,
-  a text,
-  b text,
-  c text
-);
-
-CREATE TABLE [123_starts_with_digits] (
-  content text
-);
-
-CREATE VIEW paginated_view AS
-    SELECT
-        content,
-        '- ' || content || ' -' AS content_extra
-    FROM no_primary_key;
-
-CREATE TABLE "Table With Space In Name" (
-  pk varchar(30) primary key,
-  content text
-);
-
-CREATE TABLE "table/with/slashes.csv" (
-  pk varchar(30) primary key,
-  content text
-);
-
-CREATE TABLE "complex_foreign_keys" (
-  pk varchar(30) primary key,
-  f1 integer,
-  f2 integer,
-  f3 integer,
-  FOREIGN KEY ("f1") REFERENCES [simple_primary_key](id),
-  FOREIGN KEY ("f2") REFERENCES [simple_primary_key](id),
-  FOREIGN KEY ("f3") REFERENCES [simple_primary_key](id)
-);
-
-CREATE TABLE "custom_foreign_key_label" (
-  pk varchar(30) primary key,
-  foreign_key_with_custom_label text,
-  FOREIGN KEY ("foreign_key_with_custom_label") REFERENCES [primary_key_multiple_columns_explicit_label](id)
-);
-
-CREATE TABLE tags (
-    tag TEXT PRIMARY KEY
-);
-
-CREATE TABLE searchable (
-  pk integer primary key,
-  text1 text,
-  text2 text,
-  [name with . and spaces] text
-);
-
-CREATE TABLE searchable_tags (
-    searchable_id integer,
-    tag text,
-    PRIMARY KEY (searchable_id, tag),
-    FOREIGN KEY (searchable_id) REFERENCES searchable(pk),
-    FOREIGN KEY (tag) REFERENCES tags(tag)
-);
-
-INSERT INTO searchable VALUES (1, 'barry cat', 'terry dog', 'panther');
-INSERT INTO searchable VALUES (2, 'terry dog', 'sara weasel', 'puma');
-
-INSERT INTO tags VALUES ("canine");
-INSERT INTO tags VALUES ("feline");
-
-INSERT INTO searchable_tags (searchable_id, tag) VALUES
-    (1, "feline"),
-    (2, "canine")
-;
-
-CREATE VIRTUAL TABLE "searchable_fts"
-    USING FTS5 (text1, text2, [name with . and spaces], content="searchable", content_rowid="pk");
-INSERT INTO "searchable_fts" (searchable_fts) VALUES ('rebuild');
-
-CREATE TABLE [select] (
-  [group] text,
-  [having] text,
-  [and] text,
-  [json] text
-);
-INSERT INTO [select] VALUES ('group', 'having', 'and',
-    '{"href": "http://example.com/", "label":"Example"}'
-);
-
-CREATE TABLE infinity (
-    value REAL
-);
-INSERT INTO infinity VALUES
-    (1e999),
-    (-1e999),
-    (1.5)
-;
-
-CREATE TABLE facet_cities (
-    id integer primary key,
-    name text
-);
-INSERT INTO facet_cities (id, name) VALUES
-    (1, 'San Francisco'),
-    (2, 'Los Angeles'),
-    (3, 'Detroit'),
-    (4, 'Memnonia')
-;
-
-CREATE TABLE facetable (
-    pk integer primary key,
-    created text,
-    planet_int integer,
-    on_earth integer,
-    state text,
-    _city_id integer,
-    _neighborhood text,
-    tags text,
-    complex_array text,
-    distinct_some_null,
-    n text,
-    FOREIGN KEY ("_city_id") REFERENCES [facet_cities](id)
-);
-INSERT INTO facetable
-    (created, planet_int, on_earth, state, _city_id, _neighborhood, tags, complex_array, distinct_some_null, n)
-VALUES
-    ("2019-01-14 08:00:00", 1, 1, 'CA', 1, 'Mission', '["tag1", "tag2"]', '[{"foo": "bar"}]', 'one', 'n1'),
-    ("2019-01-14 08:00:00", 1, 1, 'CA', 1, 'Dogpatch', '["tag1", "tag3"]', '[]', 'two', 'n2'),
-    ("2019-01-14 08:00:00", 1, 1, 'CA', 1, 'SOMA', '[]', '[]', null, null),
-    ("2019-01-14 08:00:00", 1, 1, 'CA', 1, 'Tenderloin', '[]', '[]', null, null),
-    ("2019-01-15 08:00:00", 1, 1, 'CA', 1, 'Bernal Heights', '[]', '[]', null, null),
-    ("2019-01-15 08:00:00", 1, 1, 'CA', 1, 'Hayes Valley', '[]', '[]', null, null),
-    ("2019-01-15 08:00:00", 1, 1, 'CA', 2, 'Hollywood', '[]', '[]', null, null),
-    ("2019-01-15 08:00:00", 1, 1, 'CA', 2, 'Downtown', '[]', '[]', null, null),
-    ("2019-01-16 08:00:00", 1, 1, 'CA', 2, 'Los Feliz', '[]', '[]', null, null),
-    ("2019-01-16 08:00:00", 1, 1, 'CA', 2, 'Koreatown', '[]', '[]', null, null),
-    ("2019-01-16 08:00:00", 1, 1, 'MI', 3, 'Downtown', '[]', '[]', null, null),
-    ("2019-01-17 08:00:00", 1, 1, 'MI', 3, 'Greektown', '[]', '[]', null, null),
-    ("2019-01-17 08:00:00", 1, 1, 'MI', 3, 'Corktown', '[]', '[]', null, null),
-    ("2019-01-17 08:00:00", 1, 1, 'MI', 3, 'Mexicantown', '[]', '[]', null, null),
-    ("2019-01-17 08:00:00", 2, 0, 'MC', 4, 'Arcadia Planitia', '[]', '[]', null, null)
-;
-
-CREATE TABLE binary_data (
-    data BLOB
-);
-
--- Many 2 Many demo: roadside attractions!
-
-CREATE TABLE roadside_attractions (
-    pk integer primary key,
-    name text,
-    address text,
-    url text,
-    latitude real,
-    longitude real
-);
-INSERT INTO roadside_attractions VALUES (
-    1, "The Mystery Spot", "465 Mystery Spot Road, Santa Cruz, CA 95065", "https://www.mysteryspot.com/",
-    37.0167, -122.0024
-);
-INSERT INTO roadside_attractions VALUES (
-    2, "Winchester Mystery House", "525 South Winchester Boulevard, San Jose, CA 95128", "https://winchestermysteryhouse.com/",
-    37.3184, -121.9511
-);
-INSERT INTO roadside_attractions VALUES (
-    3, "Burlingame Museum of PEZ Memorabilia", "214 California Drive, Burlingame, CA 94010", null,
-    37.5793, -122.3442
-);
-INSERT INTO roadside_attractions VALUES (
-    4, "Bigfoot Discovery Museum", "5497 Highway 9, Felton, CA 95018", "https://www.bigfootdiscoveryproject.com/",
-    37.0414, -122.0725
-);
-
-CREATE TABLE attraction_characteristic (
-    pk integer primary key,
-    name text
-);
-INSERT INTO attraction_characteristic VALUES (
-    1, "Museum"
-);
-INSERT INTO attraction_characteristic VALUES (
-    2, "Paranormal"
-);
-
-CREATE TABLE roadside_attraction_characteristics (
-    attraction_id INTEGER REFERENCES roadside_attractions(pk),
-    characteristic_id INTEGER REFERENCES attraction_characteristic(pk)
-);
-INSERT INTO roadside_attraction_characteristics VALUES (
-    1, 2
-);
-INSERT INTO roadside_attraction_characteristics VALUES (
-    2, 2
-);
-INSERT INTO roadside_attraction_characteristics VALUES (
-    4, 2
-);
-INSERT INTO roadside_attraction_characteristics VALUES (
-    3, 1
-);
-INSERT INTO roadside_attraction_characteristics VALUES (
-    4, 1
-);
-
-INSERT INTO simple_primary_key VALUES (1, 'hello');
-INSERT INTO simple_primary_key VALUES (2, 'world');
-INSERT INTO simple_primary_key VALUES (3, '');
-INSERT INTO simple_primary_key VALUES (4, 'RENDER_CELL_DEMO');
-INSERT INTO simple_primary_key VALUES (5, 'RENDER_CELL_ASYNC');
-
-INSERT INTO primary_key_multiple_columns VALUES (1, 'hey', 'world');
-INSERT INTO primary_key_multiple_columns_explicit_label VALUES (1, 'hey', 'world2');
-
-INSERT INTO foreign_key_references VALUES (1, 1, 3, 1, 'a', 'b');
-INSERT INTO foreign_key_references VALUES (2, null, null, null, null, null);
-
-INSERT INTO complex_foreign_keys VALUES (1, 1, 2, 1);
-INSERT INTO custom_foreign_key_label VALUES (1, 1);
-
-INSERT INTO [table/with/slashes.csv] VALUES (3, 'hey');
-
-CREATE VIEW simple_view AS
-    SELECT content, upper(content) AS upper_content FROM simple_primary_key;
-
-CREATE VIEW searchable_view AS
-    SELECT * from searchable;
-
-CREATE VIEW searchable_view_configured_by_metadata AS
-    SELECT * from searchable;
-
-"""
-    + "\n".join(
-        [
-            'INSERT INTO no_primary_key VALUES ({i}, "a{i}", "b{i}", "c{i}");'.format(
-                i=i + 1
-            )
-            for i in range(201)
-        ]
-    )
-    + "\n".join(
-        [
-            'INSERT INTO compound_three_primary_keys VALUES ("{a}", "{b}", "{c}", "{content}");'.format(
-                a=a, b=b, c=c, content=content
-            )
-            for a, b, c, content in generate_compound_rows(1001)
-        ]
-    )
-    + "\n".join(
-        [
-            """INSERT INTO sortable VALUES (
-        "{pk1}", "{pk2}", "{content}", {sortable},
-        {sortable_with_nulls}, {sortable_with_nulls_2}, "{text}");
-    """.format(
-                **row
-            ).replace(
-                "None", "null"
-            )
-            for row in generate_sortable_rows(201)
-        ]
-    )
-)
-TABLE_PARAMETERIZED_SQL = [
-    ("insert into binary_data (data) values (?);", [b"\x15\x1c\x02\xc7\xad\x05\xfe"]),
-    ("insert into binary_data (data) values (?);", [b"\x15\x1c\x03\xc7\xad\x05\xfe"]),
-    ("insert into binary_data (data) values (null);", []),
-]
-
-EXTRA_DATABASE_SQL = """
-CREATE TABLE searchable (
-  pk integer primary key,
-  text1 text,
-  text2 text
-);
-
-CREATE VIEW searchable_view AS SELECT * FROM searchable;
-
-INSERT INTO searchable VALUES (1, 'barry cat', 'terry dog');
-INSERT INTO searchable VALUES (2, 'terry dog', 'sara weasel');
-
-CREATE VIRTUAL TABLE "searchable_fts"
-    USING FTS3 (text1, text2, content="searchable");
-INSERT INTO "searchable_fts" (rowid, text1, text2)
-    SELECT rowid, text1, text2 FROM searchable;
-"""
 
 
 def assert_permissions_checked(datasette, actions):
@@ -827,11 +491,7 @@ def cli(db_filename, config, metadata, plugins_path, recreate, extra_db_filename
             )
         else:
             pathlib.Path(db_filename).unlink()
-    conn = sqlite3.connect(db_filename)
-    conn.executescript(TABLES)
-    for sql, params in TABLE_PARAMETERIZED_SQL:
-        with conn:
-            conn.execute(sql, params)
+    write_fixture_database(db_filename)
     print(f"Test tables written to {db_filename}")
     if metadata:
         with open(metadata, "w") as fp:
@@ -858,8 +518,7 @@ def cli(db_filename, config, metadata, plugins_path, recreate, extra_db_filename
                 )
             else:
                 pathlib.Path(extra_db_filename).unlink()
-        conn = sqlite3.connect(extra_db_filename)
-        conn.executescript(EXTRA_DATABASE_SQL)
+        write_extra_database(extra_db_filename)
         print(f"Test tables written to {extra_db_filename}")
 
 

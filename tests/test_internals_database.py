@@ -1448,3 +1448,12 @@ async def test_table_counts_skips_spatialite_knn_tables(tmp_path):
         "knn_notes": 1,
         "places": 2,
     }
+
+
+@pytest.mark.parametrize("filename", ["sales#1.db", "sales%20report.db"])
+def test_connect_preserves_literal_filename(bare_ds, tmp_path, filename):
+    path = tmp_path / filename
+    db = Database(bare_ds, str(path), mode="rwc")
+    db.connect(write=True).close()
+    assert list(tmp_path.iterdir()) == [path]
+    Database(bare_ds, str(path)).connect().close()

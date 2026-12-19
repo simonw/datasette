@@ -1,5 +1,7 @@
 import sqlite3
+
 import pytest
+
 from datasette.app import Datasette
 
 
@@ -9,7 +11,9 @@ async def test_workbench_special_names_and_wide_tables(tmp_path):
     conn = sqlite3.connect(db_path)
     with conn:
         # Reserved keywords, spaces, slashes, dots, unicode
-        conn.execute('CREATE TABLE "order" ("select" INTEGER PRIMARY KEY, "my col" TEXT)')
+        conn.execute(
+            'CREATE TABLE "order" ("select" INTEGER PRIMARY KEY, "my col" TEXT)'
+        )
         conn.execute('CREATE TABLE "dogs/cats" (id INTEGER PRIMARY KEY, "v1.2" TEXT)')
         conn.execute('CREATE TABLE "日本語" (id INTEGER PRIMARY KEY, "名前" TEXT)')
         # Wide table with 55 columns
@@ -17,7 +21,9 @@ async def test_workbench_special_names_and_wide_tables(tmp_path):
         conn.execute(f"CREATE TABLE wide_table (id INTEGER PRIMARY KEY, {cols})")
         # Many tables (35)
         for i in range(35):
-            conn.execute(f"CREATE TABLE extra_tbl_{i:02d} (id INTEGER PRIMARY KEY, val TEXT)")
+            conn.execute(
+                f"CREATE TABLE extra_tbl_{i:02d} (id INTEGER PRIMARY KEY, val TEXT)"
+            )
         # View
         conn.execute('CREATE VIEW "my view" AS SELECT * FROM "order"')
         conn.execute('INSERT INTO "order" VALUES (1, "hello")')
@@ -28,29 +34,33 @@ async def test_workbench_special_names_and_wide_tables(tmp_path):
     # Database workbench page
     resp = await ds.client.get("/edge_cases")
     assert resp.status_code == 200
-    assert 'data-sql-workbench' in resp.text
-    assert 'data-schema-sidebar' in resp.text
-    assert 'data-schema-table-trigger' in resp.text
-    assert 'data-theme-toggle' in resp.text
+    assert "data-sql-workbench" in resp.text
+    assert "data-schema-sidebar" in resp.text
+    assert "data-schema-table-trigger" in resp.text
+    assert "data-theme-toggle" in resp.text
 
     # Query page against reserved-word table
-    resp_q = await ds.client.get('/edge_cases/-/query?sql=select+*+from+"order"+limit+50')
+    resp_q = await ds.client.get(
+        '/edge_cases/-/query?sql=select+*+from+"order"+limit+50'
+    )
     assert resp_q.status_code == 200
-    assert 'results-card' in resp_q.text
-    assert 'hello' in resp_q.text
+    assert "results-card" in resp_q.text
+    assert "hello" in resp_q.text
 
     # Schema page
     resp_s = await ds.client.get("/edge_cases/-/schema")
     assert resp_s.status_code == 200
-    assert 'data-schema-page-filter' in resp_s.text
-    assert 'CREATE TABLE' in resp_s.text
+    assert "data-schema-page-filter" in resp_s.text
+    assert "CREATE TABLE" in resp_s.text
 
     # Database JSON enrichment endpoint
     resp_json = await ds.client.get("/edge_cases.json")
     assert resp_json.status_code == 200
     data = resp_json.json()
     table_names = {t["name"] for t in data["tables"]}
-    assert {"order", "dogs/cats", "日本語", "wide_table", "extra_tbl_34"}.issubset(table_names)
+    assert {"order", "dogs/cats", "日本語", "wide_table", "extra_tbl_34"}.issubset(
+        table_names
+    )
     assert any(v["name"] == "my view" for v in data["views"])
 
 

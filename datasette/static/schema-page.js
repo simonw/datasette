@@ -95,7 +95,9 @@
   }
 
   function isSafeRelativePath(path) {
-    return typeof path === "string" && path.startsWith("/") && !path.startsWith("//");
+    return (
+      typeof path === "string" && path.startsWith("/") && !path.startsWith("//")
+    );
   }
 
   function initSchemaPage() {
@@ -127,7 +129,13 @@
 
         const card = document.createElement("article");
         card.className = "schema-object-card";
-        card.dataset.searchText = (info.type + " " + info.name + " " + stmt).toLowerCase();
+        card.dataset.searchText = (
+          info.type +
+          " " +
+          info.name +
+          " " +
+          stmt
+        ).toLowerCase();
 
         const header = document.createElement("div");
         header.className = "schema-object-header";
@@ -204,10 +212,16 @@
 
     if (countEl) {
       const parts = [];
-      if (counts.TABLE) parts.push(counts.TABLE + " table" + (counts.TABLE === 1 ? "" : "s"));
-      if (counts.VIEW) parts.push(counts.VIEW + " view" + (counts.VIEW === 1 ? "" : "s"));
-      if (counts.INDEX) parts.push(counts.INDEX + " index" + (counts.INDEX === 1 ? "" : "es"));
-      if (counts.TRIGGER) parts.push(counts.TRIGGER + " trigger" + (counts.TRIGGER === 1 ? "" : "s"));
+      if (counts.TABLE)
+        parts.push(counts.TABLE + " table" + (counts.TABLE === 1 ? "" : "s"));
+      if (counts.VIEW)
+        parts.push(counts.VIEW + " view" + (counts.VIEW === 1 ? "" : "s"));
+      if (counts.INDEX)
+        parts.push(counts.INDEX + " index" + (counts.INDEX === 1 ? "" : "es"));
+      if (counts.TRIGGER)
+        parts.push(
+          counts.TRIGGER + " trigger" + (counts.TRIGGER === 1 ? "" : "s"),
+        );
       if (parts.length) {
         countEl.textContent = parts.join(" · ");
         countEl.hidden = false;

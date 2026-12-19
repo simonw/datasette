@@ -132,7 +132,9 @@
     // Cmd+Enter / Ctrl+Enter to submit SQL from anywhere inside the form
     form.addEventListener("keydown", (ev) => {
       if ((ev.metaKey || ev.ctrlKey) && ev.key === "Enter") {
-        const submitBtn = form.querySelector('input[type="submit"], button[type="submit"]');
+        const submitBtn = form.querySelector(
+          'input[type="submit"], button[type="submit"]',
+        );
         if (submitBtn && !submitBtn.disabled) {
           ev.preventDefault();
           if (typeof form.requestSubmit === "function") {
@@ -146,7 +148,9 @@
 
     const historyToggle = document.querySelector("[data-query-history-toggle]");
     const historyPanel = document.querySelector("[data-query-history-panel]");
-    const historyBackdrop = document.querySelector("[data-query-history-backdrop]");
+    const historyBackdrop = document.querySelector(
+      "[data-query-history-backdrop]",
+    );
     const historyClose = document.querySelector("[data-query-history-close]");
     const historyList = document.querySelector("[data-query-history-list]");
     const historyCount = document.querySelector("[data-query-history-count]");
@@ -180,7 +184,8 @@
       if (prevQueryBtn) {
         if (previousItem && textarea) {
           prevQueryBtn.hidden = false;
-          prevQueryBtn.title = "Load previous query: " + previousItem.sql.slice(0, 120);
+          prevQueryBtn.title =
+            "Load previous query: " + previousItem.sql.slice(0, 120);
           prevQueryBtn.onclick = () => {
             setEditorSql(textarea, previousItem.sql);
           };
@@ -292,7 +297,9 @@
   function setupResultsFilter() {
     const input = document.querySelector("[data-results-filter]");
     const status = document.querySelector("[data-results-filter-status]");
-    const table = document.querySelector(".results-card table.rows-and-columns");
+    const table = document.querySelector(
+      ".results-card table.rows-and-columns",
+    );
     if (!input || !table || !table.tBodies.length) return;
 
     const rows = Array.from(table.tBodies[0].rows);

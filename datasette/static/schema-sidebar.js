@@ -5,26 +5,153 @@
   const STORAGE_COLLAPSED = "datasette.schemaSidebar.collapsed";
 
   const SQLITE_KEYWORDS = new Set([
-    "abort", "action", "add", "after", "all", "alter", "always", "analyze",
-    "and", "as", "asc", "attach", "autoincrement", "before", "begin", "between",
-    "by", "cascade", "case", "cast", "check", "collate", "column", "commit",
-    "conflict", "constraint", "create", "cross", "current", "current_date",
-    "current_time", "current_timestamp", "database", "default", "deferrable",
-    "deferred", "delete", "desc", "detach", "distinct", "do", "drop", "each",
-    "else", "end", "escape", "except", "exclude", "exclusive", "exists",
-    "explain", "fail", "filter", "first", "following", "for", "foreign", "from",
-    "full", "generated", "glob", "group", "groups", "having", "if", "ignore",
-    "immediate", "in", "index", "indexed", "initially", "inner", "insert",
-    "instead", "intersect", "into", "is", "isnull", "join", "key", "last",
-    "left", "like", "limit", "match", "materialized", "natural", "no", "not",
-    "nothing", "notnull", "null", "nulls", "of", "offset", "on", "or", "order",
-    "others", "outer", "over", "partition", "plan", "pragma", "preceding",
-    "primary", "query", "raise", "range", "recursive", "references", "regexp",
-    "reindex", "release", "rename", "replace", "restrict", "returning", "right",
-    "rollback", "row", "rows", "savepoint", "select", "set", "table", "temp",
-    "temporary", "then", "ties", "to", "transaction", "trigger", "unbounded",
-    "union", "unique", "update", "using", "vacuum", "values", "view", "virtual",
-    "when", "where", "window", "with", "without",
+    "abort",
+    "action",
+    "add",
+    "after",
+    "all",
+    "alter",
+    "always",
+    "analyze",
+    "and",
+    "as",
+    "asc",
+    "attach",
+    "autoincrement",
+    "before",
+    "begin",
+    "between",
+    "by",
+    "cascade",
+    "case",
+    "cast",
+    "check",
+    "collate",
+    "column",
+    "commit",
+    "conflict",
+    "constraint",
+    "create",
+    "cross",
+    "current",
+    "current_date",
+    "current_time",
+    "current_timestamp",
+    "database",
+    "default",
+    "deferrable",
+    "deferred",
+    "delete",
+    "desc",
+    "detach",
+    "distinct",
+    "do",
+    "drop",
+    "each",
+    "else",
+    "end",
+    "escape",
+    "except",
+    "exclude",
+    "exclusive",
+    "exists",
+    "explain",
+    "fail",
+    "filter",
+    "first",
+    "following",
+    "for",
+    "foreign",
+    "from",
+    "full",
+    "generated",
+    "glob",
+    "group",
+    "groups",
+    "having",
+    "if",
+    "ignore",
+    "immediate",
+    "in",
+    "index",
+    "indexed",
+    "initially",
+    "inner",
+    "insert",
+    "instead",
+    "intersect",
+    "into",
+    "is",
+    "isnull",
+    "join",
+    "key",
+    "last",
+    "left",
+    "like",
+    "limit",
+    "match",
+    "materialized",
+    "natural",
+    "no",
+    "not",
+    "nothing",
+    "notnull",
+    "null",
+    "nulls",
+    "of",
+    "offset",
+    "on",
+    "or",
+    "order",
+    "others",
+    "outer",
+    "over",
+    "partition",
+    "plan",
+    "pragma",
+    "preceding",
+    "primary",
+    "query",
+    "raise",
+    "range",
+    "recursive",
+    "references",
+    "regexp",
+    "reindex",
+    "release",
+    "rename",
+    "replace",
+    "restrict",
+    "returning",
+    "right",
+    "rollback",
+    "row",
+    "rows",
+    "savepoint",
+    "select",
+    "set",
+    "table",
+    "temp",
+    "temporary",
+    "then",
+    "ties",
+    "to",
+    "transaction",
+    "trigger",
+    "unbounded",
+    "union",
+    "unique",
+    "update",
+    "using",
+    "vacuum",
+    "values",
+    "view",
+    "virtual",
+    "when",
+    "where",
+    "window",
+    "with",
+    "without",
   ]);
 
   function escapeSqliteIdent(name) {
@@ -84,14 +211,17 @@
   }
 
   function isSafeRelativePath(path) {
-    return typeof path === "string" && path.startsWith("/") && !path.startsWith("//");
+    return (
+      typeof path === "string" && path.startsWith("/") && !path.startsWith("//")
+    );
   }
 
   function insertIntoSqlEditor(text) {
     if (window.editor && window.editor.state) {
       const state = window.editor.state;
       const sel = state.selection.main;
-      const before = sel.from > 0 ? state.doc.sliceString(sel.from - 1, sel.from) : "";
+      const before =
+        sel.from > 0 ? state.doc.sliceString(sel.from - 1, sel.from) : "";
       const needsSpace = before && !/[\s(,=.]/.test(before);
       const insertText = (needsSpace ? " " : "") + text;
       window.editor.dispatch({
@@ -226,7 +356,9 @@
 
     toggleButtons.forEach((btn) => {
       btn.addEventListener("click", () => {
-        const isCollapsed = workbench.classList.contains("is-sidebar-collapsed");
+        const isCollapsed = workbench.classList.contains(
+          "is-sidebar-collapsed",
+        );
         setCollapsed(!isCollapsed, true);
       });
     });
@@ -236,7 +368,8 @@
     let initialTableColumns = {};
     if (initialDataEl) {
       try {
-        initialTableColumns = JSON.parse(initialDataEl.textContent || "{}") || {};
+        initialTableColumns =
+          JSON.parse(initialDataEl.textContent || "{}") || {};
       } catch (e) {
         initialTableColumns = {};
       }
@@ -326,10 +459,12 @@
             ? table.columns.filter((c) => c.toLowerCase().includes(q))
             : [];
           const isExpanded =
-            state.expanded.has(table.name) || (q.length > 0 && matchingCols.length > 0);
+            state.expanded.has(table.name) ||
+            (q.length > 0 && matchingCols.length > 0);
 
           const li = document.createElement("li");
-          li.className = "schema-table-item" + (isExpanded ? " is-expanded" : "");
+          li.className =
+            "schema-table-item" + (isExpanded ? " is-expanded" : "");
 
           const row = document.createElement("div");
           row.className = "schema-table-row";
@@ -353,7 +488,10 @@
           if (table.count != null) {
             const countSpan = document.createElement("span");
             countSpan.className = "schema-row-count";
-            countSpan.textContent = formatCount(table.count, table.countTruncated);
+            countSpan.textContent = formatCount(
+              table.count,
+              table.countTruncated,
+            );
             countSpan.title =
               (table.countTruncated ? "More than " : "") +
               table.count.toLocaleString() +
@@ -502,8 +640,14 @@
         hiddenToggle.type = "button";
         hiddenToggle.className = "schema-hidden-toggle";
         hiddenToggle.textContent = state.showHidden
-          ? "Hide " + hiddenCount + " internal table" + (hiddenCount === 1 ? "" : "s")
-          : "Show " + hiddenCount + " hidden table" + (hiddenCount === 1 ? "" : "s");
+          ? "Hide " +
+            hiddenCount +
+            " internal table" +
+            (hiddenCount === 1 ? "" : "s")
+          : "Show " +
+            hiddenCount +
+            " hidden table" +
+            (hiddenCount === 1 ? "" : "s");
         hiddenToggle.addEventListener("click", () => {
           state.showHidden = !state.showHidden;
           renderTree();
@@ -522,15 +666,16 @@
     function detectCurrentTableFromSql() {
       const textarea = document.querySelector("textarea#sql-editor");
       const pre = document.querySelector("pre#sql-query");
-      const sql = (
+      const sql =
         (window.editor && window.editor.state && window.editor.state.doc
           ? window.editor.state.doc.toString()
           : "") ||
         (textarea && textarea.value) ||
         (pre && pre.textContent) ||
-        ""
+        "";
+      const match = sql.match(
+        /\bfrom\s+(?:\[([^\]]+)\]|"([^"]+)"|`([^`]+)`|([A-Za-z_][A-Za-z0-9_]*))/i,
       );
-      const match = sql.match(/\bfrom\s+(?:\[([^\]]+)\]|"([^"]+)"|`([^`]+)`|([A-Za-z_][A-Za-z0-9_]*))/i);
       if (!match) return "";
       return match[1] || match[2] || match[3] || match[4] || "";
     }
@@ -554,7 +699,10 @@
       closeAllDropdowns();
       if (!willOpen) return;
       const rect = trigger.getBoundingClientRect();
-      const availableBelow = Math.max(120, Math.floor(window.innerHeight - rect.bottom - 16));
+      const availableBelow = Math.max(
+        120,
+        Math.floor(window.innerHeight - rect.bottom - 16),
+      );
       menu.style.maxHeight = Math.min(280, availableBelow) + "px";
       menu.hidden = false;
       trigger.setAttribute("aria-expanded", "true");
@@ -591,7 +739,11 @@
         const textarea = document.querySelector("textarea#sql-editor");
         if (window.editor && window.editor.state && window.editor.state.doc) {
           window.editor.dispatch({
-            changes: { from: 0, to: window.editor.state.doc.length, insert: sql },
+            changes: {
+              from: 0,
+              to: window.editor.state.doc.length,
+              insert: sql,
+            },
           });
           window.editor.focus();
         } else if (textarea) {
@@ -627,7 +779,9 @@
     function populateTableSelect() {
       if (!tableMenu) return;
       const activeTable = detectCurrentTableFromSql();
-      const nonHiddenTables = state.tables.filter((t) => !t.hidden && !t.isView);
+      const nonHiddenTables = state.tables.filter(
+        (t) => !t.hidden && !t.isView,
+      );
       const views = state.tables.filter((t) => !t.hidden && t.isView);
 
       tableMenu.textContent = "";
@@ -710,7 +864,8 @@
                 if (fk.column && fk.other_table) {
                   fks.set(
                     fk.column,
-                    fk.other_table + (fk.other_column ? "." + fk.other_column : ""),
+                    fk.other_table +
+                      (fk.other_column ? "." + fk.other_column : ""),
                   );
                 }
               });
@@ -718,7 +873,9 @@
             enriched.push({
               name: t.name,
               columns: Array.isArray(t.columns) ? t.columns : [],
-              primaryKeys: new Set(Array.isArray(t.primary_keys) ? t.primary_keys : []),
+              primaryKeys: new Set(
+                Array.isArray(t.primary_keys) ? t.primary_keys : [],
+              ),
               foreignKeys: fks,
               count: t.count,
               countTruncated: Boolean(t.count_truncated),

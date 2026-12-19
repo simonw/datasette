@@ -1,41 +1,14 @@
 from datasette import hookimpl
+from datasette.tokens import create_token_forbidden_reason
 
 
 @hookimpl
 def menu_links(datasette, actor):
-    async def inner():
-        if not await datasette.allowed(action="debug-menu", actor=actor):
-            return []
-
+    if create_token_forbidden_reason(datasette, actor) is None:
         return [
-            {"href": datasette.urls.path("/-/databases"), "label": "Databases"},
             {
-                "href": datasette.urls.path("/-/plugins"),
-                "label": "Installed plugins",
-            },
-            {
-                "href": datasette.urls.path("/-/versions"),
-                "label": "Version info",
-            },
-            {
-                "href": datasette.urls.path("/-/settings"),
-                "label": "Settings",
-            },
-            {
-                "href": datasette.urls.path("/-/permissions"),
-                "label": "Debug permissions",
-            },
-            {
-                "href": datasette.urls.path("/-/messages"),
-                "label": "Debug messages",
-            },
-            {
-                "href": datasette.urls.path("/-/allow-debug"),
-                "label": "Debug allow rules",
-            },
-            {"href": datasette.urls.path("/-/threads"), "label": "Debug threads"},
-            {"href": datasette.urls.path("/-/actor"), "label": "Debug actor"},
-            {"href": datasette.urls.path("/-/patterns"), "label": "Pattern portfolio"},
+                "href": datasette.urls.path("/-/create-token"),
+                "label": "Create API token",
+            }
         ]
-
-    return inner
+    return []

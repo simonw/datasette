@@ -1,10 +1,11 @@
-<img src="https://datasette.io/static/datasette-logo.svg" alt="Datasette">
+<img src="https://raw.githubusercontent.com/simonw/datasette/main/docs/datasette-logo.svg" alt="Datasette">
 
 [![PyPI](https://img.shields.io/pypi/v/datasette.svg)](https://pypi.org/project/datasette/)
 [![Changelog](https://img.shields.io/github/v/release/simonw/datasette?label=changelog)](https://docs.datasette.io/en/latest/changelog.html)
+[![Latest alpha](https://img.shields.io/github/v/release/simonw/datasette?include_prereleases&filter=*a*&label=alpha)](https://docs.datasette.io/en/latest/changelog.html)
 [![Python 3.x](https://img.shields.io/pypi/pyversions/datasette.svg?logo=python&logoColor=white)](https://pypi.org/project/datasette/)
 [![Tests](https://github.com/simonw/datasette/workflows/Test/badge.svg)](https://github.com/simonw/datasette/actions?query=workflow%3ATest)
-[![Documentation Status](https://readthedocs.org/projects/datasette/badge/?version=latest)](https://docs.datasette.io/en/latest/?badge=latest)
+[![Documentation Status](https://img.shields.io/readthedocs/datasette/latest?label=docs)](https://docs.datasette.io/en/latest/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/simonw/datasette/blob/main/LICENSE)
 [![docker: datasette](https://img.shields.io/badge/docker-datasette-blue)](https://hub.docker.com/r/datasetteproject/datasette)
 [![discord](https://img.shields.io/discord/823971286308356157?label=discord)](https://datasette.io/discord)
@@ -17,6 +18,17 @@ Datasette is aimed at data journalists, museum curators, archivists, local gover
 
 [Explore a demo](https://datasette.io/global-power-plants/global-power-plants), watch [a video about the project](https://simonwillison.net/2021/Feb/7/video/) or try it out [on GitHub Codespaces](https://github.com/datasette/datasette-studio).
 
+## Quickstart
+
+With [uv](https://docs.astral.sh/uv/) installed, run these commands in the directory containing your SQLite database. Replace `my_database.db` with your filename.
+
+    uv tool install datasette
+    datasette my_database.db
+
+Open http://localhost:8001/ and select a table to browse its rows. Press Ctrl+C in the terminal to stop the server.
+
+## Resources
+
 * [datasette.io](https://datasette.io/) is the official project website
 * Latest [Datasette News](https://datasette.io/news)
 * Comprehensive documentation: https://docs.datasette.io/
@@ -25,15 +37,6 @@ Datasette is aimed at data journalists, museum curators, archivists, local gover
 * Questions, feedback or want to talk about the project? Join our [Discord](https://datasette.io/discord)
 
 Want to stay up-to-date with the project? Subscribe to the [Datasette newsletter](https://datasette.substack.com/) for tips, tricks and news on what's new in the Datasette ecosystem.
-
-## Ultra-quickstart
-
-If you already have a SQLite database and want to run Datasette as quickly as possible:
-
-    uv tool install datasette
-    datasette my_database.db
-
-Then visit http://localhost:8001/
 
 ## Installation
 
@@ -45,7 +48,7 @@ You can also install it using `pip` or `pipx`:
 
     pip install datasette
 
-Datasette requires Python 3.8 or higher. We also have [detailed installation instructions](https://docs.datasette.io/en/stable/installation.html) covering other options such as Docker.
+Datasette requires Python 3.11 or higher. We also have [detailed installation instructions](https://docs.datasette.io/en/stable/installation.html) covering other options such as Docker.
 
 ## Basic usage
 
@@ -83,7 +86,7 @@ The license and source information will be displayed on the index page and in th
 
 ## datasette publish
 
-If you have [Heroku](https://heroku.com/) or [Google Cloud Run](https://cloud.google.com/run/) configured, Datasette can deploy one or more SQLite databases to the internet with a single command:
+If you have [Heroku](https://www.heroku.com/) or [Google Cloud Run](https://cloud.google.com/run/) configured, Datasette can deploy one or more SQLite databases to the internet with a single command:
 
     datasette publish heroku database.db
 

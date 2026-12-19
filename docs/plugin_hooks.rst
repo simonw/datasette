@@ -1084,6 +1084,19 @@ The fields of the ``Action`` dataclass are as follows:
     - Implement an async ``resources_sql(cls, datasette, actor=None)`` classmethod that returns SQL returning all resources as ``(parent, child)`` columns
     - Have an ``__init__`` method that accepts appropriate parameters and calls ``super().__init__(parent=..., child=...)``
 
+To check one of these actions, pass its name and an instance of its resource class to :ref:`datasette.allowed() <datasette_allowed>`. This example checks if an actor can view a specific document:
+
+.. code-block:: python
+
+    async def can_view_document(
+        datasette, actor, collection, document
+    ):
+        return await datasette.allowed(
+            action="view-document",
+            resource=DocumentResource(collection, document),
+            actor=actor,
+        )
+
 .. _plugin_resources_sql:
 
 The ``resources_sql(datasette, actor)`` method

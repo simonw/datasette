@@ -578,7 +578,7 @@ await .allowed(\*, action, resource, actor=None)
 ------------------------------------------------
 
 ``action`` - string
-    The name of the action that is being permission checked.
+    The name of the action that is being permission checked. Plugins can register their own actions using the :ref:`plugin_register_actions` plugin hook.
 
 ``resource`` - Resource object
     A Resource object representing the database, table, or other resource. Must be an instance of a Resource class such as ``TableResource``, ``DatabaseResource``, ``QueryResource``, or ``InstanceResource``.

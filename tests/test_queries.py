@@ -13,6 +13,7 @@ from datasette.stored_queries import StoredQuery, StoredQueryPage
 from datasette.utils import UNSTABLE_API_MESSAGE
 from datasette.utils.asgi import Forbidden
 from datasette.utils.sqlite import sqlite3, supports_returning
+
 from .fixtures import get_unprefixed
 
 requires_sqlite_returning = pytest.mark.skipif(

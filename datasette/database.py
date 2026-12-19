@@ -15,6 +15,7 @@ from collections import namedtuple
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import sqlite_utils
 from opentelemetry import context as otel_context_api
@@ -243,8 +244,10 @@ class Database:
             qs = ""
         if self.mode is not None:
             qs = f"?mode={self.mode}"
+        # Escape filename characters before adding SQLite URI parameters.
+        path = quote(str(self.path), safe="/:\\")
         conn = sqlite3.connect(
-            f"file:{self.path}{qs}", uri=True, check_same_thread=False, **extra_kwargs
+            f"file:{path}{qs}", uri=True, check_same_thread=False, **extra_kwargs
         )
         self._all_connections.append(conn)
         if self.is_temp_disk and not self._wal_enabled:

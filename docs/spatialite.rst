@@ -30,7 +30,7 @@ Warning
     The following steps are recommended:
 
     - Disable arbitrary SQL queries by untrusted users. See :ref:`authentication_permissions_execute_sql` for ways to do this. The easiest is to start Datasette with the ``datasette --setting default_allow_sql off`` option.
-    - Define :ref:`canned_queries` with the SQL queries that use SpatiaLite functions that you want people to be able to execute.
+    - Define :ref:`queries <queries>` with the SQL queries that use SpatiaLite functions that you want people to be able to execute.
 
     The `Datasette SpatiaLite tutorial <https://datasette.io/tutorials/spatialite>`__ includes detailed instructions for running SpatiaLite safely using these techniques
 
@@ -113,7 +113,7 @@ In the above example, the resulting index will be called ``idx_museums_point_geo
 
     select * from idx_museums_point_geom limit 10;
 
-Here's a live example: `timezones-api.datasette.io/timezones/idx_timezones_Geometry <https://timezones-api.datasette.io/timezones/idx_timezones_Geometry>`_
+Here's example output from an ``idx_timezones_Geometry`` spatial index table:
 
 +--------+----------------------+----------------------+---------------------+---------------------+
 |  pkid  |  xmin                |  xmax                |  ymin               |  ymax               |

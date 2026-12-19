@@ -1,16 +1,19 @@
 {% extends "base.html" %}
+{% from "_visibility_icon.html" import visibility_icon with context %}
 
 {% block title %}{{ database }}: {{ table }}{% endblock %}
 
 {% block extra_head %}
 {{- super() -}}
-<style>
-@media only screen and (max-width: 576px) {
-{% for column in columns %}
-    .rows-and-columns td:nth-of-type({{ loop.index }}):before { content: "{{ column|escape_css_string }}"; }
-{% endfor %}
-}
-</style>
+{% if row_mutation_ui %}
+<script>window._datasetteTableData = {{ table_page_data|tojson }};</script>
+{#- The row edit dialog searches the other table to add many-to-many links #}
+{% if table_page_data.foreignKeys or related_rows.sections|selectattr("kind", "equalto", "m2m")|selectattr("can_add")|list %}
+<script src="{{ static('autocomplete.js') }}" defer></script>
+{% endif %}
+{% include "_edit_tools_loader.html" %}
+{% endif %}
+<script src="{{ static('row-fields.js') }}" defer></script>
 {% endblock %}
 
 {% block body_class %}row db-{{ database|to_css_class }} table-{{ table|to_css_class }}{% endblock %}
@@ -20,30 +23,46 @@
 {% endblock %}
 
 {% block content %}
-<h1 style="padding-left: 10px; border-left: 10px solid #{{ database_color }}">{{ table }}: {{ ', '.join(primary_key_values) }}{% if default_deny and not private %} 🌐{% elif not default_deny and private %} 🔒{% endif %}</h1>
+{% set row_label = display_rows[0].row_label if display_rows else none %}
+<h1 class="row-heading" style="padding-left: 10px; border-left: 10px solid #{{ database_color }}">{{ table }}: {{ primary_key_values|map("key_value_display")|join(", ") }}{{ visibility_icon(private) }}
+    {%- if row_label and row_label != primary_key_values|map("key_value_display")|join(", ") %}<span class="row-heading-label">{{ row_label }}</span>{% endif %}</h1>
 
-{% set action_links, action_title = row_actions, "Row actions" %}
-{% include "_action_menu.html" %}
+<div class="row-page-actions">
+    {% set action_links, action_title = row_actions, "Row actions" %}
+    {% include "_action_menu.html" %}
+    {% include "_export_button.html" %}
+</div>
 
 {{ top_row() }}
 
 {% block description_source_license %}{% include "_description_source_license.html" %}{% endblock %}
 
-<p>This data as {% for name, url in renderers.items() %}<a href="{{ url }}">{{ name }}</a>{{ ", " if not loop.last }}{% endfor %}</p>
+{% set export_meta, export_scope = table, "This row" %}
+{% set export_scope_description %}where {% for column, value in zip(primary_keys or ["rowid"], primary_key_values) %}{{ " and " if not loop.first }}{{ column }} = {% if value is string %}{{ value if value.isdigit() else '"' ~ value ~ '"' }}{% else %}{{ value|key_value_display }}{% endif %}{% endfor %}{% endset %}
+{#- Every format returns just this row, so there are no row counts to show -#}
+{% set export_single_row, export_rows = true, none %}
+{% include "_export_dialog.html" %}
 
 {% include custom_table_templates %}
 
-{% if foreign_key_tables %}
-    <h2>Links from other tables</h2>
-    <ul>
-        {% for other in foreign_key_tables %}
-            <li>
-                <a href="{{ other.link }}">
-                    {{ "{:,}".format(other.count) }} row{% if other.count == 1 %}{% else %}s{% endif %}</a>
-                from {{ other.other_column }} in {{ other.other_table }}
-            </li>
-        {% endfor %}
-    </ul>
+{% if related_rows.sections or related_rows.empty_names %}
+<section class="row-m2m">
+    <h2>Related rows</h2>
+    {% for section in related_rows.sections %}
+    {% if section.kind == "m2m" %}
+    <div class="row-m2m-relationship {{ section.css_class }}" data-m2m="{{ section.name }}" data-row-path="{{ section.row_path }}" data-m2m-table="{{ section.table }}" data-m2m-junction="{{ section.junction }}" data-m2m-can-add="{{ 1 if section.can_add else 0 }}" data-m2m-can-remove="{{ 1 if section.can_remove else 0 }}" data-m2m-can-update="{{ 1 if section.can_update else 0 }}" data-m2m-write-path="{{ section.write_path_template.replace("{row_path}", section.row_path) }}"{% if section.entry %} data-m2m-total="{{ section.entry.total }}"{% endif %}>
+    {% else %}
+    <div class="row-m2m-relationship row-m2m-reference" data-referenced-by="{{ section.table }}" data-referenced-by-column="{{ section.column }}">
+    {% endif %}
+        <h3><span class="row-m2m-label">{{ section.label }}</span> {% if section.via_url %}<a class="row-m2m-via" href="{{ section.via_url }}">{{ section.via }}</a>{% else %}<span class="row-m2m-via">{{ section.via }}</span>{% endif %}{% if section.total_url %} <a class="row-m2m-total" href="{{ section.total_url }}">{{ section.total_text }}</a>{% endif %}</h3>
+        {% if section.kind == "m2m" %}<div class="row-m2m-items m2m-col" data-m2m="{{ section.name }}" data-row-path="{{ section.row_path }}">{{ section.html }}</div>{% else %}{{ section.html }}{% endif %}
+    </div>
+    {% endfor %}
+    {% if related_rows.empty_names %}
+    {% set names = related_rows.empty_names %}
+    <p class="row-m2m-empty-references">No {% if names|length > 1 %}{{ names[:-1]|join(", ") }} or {% endif %}{{ names[-1] }} rows point here</p>
+    {% endif %}
+</section>
 {% endif %}
 
 {% endblock %}

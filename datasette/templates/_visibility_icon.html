@@ -1,0 +1,13 @@
+{#
+  Icon marking who can see a resource. Usually private resources are the
+  exception, so those get a padlock. With --default-deny public resources are
+  the exception, so those get a globe instead.
+
+  private is True if anonymous users cannot see the resource. Nothing is shown
+  if it is undefined or None, since the resource might not be public.
+
+  Import it "with context": it uses default_deny.
+#}
+{% macro visibility_icon(private) -%}
+{% if default_deny %}{% if private is defined and private is not none and not private %} 🌐{% endif %}{% elif private %} 🔒{% endif %}
+{%- endmacro %}

@@ -463,6 +463,7 @@ TEMPLATE_BASE_CONTEXT = {
     "extra_js_urls": "List of extra JavaScript URLs to include on the page. Each item is a dictionary with ``url`` plus optional ``sri`` and ``module`` keys, from plugins and configuration.",
     "base_url": "The configured :ref:`setting_base_url` setting",
     "datasette_version": "The version of Datasette that is running",
+    "default_deny": "True if Datasette was started with ``--default-deny``, see :ref:`authentication_default_deny`",
 }
 
 
@@ -3042,6 +3043,7 @@ ORDER BY allowed.parent, allowed.child
             ),
             "base_url": self.setting("base_url"),
             "datasette_version": __version__,
+            "default_deny": self.default_deny,
             **extra_template_vars,
         }
         if request and self.setting("template_debug"):

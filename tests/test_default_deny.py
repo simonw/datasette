@@ -1,3 +1,5 @@
+import pytest
+
 from datasette.app import Datasette
 from datasette.resources import DatabaseResource, TableResource
 
@@ -90,6 +92,75 @@ async def test_default_deny_with_config_allow():
 
     # Different user should be denied
     assert await ds.allowed(action="view-instance", actor={"id": "user2"}) is False
+
+
+@pytest.mark.parametrize("default_deny", (True, False))
+async def test_default_deny_shows_public_icons_not_private_icons(default_deny):
+    # https://github.com/simonw/datasette/issues/2620
+    ds = Datasette(
+        default_deny=default_deny,
+        config={
+            "allow": {"id": "user1"},
+            "databases": {
+                "test_db": {
+                    "allow": True,
+                    "tables": {
+                        "public_table": {"allow": True},
+                        "private_table": {"allow": {"id": "user1"}},
+                    },
+                    "queries": {
+                        "public_query": {"sql": "select 1", "allow": True},
+                        "private_query": {
+                            "sql": "select 1",
+                            "allow": {"id": "user1"},
+                        },
+                    },
+                }
+            },
+        },
+    )
+    db = ds.add_memory_database("test_default_deny_icons", name="test_db")
+    await db.execute_write("create table public_table (id integer primary key)")
+    await db.execute_write("create table private_table (id integer primary key)")
+    await db.execute_write("insert into public_table (id) values (1)")
+    await db.execute_write("insert into private_table (id) values (1)")
+    await ds.invoke_startup()
+
+    public, private = (" 🌐", "") if default_deny else ("", " 🔒")
+    expected = {
+        "/": (
+            f"<h1>Datasette{private}</h1>",
+            f"</span>test_db{public}\n",
+            f">public_table</a>{public}\n",
+            f">private_table</a>{private}\n",
+            f">public_query</a>{public}\n",
+            f">private_query</a>{private}\n",
+        ),
+        "/test_db": (
+            f"<h1>test_db{public}</h1>",
+            f">public_table</a>{public}\n",
+            f">private_table</a>{private}\n",
+            f">public_query</a>{public}\n",
+            f">private_query</a>{private}\n",
+        ),
+        "/test_db/-/queries": (
+            f">public_query</a>{public}\n",
+            f">private_query</a>{private}\n",
+        ),
+        "/test_db/public_table": (f"<h1>public_table{public}</h1>",),
+        "/test_db/private_table": (f"<h1>private_table{private}</h1>",),
+        "/test_db/public_table/1": (f"public_table: 1{public}</h1>",),
+        "/test_db/private_table/1": (f"private_table: 1{private}</h1>",),
+        "/test_db/public_query": (f"test_db: public_query{public}</h1>",),
+        "/test_db/private_query": (f"test_db: private_query{private}</h1>",),
+        "/-/api": (f"<h1>API explorer{private}</h1>",),
+    }
+    cookies = {"ds_actor": ds.client.actor_cookie({"id": "user1"})}
+    for path, fragments in expected.items():
+        response = await ds.client.get(path, cookies=cookies)
+        assert response.status_code == 200, path
+        for fragment in fragments:
+            assert fragment in response.text, (path, fragment)
 
 
 async def test_default_deny_basic_permissions():

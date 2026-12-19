@@ -16,6 +16,7 @@
 
   Import it "with context": the linked tables use urls.
 #}
+{% from "_visibility_icon.html" import visibility_icon with context %}
 {% macro list() -%}
 <ul class="catalog-list">
     {{- caller() -}}
@@ -26,7 +27,7 @@
     <li class="catalog-item catalog-item-{{ item.type }}">
         <div class="catalog-item-heading">
             <a class="catalog-item-name" href="{{ item.url }}">{{ item.title or item.name }}</a>
-            {%- if item.private %} 🔒{% endif %}
+            {{- visibility_icon(item.private) }}
             {% if item.type == "view" %}<span class="type-tag type-tag-view" title="A SQL view">view</span>{% endif %}
             {% if item.hidden %}<span class="type-tag type-tag-hidden">hidden</span>{% endif %}
             {% if count_text %}<span class="catalog-item-count">{{ count_text }} row{% if item.count != 1 %}s{% endif %}</span>{% endif %}

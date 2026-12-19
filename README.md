@@ -18,6 +18,17 @@ Datasette is aimed at data journalists, museum curators, archivists, local gover
 
 [Explore a demo](https://datasette.io/global-power-plants/global-power-plants), watch [a video about the project](https://simonwillison.net/2021/Feb/7/video/) or try it out [on GitHub Codespaces](https://github.com/datasette/datasette-studio).
 
+## Quickstart
+
+With [uv](https://docs.astral.sh/uv/) installed, run these commands in the directory containing your SQLite database. Replace `my_database.db` with your filename.
+
+    uv tool install datasette
+    datasette my_database.db
+
+Open http://localhost:8001/ and select a table to browse its rows. Press Ctrl+C in the terminal to stop the server.
+
+## Resources
+
 * [datasette.io](https://datasette.io/) is the official project website
 * Latest [Datasette News](https://datasette.io/news)
 * Comprehensive documentation: https://docs.datasette.io/

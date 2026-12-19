@@ -30,11 +30,12 @@
       }
     }
     if (sqlFormat && readOnly) {
-      const formatted = sqlFormatter.format(readOnly.innerHTML);
-      if (formatted != readOnly.innerHTML) {
+      const originalSql = readOnly.textContent || "";
+      const formatted = sqlFormatter.format(originalSql);
+      if (formatted != originalSql) {
         sqlFormat.hidden = false;
         sqlFormat.addEventListener("click", (ev) => {
-          readOnly.innerHTML = formatted;
+          readOnly.textContent = formatted;
         });
       }
     }

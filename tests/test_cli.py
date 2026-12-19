@@ -73,6 +73,18 @@ def test_inspect_cli_writes_to_file(fixtures_db_in_cwd):
     assert list(data.keys()) == ["fixtures"]
 
 
+@pytest.mark.parametrize("subcommand", ["inspect", "serve"])
+def test_non_sqlite_file_exits_cleanly(tmp_path, subcommand):
+    notdb = tmp_path / "notdb.txt"
+    notdb.write_text("hello world\n")
+    runner = CliRunner()
+    result = runner.invoke(cli, [subcommand, str(notdb)])
+    assert result.exit_code == 2
+    assert f"Error: Connection to {notdb} failed check:" in result.output
+    assert "file is not a database" in result.output
+    assert "Traceback" not in result.output
+
+
 def test_serve_with_inspect_file_prepopulates_table_counts_cache():
     inspect_data = {"fixtures": {"tables": {"hithere": {"count": 44}}}}
     with make_ds_on_disk(inspect_data=inspect_data, is_immutable=True) as ds:

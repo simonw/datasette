@@ -4,6 +4,9 @@
 
 {% block extra_head %}
 {% if noindex %}<meta name="robots" content="noindex">{% endif %}
+{% if databases and not q and not database_filter and not noindex and page == 1 and not request.args.get("catalog") %}
+<script>window.location.replace({{ urls.database(databases[0].name)|tojson }});</script>
+{% endif %}
 {% endblock %}
 
 {% block body_class %}index{% endblock %}
@@ -15,6 +18,12 @@
     <h1>{{ metadata.title or "Datasette" }}{% if private %} 🔒{% endif %}</h1>
     {% set action_links, action_title = homepage_actions, "Homepage actions" %}
     {% include "_action_menu.html" %}
+    {% if databases %}
+        <a class="homepage-workbench-cta" href="{{ urls.database(databases[0].name) }}">
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>
+            <span>Open SQL Workbench</span>
+        </a>
+    {% endif %}
 </header>
 
 {{ top_homepage() }}

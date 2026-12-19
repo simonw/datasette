@@ -511,8 +511,10 @@ class NavigationSearch extends HTMLElement {
         }),
       );
 
-      // Navigate to URL
-      window.location.href = match.url;
+      // Navigate to URL only if it uses a safe scheme
+      if (this.isSafeUrl(match.url)) {
+        window.location.href = match.url;
+      }
 
       this.closeMenu({ restoreFocus: false });
     }
@@ -547,10 +549,29 @@ class NavigationSearch extends HTMLElement {
     this.setStatus("");
   }
 
+  isSafeUrl(url) {
+    if (typeof url !== "string") {
+      return false;
+    }
+    const trimmed = url.trim();
+    if (!trimmed) {
+      return false;
+    }
+    if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+      return true;
+    }
+    try {
+      const parsed = new URL(trimmed, window.location.origin);
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch (e) {
+      return false;
+    }
+  }
+
   escapeHtml(text) {
     const div = document.createElement("div");
     div.textContent = text == null ? "" : text;
-    return div.innerHTML;
+    return div.innerHTML.replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
 }
 

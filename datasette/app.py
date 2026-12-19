@@ -3703,46 +3703,58 @@ class DatasetteRouter:
         async def send(message):
             if message["type"] == "http.response.start":
                 activity.status_code = message["status"]
-            if message["type"] == "http.response.start" and not (
-                is_static and message["status"] in (200, 304)
-            ):
-                # Decide privacy after rendering, including for streaming responses
-                # and error handlers. A public primary resource can still include
-                # private labels, actor navigation, or cookie-dependent content.
                 headers = list(message.get("headers", []))
-                personalized = (
-                    request.actor is not None
-                    or "cookie" in request.headers
-                    or "authorization" in request.headers
-                    or any(key.lower() == b"set-cookie" for key, _ in headers)
-                )
-                if personalized:
-                    headers = [
-                        (key, value)
-                        for key, value in headers
-                        if key.lower() != b"cache-control"
-                    ]
-                    headers.append((b"cache-control", b"private, no-store"))
+                existing_header_names = {k.lower() for k, _ in headers}
+                if b"x-content-type-options" not in existing_header_names:
+                    headers.append((b"x-content-type-options", b"nosniff"))
+                if not (is_static and message["status"] in (200, 304)):
+                    if b"x-frame-options" not in existing_header_names:
+                        headers.append((b"x-frame-options", b"SAMEORIGIN"))
+                    if b"referrer-policy" not in existing_header_names:
+                        headers.append((b"referrer-policy", b"same-origin"))
+                    if b"permissions-policy" not in existing_header_names:
+                        headers.append(
+                            (
+                                b"permissions-policy",
+                                b"geolocation=(), microphone=(), camera=()",
+                            )
+                        )
+                    # Decide privacy after rendering, including for streaming responses
+                    # and error handlers. A public primary resource can still include
+                    # private labels, actor navigation, or cookie-dependent content.
+                    personalized = (
+                        request.actor is not None
+                        or "cookie" in request.headers
+                        or "authorization" in request.headers
+                        or any(key.lower() == b"set-cookie" for key, _ in headers)
+                    )
+                    if personalized:
+                        headers = [
+                            (key, value)
+                            for key, value in headers
+                            if key.lower() != b"cache-control"
+                        ]
+                        headers.append((b"cache-control", b"private, no-store"))
 
-                # Anonymous responses must not be reused for credentialed requests.
-                # Preserve any additional variation specified by views or plugins.
-                vary = [
-                    part.strip()
-                    for key, value in headers
-                    if key.lower() == b"vary"
-                    for part in value.split(b",")
-                    if part.strip()
-                ]
-                if b"*" not in vary:
-                    vary_names = [b"Cookie", b"Authorization"]
-                    if self.ds._cors_config is not None:
-                        # Access-Control-Allow-Origin depends on the Origin
-                        vary_names.append(b"Origin")
-                    for name in vary_names:
-                        if name.lower() not in {part.lower() for part in vary}:
-                            vary.append(name)
-                headers = [(k, v) for k, v in headers if k.lower() != b"vary"]
-                headers.append((b"vary", b", ".join(vary)))
+                    # Anonymous responses must not be reused for credentialed requests.
+                    # Preserve any additional variation specified by views or plugins.
+                    vary = [
+                        part.strip()
+                        for key, value in headers
+                        if key.lower() == b"vary"
+                        for part in value.split(b",")
+                        if part.strip()
+                    ]
+                    if b"*" not in vary:
+                        vary_names = [b"Cookie", b"Authorization"]
+                        if self.ds._cors_config is not None:
+                            # Access-Control-Allow-Origin depends on the Origin
+                            vary_names.append(b"Origin")
+                        for name in vary_names:
+                            if name.lower() not in {part.lower() for part in vary}:
+                                vary.append(name)
+                    headers = [(k, v) for k, v in headers if k.lower() != b"vary"]
+                    headers.append((b"vary", b", ".join(vary)))
                 message = dict(message, headers=headers)
             await original_send(message)
             if message["type"] == "http.response.body" and not message.get("more_body"):

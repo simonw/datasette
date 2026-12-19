@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
     <title>{% block title %}{% endblock %}</title>
+    <script>(function(){try{var t=localStorage.getItem("datasette.theme");if(t==="dark"||t==="light"){document.documentElement.setAttribute("data-theme",t);}else if(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches){document.documentElement.setAttribute("data-theme","dark");}}catch(e){}})();</script>
     <link rel="stylesheet" href="{{ static('app.css') }}">
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
 {% for url in extra_css_urls %}
@@ -14,6 +15,7 @@ window.datasetteRecentContext = {{ {"base": urls.path("/"), "actor": (actor or {
 <script src="{{ static('copy-button.js') }}" defer></script>
 <script src="{{ static('menus.js') }}" defer></script>
 <script src="{{ static('datasette-manager.js') }}" defer></script>
+<script src="{{ static('query-history.js') }}" defer></script>
 {% for url in extra_js_urls %}
     <script {% if url.module %}type="module" {% endif %}src="{{ url.url }}"{% if url.get("sri") %} integrity="{{ url.sri }}" crossorigin="anonymous"{% endif %}></script>
 {% endfor %}

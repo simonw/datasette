@@ -11,11 +11,30 @@
   const HALF_LIFE_DAYS = 7;
   const actor = context.actor == null ? null : String(context.actor);
 
+  function isSafeUrl(url) {
+    if (typeof url !== "string") {
+      return false;
+    }
+    const trimmed = url.trim();
+    if (!trimmed) {
+      return false;
+    }
+    if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+      return true;
+    }
+    try {
+      const parsed = new URL(trimmed, window.location.origin);
+      return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch (e) {
+      return false;
+    }
+  }
+
   function load() {
     try {
       const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
       return Array.isArray(parsed)
-        ? parsed.filter((item) => item && item.url && item.type)
+        ? parsed.filter((item) => item && isSafeUrl(item.url) && item.type)
         : [];
     } catch (e) {
       return [];
@@ -39,7 +58,7 @@
   }
 
   function record(entry) {
-    if (!entry || !entry.url || !entry.type) {
+    if (!entry || !isSafeUrl(entry.url) || !entry.type) {
       return;
     }
     const items = load();

@@ -25,6 +25,81 @@
 
 {% block content %}
 {% set shown_tables = (tables if show_hidden else tables|rejectattr("hidden"))|list %}
+{% if allow_execute_sql %}
+<div class="sql-workbench" data-sql-workbench>
+{% set schema_page_mode = "database" %}
+{% include "_schema_sidebar.html" %}
+<div class="sql-workbench-main">
+    <div class="workbench-topbar" style="border-color: #{{ database_color }}">
+        <div class="workbench-topbar-left">
+            <button type="button" class="query-nav-btn schema-toggle-btn" data-schema-toggle aria-expanded="true" title="Toggle schema sidebar">
+                <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
+                <span>Schema</span>
+            </button>
+            <h1 class="workbench-title"><span class="db-dot" style="background: #{{ database_color }}" aria-hidden="true"></span>{{ metadata.title or database }}{% if private %} 🔒{% endif %}</h1>
+            {% set action_links, action_title = database_actions(), "Database actions" %}
+            {% include "_action_menu.html" %}
+        </div>
+        <div class="workbench-topbar-right">
+            <span class="results-count-pill">{{ "{:,}".format(shown_tables|length) }} table{% if shown_tables|length != 1 %}s{% endif %}{% if views %} · {{ "{:,}".format(views|length) }} view{% if views|length != 1 %}s{% endif %}{% endif %}</span>
+            <a class="query-back-link" href="{{ urls.database(database) }}/-/schema">Schema SQL</a>
+            <button type="button" class="query-nav-btn" data-query-history-toggle aria-expanded="false" aria-controls="query-history-panel">
+                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                <span>History</span>
+                <span class="query-history-badge" data-query-history-count hidden></span>
+            </button>
+        </div>
+    </div>
+
+    <div class="query-history-backdrop" data-query-history-backdrop hidden></div>
+    <aside id="query-history-panel" class="query-history-panel" data-query-history-panel aria-label="Query history" hidden>
+        <div class="query-history-header">
+            <strong>Query history · {{ database }}</strong>
+            <div class="query-history-header-actions">
+                <button type="button" class="query-history-clear" data-query-history-clear hidden>Clear all</button>
+                <button type="button" class="query-history-close" data-query-history-close aria-label="Close query history" title="Close (Esc)">
+                    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
+            </div>
+        </div>
+        <ul class="query-history-list" data-query-history-list></ul>
+    </aside>
+
+    {{ top_database() }}
+
+    <div class="workbench-split">
+        <form class="sql core" action="{{ urls.database(database) }}/-/query" method="get" data-parameters-url="{{ urls.database(database) }}/-/query/parameters" data-database="{{ database }}">
+            <div class="sql-card-header">
+                <h3>SQL Query</h3>
+            </div>
+            <p class="sql-editor"><textarea id="sql-editor" name="sql">{% if tables %}select * from {{ tables[0].name|escape_sqlite }} limit 50{% else %}select sqlite_version(){% endif %}</textarea></p>
+            {% set parameter_names = [] %}
+            {% set parameter_values = {} %}
+            {% set sql_parameters_allow_expand = false %}
+            {% include "_sql_parameters.html" %}
+            <p class="sql-form-actions">
+                <input type="submit" value="Run SQL">
+                <button id="sql-format" type="button" hidden>Format SQL</button>
+                <button type="button" class="sql-secondary-btn" data-query-previous hidden>Load previous query</button>
+                <span class="sql-shortcut-hint" aria-hidden="true">⌘/Ctrl + Enter</span>
+            </p>
+        </form>
+
+        <section class="results-card results-card-placeholder workbench-results-pane" aria-label="Query results">
+            <div class="results-card-header">
+                <div class="results-card-meta">
+                    <span class="results-card-title">Results</span>
+                    <span class="results-count-pill">Ready</span>
+                </div>
+            </div>
+            <div class="results-placeholder-body">
+                <p>Choose a table from the <strong>Table</strong> dropdown on the left or click <strong>Run SQL</strong> to see query results here.</p>
+            </div>
+        </section>
+    </div>
+
+    <div class="database-workbench-extras" hidden>
+{% else %}
 <div class="homepage database-page">
 <div class="page-header" style="border-color: #{{ database_color }}">
     <h1>{{ metadata.title or database }}{% if private %} 🔒{% endif %}</h1>
@@ -33,6 +108,7 @@
 {% include "_action_menu.html" %}
 
 {{ top_database() }}
+{% endif %}
 
 {% block description_source_license %}{% include "_description_source_license.html" %}{% endblock %}
 
@@ -42,21 +118,6 @@
     {%- if queries %}<span>{{ "{:,}".format(queries_count) }} quer{% if queries_count != 1 %}ies{% else %}y{% endif %}</span>{% endif -%}
     {%- if size %}<span>{{ size|filesizeformat }}</span>{% endif -%}
 </p>
-
-{% if allow_execute_sql %}
-    <form class="sql core" action="{{ urls.database(database) }}/-/query" method="get" data-parameters-url="{{ urls.database(database) }}/-/query/parameters">
-        <h3>Custom SQL query</h3>
-        <p class="sql-editor"><textarea id="sql-editor" name="sql">{% if tables %}select * from {{ tables[0].name|escape_sqlite }}{% else %}select sqlite_version(){% endif %}</textarea></p>
-        {% set parameter_names = [] %}
-        {% set parameter_values = {} %}
-        {% set sql_parameters_allow_expand = false %}
-        {% include "_sql_parameters.html" %}
-        <p>
-            <button id="sql-format" type="button" hidden>Format SQL</button>
-            <input type="submit" value="Run SQL">
-        </p>
-    </form>
-{% endif %}
 
 {% if attached_databases %}
     <div class="message-info">
@@ -148,7 +209,13 @@
     </p>
 {% endif %}
 
+{% if allow_execute_sql %}
+    </div>
 </div>
+</div>
+{% else %}
+</div>
+{% endif %}
 
 <script src="{{ static('catalog-cards.js') }}" defer></script>
 {% include "_codemirror_foot.html" %}

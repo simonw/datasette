@@ -84,7 +84,26 @@ form.sql.core input[data-execute-write-submit]:disabled {
 
 {% block content %}
 
-<h1 style="padding-left: 10px; border-left: 10px solid #{{ database_color }}">Write to this database</h1>
+<div class="sql-workbench" data-sql-workbench>
+{% set schema_page_mode = "write" %}
+{% include "_schema_sidebar.html" %}
+<div class="sql-workbench-main">
+
+<div class="workbench-topbar">
+    <div class="workbench-topbar-left">
+        <button type="button" class="query-nav-btn schema-toggle-btn" data-schema-toggle aria-expanded="true" title="Toggle schema sidebar">
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
+            <span>Schema</span>
+        </button>
+        <h1 class="workbench-title"><span class="db-dot" style="background: #{{ database_color }}" aria-hidden="true"></span>Write to {{ database }}</h1>
+    </div>
+    <div class="workbench-topbar-right">
+        <a class="query-back-link" href="{{ urls.database(database) }}">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            <span>{{ database }}</span>
+        </a>
+    </div>
+</div>
 
 <p>Execute SQL to insert, update or delete rows in this database.</p>
 
@@ -318,5 +337,8 @@ window.addEventListener("DOMContentLoaded", () => {
 });
 </script>
 {% endif %}
+
+</div>
+</div>
 
 {% endblock %}

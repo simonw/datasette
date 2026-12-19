@@ -13,6 +13,7 @@ from datasette.stored_queries import StoredQuery, StoredQueryPage
 from datasette.utils import UNSTABLE_API_MESSAGE
 from datasette.utils.asgi import Forbidden
 from datasette.utils.sqlite import sqlite3, supports_returning
+from .fixtures import get_unprefixed
 
 requires_sqlite_returning = pytest.mark.skipif(
     not supports_returning(), reason="SQLite does not support RETURNING"
@@ -3946,6 +3947,29 @@ async def test_stored_query_json_uses_parameters_not_params():
     query = next(q for q in listing["queries"] if q["name"] == "with_params")
     assert query["parameters"] == ["name", "age"]
     assert "params" not in query
+
+
+@pytest.mark.parametrize("prefix", ("", "/prefix"))
+@pytest.mark.parametrize("path", ("/data/-/queries", "/-/queries.json"))
+async def test_query_list_next_url_with_base_url(prefix, path):
+    ds = Datasette(memory=True, settings={"base_url": "/prefix/"})
+    ds.add_memory_database("query_list_prefix", name="data")
+    await ds.invoke_startup()
+    await add_numbered_queries(ds, "data", 2)
+    response = await get_unprefixed(
+        ds.client,
+        f"{prefix}{path}?q=Demo&_size=1",
+        actor={"id": "root"},
+    )
+    if path.endswith(".json"):
+        next_url = response.json()["next_url"]
+    else:
+        soup = Soup(response.text, "html.parser")
+        next_url = soup.select_one("a.page-position-next")["href"]
+    assert urlsplit(next_url).path == "/prefix" + path
+    assert "q=Demo" in next_url
+    assert "_size=1" in next_url
+    assert "_next=" in next_url
 
 
 async def test_query_list_fragment_and_pagination():

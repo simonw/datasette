@@ -1027,6 +1027,9 @@ class TableCreateView(BaseView):
         ):
             return Response.error(["Permission denied"], 403)
 
+        if not db.is_mutable:
+            return Response.error(["Database is immutable"], 403)
+
         try:
             data = await request.json()
         except json.JSONDecodeError as e:

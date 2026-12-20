@@ -1799,6 +1799,24 @@ async def test_table_extra_columns_can_be_comma_separated(ds_client):
     assert data["count"] == 1
 
 
+@pytest.mark.parametrize(
+    "term,expected_count,expected_pks",
+    [("dog", 2, [1]), ("weasel", 1, [2]), ("zebra", 0, [])],
+)
+async def test_full_text_search_extras(ds_client, term, expected_count, expected_pks):
+    response = await ds_client.get(
+        f"/fixtures/searchable.json?_search={term}&_size=1"
+        "&_extra=count&_extra=table&_extra=database&_extra=columns"
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["database"] == "fixtures"
+    assert data["table"] == "searchable"
+    assert data["columns"] == ["pk", "text1", "text2", "name with . and spaces"]
+    assert data["count"] == expected_count
+    assert [row["pk"] for row in data["rows"]] == expected_pks
+
+
 async def test_extra_render_cell():
     """Test that _extra=render_cell returns rendered HTML from render_cell plugin hook"""
     from datasette import hookimpl

@@ -529,7 +529,8 @@ async def test_allowed_many_skip_permission_checks(ds):
 class ManyActionsPlugin:
     """Registers enough actions to exceed SQLite's compound SELECT limit."""
 
-    def __init__(self, count):
+    def __init__(self, count, restricted=False):
+        self.restricted = restricted
         self.action_names = [f"bulk-action-{i}" for i in range(count)]
         self.action_names_set = set(self.action_names)
 
@@ -546,18 +547,24 @@ class ManyActionsPlugin:
             return PermissionSQL(
                 sql="SELECT NULL AS parent, NULL AS child, 1 AS allow, 'bulk allow' AS reason",
                 params={},
+                restriction_sql=(
+                    "SELECT NULL AS parent, NULL AS child WHERE 0"
+                    if self.restricted
+                    else None
+                ),
             )
 
 
-async def test_allowed_many_more_than_sqlite_compound_select_limit():
-    plugin = ManyActionsPlugin(600)
+@pytest.mark.parametrize("restricted", [False, True])
+async def test_allowed_many_more_than_sqlite_compound_select_limit(restricted):
+    plugin = ManyActionsPlugin(600, restricted=restricted)
     ds = Datasette()
     ds.pm.register(plugin, name="many_actions")
     try:
         await ds.invoke_startup()
         results = await ds.allowed_many(actions=plugin.action_names, actor=None)
         assert len(results) == 600
-        assert all(results.values())
+        assert set(results.values()) == {not restricted}
     finally:
         ds.pm.unregister(name="many_actions")
 

@@ -39,15 +39,13 @@ def _blob_url(
                 database, table, path_from_row_pks(row, pks, not pks), column
             ),
         )
-    # A .blob request only searches one page. Views paginate by offset,
-    # so point each streamed link at the row containing its blob.
+    # Search the whole page that produced this link. A smaller LIMIT can
+    # change SQLite's query plan and reorder rows with tied sort values.
     replace = None
     if view_offset is not None:
-        replace = {
-            "_stream": None,
-            "_next": view_offset,
-            "_size": 1 if datasette.max_returned_rows else None,
-        }
+        replace = {"_stream": None, "_next": view_offset or None}
+        if not request.args.get("_size") and datasette.max_returned_rows:
+            replace["_size"] = "max"
     return datasette.absolute_url(
         request,
         datasette.urls.modify(
@@ -82,7 +80,7 @@ def render_delimited(
         datasette, request, format_
     )
 
-    def cells(row, offset):
+    def cells(row, view_offset):
         labels = getattr(row, "labels", {})
         for column, cell in zip(columns, row):
             if isinstance(cell, bytes):
@@ -95,7 +93,7 @@ def render_delimited(
                     columns,
                     row,
                     column,
-                    offset if streaming_view else None,
+                    view_offset,
                 )
             if column not in expanded_columns:
                 yield cell
@@ -130,11 +128,12 @@ def render_delimited(
         if request.args.get("_header") != "off":
             writer.writerow(headings)
         # Send one chunk for each page of rows
-        offset = 0
+        view_offset = 0 if streaming_view else None
         async for rows in row_stream.pages():
             for row in rows:
-                writer.writerow(cells(row, offset))
-                offset += 1
+                writer.writerow(cells(row, view_offset))
+            if view_offset is not None:
+                view_offset += len(rows)
             yield written()
         if trace:
             yield "</textarea></body></html>"

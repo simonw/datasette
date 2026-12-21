@@ -148,6 +148,22 @@ async def test_view_csv_blob_columns(ds_client):
     )
 
 
+@pytest.mark.parametrize("extension", ["csv", "tsv"])
+async def test_streamed_view_blob_downloads(ds_client, extension):
+    response = await ds_client.get(
+        f"/fixtures/binary_data_view.{extension}?_stream=1&_size=1&_sort_desc=data"
+    )
+    assert response.status_code == 200
+    links = response.text.splitlines()[1:3]
+    assert len(links) == 2
+    for link, expected in zip(
+        links, (b"\x15\x1c\x03\xc7\xad\x05\xfe", b"\x15\x1c\x02\xc7\xad\x05\xfe")
+    ):
+        download = await ds_client.get(link.removeprefix("http://localhost"))
+        assert download.status_code == 200
+        assert download.content == expected
+
+
 async def test_custom_sql_csv_blob_columns(ds_client):
     response = await ds_client.get(
         "/fixtures/-/query.csv?sql=select+rowid,+data+from+binary_data"

@@ -7,7 +7,7 @@ import markupsafe
 from datasette import hookimpl
 from datasette.utils import path_from_row_pks, row_has_null_primary_key
 from datasette.utils.asgi import Response
-from datasette.views.base import DatasetteError
+from datasette.views.base import DatasetteError, stream_requested
 
 # TSV uses Excel's tab-separated dialect, so it pastes cleanly into Excel and
 # Google Sheets: values containing tabs, newlines or double quotes are wrapped
@@ -19,25 +19,41 @@ FORMATS = {
 }
 
 
-def _blob_url(datasette, request, format_, database, table, pks, columns, row, column):
+def _blob_url(
+    datasette, request, database, table, pks, columns, row, column, view_offset
+):
     "URL that serves the binary content of this cell"
     cell = row[columns.index(column)]
     # If this is a table page with a way to identify the row, use
     # .urls.row_blob(). Views usually have no rowid, and rows with a null
     # primary key cannot be identified, so they use the content hash.
-    if table and (pks or "rowid" in columns) and not row_has_null_primary_key(row, pks):
+    if (
+        view_offset is None
+        and table
+        and (pks or "rowid" in columns)
+        and not row_has_null_primary_key(row, pks)
+    ):
         return datasette.absolute_url(
             request,
             datasette.urls.row_blob(
                 database, table, path_from_row_pks(row, pks, not pks), column
             ),
         )
-    # Otherwise generate URL for this query
+    # A .blob request only searches one page. Views paginate by offset,
+    # so point each streamed link at the row containing its blob.
+    replace = None
+    if view_offset is not None:
+        replace = {
+            "_stream": None,
+            "_next": view_offset,
+            "_size": 1 if datasette.max_returned_rows else None,
+        }
     return datasette.absolute_url(
         request,
         datasette.urls.modify(
             request,
             format="blob",
+            replace=replace,
             add={
                 "_blob_column": column,
                 "_blob_hash": hashlib.sha256(cell).hexdigest(),
@@ -62,20 +78,24 @@ def render_delimited(
         if column in expanded_columns:
             headings.append(f"{column}_label")
 
-    def cells(row):
+    streaming_view = page.get("is_view") and stream_requested(
+        datasette, request, format_
+    )
+
+    def cells(row, offset):
         labels = getattr(row, "labels", {})
         for column, cell in zip(columns, row):
             if isinstance(cell, bytes):
                 cell = _blob_url(
                     datasette,
                     request,
-                    format_,
                     database,
                     table,
                     pks,
                     columns,
                     row,
                     column,
+                    offset if streaming_view else None,
                 )
             if column not in expanded_columns:
                 yield cell
@@ -110,9 +130,11 @@ def render_delimited(
         if request.args.get("_header") != "off":
             writer.writerow(headings)
         # Send one chunk for each page of rows
+        offset = 0
         async for rows in row_stream.pages():
             for row in rows:
-                writer.writerow(cells(row))
+                writer.writerow(cells(row, offset))
+                offset += 1
             yield written()
         if trace:
             yield "</textarea></body></html>"
@@ -145,14 +167,14 @@ def register_output_renderer():
         {
             "extension": "tsv",
             "render": render_tsv,
-            "extras": ["expanded_columns"],
+            "extras": ["expanded_columns", "is_view"],
             "label": "TSV",
             "description": "Tab-separated values, for pasting into Excel or Google Sheets",
         },
         {
             "extension": "csv",
             "render": render_csv,
-            "extras": ["expanded_columns"],
+            "extras": ["expanded_columns", "is_view"],
             "label": "CSV",
             "description": "Comma-separated values, for spreadsheets and other tools",
         },

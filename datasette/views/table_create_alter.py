@@ -1019,6 +1019,9 @@ class TableCreateView(BaseView):
         db = await self.ds.resolve_database(request)
         database_name = db.name
 
+        if not db.is_mutable:
+            return Response.error(["Database is immutable"], 403)
+
         # Must have create-table permission
         if not await self.ds.allowed(
             action="create-table",

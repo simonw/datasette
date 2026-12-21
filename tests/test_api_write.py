@@ -1719,6 +1719,61 @@ async def test_delete_row_errors(ds_write, scenario):
     assert len((await ds_write.client.get("/data/docs.json?_shape=array")).json()) == 1
 
 
+@pytest.mark.asyncio
+async def test_delete_row_immutable_returns_403(ds_write):
+    """/-/delete on an immutable database must return 403, not 400.
+
+    Regression for: https://github.com/simonw/datasette/issues/3264
+    """
+    # Insert a row in the mutable db so we have a valid pk
+    pk = await _insert_row(ds_write)
+    # Now try to delete from the immutable db — the row doesn't exist there
+    # but the immutability check must fire before the lookup
+    token = write_token(ds_write)
+    response = await ds_write.client.post(
+        f"/immutable/docs/{pk}/-/delete",
+        headers=_headers(token),
+    )
+    assert response.status_code == 403
+    assert response.json()["ok"] is False
+    assert response.json()["errors"] == ["Database is immutable"]
+
+
+@pytest.mark.asyncio
+async def test_update_row_immutable_returns_403(ds_write):
+    """/-/update on an immutable database must return 403, not 400.
+
+    Regression for: https://github.com/simonw/datasette/issues/3264
+    """
+    pk = await _insert_row(ds_write)
+    token = write_token(ds_write)
+    response = await ds_write.client.post(
+        f"/immutable/docs/{pk}/-/update",
+        json={"update": {"title": "New"}},
+        headers=_headers(token),
+    )
+    assert response.status_code == 403
+    assert response.json()["ok"] is False
+    assert response.json()["errors"] == ["Database is immutable"]
+
+
+@pytest.mark.asyncio
+async def test_create_table_immutable_returns_403(ds_write):
+    """/-/create on an immutable database must return 403, not 400.
+
+    Regression for: https://github.com/simonw/datasette/issues/3264
+    """
+    token = write_token(ds_write)
+    response = await ds_write.client.post(
+        "/immutable/-/create",
+        json={"table": "new_table", "columns": [{"name": "a", "type": "text"}]},
+        headers=_headers(token),
+    )
+    assert response.status_code == 403
+    assert response.json()["ok"] is False
+    assert response.json()["errors"] == ["Database is immutable"]
+
+
 @pytest.mark.parametrize(
     "table,row_for_create,pks,delete_path,expected_pks",
     (

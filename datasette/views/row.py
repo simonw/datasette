@@ -868,6 +868,12 @@ async def _resolve_row_and_check_permission(datasette, request, permission):
     ):
         return False, Response.error(["Permission denied"], 403)
 
+    # Reject writes to immutable databases before attempting the row lookup,
+    # so the caller gets 403 regardless of whether the row exists.
+    db = datasette.databases[resource.parent]
+    if not db.is_mutable:
+        return False, Response.error(["Database is immutable"], 403)
+
     try:
         resolved = await datasette.resolve_row(request)
     except TableNotFound as e:

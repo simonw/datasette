@@ -297,9 +297,11 @@ def relationship_time_left_ms(datasette, request):
     limit = datasette.setting("relationship_time_limit_ms")
     if request is None:
         return limit
-    now = time.monotonic()
-    deadline = request.scope.setdefault(_RELATIONSHIP_DEADLINE, now + limit / 1000)
-    left = int((deadline - now) * 1000)
+    # Keep the deadline in integer nanoseconds. Subtracting float seconds
+    # can turn the first query's full 500ms into 499ms, or 1ms into 0.
+    now = time.monotonic_ns()
+    deadline = request.scope.setdefault(_RELATIONSHIP_DEADLINE, now + limit * 1_000_000)
+    left = (deadline - now) // 1_000_000
     if left <= 0:
         raise QueryInterrupted(
             "relationship_time_limit_ms used up by earlier queries", None, None

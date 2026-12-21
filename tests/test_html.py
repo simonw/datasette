@@ -1791,6 +1791,18 @@ async def test_redirect_percent_encoding_to_tilde_encoding(ds_client, path, expe
     assert response.headers["location"] == expected
 
 
+async def test_percent_redirect_preserves_base_url():
+    ds = await make_ds(settings={"base_url": "/v1.2/~data/"})
+    try:
+        response = await ds.client.get("/fixtures/table%2Fwith%2Fslashes.csv?pk=3")
+        assert response.status_code == 302
+        location = response.headers["location"]
+        assert location == "/v1.2/~data/fixtures/table~2Fwith~2Fslashes~2Ecsv?pk=3"
+        assert (await get_unprefixed(ds.client, location)).status_code == 200
+    finally:
+        ds.close()
+
+
 @pytest.mark.parametrize(
     "path,config,expected_links",
     (

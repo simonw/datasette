@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_visibility_icon.html" import visibility_icon with context %}
 
 {% block title %}{{ metadata.title or "Datasette" }}: {% for database in databases %}{{ database.name }}{% if not loop.last %}, {% endif %}{% endfor %}{% endblock %}
 
@@ -12,7 +13,7 @@
 {% set multiple_databases = databases|length > 1 %}
 <div class="homepage{% if q %} homepage-searching{% endif %}" data-homepage>
 <header class="homepage-header">
-    <h1>{{ metadata.title or "Datasette" }}{% if private %} 🔒{% endif %}</h1>
+    <h1>{{ metadata.title or "Datasette" }}{{ visibility_icon(private) }}</h1>
     {% set action_links, action_title = homepage_actions, "Homepage actions" %}
     {% include "_action_menu.html" %}
 </header>

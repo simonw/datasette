@@ -119,6 +119,7 @@ With ``--default-deny`` enabled:
 * Authenticated users are also denied access unless they're explicitly granted permissions
 * The root user (when using ``--root``) still has access to everything
 * You can grant permissions using :ref:`configuration file rules <authentication_permissions_config>` or plugins
+* Resources that anonymous users can view are marked with a 🌐 icon. The 🔒 icon usually shown next to private resources is not displayed, since private is the default
 
 For example, to allow only a specific user to access your instance::
 

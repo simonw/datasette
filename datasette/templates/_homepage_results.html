@@ -1,3 +1,4 @@
+{% from "_visibility_icon.html" import visibility_icon with context %}
 {% import "_catalog_cards.html" as catalog_cards with context %}
 {% set multiple_databases = databases|length > 1 %}
 {% if multiple_databases %}
@@ -6,7 +7,7 @@
     <a href="{{ database_url(None) }}" class="homepage-database{% if not database_filter %} selected{% endif %}"{% if not database_filter %} aria-current="true"{% endif %}>All <span class="homepage-database-count">{{ "{:,}".format(catalog.totals.tables + catalog.totals.views) }}</span></a>
     {% for database in databases %}
     <a href="{{ database_url(database.name) }}" class="homepage-database{% if database_filter == database.name %} selected{% endif %}{% if q and not (database.tables + database.views) %} empty{% endif %}" style="--db-color: #{{ database.color }}"{% if database_filter == database.name %} aria-current="true"{% endif %}{% if database.title or database.size %} title="{% if database.title %}{{ database.name }}{% if database.size %} · {% endif %}{% endif %}{% if database.size %}{{ database.size|filesizeformat }}{% endif %}"{% endif %}>
-        <span class="db-swatch" aria-hidden="true"></span>{{ database.title or database.name }}{% if database.private %} 🔒{% endif %}
+        <span class="db-swatch" aria-hidden="true"></span>{{ database.title or database.name }}{{ visibility_icon(database.private) }}
         <span class="homepage-database-count">{{ "{:,}".format(database.tables + database.views) }}</span>
     </a>
     {% endfor %}
@@ -39,7 +40,7 @@
     {% for query in queries %}
         <li class="query-row">
             <a class="query-row-name" href="{{ query.url }}">{{ query.title or query.name }}</a>
-            {%- if query.private %} 🔒{% endif %}
+            {{- visibility_icon(query.private) }}
             {% if query.mine %}<span class="type-tag type-tag-mine">yours</span>{% endif %}
             {% if query.is_write %}<span class="type-tag type-tag-write">writes</span>{% endif %}
             {% if multiple_databases and not database_filter %}<span class="db-tag" style="--db-color: #{{ query.color }}">{{ query.database_title or query.database }}</span>{% endif %}

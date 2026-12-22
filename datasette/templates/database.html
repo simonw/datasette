@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_visibility_icon.html" import visibility_icon with context %}
 {% import "_catalog_cards.html" as catalog_cards with context %}
 
 {% block title %}{{ database }}{% endblock %}
@@ -27,7 +28,7 @@
 {% set shown_tables = (tables if show_hidden else tables|rejectattr("hidden"))|list %}
 <div class="homepage database-page">
 <div class="page-header" style="border-color: #{{ database_color }}">
-    <h1>{{ metadata.title or database }}{% if private %} 🔒{% endif %}</h1>
+    <h1>{{ metadata.title or database }}{{ visibility_icon(private) }}</h1>
 </div>
 {% set action_links, action_title = database_actions(), "Database actions" %}
 {% include "_action_menu.html" %}
@@ -79,7 +80,7 @@
         {% for query in queries %}
         <li class="query-row">
             <a class="query-row-name" href="{{ urls.query(database, query.name) }}{% if query.fragment %}#{{ query.fragment }}{% endif %}">{{ query.title or query.name }}</a>
-            {%- if query.private %} 🔒{% endif %}
+            {{- visibility_icon(query.private) }}
             {% if query.is_write %}<span class="type-tag type-tag-write">writes</span>{% endif %}
             <span class="query-row-detail">
                 {%- if query.description %}{{ query.description }}{% elif query.sql and not query.hide_sql %}<code>{{ query.sql|truncate(120) }}</code>{% endif -%}

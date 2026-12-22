@@ -88,6 +88,10 @@ These variables are available on every page rendered by Datasette, including pag
 
     The version of Datasette that is running
 
+.. template-var:: base.default_deny
+
+    True if Datasette was started with ``--default-deny``, see :ref:`authentication_default_deny`
+
 Index page
 ----------
 

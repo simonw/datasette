@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_visibility_icon.html" import visibility_icon with context %}
 
 {% block title %}{{ database }}: {{ table }}{% endblock %}
 
@@ -23,7 +24,7 @@
 
 {% block content %}
 {% set row_label = display_rows[0].row_label if display_rows else none %}
-<h1 class="row-heading" style="padding-left: 10px; border-left: 10px solid #{{ database_color }}">{{ table }}: {{ primary_key_values|map("key_value_display")|join(", ") }}{% if private %} 🔒{% endif %}
+<h1 class="row-heading" style="padding-left: 10px; border-left: 10px solid #{{ database_color }}">{{ table }}: {{ primary_key_values|map("key_value_display")|join(", ") }}{{ visibility_icon(private) }}
     {%- if row_label and row_label != primary_key_values|map("key_value_display")|join(", ") %}<span class="row-heading-label">{{ row_label }}</span>{% endif %}</h1>
 
 <div class="row-page-actions">

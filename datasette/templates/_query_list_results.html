@@ -1,3 +1,4 @@
+{% from "_visibility_icon.html" import visibility_icon with context %}
 {% set multiple_databases = database_chips|length > 1 %}
 {# A filter group is only useful with a choice in it, or one already applied #}
 {% set useful_facets = [] %}
@@ -35,7 +36,7 @@
     {% for query in queries %}
         <li class="query-row">
             <a class="query-row-name" href="{{ urls.query(query.database, query.name) }}{% if query.fragment %}#{{ query.fragment }}{% endif %}">{{ query.title or query.name }}</a>
-            {%- if query.private %} 🔒{% endif %}
+            {{- visibility_icon(query.private) }}
             {% if actor_id and query.owner_id == actor_id %}<span class="type-tag type-tag-mine">yours</span>{% endif %}
             {% if query.is_write %}<span class="type-tag type-tag-write">writes</span>{% endif %}
             {% if query.is_private %}<span class="type-tag type-tag-private" title="Only the owner can view this query">private</span>{% endif %}

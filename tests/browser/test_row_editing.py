@@ -463,3 +463,63 @@ def test_delete_row_flow_removes_row(page, datasette_server):
     page.locator(".row-mutation-status", has_text="Deleted row 1").wait_for()
     page.locator('tr[data-row="1"]').wait_for(state="detached")
     assert project_rows(datasette_server, id=1) == []
+
+
+@pytest.mark.playwright
+def test_foreign_key_suggests_last_chosen_row_first(page, m2m_server):
+    from playwright.sync_api import expect
+
+    def open_field(table, column):
+        page.goto(f"{m2m_server}m2m/{table}")
+        page.locator('button[data-table-action="insert-row"]').click()
+        field = page.locator(f'#row-edit-dialog input[name="{column}"]')
+        # The open list of the field above can cover this one, so not a click
+        field.focus()
+        return field, field.locator("..").locator(".datasette-autocomplete-option")
+
+    # Not one of the ten rows suggested for an empty field
+    field, options = open_field("movie_crew", "person_id")
+    expect(options.first).to_have_text("Person 300 (300)")
+    field.fill("Person 250")
+    expect(options).to_have_text(["Person 250 (250)"])
+    options.first.click()
+
+    field, options = open_field("movie_crew", "person_id")
+    expect(options).to_have_count(11)
+    expect(options.nth(0)).to_have_text("Person 250 (250)")
+    expect(options.nth(1)).to_have_text("Person 300 (300)")
+    # One of the ten moves up instead of being listed twice
+    options.nth(3).click()
+    expect(field).to_have_value("298")
+    field, options = open_field("movie_crew", "person_id")
+    expect(options).to_have_count(10)
+    expect(options.nth(0)).to_have_text("Person 298 (298)")
+    expect(options.nth(1)).to_have_text("Person 300 (300)")
+
+    # Not when searching
+    field.fill("Person 29")
+    expect(options.first).to_have_text("Person 29 (29)")
+
+    # Nor for the same column of another table, or another column
+    _, options = open_field("movie_actors", "person_id")
+    expect(options.first).to_have_text("Person 300 (300)")
+    _, options = open_field("follows", "follower_id")
+    options.nth(2).click()
+    _, options = open_field("follows", "followed_id")
+    expect(options.first).to_have_text("Person 300 (300)")
+
+
+@pytest.mark.playwright
+def test_foreign_key_forgets_last_chosen_row_once_deleted(page, m2m_server):
+    from playwright.sync_api import expect
+
+    page.goto(f"{m2m_server}m2m/movie_crew")
+    page.evaluate(
+        "localStorage.setItem('datasette:foreign-key:/m2m/movie_crew:person_id', '999')"
+    )
+    page.locator('button[data-table-action="insert-row"]').click()
+    field = page.locator('#row-edit-dialog input[name="person_id"]')
+    field.focus()
+    options = field.locator("..").locator(".datasette-autocomplete-option")
+    expect(options).to_have_count(10)
+    expect(options.first).to_have_text("Person 300 (300)")

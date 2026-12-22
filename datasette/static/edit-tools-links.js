@@ -1484,6 +1484,7 @@ function m2mEditorCreateFormField(editor, column, isNew, original, staged, id) {
       mode: isNew ? "insert" : "edit",
       notnull: column.notnull,
       sqliteType: column.sqlite_type,
+      tableUrl: m2mJunctionTableUrl(editor),
       defaultExpression: isNew && hasDefault ? column.default : null,
       useSqliteDefault: isNew && hasDefault && !has,
       valueKind:

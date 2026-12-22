@@ -797,6 +797,7 @@ def make_dockerfile(
     environment_variables=None,
     port=8001,
     apt_get_extras=None,
+    config_file=None,
 ):
     cmd = ["datasette", "serve", "--host", "0.0.0.0"]
     environment_variables = environment_variables or {}
@@ -807,6 +808,8 @@ def make_dockerfile(
     cmd.extend(["--cors", "--inspect-file", "inspect-data.json"])
     if metadata_file:
         cmd.extend(["--metadata", f"{metadata_file}"])
+    if config_file is not None:
+        cmd.extend(["--config", config_file])
     if template_dir:
         cmd.extend(["--template-dir", "templates/"])
     if plugins_dir:
@@ -877,6 +880,7 @@ def temporary_docker_directory(
     environment_variables=None,
     port=8001,
     apt_get_extras=None,
+    config=None,
 ):
     extra_metadata = extra_metadata or {}
     tmp = tempfile.TemporaryDirectory()
@@ -896,6 +900,7 @@ def temporary_docker_directory(
         {key: value for key, value in extra_metadata.items() if value is not None},
     )
     try:
+        config_file = f"config{config.suffix.lower()}" if config is not None else None
         dockerfile = make_dockerfile(
             file_names,
             metadata_content and "metadata.json",
@@ -911,8 +916,11 @@ def temporary_docker_directory(
             environment_variables,
             port=port,
             apt_get_extras=apt_get_extras,
+            config_file=config_file,
         )
         os.chdir(datasette_dir)
+        if config is not None:
+            shutil.copyfile(config, config_file)
         if metadata_content:
             with open("metadata.json", "w") as fp:
                 fp.write(json.dumps(metadata_content, indent=2))

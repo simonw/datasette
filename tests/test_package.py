@@ -60,3 +60,31 @@ def test_package_with_port(mock_call, mock_which, tmp_path_factory):
     )
     assert result.exit_code == 0
     assert EXPECTED_DOCKERFILE.format(port=8080) == capture.captured
+
+
+@pytest.mark.parametrize(
+    "suffix, config", [(".yaml", b"settings:\n  max_returned_rows: 42\n"), (".json", b"{}")]
+)
+@mock.patch("shutil.which", return_value=True)
+@mock.patch("datasette.cli.call")
+def test_package_with_config(mock_call, mock_which, tmp_path, monkeypatch, suffix, config):
+    monkeypatch.chdir(tmp_path)
+    pathlib.Path("test.db").touch()
+    config_source = pathlib.Path(f"deployment settings{suffix}")
+    config_source.write_bytes(config)
+    pathlib.Path("metadata.json").write_text('{"title": "Example"}')
+
+    def capture(_):
+        assert pathlib.Path(f"config{suffix}").read_bytes() == config
+        assert pathlib.Path("metadata.json").exists()
+        command = pathlib.Path("Dockerfile").read_text().splitlines()[-1]
+        assert f"--config config{suffix}" in command
+        assert "--metadata metadata.json" in command
+
+    mock_call.side_effect = capture
+    result = CliRunner().invoke(
+        cli.cli,
+        ["package", "test.db", "-c", str(config_source), "-m", "metadata.json"],
+        catch_exceptions=False,
+    )
+    assert result.exit_code == 0, result.output

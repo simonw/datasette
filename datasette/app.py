@@ -95,6 +95,7 @@ from .utils import (
     move_table_config,
     parse_metadata,
     redact_keys,
+    request_route_path,
     resolve_env_secrets,
     resolve_routes,
     row_sql_params_pks,
@@ -3871,13 +3872,14 @@ class DatasetteRouter:
         await response.asgi_send(send)
 
     async def handle_404(self, request, send, exception=None):
-        # If path contains % encoding, redirect to tilde encoding
-        if "%" in request.path:
+        # Only convert the route to tilde encoding, leaving base_url intact.
+        route_path = request_route_path(request)
+        if "%" in route_path:
             # Try the same path but with "%" replaced by "~"
             # and "~" replaced with "~7E"
             # and "." replaced with "~2E"
             new_path = (
-                request.path.replace("~", "~7E").replace("%", "~").replace(".", "~2E")
+                route_path.replace("~", "~7E").replace("%", "~").replace(".", "~2E")
             )
             # Some clients percent-encode the ":" and "$" that mark a typed
             # value in a row path, such as i:345 or $empty. Those must stay as
@@ -3887,7 +3889,7 @@ class DatasetteRouter:
             )
             if request.query_string:
                 new_path += f"?{request.query_string}"
-            await asgi_send_redirect(send, new_path)
+            await asgi_send_redirect(send, self.ds.urls.path(new_path))
             return
         # If URL has a trailing slash, redirect to URL without it
         path = request.scope.get(

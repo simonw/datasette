@@ -56,6 +56,26 @@ Cloud Run provides a URL on the ``.run.app`` domain, but you can also point your
 
 See :ref:`cli_help_publish_cloudrun___help` for the full list of options for this command.
 
+.. _publish_cloud_run_service_account:
+
+Deploying with a service account
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+If you deploy from CI - for example GitHub Actions - you will usually authenticate as a Google Cloud service account rather than as yourself. ``datasette publish cloudrun`` runs three ``gcloud`` steps on behalf of that account: it enables the Artifact Registry API and makes sure the Artifact Registry repository exists, submits the image build with ``gcloud builds submit``, then deploys with ``gcloud run deploy --allow-unauthenticated``.
+
+The following roles are a combination that Datasette users have reported working for this, checked against Google's IAM documentation. Treat this as a known-working starting point rather than a proven theoretical minimum: Google Cloud permissions change over time, and some of these roles can be scoped more narrowly, as noted below.
+
+- `Cloud Run Admin <https://cloud.google.com/run/docs/reference/iam/roles>`__ (``roles/run.admin``) to create or update the Cloud Run service. The narrower Cloud Run Developer role cannot set the service IAM policy, which the ``--allow-unauthenticated`` flag needs.
+- `Service Account User <https://cloud.google.com/run/docs/configuring/services/service-identity>`__ (``roles/iam.serviceAccountUser``) on the service account the Cloud Run service runs as - by default the Compute Engine default service account. Grant this on that specific service account rather than on the whole project if you can. It provides the ``iam.serviceAccounts.actAs`` permission needed to attach the service identity when deploying.
+- `Cloud Build Editor <https://cloud.google.com/cloud-build/docs/running-builds/start-build-manually>`__ (``roles/cloudbuild.builds.editor``) to submit the build, plus `Service Usage Consumer <https://docs.cloud.google.com/build/docs/securing-builds/configure-access-to-resources>`__ (``roles/serviceusage.serviceUsageConsumer``) so the account can use the project for quota and billing when running ``gcloud builds`` commands. Earlier reports used ``roles/cloudbuild.builds.builder`` instead; that is the role Google grants the account that executes builds, and it also contains the permissions needed to create them.
+- `Storage Admin <https://docs.cloud.google.com/storage/docs/access-control/iam-roles>`__ (``roles/storage.admin``) for the Cloud Storage bucket Cloud Build uses for the uploaded source, named ``[PROJECT_ID]_cloudbuild``. Scope this to that bucket rather than the whole project if you can.
+- `Viewer <https://cloud.google.com/iam/docs/understanding-roles>`__ (``roles/viewer``). This basic role is broader than ideal, and Google recommends avoiding basic roles, but ``gcloud builds submit`` streams build logs from the default logs bucket, which requires Viewer or Owner on the project. Without it the build still runs but the command exits with an error, so ``datasette publish cloudrun`` stops before the deploy step. Datasette does not currently offer an option to use a user-created logs bucket instead.
+
+Two further roles cover the Artifact Registry setup step that the command performs at the start of every deploy:
+
+- `Service Usage Admin <https://cloud.google.com/service-usage/docs/access-control>`__ (``roles/serviceusage.serviceUsageAdmin``), because the command runs ``gcloud services enable artifactregistry.googleapis.com`` on every deploy.
+- `Artifact Registry Administrator <https://cloud.google.com/artifact-registry/docs/access-control>`__ (``roles/artifactregistry.admin``), because the command creates the repository if it does not already exist. If the repository already exists, Artifact Registry Reader (``roles/artifactregistry.reader``) is enough for the command to check that it is there; pushing the built image is done by the Cloud Build service account, which has upload permissions in the same project by default.
+
 .. _publish_cloud_run_content_length:
 
 Large responses on Cloud Run

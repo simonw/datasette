@@ -262,7 +262,7 @@ This means suggested facets are unlikely to appear for tables with millions of r
 
 The table page loads its suggested facets using JavaScript after the rest of the page has loaded, so calculating them does not delay the page itself. It shows as many as fit on one line, with a button to show the rest. See :ref:`TableSuggestedFacetsView`.
 
-Those suggestions are cached in memory for five minutes, and included in the page itself while they are cached. They are cached separately for each combination of filters and each actor, so they may not immediately reflect changes to the data. They are not cached if the filters match fewer than 100 rows and the suggestions took less than 50ms to calculate. Suggestions returned by the JSON API are always calculated afresh.
+Those suggestions are cached in memory for five minutes, and included in the page itself while they are cached. They are cached separately for each combination of filters and each actor. Selecting a suggested facet uses the same cached suggestions, unless a plugin has added its own type of facet. Cached suggestions may not immediately reflect changes to the data. They are not cached if the filters match fewer than 100 rows and the suggestions took less than 50ms to calculate. Suggestions returned by the JSON API are always calculated afresh.
 
 Speeding up facets with indexes
 -------------------------------

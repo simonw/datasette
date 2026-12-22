@@ -8,7 +8,7 @@ from bs4 import BeautifulSoup as Soup
 
 from datasette.app import Datasette
 from datasette.database import Database
-from datasette.facets import ColumnFacet
+from datasette.facets import ColumnFacet, is_facet_selected, load_facet_configs
 
 from .fixtures import get_unprefixed, make_ds, make_ds_on_disk
 from .utils import inner_html
@@ -3407,6 +3407,8 @@ async def suggest_cache_ds(monkeypatch):
     monkeypatch.setattr(ColumnFacet, "suggest", suggest)
     # So that a busy machine does not make any of these count as slow
     monkeypatch.setattr("datasette.facets.SUGGEST_CACHE_SLOW_MS", 60_000)
+    # Other tests may have registered facet classes from tests/plugins
+    monkeypatch.setattr("datasette.facets.only_built_in_facets", lambda: True)
     yield ds, calls
     ds.close()
 
@@ -3435,7 +3437,7 @@ async def test_suggested_facets_cached(suggest_cache_ds):
 
 
 @pytest.mark.parametrize(
-    "qs", ("?id__gt=5", "?_facet=category", "?_facet_size=2", "?_plugin=1")
+    "qs", ("?id__gt=5", "?_facet_size=2", "?_facet_other=1", "?_plugin=1")
 )
 async def test_suggested_facets_cache_varies_by_arguments(suggest_cache_ds, qs):
     ds, calls = suggest_cache_ds
@@ -3443,6 +3445,62 @@ async def test_suggested_facets_cache_varies_by_arguments(suggest_cache_ds, qs):
     await _suggested_facet_links(ds, SUGGEST_PATH + qs)
     await _suggested_facet_links(ds, SUGGEST_PATH + qs)
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("cached_by", ("", "?_facet=size"))
+@pytest.mark.parametrize("selected", ("category", '{"column": "category"}'))
+async def test_suggested_facets_cache_shared_by_selected_facets(
+    suggest_cache_ds, cached_by, selected
+):
+    ds, calls = suggest_cache_ds
+    await _suggested_facet_links(ds, SUGGEST_PATH + cached_by)
+    qs = "?" + urllib.parse.urlencode({"_facet": selected, "_sort": "size"})
+    for path in (SUGGEST_PATH, "/data/items"):
+        links = await _suggested_facet_links(ds, path + qs)
+        # Leaves out the selected facet, and keeps it in the other links
+        assert links == {"size": f"http://localhost/data/items{qs}&_facet=size"}
+    # Removing the facet brings back its suggestion
+    assert set(await _suggested_facet_links(ds, SUGGEST_PATH)) == {"category", "size"}
+    assert len(calls) == 1
+
+
+async def test_suggested_facets_cache_not_shared_with_plugin_facets(
+    suggest_cache_ds, monkeypatch
+):
+    ds, calls = suggest_cache_ds
+    monkeypatch.setattr("datasette.facets.only_built_in_facets", lambda: False)
+    for _ in range(2):
+        await _suggested_facet_links(ds, SUGGEST_PATH)
+        links = await _suggested_facet_links(ds, SUGGEST_PATH + "?_facet=category")
+        assert list(links) == ["size"]
+    assert calls == ["", "_facet=category"]
+
+
+@pytest.mark.parametrize(
+    "type,name,args,expected",
+    (
+        (None, "created", "_facet=created", True),
+        (None, "created", "_facet_date=created", False),
+        ("date", "created", "_facet_date=created", True),
+        ("date", "created", "_facet=created", False),
+        ("array", "tags", "_facet_array=tags", True),
+        ("array", "tags", "_facet_array=other", False),
+        ("m2m", "j", "_facet_m2m=j", True),
+        ("m2m", "j", "_facet_m2m=j.tag_id", True),
+        ("m2m", "j.tag_id", "_facet_m2m=j", True),
+        ("m2m", "j.tag_id", "_facet_m2m=j.tag_id", True),
+        ("m2m", "j.tag_id", "_facet_m2m=j.other_id", False),
+        ("m2m", "j", "_facet_m2m=k", False),
+        ("m2m", "j", '_facet_m2m={"table":"j"}', True),
+        ("m2m", "j", "_facet_m2m=a.b.c", False),
+    ),
+)
+def test_is_facet_selected(type, name, args, expected):
+    suggestion = {"name": name}
+    if type:
+        suggestion["type"] = type
+    configs = load_facet_configs(SimpleNamespace(query_string=args), None)
+    assert is_facet_selected(suggestion, configs) is expected
 
 
 async def test_suggested_facets_cache_varies_by_actor(suggest_cache_ds):

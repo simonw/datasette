@@ -23,6 +23,7 @@ from datasette.extras import ExtraScope, extra_names_from_request
 from datasette.facets import (
     Facet,
     create_facet_instances,
+    request_for_suggestions,
     should_suggest_facets,
     suggest_facets,
     validate_facet_columns,
@@ -2041,18 +2042,26 @@ class TableSuggestedFacetsView(BaseView):
             "table_config": await self.ds.table_config(db.name, table_name),
         }
         start = time.perf_counter()
+        # Includes suggestions for facets this page has already selected
+        full_request = request_for_suggestions(request)
         # Stops counting at the number of rows considered for suggestions
-        row_count = await Facet(self.ds, request, db.name, **facet_args).get_row_count()
-        suggested_facets = await suggest_facets(
-            self.ds,
-            create_facet_instances(
-                self.ds, request, db.name, row_count=row_count, **facet_args
+        row_count = await Facet(
+            self.ds, full_request, db.name, **facet_args
+        ).get_row_count()
+        items = cache.items(
+            await suggest_facets(
+                self.ds,
+                create_facet_instances(
+                    self.ds, full_request, db.name, row_count=row_count, **facet_args
+                ),
             ),
+            self.ds,
+            full_request,
         )
         duration_ms = (time.perf_counter() - start) * 1000
         if cache.should_cache(row_count, duration_ms):
-            cache.set(cache_key, self.ds, request, suggested_facets)
-        return suggested_facets
+            cache.set(cache_key, items)
+        return cache.links(items, self.ds, request)
 
 
 def _escape_like(value):

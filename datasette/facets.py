@@ -22,10 +22,11 @@ from datasette.m2m import (
 from datasette.utils import (
     detect_json1,
     escape_sqlite,
+    modify_query_string,
     sqlite3,
     tilde_encode,
 )
-from datasette.utils.asgi import BadRequest
+from datasette.utils.asgi import BadRequest, Request
 
 # Suggesting facets for a page can take at most this many multiples of
 # the facet_suggest_time_limit_ms setting in total, see #862
@@ -70,19 +71,70 @@ def start_suggest_deadline(ds, facet_instances):
         facet.suggest_deadline = deadline
 
 
+def registered_facet_classes():
+    # Loading plugins registers this module, so it must be fully imported first
+    from datasette.plugins import pm
+
+    return list(itertools.chain.from_iterable(pm.hook.register_facet_classes()))
+
+
 def create_facet_instances(ds, request, database, **kwargs):
     """
     An instance of every registered facet class, for one table or view.
     """
-    # Loading plugins registers this module, so it must be fully imported first
-    from datasette.plugins import pm
-
     return [
         facet_class(ds, request, database, **kwargs)
-        for facet_class in itertools.chain.from_iterable(
-            pm.hook.register_facet_classes()
-        )
+        for facet_class in registered_facet_classes()
     ]
+
+
+def only_built_in_facets():
+    return set(registered_facet_classes()) <= {
+        ColumnFacet,
+        DateFacet,
+        ArrayFacet,
+        M2MFacet,
+    }
+
+
+def request_for_suggestions(request):
+    """
+    The request to calculate and cache suggestions for: this one without the
+    facets it has selected, so that selecting a facet can use suggestions that
+    are already cached. Those facets are left out when the cache is read.
+
+    Facets from plugins may suggest something different depending on the facets
+    that are selected, so if there are any the request is returned unchanged.
+    """
+    facet_args = {"_facet", "_facet_date", "_facet_array", "_facet_m2m"}
+    if not facet_args.intersection(request.args) or not only_built_in_facets():
+        return request
+    query_string = modify_query_string(request.query_string, remove=facet_args)
+    scope = dict(request.scope, query_string=query_string.encode("latin-1"))
+    return Request(scope, request.receive)
+
+
+def is_facet_selected(suggestion, facet_configs):
+    """
+    Is this suggestion, from a built-in facet class, one of the facets in the
+    configuration returned by load_facet_configs()?
+    """
+    type = suggestion.get("type") or "column"
+    configs = [item["config"] for item in facet_configs.get(type, ())]
+    if type != "m2m":
+        return suggestion["name"] in [_facet_column(config) for config in configs]
+    junction, far_column = parse_m2m_name(suggestion["name"])
+    for config in configs:
+        try:
+            selected = parse_m2m_name(M2MFacet._config_name(config))
+        except BadRequest:
+            continue
+        # The column can be left out if there is only one it could be
+        if selected[0] == junction and (
+            None in (selected[1], far_column) or selected[1] == far_column
+        ):
+            return True
+    return False
 
 
 def should_suggest_facets(ds, request):
@@ -118,6 +170,9 @@ class FacetSuggestionCache:
     ``toggle_url`` links include the whole query string of the page, so each
     suggestion is stored with the arguments its link adds. The link is then
     built again for the page that is asking.
+
+    Entries are for request_for_suggestions(request), so they include facets
+    that are already selected. links() leaves those out.
     """
 
     def __init__(self):
@@ -129,6 +184,7 @@ class FacetSuggestionCache:
 
     @staticmethod
     def key(request, database, sql, params):
+        request = request_for_suggestions(request)
         args = sorted(
             (key, value)
             for key, value in urllib.parse.parse_qsl(
@@ -159,29 +215,50 @@ class FacetSuggestionCache:
             del self._entries[key]
             return None
         self._entries.move_to_end(key)
-        return [
-            dict(suggestion, toggle_url=self._toggle_url(ds, request, added))
-            for suggestion, added in items
-        ]
+        return self.links(items, ds, request)
 
-    def set(self, key, ds, request, suggested_facets):
-        prefix = urllib.parse.parse_qsl(request.query_string, keep_blank_values=True)
-        items = []
-        for suggestion in suggested_facets:
-            toggle_url = suggestion["toggle_url"]
-            pairs = urllib.parse.parse_qsl(
-                urllib.parse.urlsplit(toggle_url).query, keep_blank_values=True
-            )
-            added = pairs[len(prefix) :]
-            if self._toggle_url(ds, request, added) != toggle_url:
-                # A plugin built this link some other way, so it might not be
-                # possible to build the right one for another page
-                return
-            items.append((dict(suggestion), added))
+    def set(self, key, items):
+        if any(added is None for _, added in items):
+            # The right link for another page is not known
+            return
         self._entries[key] = (time.monotonic() + SUGGEST_CACHE_TTL_SECONDS, items)
         self._entries.move_to_end(key)
         while len(self._entries) > SUGGEST_CACHE_MAX_ENTRIES:
             self._entries.popitem(last=False)
+
+    def items(self, suggested_facets, ds, request):
+        """
+        ``(suggestion, added)`` pairs for suggestions calculated for request,
+        where ``added`` is the query string pairs that its link adds, or None if
+        a plugin built the link some other way.
+        """
+        prefix = urllib.parse.parse_qsl(request.query_string, keep_blank_values=True)
+        items = []
+        for suggestion in suggested_facets:
+            toggle_url = suggestion["toggle_url"]
+            added = urllib.parse.parse_qsl(
+                urllib.parse.urlsplit(toggle_url).query, keep_blank_values=True
+            )[len(prefix) :]
+            if self._toggle_url(ds, request, added) != toggle_url:
+                added = None
+            items.append((dict(suggestion), added))
+        return items
+
+    def links(self, items, ds, request):
+        "Suggestions to show for request, without any it has already selected"
+        if request_for_suggestions(request) is not request:
+            facet_configs = load_facet_configs(request, None)
+            items = [
+                item for item in items if not is_facet_selected(item[0], facet_configs)
+            ]
+        return [
+            (
+                dict(suggestion)
+                if added is None
+                else dict(suggestion, toggle_url=self._toggle_url(ds, request, added))
+            )
+            for suggestion, added in items
+        ]
 
     @staticmethod
     def _toggle_url(ds, request, added):

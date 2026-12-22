@@ -308,7 +308,9 @@ def ds_on_disk_with_cors():
 
 @pytest.fixture(scope="session")
 def ds_on_disk_immutable_and_inspect_file():
-    inspect_data = {"fixtures": {"tables": {"sortable": {"count": 100}}}}
+    inspect_data = {
+        "fixtures": {"tables": {"sortable": {"count": 100}, "select": {"count": 10001}}}
+    }
     with make_ds_on_disk(is_immutable=True, inspect_data=inspect_data) as ds:
         yield ds
 

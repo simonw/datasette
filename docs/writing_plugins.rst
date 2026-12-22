@@ -64,9 +64,9 @@ To see the output of your plugin.
 Starting an installable plugin using cookiecutter
 -------------------------------------------------
 
-Plugins that can be installed should be written as Python packages using a ``setup.py`` file.
+Plugins that can be installed should be written as Python packages, typically configured using a ``pyproject.toml`` file.
 
-The quickest way to start writing one an installable plugin is to use the `datasette-plugin <https://github.com/simonw/datasette-plugin>`__ cookiecutter template. This creates a new plugin structure for you complete with an example test and GitHub Actions workflows for testing and publishing your plugin.
+The quickest way to start writing an installable plugin is to use the `datasette-plugin <https://github.com/simonw/datasette-plugin>`__ cookiecutter template. This creates a new plugin structure for you complete with an example test and GitHub Actions workflows for testing and publishing your plugin.
 
 `Install cookiecutter <https://cookiecutter.readthedocs.io/en/stable/installation.html>`__ and then run this command to start building a plugin using the template::
 
@@ -79,33 +79,28 @@ Read `a cookiecutter template for writing Datasette plugins <https://simonwillis
 Packaging a plugin
 ------------------
 
-Plugins can be packaged using Python setuptools. You can see an example of a packaged plugin at https://github.com/simonw/datasette-plugin-demos
+Plugins can be packaged as standard Python projects. You can see an example of a packaged plugin at https://github.com/simonw/datasette-plugin-demos
 
-The example consists of two files: a ``setup.py`` file that defines the plugin:
+In a new directory, create a ``README.md`` file with a short description of your plugin. Add a ``pyproject.toml`` file that defines the plugin metadata and entry point:
 
-.. code-block:: python
+.. code-block:: toml
 
-    from setuptools import setup
+    [build-system]
+    requires = ["setuptools>=77.0.3"]
+    build-backend = "setuptools.build_meta"
 
-    VERSION = "0.1"
+    [project]
+    name = "datasette-plugin-demos"
+    version = "0.1"
+    description = "Examples of plugins for Datasette"
+    readme = "README.md"
+    license = "Apache-2.0"
+    dependencies = ["datasette"]
 
-    setup(
-        name="datasette-plugin-demos",
-        description="Examples of plugins for Datasette",
-        author="Simon Willison",
-        url="https://github.com/simonw/datasette-plugin-demos",
-        license="Apache License, Version 2.0",
-        version=VERSION,
-        py_modules=["datasette_plugin_demos"],
-        entry_points={
-            "datasette": [
-                "plugin_demos = datasette_plugin_demos"
-            ]
-        },
-        install_requires=["datasette"],
-    )
+    [project.entry-points.datasette]
+    plugin_demos = "datasette_plugin_demos"
 
-And a Python module file, ``datasette_plugin_demos.py``, that implements the plugin:
+In the same directory, create ``datasette_plugin_demos.py`` to implement the plugin:
 
 .. code-block:: python
 
@@ -124,15 +119,17 @@ And a Python module file, ``datasette_plugin_demos.py``, that implements the plu
             "random_integer", 2, random.randint
         )
 
-Having built a plugin in this way you can turn it into an installable package using the following command::
+Install the build tool in your virtual environment and build the package from that directory::
 
-    python3 setup.py sdist
+    python3 -m pip install build
 
-This will create a ``.tar.gz`` file in the ``dist/`` directory.
+    python3 -m build
+
+This will create a source distribution and wheel in the ``dist/`` directory.
 
 You can then install your new plugin into a Datasette virtual environment or Docker container using ``pip``::
 
-    pip install datasette-plugin-demos-0.1.tar.gz
+    python3 -m pip install dist/datasette_plugin_demos-0.1-py3-none-any.whl
 
 To learn how to upload your plugin to `PyPI <https://pypi.org/>`_ for use by other people, read the PyPA guide to `Packaging and distributing projects <https://packaging.python.org/tutorials/distributing-packages/>`_.
 
@@ -156,17 +153,12 @@ function:
 
     <script src="{{ static('plugin.js', plugin='datasette_plugin_name') }}" defer></script>
 
-To bundle the static assets for a plugin in the package that you publish to PyPI, add the following to the plugin's ``setup.py``:
+To bundle static assets for a plugin in the package that you publish to PyPI, add package data configuration to ``pyproject.toml``:
 
-.. code-block:: python
+.. code-block:: toml
 
-        package_data = (
-            {
-                "datasette_plugin_name": [
-                    "static/plugin.js",
-                ],
-            },
-        )
+    [tool.setuptools.package-data]
+    datasette_plugin_name = ["static/plugin.js"]
 
 Where ``datasette_plugin_name`` is the name of the plugin package (note that it uses underscores, not hyphens) and ``static/plugin.js`` is the path within that package to the static file.
 
@@ -189,17 +181,12 @@ The priority order for template loading is:
 
 See :ref:`customization` for more details on how to write custom templates, including which filenames to use to customize which parts of the Datasette UI.
 
-Templates should be bundled for distribution using the same ``package_data`` mechanism in ``setup.py`` described for static assets above, for example:
+To bundle templates alongside static assets, include both paths in the same ``[tool.setuptools.package-data]`` section in ``pyproject.toml``:
 
-.. code-block:: python
+.. code-block:: toml
 
-        package_data = (
-            {
-                "datasette_plugin_name": [
-                    "templates/my_template.html",
-                ],
-            },
-        )
+    [tool.setuptools.package-data]
+    datasette_plugin_name = ["static/plugin.js", "templates/my_template.html"]
 
 You can also use wildcards here such as ``templates/*.html``. See `datasette-edit-schema <https://github.com/simonw/datasette-edit-schema>`__ for an example of this pattern.
 

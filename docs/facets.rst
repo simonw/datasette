@@ -243,6 +243,8 @@ You can change the default facet size (the number of results shown for each face
         }
 .. [[[end]]]
 
+.. _facets_suggested:
+
 Suggested facets
 ----------------
 
@@ -255,8 +257,12 @@ For the currently filtered data are there any columns which, if applied as a fac
 * Will return less unique options than the total number of filtered rows
 * And the query used to evaluate this criteria can be completed in under 50ms
 
-That last point is particularly important: Datasette runs a query for every column that is displayed on a page, which could get expensive - so to avoid slow load times it sets a time limit of just 50ms for each of those queries.
+That last point is particularly important: Datasette runs a query for every column that is displayed on a page, which could get expensive - so it sets a time limit of just 50ms for each of those queries.
 This means suggested facets are unlikely to appear for tables with millions of records in them.
+
+The table page loads its suggested facets using JavaScript after the rest of the page has loaded, so calculating them does not delay the page itself. It shows as many as fit on one line, with a button to show the rest. See :ref:`TableSuggestedFacetsView`.
+
+Those suggestions are cached in memory for five minutes, and included in the page itself while they are cached. They are cached separately for each combination of filters and each actor, so they may not immediately reflect changes to the data. They are not cached if the filters match fewer than 100 rows and the suggestions took less than 50ms to calculate. Suggestions returned by the JSON API are always calculated afresh.
 
 Speeding up facets with indexes
 -------------------------------

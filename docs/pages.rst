@@ -178,6 +178,21 @@ for rows matching the provided filters. It is used by Datasette's row editing
 interface to refresh rows after changes while still respecting custom table
 templates and ``render_cell`` plugin hooks.
 
+.. _TableSuggestedFacetsView:
+
+Table suggested facets
+----------------------
+
+The ``/<database>/<table>/-/suggested-facets`` endpoint returns an HTML fragment
+containing the :ref:`suggested facets <facets_suggested>` for a table or view.
+It accepts the same query string arguments as the table page, which uses
+JavaScript to fetch this fragment after the page has loaded. The response is
+empty if there are no facets to suggest.
+
+The fragment is rendered using the ``_suggested_facets.html`` template. To get
+suggested facets as JSON, use ``?_extra=suggested_facets`` with the
+:ref:`table JSON API <json_api_extra>`.
+
 .. _RowView:
 
 Row

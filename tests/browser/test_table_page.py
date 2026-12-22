@@ -437,3 +437,155 @@ def test_above_table_panel_keeps_selection_when_plugin_registers_later(
     expect(tabs.nth(1)).to_have_attribute("aria-selected", "true")
     expect(tabs.nth(3)).to_have_attribute("aria-selected", "false")
     expect(page.get_by_role("tabpanel")).to_have_text("Second panel content")
+
+
+@pytest.mark.playwright
+def test_suggested_facets_load_after_page(page, datasette_server):
+    held = []
+    page.route("**/facetable/-/suggested-facets*", held.append)
+    page.goto(datasette_server + "fixtures/facetable?planet_int=1")
+    # The page is usable while the suggestions are being calculated
+    suggested = page.locator(".suggested-facets")
+    suggested.get_by_text("Loading").wait_for()
+    assert page.locator("table.rows-and-columns tbody tr").count() > 0
+    held[0].continue_()
+    link = suggested.get_by_role("link", name="state", exact=True)
+    link.wait_for()
+    assert suggested.count() == 1
+    assert suggested.get_by_text("Loading").count() == 0
+    page.unroute("**/facetable/-/suggested-facets*")
+    link.click()
+    page.wait_for_url("**/fixtures/facetable?planet_int=1&_facet=state")
+    page.locator(".facet-info").first.wait_for()
+
+
+def _table_top(page):
+    return page.locator("table.rows-and-columns").bounding_box()["y"]
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize(
+    "status,message", ((200, "None found"), (500, "Could not be loaded"))
+)
+def test_suggested_facets_none(page, datasette_server, status, message):
+    held = []
+    page.route("**/facetable/-/suggested-facets*", held.append)
+    page.goto(datasette_server + "fixtures/facetable")
+    page.locator(".suggested-facets-status").wait_for()
+    before = _table_top(page)
+    held[0].fulfill(status=status, content_type="text/html", body="")
+    page.locator(".suggested-facets").get_by_text(message).wait_for()
+    assert _table_top(page) == before
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("width", (375, 1200))
+def test_suggested_facets_one_line(page, datasette_server, width):
+    page.set_viewport_size({"width": width, "height": 800})
+    held = []
+    page.route("**/facetable/-/suggested-facets*", held.append)
+    page.goto(datasette_server + "fixtures/facetable")
+    page.locator(".suggested-facets-status").wait_for()
+    before = _table_top(page)
+    held[0].continue_()
+    more = page.locator(".suggested-facets-more")
+    more.wait_for()
+    assert abs(_table_top(page) - before) < 1
+    links = page.locator("a.suggested-facet")
+    visible = links.locator("visible=true")
+    collapsed_count = visible.count()
+    assert 1 <= collapsed_count < links.count()
+    assert more.inner_text() == f"+{links.count() - collapsed_count} more"
+    assert more.get_attribute("aria-expanded") == "false"
+    first_box = links.first.bounding_box()
+    more.click()
+    assert more.inner_text() == "Show fewer"
+    assert more.get_attribute("aria-expanded") == "true"
+    assert visible.count() == links.count()
+    label = page.locator(".suggested-facets-label").bounding_box()
+    # The first line stays beside the label, the next starts below the label
+    expanded_box = links.first.bounding_box()
+    assert abs(expanded_box["x"] - first_box["x"]) < 1
+    assert abs(expanded_box["y"] - first_box["y"]) < 1
+    second_line = next(
+        box
+        for box in (link.bounding_box() for link in links.all())
+        if box["y"] > first_box["y"] + 5
+    )
+    assert abs(second_line["x"] - label["x"]) < 1
+    more.click()
+    assert visible.count() == collapsed_count
+    # A narrower window has room for fewer
+    if width == 1200:
+        page.set_viewport_size({"width": 375, "height": 800})
+        page.wait_for_function(
+            "n => document.querySelectorAll("
+            "'.suggested-facets-list li:not([hidden]) a').length < n",
+            arg=collapsed_count,
+        )
+
+
+@pytest.mark.playwright
+def test_suggested_facets_keep_columns_changed_while_loading(page, datasette_server):
+    held = []
+    page.route("**/facetable/-/suggested-facets*", held.append)
+    page.goto(datasette_server + "fixtures/facetable")
+    page.locator(".suggested-facets-status").wait_for()
+    assert page.evaluate("showColumnsInPlace(['state', 'created'])")
+    held[0].continue_()
+    link = page.locator("a.suggested-facet", has_text="state").first
+    link.wait_for()
+    href = link.get_attribute("href")
+    assert "_col=state&_col=created" in href
+    assert "_facet=state" in href
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("width", (375, 1200))
+@pytest.mark.parametrize("cached", (False, True))
+def test_suggested_facets_do_not_move_table(page, tmp_path, width, cached):
+    db_path = tmp_path / "many.db"
+    conn = sqlite3.connect(db_path)
+    columns = [f"column_number_{i}" for i in range(12)]
+    conn.execute(f"create table t (id integer primary key, {', '.join(columns)})")
+    conn.executemany(
+        f"insert into t values (null, {', '.join('?' for _ in columns)})",
+        ([str(n % 3)] * 12 for n in range(200)),
+    )
+    conn.commit()
+    conn.close()
+    port = find_free_port()
+    process = subprocess.Popen(
+        [sys.executable, "-m", "datasette", str(db_path), "--port", str(port)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    url = f"http://127.0.0.1:{port}/"
+    try:
+        wait_for_server(process, url)
+        page.set_viewport_size({"width": width, "height": 800})
+        if cached:
+            assert page.request.get(url + "many/t/-/suggested-facets").ok
+        fetches = []
+        page.on(
+            "request",
+            lambda request: (
+                fetches.append(request.url)
+                if "suggested-facets" in request.url
+                else None
+            ),
+        )
+        # Where the page puts the table before any of table.js has run
+        page.route("**/table.js*", lambda route: route.abort())
+        page.goto(url + "many/t")
+        assert page.locator(".suggested-facets-more").count() == 0
+        before = _table_top(page)
+        page.unroute("**/table.js*")
+        page.goto(url + "many/t")
+        page.locator(".suggested-facets-more").wait_for()
+        assert abs(_table_top(page) - before) < 1
+        assert len(fetches) == (0 if cached else 1)
+    finally:
+        process.terminate()
+        process.communicate(timeout=10)

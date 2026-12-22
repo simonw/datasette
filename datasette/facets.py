@@ -1,3 +1,6 @@
+import collections
+import hashlib
+import itertools
 import json
 import string
 import time
@@ -28,6 +31,28 @@ from datasette.utils.asgi import BadRequest
 # the facet_suggest_time_limit_ms setting in total, see #862
 SUGGEST_TOTAL_TIME_LIMIT_MULTIPLE = 10
 
+# The table page caches its facet suggestions in memory, so they can be a few
+# minutes out of date. They are not cached if there are few rows, where one new
+# row can change them, unless they were slow to calculate - which a complex
+# filter or view can be however few rows it returns
+SUGGEST_CACHE_MAX_ENTRIES = 1000
+SUGGEST_CACHE_TTL_SECONDS = 5 * 60
+SUGGEST_CACHE_MIN_ROWS = 100
+SUGGEST_CACHE_SLOW_MS = 50
+# Arguments that change how the page is displayed but not which facets are
+# suggested. Any others, including those used by plugins, are part of the key
+SUGGEST_CACHE_IGNORE_ARGS = {
+    "_col",
+    "_label",
+    "_labels",
+    "_nocol",
+    "_nocount",
+    "_size",
+    "_sort",
+    "_sort_desc",
+    "_ttl",
+}
+
 
 def start_suggest_deadline(ds, facet_instances):
     """
@@ -43,6 +68,124 @@ def start_suggest_deadline(ds, facet_instances):
     )
     for facet in facet_instances:
         facet.suggest_deadline = deadline
+
+
+def create_facet_instances(ds, request, database, **kwargs):
+    """
+    An instance of every registered facet class, for one table or view.
+    """
+    # Loading plugins registers this module, so it must be fully imported first
+    from datasette.plugins import pm
+
+    return [
+        facet_class(ds, request, database, **kwargs)
+        for facet_class in itertools.chain.from_iterable(
+            pm.hook.register_facet_classes()
+        )
+    ]
+
+
+def should_suggest_facets(ds, request):
+    """
+    True if the settings and this request's arguments allow facet suggestions.
+    """
+    return bool(
+        ds.setting("suggest_facets")
+        and ds.setting("default_allow_facet")
+        and not any(
+            request.args.get(arg) for arg in ("_next", "_nofacet", "_nosuggest")
+        )
+    )
+
+
+async def suggest_facets(ds, facet_instances):
+    """
+    Suggestions from each of the facet instances, within a shared deadline.
+    """
+    suggested_facets = []
+    start_suggest_deadline(ds, facet_instances)
+    for facet in facet_instances:
+        if facet.suggest_time_exceeded():
+            break
+        suggested_facets.extend(await facet.suggest())
+    return suggested_facets
+
+
+class FacetSuggestionCache:
+    """
+    Least recently used cache of facet suggestions, held in memory.
+
+    ``toggle_url`` links include the whole query string of the page, so each
+    suggestion is stored with the arguments its link adds. The link is then
+    built again for the page that is asking.
+    """
+
+    def __init__(self):
+        # {key: (expires, [(suggestion, added query string pairs), ...])}
+        self._entries = collections.OrderedDict()
+
+    def __len__(self):
+        return len(self._entries)
+
+    @staticmethod
+    def key(request, database, sql, params):
+        args = sorted(
+            (key, value)
+            for key, value in urllib.parse.parse_qsl(
+                request.query_string, keep_blank_values=True
+            )
+            if key not in SUGGEST_CACHE_IGNORE_ARGS
+        )
+        # Suggestions can depend on what the actor is allowed to see
+        parts = [database, sql, params, args, request.actor]
+        # Hashed because the SQL can be long
+        return hashlib.sha256(
+            json.dumps(parts, sort_keys=True, default=repr).encode("utf-8")
+        ).hexdigest()
+
+    @staticmethod
+    def should_cache(row_count, duration_ms):
+        return (
+            row_count >= SUGGEST_CACHE_MIN_ROWS or duration_ms >= SUGGEST_CACHE_SLOW_MS
+        )
+
+    def get(self, key, ds, request):
+        "Suggestions with links for this request, or None if they are not cached"
+        entry = self._entries.get(key)
+        if entry is None:
+            return None
+        expires, items = entry
+        if time.monotonic() >= expires:
+            del self._entries[key]
+            return None
+        self._entries.move_to_end(key)
+        return [
+            dict(suggestion, toggle_url=self._toggle_url(ds, request, added))
+            for suggestion, added in items
+        ]
+
+    def set(self, key, ds, request, suggested_facets):
+        prefix = urllib.parse.parse_qsl(request.query_string, keep_blank_values=True)
+        items = []
+        for suggestion in suggested_facets:
+            toggle_url = suggestion["toggle_url"]
+            pairs = urllib.parse.parse_qsl(
+                urllib.parse.urlsplit(toggle_url).query, keep_blank_values=True
+            )
+            added = pairs[len(prefix) :]
+            if self._toggle_url(ds, request, added) != toggle_url:
+                # A plugin built this link some other way, so it might not be
+                # possible to build the right one for another page
+                return
+            items.append((dict(suggestion), added))
+        self._entries[key] = (time.monotonic() + SUGGEST_CACHE_TTL_SECONDS, items)
+        self._entries.move_to_end(key)
+        while len(self._entries) > SUGGEST_CACHE_MAX_ENTRIES:
+            self._entries.popitem(last=False)
+
+    @staticmethod
+    def _toggle_url(ds, request, added):
+        return ds.absolute_url(request, ds.urls.modify(request, add=added))
 
 
 def load_facet_configs(request, table_config):
@@ -232,6 +375,17 @@ class Facet:
         # defined in metadata (in which case you cannot turn it off)
         raise NotImplementedError
 
+    async def get_row_count(self):
+        if self.row_count is None:
+            self.row_count = (
+                await self.ds.execute(
+                    self.database,
+                    f"select count(*) from (select * from ({self.sql}) limit {self.suggest_consider})",
+                    self.params,
+                )
+            ).rows[0][0]
+        return self.row_count
+
     async def get_columns(self, sql, params=None):
         # Detect column names using the "limit 0" trick
         results = await self.ds.execute(
@@ -291,17 +445,6 @@ class ColumnFacet(Facet):
             except QueryInterrupted:
                 continue
         return suggested_facets
-
-    async def get_row_count(self):
-        if self.row_count is None:
-            self.row_count = (
-                await self.ds.execute(
-                    self.database,
-                    f"select count(*) from (select * from ({self.sql}) limit {self.suggest_consider})",
-                    self.params,
-                )
-            ).rows[0][0]
-        return self.row_count
 
     async def facet_results(self):
         facet_results = []

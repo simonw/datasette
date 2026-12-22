@@ -1961,11 +1961,13 @@ input.filter-date-picker {
     stroke: currentColor;
 }
 
-#_search {
+#_search,
+.filters input[type="search"] {
     font-size: 16px;
 }
 
-.filters #_search {
+.filters #_search,
+.filters input[type="search"] {
     box-sizing: border-box;
     width: 100%;
     height: var(--filter-control-height);
@@ -1977,7 +1979,8 @@ input.filter-date-picker {
     padding: 7px 9px;
 }
 
-.filters #_search:focus {
+.filters #_search:focus,
+.filters input[type="search"]:focus {
     border-color: var(--filter-accent);
     box-shadow: 0 0 0 2px rgba(26, 86, 219, 0.14);
     outline: none;
@@ -6934,6 +6937,7 @@ button.column-menu-trigger[aria-expanded="true"] {
     .select-wrapper select,
     .filters input.filter-value,
     .filters #_search,
+    .filters input[type="search"],
     textarea.row-edit-input,
     .row-edit-bulk-textarea,
     :where(dialog.table-create-dialog) .table-create-data-textarea,

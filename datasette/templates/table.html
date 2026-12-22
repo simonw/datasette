@@ -167,7 +167,13 @@
 
 <form class="core filters" action="{{ urls.table(database, table) }}" method="get">
     {% if supports_search %}
-        <div class="search-row"><label for="_search">Search:</label><input id="_search" type="search" name="_search" value="{{ search }}"></div>
+        {% if search_columns %}
+            {% for search_col in search_columns %}
+                <div class="search-row"><label for="_search_col_{{ loop.index }}">Search {{ search_col.column }}:</label><input id="_search_col_{{ loop.index }}" type="search" name="{{ search_col.name }}" value="{{ search_col.value }}"></div>
+            {% endfor %}
+        {% else %}
+            <div class="search-row"><label for="_search">Search:</label><input id="_search" type="search" name="_search" value="{{ search }}"></div>
+        {% endif %}
     {% endif %}
     {% set m2m_filter_data = m2m_filters or {"relations": [], "rows": [], "lookups": []} %}
     {% set column_selections = filters.selections()|list %}

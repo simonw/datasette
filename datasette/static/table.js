@@ -2674,12 +2674,14 @@ function filterFormState(manager, form, applied, withoutRow) {
     .sort();
   var sort = form.querySelector("select[name=_sort]");
   var desc = form.querySelector("input[name=_sort_by_desc]");
-  var search = form.querySelector("input[name=_search]");
+  var searchInputs = Array.from(
+    form.querySelectorAll("input[type=search]"),
+  ).map((input) => [input.name, input.value.trim()]);
   return JSON.stringify([
     rows,
     sort ? sort.value : "",
     !!(desc && desc.checked),
-    search ? search.value.trim() : "",
+    searchInputs,
   ]);
 }
 

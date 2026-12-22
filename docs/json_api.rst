@@ -377,6 +377,14 @@ These can be repeated or comma-separated:
 
     ?_extra=columns&_extra=count,count_sql
 
+When combining :ref:`full-text search results <full_text_search_table_view_api>` from several tables, you can request the database name, table name, column names and match count along with each table's rows.
+
+::
+
+    GET /fixtures/searchable.json?_search=dog&_size=1&_extra=count&_extra=table&_extra=database&_extra=columns
+
+Here ``_size=1`` limits ``rows`` to the first match. The ``count`` is ``2`` because two rows in the ``searchable`` table match ``dog``.
+
 Requesting an ``_extra`` name that does not exist returns a ``400`` error in the :ref:`standard error format <json_api_errors>`, for example ``{"ok": false, "error": "Unknown _extra: nope", ...}``.
 
 .. [[[cog

@@ -23,7 +23,14 @@ from datasette.extras import ExtraScope, extra_names_from_request
 from datasette.facets import validate_facet_columns
 from datasette.filters import Filters, column_type_has_no_affinity
 from datasette.labels import LabelTemplateError, label_info
-from datasette.m2m import M2M_PREFIX, through_redirect_query_string
+from datasette.m2m import (
+    M2M_PREFIX,
+    displayed_m2m_relations_for_table,
+    m2m_display_available,
+    m2m_failed,
+    m2m_relation_metadata,
+    through_redirect_query_string,
+)
 from datasette.plugins import pm
 from datasette.relationship_columns import REF_FILTER_PREFIX, is_relationship_value
 from datasette.renderer import apply_column_type_transforms, row_as_dict
@@ -552,6 +559,10 @@ async def _table_page_data(
     return data
 
 
+def insert_form_columns(columns):
+    return [column for column in columns if not column.hidden and not column.generated]
+
+
 async def _table_insert_ui(datasette, permissions, db, database_name, table_name, pks):
     if not permissions.get("insert-row"):
         return None
@@ -560,9 +571,7 @@ async def _table_insert_ui(datasette, permissions, db, database_name, table_name
     columns = []
     bulk_columns = []
     column_details = await db.table_column_details(table_name)
-    for column in column_details:
-        if column.hidden or column.generated:
-            continue
+    for column in insert_form_columns(column_details):
         is_pk = column.name in pks
         is_auto_pk = (
             is_pk
@@ -590,8 +599,9 @@ async def _table_insert_ui(datasette, permissions, db, database_name, table_name
             continue
         columns.append(column_data)
 
+    table_url = datasette.urls.table(database_name, table_name)
     data = {
-        "path": f"{datasette.urls.table(database_name, table_name)}/-/insert",
+        "path": f"{table_url}/-/insert",
         "tableName": table_name,
         "columns": columns,
         "bulkColumns": bulk_columns,
@@ -600,9 +610,7 @@ async def _table_insert_ui(datasette, permissions, db, database_name, table_name
         "maxPostBodyBytes": datasette.setting("max_post_body_bytes"),
     }
     if permissions.get("update-row"):
-        data["upsertPath"] = (
-            f"{datasette.urls.table(database_name, table_name)}/-/upsert"
-        )
+        data["upsertPath"] = f"{table_url}/-/upsert"
     return data
 
 
@@ -1124,11 +1132,66 @@ def _rows_from_columns_and_lists(data):
     return [dict(zip(columns, row)) for row in rows], []
 
 
+class TableInsertFormView(BaseView):
+    name = "table-insert-form"
+
+    async def get(self, request):
+        headers = {"Cache-Control": "no-store"}
+        try:
+            db, table, is_view = await self.ds.resolve_table(request)
+        except NotFound:
+            return Response.error("Table not found", 404, headers=headers)
+        resource = TableResource(database=db.name, table=table)
+        if is_view or not await self.ds.allowed(
+            action="view-table", resource=resource, actor=request.actor
+        ):
+            return Response.error("Table not found", 404, headers=headers)
+        if not db.is_mutable:
+            return Response.error("Database is immutable", 403, headers=headers)
+
+        permissions = await self.ds.allowed_check_many(
+            actions=["insert-row", "update-row"], resource=resource, actor=request.actor
+        )
+        if not permissions["insert-row"]:
+            return Response.error("Permission denied", 403, headers=headers)
+        data = await _table_insert_ui(
+            self.ds, permissions, db, db.name, table, await db.primary_keys(table)
+        )
+        permissions["insert-row"].used()
+        data.update(
+            database=db.name,
+            tableUrl=self.ds.urls.table(db.name, table),
+            foreignKeys=await _foreign_key_autocomplete_urls(
+                self.ds, request, db, db.name, table
+            ),
+            m2mColumns=[],
+        )
+        if m2m_display_available():
+            try:
+                relations = await displayed_m2m_relations_for_table(
+                    self.ds, request, db.name, table
+                )
+            except Exception as e:  # noqa: BLE001
+                # As on the table page, keep the form usable if relationships fail.
+                m2m_failed(e)
+            else:
+                data["m2mColumns"] = [
+                    m2m_relation_metadata(self.ds, db, relation)
+                    for relation in relations
+                ]
+        return Response.json(data, headers=headers)
+
+
 class TableInsertView(BaseView):
     name = "table-insert"
 
     def __init__(self, datasette):
         self.ds = datasette
+
+    async def get(self, request):
+        if "application/json" not in request.headers.get("accept", "").lower():
+            return await super().get(request)
+        return await TableInsertFormView(self.ds).get(request)
 
     async def _validate_data(self, request, db, table_name, pks, upsert):
         errors = []
@@ -1537,6 +1600,8 @@ class TableInsertView(BaseView):
 
 class TableUpsertView(TableInsertView):
     name = "table-upsert"
+
+    get = BaseView.get
 
     async def post(self, request):
         return await super().post(request, upsert=True)

@@ -210,6 +210,40 @@ def test_paste_file_on_table_page_opens_bulk_insert_dialog(page, datasette_serve
 
 
 @pytest.mark.playwright
+def test_cancelled_paste_cannot_fill_the_next_insert_dialog(page, datasette_server):
+    page.goto(f"{datasette_server}data/projects")
+    page.evaluate("""
+        () => {
+            const read = Blob.prototype.text;
+            Blob.prototype.text = function () {
+                if (this.name === "slow.csv") {
+                    return new Promise(resolve => {
+                        window.resumeFile = () => read.call(this).then(resolve);
+                    });
+                }
+                return read.call(this);
+            };
+        }
+    """)
+    assert paste(page, "h1", [[CSV, "slow.csv", "text/csv"]])
+    page.wait_for_function("window.resumeFile !== undefined")
+    dialog = page.locator("#row-edit-dialog")
+    dialog.get_by_role("button", name="Cancel").click()
+    expect(dialog).to_be_hidden()
+    button = page.locator('button[data-table-action="insert-row"]')
+
+    button.click()
+    expect(dialog).to_be_hidden()
+    expect(button).to_have_attribute("aria-busy", "true")
+    page.evaluate("window.resumeFile()")
+    expect(button).not_to_have_attribute("aria-busy", "true")
+
+    button.click()
+    dialog.get_by_role("link", name="Insert multiple rows").click()
+    expect(dialog.locator(".row-edit-bulk-textarea")).to_have_value("")
+
+
+@pytest.mark.playwright
 def test_page_paste_left_alone(page, datasette_server):
     page.goto(f"{datasette_server}data/projects")
     # Into a field that can be typed in

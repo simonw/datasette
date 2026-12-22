@@ -315,3 +315,58 @@ async def test_cached_derived_table_marks_source_used():
         assert {c.child for c in ds._permission_checks if c.used} == {"search", "docs"}
     finally:
         _permission_check_cache.reset(token)
+
+
+async def test_related_insert_permission_checks(bare_ds):
+    bare_ds.root_enabled = True
+    db = bare_ds.add_memory_database("related_insert_permission_checks", name="data")
+    await db.execute_write_script("""
+        create table parent (id integer primary key);
+        create table notes (id integer primary key, parent_id references parent(id));
+        insert into parent values (1);
+        insert into notes values (1, 1);
+    """)
+    observed = {}
+
+    class Observer:
+        @hookimpl
+        def request_permission_checks(self, request, checks, status_code):
+            observed[request.path] = (
+                status_code,
+                {(c.child, c.action, c.result, c.used) for c in checks},
+            )
+
+    observer = Observer()
+    bare_ds.pm.register(observer)
+    actor = {"id": "root"}
+    row_url = "/data/parent/1"
+    form_url = "/data/notes/-/insert.json"
+    try:
+        row = await bare_ds.client.get(row_url, actor=actor)
+        assert row.status_code == 200
+        status, checks = observed[row_url]
+        assert status == 200
+        assert ("notes", "view-table", True, True) in checks
+        assert ("notes", "insert-row", True, False) in checks
+        assert ("notes", "insert-row", True, True) not in checks
+
+        form = await bare_ds.client.get(form_url, actor=actor)
+        assert form.status_code == 200
+        assert form.json()["upsertPath"] == "/data/notes/-/upsert"
+        status, checks = observed[form_url]
+        assert status == 200
+        assert ("notes", "view-table", True, True) in checks
+        assert ("notes", "insert-row", True, True) in checks
+        assert ("notes", "update-row", True, False) in checks
+        assert ("notes", "update-row", True, True) not in checks
+        assert ("parent", "view-table", True, False) in checks
+        assert ("parent", "view-table", True, True) not in checks
+
+        denied = await bare_ds.client.get(form_url)
+        assert denied.status_code == 403
+        status, checks = observed[form_url]
+        assert status == 403
+        assert ("notes", "insert-row", False, False) in checks
+    finally:
+        bare_ds.pm.unregister(observer)
+        bare_ds.close()

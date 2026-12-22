@@ -12,6 +12,10 @@ except ImportError:
 if hasattr(sqlite3, "enable_callback_tracebacks"):
     sqlite3.enable_callback_tracebacks(True)
 
+_SQLITE_IDENTIFIER_CASE = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"
+)
+
 _cached_sqlite_version = None
 _cached_supports_returning = None
 _cached_supports_json = None
@@ -36,6 +40,11 @@ _VIRTUAL_TABLE_SHADOW_SUFFIXES = {
     "rtree": ("_node", "_parent", "_rowid"),
     "rtree_i32": ("_node", "_parent", "_rowid"),
 }
+
+
+def sqlite_identifier_key(name):
+    """Match SQLite's ASCII-only case folding for identifiers."""
+    return name.translate(_SQLITE_IDENTIFIER_CASE)
 
 
 def sqlite_version():

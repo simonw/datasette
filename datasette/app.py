@@ -173,6 +173,7 @@ from .views.table import (
     TableCountView,
     TableDropView,
     TableFragmentView,
+    TableInsertFormView,
     TableInsertView,
     TableSetColumnTypeView,
     TableSetLabelColumnView,
@@ -3406,6 +3407,10 @@ ORDER BY allowed.parent, allowed.child
         add_route(
             TableInsertView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/insert$",
+        )
+        add_route(
+            TableInsertFormView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/insert\.json$",
         )
         add_route(
             TableUpsertView.as_view(self),

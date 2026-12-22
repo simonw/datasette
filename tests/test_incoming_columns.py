@@ -14,7 +14,8 @@ import datasette.database
 import datasette.m2m
 from datasette.app import Datasette
 from datasette.database import QueryInterrupted
-from datasette.utils.sqlite import supports_json
+from datasette.utils import encode_key_value
+from datasette.utils.sqlite import supports_generated_columns, supports_json
 
 pytestmark = pytest.mark.skipif(
     not supports_json(), reason="Needs SQLite's JSON functions"
@@ -513,6 +514,294 @@ async def test_relationship_time_limit_is_shared_by_the_page(ds, monkeypatch):
     assert [cell.text.strip() for cell in cells] == ["timed out"] * 3
 
 
+@pytest.mark.parametrize(
+    "parent_type, parent_id, target, child_type",
+    [
+        ("integer", "1", "id", "integer"),
+        ("integer", "1", "code", "integer"),
+        ("text", "003a518b-59fc-488e-a4be-72fb75b31810", "id", "text"),
+    ],
+)
+async def test_row_reference_count_and_pills_use_child_index(
+    monkeypatch, parent_type, parent_id, target, child_type
+):
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_row_reference_index", name="data")
+    await db.execute_write_script(f"""
+        create table parents (id {parent_type} primary key, code integer unique);
+        create table children (
+            id integer primary key, parent_id {child_type} references parents({target})
+        );
+        create index children_parent_id on children(parent_id);
+        insert into parents values ('{parent_id}', 101), ('2', 102);
+        insert into children select 7, {target} from parents where id = '{parent_id}';
+        insert into children select 8, {target} from parents where id = '2';
+        """)
+    execute = db.execute
+    plans = []
+
+    async def inspect_queries(sql, *args, **kwargs):
+        if ("parents p" in sql and "children t" in sql) or (
+            sql.startswith("select ")
+            and "from children where" in sql
+            and "fk_parent_0" in sql
+        ):
+            plan = await execute("explain query plan " + sql, *args, **kwargs)
+            plans.append([row[-1] for row in plan.rows])
+        return await execute(sql, *args, **kwargs)
+
+    monkeypatch.setattr(db, "execute", inspect_queries)
+    try:
+        soup = await _soup(ds, f"/data/parents/{parent_id}")
+        assert soup.select_one(".row-m2m-reference .row-m2m-total").text == "1 total"
+        assert (
+            soup.select_one(".row-m2m-reference .m2m-item")["href"]
+            == "/data/children/7"
+        )
+        assert len(plans) == 2, plans
+        linked = await _soup(ds, soup.select_one("a.row-m2m-total")["href"])
+        assert linked.select_one(".rows-and-columns tbody tr")["data-row"] == "7"
+        assert len(plans) > 2, plans
+        for plan in plans:
+            assert any(
+                "SEARCH" in detail and "children_parent_id" in detail for detail in plan
+            ), plan
+    finally:
+        ds.remove_database("data")
+
+
+async def test_row_references_compare_using_parent_affinity():
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_row_reference_affinity", name="data")
+    await db.execute_write_script("""
+        create table parents (id integer primary key, code text unique);
+        create table children (id integer primary key, parent_code integer references parents(code));
+        insert into parents values (1, '01'), (2, '1');
+        insert into children values (3, 1);
+        """)
+    try:
+        first = await _soup(ds, "/data/parents/1")
+        assert first.select_one(".row-m2m-empty-references").text == (
+            "No children rows point here"
+        )
+        second = await _soup(ds, "/data/parents/2")
+        assert second.select_one(".row-m2m-reference .row-m2m-total").text == "1 total"
+        assert second.select_one(".row-m2m-reference .m2m-item")["href"] == (
+            "/data/children/3"
+        )
+    finally:
+        ds.remove_database("data")
+
+
+@pytest.mark.parametrize(
+    "column_type, first, second, parent_id, child_id",
+    (("text", "'01'", "'1'", 2, "4"), ("integer", "10", "1", 1, "3")),
+)
+async def test_row_reference_uses_sqlite_identifier_case(
+    column_type, first, second, parent_id, child_id
+):
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_row_reference_identifier_case", name="data")
+    await db.execute_write_script(f"""
+        create table parents ("Ä" integer primary key, "ä" {column_type} unique);
+        create table children (
+            id integer primary key, parent_code integer references parents("ä")
+        );
+        insert into parents values (1, {first}), (2, {second});
+        insert into children values (3, 10), (4, 1);
+        """)
+    try:
+        if column_type == "text":
+            first_parent = await _soup(ds, "/data/parents/1")
+            assert not first_parent.select(".row-m2m-reference")
+        page = await _soup(ds, f"/data/parents/{parent_id}")
+        section = page.select_one(".row-m2m-reference")
+        assert section.select_one("a.m2m-item")["href"] == f"/data/children/{child_id}"
+        total = section.select_one("a.row-m2m-total")
+        assert total.text == "1 total"
+        linked = await _soup(ds, total["href"])
+        assert [
+            row["data-row"] for row in linked.select(".rows-and-columns tbody tr")
+        ] == [child_id]
+    finally:
+        ds.close()
+
+
+async def test_nonfinite_foreign_key_keeps_reference_links_without_insert():
+    ds = Datasette(memory=True, config={"permissions": {"insert-row": True}})
+    db = ds.add_memory_database("test_nonfinite_reference", name="data")
+    await db.execute_write_script("""
+        create table parents (id integer primary key, code real unique);
+        create table children (
+            id integer primary key, parent_code real references parents(code)
+        );
+        insert into parents values (1, 1e999), (2, -1e999);
+        insert into children values (3, 1e999), (4, -1e999);
+        """)
+    try:
+        for parent_id, child_id in ((1, 3), (2, 4)):
+            page = await _soup(ds, f"/data/parents/{parent_id}")
+            section = page.select_one(".row-m2m-reference")
+            assert (
+                section.select_one("a.m2m-item")["href"] == f"/data/children/{child_id}"
+            )
+            assert not section.select_one("template[data-related-insert-button]")
+            total = section.select_one("a.row-m2m-total")
+            assert total.text == "1 total"
+            linked = await _soup(ds, total["href"])
+            assert linked.select_one(".rows-and-columns tbody tr")["data-row"] == str(
+                child_id
+            )
+    finally:
+        ds.close()
+
+
+async def test_row_reference_links_keep_child_row_identities():
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("test_row_reference_identities", name="data")
+    await db.execute_write_script("""
+        create table parents (id text primary key);
+        insert into parents values ('target'), ('other');
+        create table nullable_keys (
+            rowid integer, _rowid_ integer, code text, slot integer,
+            parent_id text references parents(id), label text,
+            primary key (code, slot)
+        );
+        insert into nullable_keys values
+            (1, 1, null, 2, 'target', 'nullable-one'),
+            (1, 1, null, 2, 'target', 'nullable-two'),
+            (1, 1, null, 2, 'other', 'unrelated');
+        create table typed_keys (
+            code collate nocase, slot integer,
+            parent_id text references parents(id), label text,
+            primary key (code collate binary, slot)
+        ) without rowid;
+        insert into typed_keys values
+            (1, 2, 'target', 'integer'),
+            (1, 3, 'other', 'different-slot'),
+            ('1', 2, 'other', 'different-type'),
+            (x'01', 2, 'target', 'blob'),
+            ('a', 2, 'target', 'lowercase'),
+            ('A', 2, 'other', 'uppercase');
+        create table shadowed_keys (
+            rowid integer, _rowid_ integer, oid integer, code text primary key,
+            parent_id text references parents(id), label text
+        );
+        insert into shadowed_keys values
+            (1, 1, 1, null, 'target', 'shadowed'),
+            (1, 1, 1, null, 'other', 'unrelated');
+        """)
+    try:
+        parent = await _soup(ds, "/data/parents/target")
+        for table, labels in (
+            ("nullable_keys", {"nullable-one", "nullable-two"}),
+            ("typed_keys", {"integer", "blob", "lowercase"}),
+            ("shadowed_keys", {"shadowed"}),
+        ):
+            section = parent.select_one(f'[data-referenced-by="{table}"]')
+            total = section.select_one("a.row-m2m-total")
+            assert total.text == f"{len(labels)} total"
+            path, args = total["href"].split("?", 1)
+            response = await ds.client.get(f"{path}.json?{args}")
+            assert response.status_code == 200
+            rows = response.json()["rows"]
+            assert len(rows) == len(labels)
+            assert {row["label"] for row in rows} == labels
+    finally:
+        ds.remove_database("data")
+
+
+@pytest.mark.parametrize("private", (False, True))
+async def test_row_reference_total_links_to_matching_child_rows(private):
+    reader = {"id": "reader"}
+    ds = Datasette(
+        memory=True,
+        config={
+            "permissions": {"execute-sql": False},
+            "databases": {
+                "data": {
+                    "tables": {
+                        "parent &.+ ": {
+                            "permissions": {"view-table": reader if private else True}
+                        }
+                    }
+                }
+            },
+        },
+    )
+    db = ds.add_memory_database("test_row_reference_link", name="data")
+    await db.execute_write_script("""
+        create table "parent &.+ " (id text primary key, code text collate nocase unique);
+        create table "child +.?" (
+            id integer primary key,
+            "parent + code" text references "parent &.+ "(code)
+        );
+        insert into "parent &.+ " values ('p&+# /?', 'apples'), ('pear', 'pear');
+        insert into "child +.?" values (7, 'APPLES'), (8, 'pear'), (9, null);
+    """)
+    try:
+        parent_url = ds.urls.row("data", "parent &.+ ", encode_key_value("p&+# /?"))
+        parent_response = await ds.client.get(parent_url, actor=reader)
+        assert parent_response.status_code == 200
+        parent = Soup(parent_response.text, "html.parser")
+        total = parent.select_one("a.row-m2m-total")
+        assert total.text == "1 total"
+        children_response = await ds.client.get(total["href"], actor=reader)
+        assert children_response.status_code == 200
+        if private:
+            assert children_response.headers["cache-control"] == "private, no-store"
+            denied = await ds.client.get(total["href"])
+            assert denied.status_code == 400
+        children = Soup(children_response.text, "html.parser")
+        assert [
+            row["data-row"] for row in children.select(".rows-and-columns tbody tr")
+        ] == ["7"]
+        plain = ds.urls.modify(
+            ds.urls.table("data", "child +.?"), add={"parent + code": "apples"}
+        )
+        unlinked = await _soup(ds, plain)
+        assert not unlinked.select(".rows-and-columns tbody tr")
+    finally:
+        ds.remove_database("data")
+
+
+@pytest.mark.skipif(
+    not supports_generated_columns(), reason="SQLite generated columns require 3.31"
+)
+async def test_generated_foreign_key_does_not_offer_prepopulated_insert():
+    ds = Datasette(
+        memory=True,
+        config={
+            "permissions": {"insert-row": True},
+            "settings": {"template_debug": True},
+        },
+    )
+    db = ds.add_memory_database("test_row_reference_generated", name="data")
+    await db.execute_write_script("""
+        create table parents (id integer primary key);
+        create table children (
+            id integer primary key,
+            source integer default 2,
+            parent_id integer generated always as (source) stored references parents(id)
+        );
+        insert into parents values (1), (2);
+        insert into children (id, source) values (7, 1);
+    """)
+    try:
+        page = await _soup(ds, "/data/parents/1")
+        section = page.select_one('[data-referenced-by-column="parent_id"]')
+        assert not section.select_one("template[data-related-insert-button]")
+        total = section.select_one("a.row-m2m-total")
+        assert total.text == "1 total"
+        linked = await _soup(ds, total["href"])
+        assert linked.select_one(".rows-and-columns tbody tr")["data-row"] == "7"
+        empty = await _soup(ds, "/data/parents/2")
+        assert not empty.select_one("template[data-related-insert-button]")
+        assert empty.select_one(".row-m2m-empty-references")
+    finally:
+        ds.remove_database("data")
+
+
 async def test_binary_values_do_not_break_the_pages():
     # JSON cannot hold binary values. A binary label falls back to the row's
     # primary key, and a table whose rows have a binary primary key gets no
@@ -559,7 +848,7 @@ async def test_binary_values_do_not_break_the_pages():
         soup = await _soup(ds, "/data/authors/1")
         section = soup.select_one('.row-m2m-reference[data-referenced-by="files"]')
         assert section.select_one("a.row-m2m-total")["href"] == (
-            "/data/files?author_id=1"
+            "/data/files?_fk=%5B%22authors%22%2C%22id%22%2C%22author_id%22%2C%22i%3A1%22%5D"
         )
     finally:
         ds.remove_database("data")

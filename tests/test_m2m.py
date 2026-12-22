@@ -3716,7 +3716,7 @@ async def test_foreign_key_tables_count_cap(movies_ds, monkeypatch):
     assert totals["related_movies"] == "2 total"
     actors = section.select_one('.row-m2m-reference[data-referenced-by="movie_actors"]')
     assert str(actors.select_one("a.row-m2m-total")) == (
-        '<a class="row-m2m-total" href="/data/movie_actors?movie_id=1">3+ total</a>'
+        '<a class="row-m2m-total" href="/data/movie_actors?_fk=%5B%22movies%22%2C%22id%22%2C%22movie_id%22%2C%22i%3A1%22%5D">3+ total</a>'
     )
 
 
@@ -3756,7 +3756,7 @@ async def test_foreign_key_tables_timeout(movies_ds, monkeypatch):
     assert len(section.select(".row-m2m-reference")) == 8
     actors = section.select_one('.row-m2m-reference[data-referenced-by="movie_actors"]')
     assert str(actors.select_one("a.row-m2m-total")) == (
-        '<a class="row-m2m-total" href="/data/movie_actors?movie_id=1">all rows</a>'
+        '<a class="row-m2m-total" href="/data/movie_actors?_fk=%5B%22movies%22%2C%22id%22%2C%22movie_id%22%2C%22i%3A1%22%5D">all rows</a>'
     )
     assert (
         " ".join(actors.h3.text.split())

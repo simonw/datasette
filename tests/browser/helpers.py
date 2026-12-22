@@ -63,13 +63,15 @@ def wait_for_server(process, url, timeout=30):
     )
 
 
-def start_datasette_server(tmp_path, data_permissions=None):
+def start_datasette_server(tmp_path, data_permissions=None, *, configure_data=None):
     fixtures_db_path = tmp_path / "fixtures.db"
     write_fixture_database(str(fixtures_db_path))
     data_db_path = tmp_path / "data.db"
     write_playwright_database(str(data_db_path))
     config_path = tmp_path / "datasette.json"
     write_playwright_config(config_path, data_permissions)
+    if configure_data is not None:
+        configure_data(data_db_path, config_path)
     plugins_dir = tmp_path / "plugins"
     write_playwright_plugin(plugins_dir)
     port = find_free_port()

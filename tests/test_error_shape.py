@@ -749,7 +749,7 @@ async def test_next_url_extra_no_longer_exists(ds_client):
         ("post", "/fixtures/facetable.json", {}),
         # Accept header, no .json
         ("post", "/fixtures/facetable", {"accept": "application/json"}),
-        ("get", "/fixtures/facetable/-/insert", {"accept": "application/json"}),
+        ("get", "/fixtures/facetable/-/upsert", {"accept": "application/json"}),
         # Content-Type with a charset parameter
         (
             "put",

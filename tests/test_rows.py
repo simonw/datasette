@@ -620,6 +620,21 @@ async def test_foreign_key_links_in_html(ds_with_dogs, path, expected_cells):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("path", ("/pets~2Edb/dogs", "/pets~2Edb/dogs/1"))
+async def test_foreign_key_links_use_database_route(ds_with_dogs, path):
+    from bs4 import BeautifulSoup as Soup
+
+    ds_with_dogs.get_database("row_types").route = "pets.db"
+    response = await ds_with_dogs.client.get(path)
+    assert response.status_code == 200
+    soup = Soup(response.text, "html.parser")
+    links = {link["href"] for link in soup.select("a.fk-item")}
+    assert links == {"/pets~2Edb/owners/1", "/pets~2Edb/breeds/3"}
+    for link in links:
+        assert (await ds_with_dogs.client.get(link)).status_code == 200
+
+
+@pytest.mark.asyncio
 async def test_labels_in_json_and_csv(ds_with_dogs):
     response = await ds_with_dogs.client.get(
         "/row_types/dogs.json?_labels=on&_extra=expanded_columns&_col=owner_id&_col=breed"

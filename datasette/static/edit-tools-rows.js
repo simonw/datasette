@@ -169,6 +169,30 @@ function setForeignKeyMetaLink(meta, autocompleteUrl, row) {
   updateRowEditFieldMetaHidden(meta);
 }
 
+function findForeignKeyRow(rows, value) {
+  return (
+    rows.find(function (candidate) {
+      var pk = autocompleteRowPk(candidate);
+      return pk !== null && typeof pk !== "undefined" && String(pk) === value;
+    }) || null
+  );
+}
+
+async function fetchForeignKeyRow(autocompleteUrl, value) {
+  var url = new URL(autocompleteUrl, location.href);
+  url.searchParams.set("q", value);
+  var response = await fetch(url.toString(), {
+    headers: {
+      Accept: "application/json",
+    },
+  });
+  if (!response.ok) {
+    throw new Error("HTTP " + response.status);
+  }
+  var data = await response.json();
+  return findForeignKeyRow((data && data.rows) || [], value);
+}
+
 async function resolveForeignKeyMetaLink(control, autocompleteUrl, meta) {
   var value = control.value.trim();
   if (!value) {
@@ -176,27 +200,12 @@ async function resolveForeignKeyMetaLink(control, autocompleteUrl, meta) {
     return;
   }
 
-  var url = new URL(autocompleteUrl, location.href);
-  url.searchParams.set("q", value);
   try {
-    var response = await fetch(url.toString(), {
-      headers: {
-        Accept: "application/json",
-      },
-    });
-    if (!response.ok) {
-      throw new Error("HTTP " + response.status);
-    }
-    var data = await response.json();
+    var row = await fetchForeignKeyRow(autocompleteUrl, value);
     if (control.value.trim() !== value) {
       return;
     }
-    var rows = (data && data.rows) || [];
-    var row = rows.find(function (candidate) {
-      var pk = autocompleteRowPk(candidate);
-      return pk !== null && typeof pk !== "undefined" && String(pk) === value;
-    });
-    setForeignKeyMetaLink(meta, autocompleteUrl, row || null);
+    setForeignKeyMetaLink(meta, autocompleteUrl, row);
   } catch (_error) {
     if (control.value.trim() === value) {
       setForeignKeyMetaLink(meta, autocompleteUrl, null);
@@ -1173,6 +1182,7 @@ function createRowEditField(column, value, isPk, columnType, index, options) {
     rowEditControlElement(control, options.autocompleteUrl);
   if (options.autocompleteUrl && !pluginControlElement && !isBinaryField) {
     bindRowEditForeignKeyMetaLink(control, controlElement, meta, options);
+    bindRowEditRecentForeignKey(control, controlElement, column, options);
   }
 
   if (hasDefaultExpression) {
@@ -1335,6 +1345,51 @@ function bindRowEditForeignKeyMetaLink(control, controlElement, meta, options) {
     },
   );
   resolveForeignKeyMetaLink(control, options.autocompleteUrl, meta);
+}
+
+// Suggest the row chosen last for this column first, while the field is empty.
+// Only its key is stored: the row may have changed or gone since.
+function bindRowEditRecentForeignKey(control, controlElement, column, options) {
+  if (!options.tableUrl) {
+    return;
+  }
+  var key =
+    "datasette:foreign-key:" +
+    new URL(options.tableUrl, location.href).pathname +
+    ":" +
+    column;
+  controlElement.addEventListener(
+    "datasette-autocomplete-select",
+    function (ev) {
+      try {
+        localStorage.setItem(key, ev.detail.value);
+      } catch (_error) {
+        // Choosing a row still works without storage
+      }
+    },
+  );
+  controlElement.prepareResults = async function (rows) {
+    var recent = null;
+    try {
+      recent = localStorage.getItem(key);
+    } catch (_error) {
+      // No storage, so nothing to suggest
+    }
+    if (!recent || control.value.trim()) {
+      return rows;
+    }
+    var row =
+      findForeignKeyRow(rows, recent) ||
+      (await fetchForeignKeyRow(options.autocompleteUrl, recent));
+    if (!row) {
+      return rows;
+    }
+    return [row].concat(
+      rows.filter(function (candidate) {
+        return candidate !== row;
+      }),
+    );
+  };
 }
 
 // The "default <expression>" block with its "Set value" button, shown while
@@ -3014,6 +3069,7 @@ function renderRowEditFields(state, data) {
           notnull: columnDetail.notnull,
           primaryKeyReadonly: true,
           sqliteType: columnDetail.sqlite_type,
+          tableUrl: state.context.tableUrl(),
         },
       ),
     );
@@ -3065,6 +3121,7 @@ function renderRowInsertFields(state, data) {
           notnull: column.notnull,
           primaryKeyReadonly: false,
           sqliteType: column.sqlite_type,
+          tableUrl: state.context.tableUrl(),
           useSqliteDefault: column.default !== null,
           valueKind: column.value_kind,
         },

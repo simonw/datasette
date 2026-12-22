@@ -363,8 +363,17 @@
 } %}
 {% include "_export_dialog.html" %}
 
+{#- These always start out one line high, so that nothing moves when table.js
+    fetches the suggestions or adds the button that shows the rest of them #}
 {% if suggested_facets %}
+<div class="suggested-facets-cached">
     {% include "_suggested_facets.html" %}
+</div>
+{% elif suggested_facets_url %}
+<div class="suggested-facets"{% if suggested_facets is none %} data-suggested-facets-url="{{ suggested_facets_url }}"{% endif %}>
+    <span class="suggested-facets-label">Suggested facets</span>
+    <span class="suggested-facets-status">{% if suggested_facets is none %}Loading…{% else %}None found{% endif %}</span>
+</div>
 {% endif %}
 
 {% if facets_timed_out %}

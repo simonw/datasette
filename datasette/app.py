@@ -49,6 +49,7 @@ from .cors import parse_cors_config
 from .csrf import CrossOriginProtectionMiddleware
 from .database import Database, QueryInterrupted, _schema_checks
 from .events import Event
+from .facets import FacetSuggestionCache
 from .labels import LabelTemplateError, resolve_label
 from .permissions import (
     PermissionCheck,
@@ -176,6 +177,7 @@ from .views.table import (
     TableInsertView,
     TableSetColumnTypeView,
     TableSetLabelColumnView,
+    TableSuggestedFacetsView,
     TableUpsertView,
     table_view,
 )
@@ -736,6 +738,7 @@ class Datasette:
         # The flat log and request groups share the same mutable check objects.
         self._permission_checks = collections.deque(maxlen=200)
         self._permission_requests = collections.deque(maxlen=50)
+        self._facet_suggestion_cache = FacetSuggestionCache()
         self._permission_checks_outside_requests = collections.deque(maxlen=200)
         self._root_token = secrets.token_hex(32)
         self.root_enabled = False
@@ -3438,6 +3441,10 @@ ORDER BY allowed.parent, allowed.child
         add_route(
             TableFragmentView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/fragment$",
+        )
+        add_route(
+            TableSuggestedFacetsView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/suggested-facets$",
         )
         add_route(
             TableAutocompleteView.as_view(self),

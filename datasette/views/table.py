@@ -20,7 +20,14 @@ from datasette.events import (
     UpsertRowsEvent,
 )
 from datasette.extras import ExtraScope, extra_names_from_request
-from datasette.facets import validate_facet_columns
+from datasette.facets import (
+    Facet,
+    create_facet_instances,
+    request_for_suggestions,
+    should_suggest_facets,
+    suggest_facets,
+    validate_facet_columns,
+)
 from datasette.filters import Filters, column_type_has_no_affinity
 from datasette.labels import LabelTemplateError, label_info
 from datasette.m2m import M2M_PREFIX, through_redirect_query_string
@@ -140,7 +147,6 @@ class TableContext(Context):
     set_column_type_ui: dict = from_extra()
     set_label_column_ui: dict = from_extra()
     sorted_facet_results: list = from_extra()
-    suggested_facets: list = from_extra()
     table: str = from_extra()
     table_definition: str = from_extra()
     view_definition: str = from_extra()
@@ -160,6 +166,16 @@ class TableContext(Context):
     rows: list = field(
         metadata={
             "help": "The rows for this page, as a list of dictionaries mapping column name to raw value."
+        }
+    )
+    suggested_facets: list = field(
+        metadata={
+            "help": "Suggested facets for this page if they are already in the cache, as a list of dictionaries with ``name`` and ``toggle_url`` keys and an optional ``type``. An empty list means there are none to suggest. None means they have not been calculated, so JavaScript should load them from ``suggested_facets_url``."
+        }
+    )
+    suggested_facets_url: str = field(
+        metadata={
+            "help": "URL that returns an HTML fragment of suggested facets for this page. None if facets should not be suggested. See :ref:`TableSuggestedFacetsView`."
         }
     )
     filter_columns: list = field(
@@ -1917,6 +1933,137 @@ class TableFragmentView(BaseView):
         return Response.html(html)
 
 
+def _from_sql(table_name, where_clauses):
+    # Shared so that the table page and its suggested facets use the same SQL,
+    # which is part of the key for cached suggestions
+    where = f"where {' and '.join(where_clauses)} " if where_clauses else ""
+    return f"from {escape_sqlite(table_name)} {where}"
+
+
+_SUGGESTED_FACETS_SUFFIX = "/-/suggested-facets"
+
+
+def _suggested_facets_url(datasette, request, resolved):
+    """URL for the facet suggestions for a table page, or None for no suggestions"""
+    if not should_suggest_facets(datasette, request):
+        return None
+    url = datasette.urls.table(resolved.db.name, resolved.table)
+    url += _SUGGESTED_FACETS_SUFFIX
+    if request.query_string:
+        url += f"?{request.query_string}"
+    return url
+
+
+def _request_for_table_page(request):
+    """
+    The equivalent request for the table page itself. Facet classes build their
+    toggle_url links from the request, and those should link to that page.
+    """
+    scope = dict(request.scope)
+    scope["path"] = scope["path"].removesuffix(_SUGGESTED_FACETS_SUFFIX)
+    if scope.get("route_path"):
+        scope["route_path"] = scope["route_path"].removesuffix(_SUGGESTED_FACETS_SUFFIX)
+    if scope.get("raw_path") is not None:
+        scope["raw_path"] = (
+            scope["raw_path"]
+            .partition(b"?")[0]
+            .removesuffix(_SUGGESTED_FACETS_SUFFIX.encode("latin-1"))
+        )
+    return Request(scope, request.receive)
+
+
+class TableSuggestedFacetsView(BaseView):
+    """
+    HTML fragment of suggested facets, fetched by the table page after it loads.
+
+    This does not run the query for the rows on the page, or count them.
+    """
+
+    name = "table-suggested-facets"
+
+    async def get(self, request):
+        resolved = await self.ds.resolve_table(request)
+        db, table_name = resolved.db, resolved.table
+        visible, private = await self.ds.check_visibility(
+            request.actor,
+            action="view-table",
+            resource=TableResource(database=db.name, table=table_name),
+        )
+        if not visible:
+            raise Forbidden("You do not have permission to view this table")
+        request._datasette_private_response = private
+
+        suggested_facets = []
+        if should_suggest_facets(self.ds, request):
+            try:
+                suggested_facets = await self.suggest(
+                    _request_for_table_page(request), resolved
+                )
+            except QueryInterrupted:
+                return Response.text("Facet suggestions timed out", status=400)
+            except (sqlite3.OperationalError, InvalidSql) as ex:
+                return Response.text(str(ex), status=400)
+        html = ""
+        if suggested_facets:
+            html = await self.ds.render_template(
+                "_suggested_facets.html",
+                {"suggested_facets": suggested_facets},
+                request=request,
+                view_name="table",
+            )
+        response = Response.html(html)
+        _add_cache_headers(self.ds, request, response)
+        return response
+
+    async def suggest(self, request, resolved):
+        db, table_name = resolved.db, resolved.table
+        _, where_clauses, params, _, _ = await _table_filters(
+            self.ds, request, db.name, table_name
+        )
+        table_columns = await db.table_columns(table_name)
+        use_rowid = not resolved.is_view and not await db.primary_keys(table_name)
+        validate_facet_columns(request, table_columns, use_rowid)
+        # Every column, including any hidden by ?_col= or ?_nocol=
+        select = ", ".join(
+            (["rowid"] if use_rowid else [])
+            + [escape_sqlite(column) for column in table_columns]
+        )
+        sql = f"select {select} {_from_sql(table_name, where_clauses)}"
+        cache = self.ds._facet_suggestion_cache
+        cache_key = cache.key(request, db.name, sql, params)
+        suggested_facets = cache.get(cache_key, self.ds, request)
+        if suggested_facets is not None:
+            return suggested_facets
+
+        facet_args = {
+            "sql": sql,
+            "params": params,
+            "table": table_name,
+            "table_config": await self.ds.table_config(db.name, table_name),
+        }
+        start = time.perf_counter()
+        # Includes suggestions for facets this page has already selected
+        full_request = request_for_suggestions(request)
+        # Stops counting at the number of rows considered for suggestions
+        row_count = await Facet(
+            self.ds, full_request, db.name, **facet_args
+        ).get_row_count()
+        items = cache.items(
+            await suggest_facets(
+                self.ds,
+                create_facet_instances(
+                    self.ds, full_request, db.name, row_count=row_count, **facet_args
+                ),
+            ),
+            self.ds,
+            full_request,
+        )
+        duration_ms = (time.perf_counter() - start) * 1000
+        if cache.should_cache(row_count, duration_ms):
+            cache.set(cache_key, items)
+        return cache.links(items, self.ds, request)
+
+
 def _escape_like(value):
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
@@ -2362,6 +2509,15 @@ async def table_view(datasette, request):
     # CORS
     datasette.add_cors_headers(request, response.headers)
 
+    _add_cache_headers(datasette, request, response)
+
+    # Referrer policy
+    response.headers["Referrer-Policy"] = "same-origin"
+
+    return response
+
+
+def _add_cache_headers(datasette, request, response):
     # Cache TTL header
     ttl = request.args.get("_ttl", None)
     if ttl is None or not ttl.isdigit():
@@ -2383,11 +2539,6 @@ async def table_view(datasette, request):
             else:
                 ttl_header = f"max-age={ttl}"
             response.headers["Cache-Control"] = ttl_header
-
-    # Referrer policy
-    response.headers["Referrer-Policy"] = "same-origin"
-
-    return response
 
 
 async def table_view_traced(datasette, request):
@@ -2558,6 +2709,7 @@ async def table_view_traced(datasette, request):
             set_label_column_ui=data["set_label_column_ui"],
             sorted_facet_results=data["sorted_facet_results"],
             suggested_facets=data["suggested_facets"],
+            suggested_facets_url=_suggested_facets_url(datasette, request, resolved),
             table=data["table"],
             table_definition=data["table_definition"],
             view_definition=data["view_definition"],
@@ -3038,12 +3190,7 @@ async def table_view_data(
         table_metadata, sortable_columns, request, order_by
     )
 
-    from_sql = "from {table_name} {where}".format(
-        table_name=escape_sqlite(table_name),
-        where=(
-            ("where {} ".format(" and ".join(where_clauses))) if where_clauses else ""
-        ),
-    )
+    from_sql = _from_sql(table_name, where_clauses)
     # Copy of params so we can mutate them later:
     from_sql_params = dict(**params)
     # The filter where clause before any pagination clauses are added
@@ -3393,6 +3540,16 @@ async def table_view_data(
                 + [("_size", "max")],
             }
         )
+        data["suggested_facets"] = None
+        if should_suggest_facets(datasette, request):
+            cache = datasette._facet_suggestion_cache
+            data["suggested_facets"] = cache.get(
+                cache.key(
+                    request, database_name, sql_no_order_no_limit, from_sql_params
+                ),
+                datasette,
+                request,
+            )
         data["page_position"] = _page_position(
             datasette, request, is_view, sort, sort_desc, pks, use_rowid
         )

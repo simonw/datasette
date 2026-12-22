@@ -1,4 +1,3 @@
-import itertools
 from dataclasses import dataclass, field
 from typing import ClassVar
 
@@ -7,7 +6,12 @@ from markupsafe import Markup
 from datasette.column_types import SQLiteType
 from datasette.database import QueryInterrupted
 from datasette.extras import Extra, ExtraExample, ExtraRegistry, ExtraScope, Provider
-from datasette.facets import M2MFacet, start_suggest_deadline
+from datasette.facets import (
+    M2MFacet,
+    create_facet_instances,
+    should_suggest_facets,
+    suggest_facets,
+)
 from datasette.incoming_columns import incoming_cells_for_rows
 from datasette.labels import label_info
 from datasette.m2m import (
@@ -226,24 +230,16 @@ class FacetInstancesProvider(Provider):
     scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
 
     async def resolve(self, context, count):
-        facet_instances = []
-        facet_classes = list(
-            itertools.chain.from_iterable(pm.hook.register_facet_classes())
+        return create_facet_instances(
+            context.datasette,
+            context.request,
+            context.database_name,
+            sql=context.sql_no_order_no_limit,
+            params=context.from_sql_params,
+            table=context.table_name,
+            table_config=context.table_metadata,
+            row_count=count,
         )
-        for facet_class in facet_classes:
-            facet_instances.append(
-                facet_class(
-                    context.datasette,
-                    context.request,
-                    context.database_name,
-                    sql=context.sql_no_order_no_limit,
-                    params=context.from_sql_params,
-                    table=context.table_name,
-                    table_config=context.table_metadata,
-                    row_count=count,
-                )
-            )
-        return facet_instances
 
 
 class FacetResultsExtra(Extra):
@@ -331,21 +327,13 @@ class SuggestedFacetsExtra(Extra):
     )
 
     async def resolve(self, context, facet_instances):
-        suggested_facets = []
         if (
-            context.datasette.setting("suggest_facets")
-            and context.datasette.setting("default_allow_facet")
-            and not context.next_arg
-            and not context.nofacet
-            and not context.nosuggest
+            not should_suggest_facets(context.datasette, context.request)
+            # ?_shape=array and ?_shape=object turn this on too
+            or context.nofacet
         ):
-            start_suggest_deadline(context.datasette, facet_instances)
-            for facet in facet_instances:
-                if facet.suggest_time_exceeded():
-                    break
-                (suggest_result,) = await context.run_sequential(facet.suggest())
-                suggested_facets.extend(suggest_result)
-        return suggested_facets
+            return []
+        return await suggest_facets(context.datasette, facet_instances)
 
 
 class HumanDescriptionEnExtra(Extra):
@@ -1919,7 +1907,6 @@ class ExtrasExtra(Extra):
 
 TABLE_EXTRA_BUNDLES = {
     "html": [
-        "suggested_facets",
         "facet_results",
         "facets_timed_out",
         "count",

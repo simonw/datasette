@@ -2187,6 +2187,86 @@ input.filter-date-picker {
     font-size: 0.875rem;
 }
 
+.suggested-facets-status {
+    color: #6b6b6b;
+    line-height: 1.75rem;
+}
+
+/* One line, with a "+3 more" button: see collapseSuggestedFacets() */
+.suggested-facets.is-collapsed,
+.suggested-facets.is-collapsed .suggested-facets-list,
+.suggested-facets-cached .suggested-facets,
+.suggested-facets-cached .suggested-facets-list {
+    flex-wrap: nowrap;
+}
+
+.suggested-facets.is-collapsed .suggested-facets-list,
+.suggested-facets-cached .suggested-facets-list {
+    flex-basis: 0;
+}
+
+.suggested-facets.is-collapsed .suggested-facets-list li,
+.suggested-facets-cached .suggested-facets-list li {
+    flex: none;
+}
+
+/* Sent with the page: until table.js runs, cut off what does not fit */
+.suggested-facets-cached .suggested-facets-list {
+    overflow: hidden;
+}
+
+@media (scripting: none) {
+    .suggested-facets[data-suggested-facets-url] {
+        display: none;
+    }
+    .suggested-facets-cached .suggested-facets,
+    .suggested-facets-cached .suggested-facets-list {
+        flex-wrap: wrap;
+    }
+}
+
+/* All of them, flowing on from the label: the first line stays where it was
+   and the others start at the left edge, below the label */
+.suggested-facets.is-expanded {
+    gap: 0.4rem;
+}
+
+.suggested-facets.is-expanded .suggested-facets-label {
+    margin-right: 0.2rem;
+}
+
+.suggested-facets.is-expanded .suggested-facets-list {
+    display: contents;
+}
+
+.suggested-facets-list li[hidden] {
+    display: none;
+}
+
+.suggested-facets-more {
+    box-sizing: border-box;
+    min-height: 1.75rem;
+    margin: 0;
+    padding: 0.2rem 0.6rem;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    background: #e8effd;
+    color: #1a56db;
+    font: inherit;
+    line-height: 1.2;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.suggested-facets-more:hover {
+    border-color: #1a56db;
+}
+
+.suggested-facets-more:focus-visible {
+    outline: 2px solid #1a56db;
+    outline-offset: 2px;
+}
+
 .suggested-facets-label {
     flex: none;
     color: #6b6b6b;
@@ -2260,10 +2340,12 @@ input.filter-date-picker {
 }
 
 @media (pointer: coarse) {
-    .suggested-facets-label {
+    .suggested-facets-label,
+    .suggested-facets-status {
         line-height: 2.25rem;
     }
-    .suggested-facets a.suggested-facet {
+    .suggested-facets a.suggested-facet,
+    .suggested-facets-more {
         min-height: 2.25rem;
     }
 }

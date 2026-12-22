@@ -8,6 +8,7 @@ from bs4 import BeautifulSoup as Soup
 
 from datasette.app import Datasette
 from datasette.database import Database
+from datasette.facets import ColumnFacet, is_facet_selected, load_facet_configs
 
 from .fixtures import get_unprefixed, make_ds, make_ds_on_disk
 from .utils import inner_html
@@ -2976,6 +2977,124 @@ async def test_allow_facet_off(allow_facet):
         assert "Suggested facets" not in response.text
 
 
+async def _suggested_facet_links(ds, path):
+    response = await ds.client.get(path)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    return {
+        " ".join(a.get_text().split()): a["href"]
+        for a in Soup(response.text, "html.parser").select("a.suggested-facet")
+    }
+
+
+@pytest.mark.parametrize(
+    "path,expected_url",
+    (
+        ("/fixtures/facetable", "/fixtures/facetable/-/suggested-facets"),
+        (
+            "/fixtures/facetable?state=CA&_facet=state",
+            "/fixtures/facetable/-/suggested-facets?state=CA&_facet=state",
+        ),
+        ("/fixtures/facetable?_nosuggest=1", None),
+        ("/fixtures/facetable?_nofacet=1", None),
+        ("/fixtures/facetable?_size=5&_next=5", None),
+    ),
+)
+async def test_table_page_defers_suggested_facets(
+    ds_client, monkeypatch, path, expected_url
+):
+    async def suggest(self):
+        raise AssertionError("Table page should not calculate suggested facets")
+
+    monkeypatch.setattr("datasette.facets.ColumnFacet.suggest", suggest)
+    response = await ds_client.get(path)
+    assert response.status_code == 200
+    placeholder = Soup(response.text, "html.parser").select_one(".suggested-facets")
+    if expected_url is None:
+        assert placeholder is None
+    else:
+        assert placeholder["data-suggested-facets-url"] == expected_url
+        assert "Loading" in placeholder.get_text()
+
+
+async def test_suggested_facets_fragment(ds_client):
+    links = await _suggested_facet_links(
+        ds_client.ds,
+        "/fixtures/facetable/-/suggested-facets?planet_int=1&_facet=state",
+    )
+    # Links are to the table page, and leave out facets already applied
+    assert "state" not in links
+    assert links["_city_id"] == (
+        "http://localhost/fixtures/facetable?planet_int=1&_facet=state&_facet=_city_id"
+    )
+    assert links["created date"] == (
+        "http://localhost/fixtures/facetable?planet_int=1&_facet=state"
+        "&_facet_date=created"
+    )
+
+
+async def test_suggested_facets_fragment_matches_json(ds_client):
+    for table in ("facetable", "simple_view", "no_primary_key", "sortable"):
+        links = await _suggested_facet_links(
+            ds_client.ds, f"/fixtures/{table}/-/suggested-facets"
+        )
+        data = (
+            await ds_client.get(f"/fixtures/{table}.json?_extra=suggested_facets")
+        ).json()
+        assert list(links.values()) == [
+            facet["toggle_url"].replace(".json?_extra=suggested_facets&", "?")
+            for facet in data["suggested_facets"]
+        ]
+
+
+async def test_suggested_facets_fragment_base_url():
+    ds = await make_ds(settings={"base_url": "/prefix/"})
+    page = await ds.client.get(ds.urls.path("/fixtures/facetable"))
+    url = Soup(page.text, "html.parser").select_one(".suggested-facets")[
+        "data-suggested-facets-url"
+    ]
+    assert url == "/prefix/fixtures/facetable/-/suggested-facets"
+    # ds.client adds the prefix to this path itself
+    links = await _suggested_facet_links(ds, "/fixtures/facetable/-/suggested-facets")
+    assert links["state"] == "http://localhost/prefix/fixtures/facetable?_facet=state"
+
+
+@pytest.mark.parametrize("setting", ("suggest_facets", "default_allow_facet"))
+async def test_suggested_facets_fragment_disabled(setting):
+    ds = await make_ds(settings={setting: False})
+    response = await ds.client.get("/fixtures/facetable/-/suggested-facets")
+    assert response.status_code == 200
+    assert response.text == ""
+
+
+@pytest.mark.parametrize(
+    "path,status",
+    (
+        ("/fixtures/missing/-/suggested-facets", 404),
+        ("/fixtures/facetable/-/suggested-facets?_facet=missing", 400),
+        ("/fixtures/facetable/-/suggested-facets?_where=missing=1", 400),
+    ),
+)
+async def test_suggested_facets_fragment_errors(ds_client, path, status):
+    assert (await ds_client.get(path)).status_code == status
+
+
+async def test_suggested_facets_fragment_permissions():
+    ds = await make_ds(
+        config={
+            "databases": {
+                "fixtures": {"tables": {"facetable": {"allow": {"id": "root"}}}}
+            }
+        }
+    )
+    path = "/fixtures/facetable/-/suggested-facets"
+    assert (await ds.client.get(path)).status_code == 403
+    response = await ds.client.get(path, actor={"id": "root"})
+    assert response.status_code == 200
+    assert "suggested-facet-name" in response.text
+    assert response.headers["cache-control"] == "private, no-store"
+
+
 @pytest.mark.parametrize(
     "size,title,length_bytes",
     (
@@ -3266,3 +3385,242 @@ async def test_m2m_table_search_path_uses_base_url():
     assert path == "/prefix/-/jump.json?type=table&database=my+data"
     response = await ds.client.get(path.removeprefix("/prefix"))
     assert [match["name"] for match in response.json()["matches"]] == ["my data: t"]
+
+
+@pytest.fixture
+async def suggest_cache_ds(monkeypatch):
+    """(ds, calls): calls has an item each time suggestions are calculated"""
+    ds = Datasette(memory=True)
+    db = ds.add_memory_database("suggest_cache", name="data")
+    await db.execute_write_script("""
+        create table items (id integer primary key, category text, size text);
+        with recursive n(id) as (select 1 union all select id + 1 from n where id < 200)
+        insert into items select id, 'c' || (id % 3), 's' || (id % 2) from n;
+        """)
+    calls = []
+    original = ColumnFacet.suggest
+
+    async def suggest(self):
+        calls.append(self.request.query_string)
+        return await original(self)
+
+    monkeypatch.setattr(ColumnFacet, "suggest", suggest)
+    # So that a busy machine does not make any of these count as slow
+    monkeypatch.setattr("datasette.facets.SUGGEST_CACHE_SLOW_MS", 60_000)
+    # Other tests may have registered facet classes from tests/plugins
+    monkeypatch.setattr("datasette.facets.only_built_in_facets", lambda: True)
+    yield ds, calls
+    ds.close()
+
+
+SUGGEST_PATH = "/data/items/-/suggested-facets"
+
+
+async def test_suggested_facets_cached(suggest_cache_ds):
+    ds, calls = suggest_cache_ds
+    first = await _suggested_facet_links(ds, SUGGEST_PATH)
+    assert first["category"] == "http://localhost/data/items?_facet=category"
+    assert await _suggested_facet_links(ds, SUGGEST_PATH) == first
+    assert len(calls) == 1
+    # A different display of the same rows shares the cache, with its own links
+    links = await _suggested_facet_links(
+        ds, SUGGEST_PATH + "?_sort_desc=size&_col=size&_size=10"
+    )
+    assert len(calls) == 1
+    assert links["category"] == (
+        "http://localhost/data/items"
+        "?_sort_desc=size&_col=size&_size=10&_facet=category"
+    )
+    # JSON API suggestions are not cached
+    await ds.client.get("/data/items.json?_extra=suggested_facets")
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    "qs", ("?id__gt=5", "?_facet_size=2", "?_facet_other=1", "?_plugin=1")
+)
+async def test_suggested_facets_cache_varies_by_arguments(suggest_cache_ds, qs):
+    ds, calls = suggest_cache_ds
+    await _suggested_facet_links(ds, SUGGEST_PATH)
+    await _suggested_facet_links(ds, SUGGEST_PATH + qs)
+    await _suggested_facet_links(ds, SUGGEST_PATH + qs)
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("cached_by", ("", "?_facet=size"))
+@pytest.mark.parametrize("selected", ("category", '{"column": "category"}'))
+async def test_suggested_facets_cache_shared_by_selected_facets(
+    suggest_cache_ds, cached_by, selected
+):
+    ds, calls = suggest_cache_ds
+    await _suggested_facet_links(ds, SUGGEST_PATH + cached_by)
+    qs = "?" + urllib.parse.urlencode({"_facet": selected, "_sort": "size"})
+    for path in (SUGGEST_PATH, "/data/items"):
+        links = await _suggested_facet_links(ds, path + qs)
+        # Leaves out the selected facet, and keeps it in the other links
+        assert links == {"size": f"http://localhost/data/items{qs}&_facet=size"}
+    # Removing the facet brings back its suggestion
+    assert set(await _suggested_facet_links(ds, SUGGEST_PATH)) == {"category", "size"}
+    assert len(calls) == 1
+
+
+async def test_suggested_facets_cache_not_shared_with_plugin_facets(
+    suggest_cache_ds, monkeypatch
+):
+    ds, calls = suggest_cache_ds
+    monkeypatch.setattr("datasette.facets.only_built_in_facets", lambda: False)
+    for _ in range(2):
+        await _suggested_facet_links(ds, SUGGEST_PATH)
+        links = await _suggested_facet_links(ds, SUGGEST_PATH + "?_facet=category")
+        assert list(links) == ["size"]
+    assert calls == ["", "_facet=category"]
+
+
+@pytest.mark.parametrize(
+    "type,name,args,expected",
+    (
+        (None, "created", "_facet=created", True),
+        (None, "created", "_facet_date=created", False),
+        ("date", "created", "_facet_date=created", True),
+        ("date", "created", "_facet=created", False),
+        ("array", "tags", "_facet_array=tags", True),
+        ("array", "tags", "_facet_array=other", False),
+        ("m2m", "j", "_facet_m2m=j", True),
+        ("m2m", "j", "_facet_m2m=j.tag_id", True),
+        ("m2m", "j.tag_id", "_facet_m2m=j", True),
+        ("m2m", "j.tag_id", "_facet_m2m=j.tag_id", True),
+        ("m2m", "j.tag_id", "_facet_m2m=j.other_id", False),
+        ("m2m", "j", "_facet_m2m=k", False),
+        ("m2m", "j", '_facet_m2m={"table":"j"}', True),
+        ("m2m", "j", "_facet_m2m=a.b.c", False),
+    ),
+)
+def test_is_facet_selected(type, name, args, expected):
+    suggestion = {"name": name}
+    if type:
+        suggestion["type"] = type
+    configs = load_facet_configs(SimpleNamespace(query_string=args), None)
+    assert is_facet_selected(suggestion, configs) is expected
+
+
+async def test_suggested_facets_cache_varies_by_actor(suggest_cache_ds):
+    ds, calls = suggest_cache_ds
+    for actor in (None, {"id": "one"}, {"id": "two"}, {"id": "one"}, None):
+        response = await ds.client.get(SUGGEST_PATH, actor=actor)
+        assert response.status_code == 200
+    assert len(calls) == 3
+
+
+@pytest.mark.parametrize("rows,cached", ((99, False), (100, True)))
+async def test_suggested_facets_cache_min_rows(suggest_cache_ds, rows, cached):
+    ds, calls = suggest_cache_ds
+    for _ in range(2):
+        links = await _suggested_facet_links(ds, f"{SUGGEST_PATH}?id__lte={rows}")
+        assert "category" in links
+    assert len(calls) == (1 if cached else 2)
+
+
+async def test_suggested_facets_cache_few_rows_but_slow(suggest_cache_ds, monkeypatch):
+    ds, calls = suggest_cache_ds
+    monkeypatch.setattr("datasette.facets.SUGGEST_CACHE_SLOW_MS", 0)
+    for _ in range(2):
+        links = await _suggested_facet_links(ds, f"{SUGGEST_PATH}?id__lte=20")
+        assert "category" in links
+    assert len(calls) == 1
+
+
+async def test_suggested_facets_cache_empty_result(suggest_cache_ds):
+    # Finding no suggestions can be slow too
+    ds, calls = suggest_cache_ds
+    path = SUGGEST_PATH + "?_facet=category&_facet=size"
+    for _ in range(2):
+        assert await _suggested_facet_links(ds, path) == {}
+    assert len(calls) == 1
+
+
+async def test_suggested_facets_cache_expires(suggest_cache_ds, monkeypatch):
+    ds, calls = suggest_cache_ds
+    monkeypatch.setattr("datasette.facets.SUGGEST_CACHE_TTL_SECONDS", 0)
+    for _ in range(2):
+        await _suggested_facet_links(ds, SUGGEST_PATH)
+    assert len(calls) == 2
+
+
+async def test_suggested_facets_cache_is_capped(suggest_cache_ds, monkeypatch):
+    ds, calls = suggest_cache_ds
+    monkeypatch.setattr("datasette.facets.SUGGEST_CACHE_MAX_ENTRIES", 2)
+    paths = [f"{SUGGEST_PATH}?id__gt={n}" for n in range(3)]
+    for path in (paths[0], paths[1], paths[0], paths[2]):
+        await _suggested_facet_links(ds, path)
+    assert len(ds._facet_suggestion_cache) == 2
+    assert len(calls) == 3
+    # paths[1] was the least recently used
+    await _suggested_facet_links(ds, paths[0])
+    assert len(calls) == 3
+    await _suggested_facet_links(ds, paths[1])
+    assert len(calls) == 4
+
+
+async def test_suggested_facets_cache_checks_permission(suggest_cache_ds):
+    ds, _ = suggest_cache_ds
+    assert (await ds.client.get(SUGGEST_PATH)).status_code == 200
+    ds.config = {"databases": {"data": {"allow": False}}}
+    assert (await ds.client.get(SUGGEST_PATH)).status_code == 403
+
+
+async def test_suggested_facets_not_cached_for_unusual_links(
+    suggest_cache_ds, monkeypatch
+):
+    ds, calls = suggest_cache_ds
+    recorded = ColumnFacet.suggest
+
+    async def suggest(self):
+        return [
+            dict(facet, toggle_url="https://example.com/?a=1")
+            for facet in await recorded(self)
+        ]
+
+    monkeypatch.setattr(ColumnFacet, "suggest", suggest)
+    for _ in range(2):
+        links = await _suggested_facet_links(ds, SUGGEST_PATH)
+        assert links["category"] == "https://example.com/?a=1"
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    "qs", ("", "?id__gt=5&category__not=c1", "?_sort_desc=size&_col=size")
+)
+async def test_table_page_includes_cached_suggested_facets(suggest_cache_ds, qs):
+    ds, calls = suggest_cache_ds
+    # The table page never calculates them, and does not find any at first
+    soup = Soup((await ds.client.get("/data/items" + qs)).text, "html.parser")
+    assert soup.select("a.suggested-facet") == []
+    assert soup.select_one("[data-suggested-facets-url]")
+    assert calls == []
+    links = await _suggested_facet_links(ds, SUGGEST_PATH + qs)
+    assert await _suggested_facet_links(ds, "/data/items" + qs) == links
+    soup = Soup((await ds.client.get("/data/items" + qs)).text, "html.parser")
+    assert soup.select_one("[data-suggested-facets-url]") is None
+    assert len(calls) == 1
+
+
+async def test_table_page_cached_suggested_facets_none_found(suggest_cache_ds):
+    ds, _ = suggest_cache_ds
+    qs = "?_facet=category&_facet=size"
+    await _suggested_facet_links(ds, SUGGEST_PATH + qs)
+    soup = Soup((await ds.client.get("/data/items" + qs)).text, "html.parser")
+    suggested = soup.select_one(".suggested-facets")
+    assert "None found" in suggested.get_text()
+    assert not suggested.has_attr("data-suggested-facets-url")
+
+
+async def test_table_page_cached_suggested_facets_varies_by_actor(suggest_cache_ds):
+    ds, _ = suggest_cache_ds
+    await ds.client.get(SUGGEST_PATH, actor={"id": "one"})
+    for actor, expected in (
+        ({"id": "one"}, True),
+        ({"id": "two"}, False),
+        (None, False),
+    ):
+        response = await ds.client.get("/data/items", actor=actor)
+        assert ("suggested-facet-name" in response.text) is expected

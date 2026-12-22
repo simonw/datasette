@@ -2805,12 +2805,116 @@ function initApplyFiltersState(manager) {
   window.addEventListener("pageshow", later);
 }
 
+/* Suggesting facets can run a query for every column, so it happens in a
+   separate request after the page has loaded, unless they were cached and so
+   sent with the page. The suggestions always take up
+   one line, the same as the placeholder, so that the table does not move when
+   they arrive - or when there are none, or the request fails. */
+async function initSuggestedFacets() {
+  var cached = document.querySelector(".suggested-facets-cached");
+  if (cached) {
+    var sent = cached.querySelector(".suggested-facets");
+    cached.replaceWith(...cached.childNodes);
+    if (sent) {
+      collapseSuggestedFacets(sent);
+    }
+    return;
+  }
+  var placeholder = document.querySelector("[data-suggested-facets-url]");
+  if (!placeholder) {
+    return;
+  }
+  var fragment = document.createElement("template");
+  var message = "None found";
+  try {
+    var response = await fetch(placeholder.dataset.suggestedFacetsUrl, {
+      headers: { Accept: "text/html" },
+    });
+    if (!response.ok) {
+      throw new Error("HTTP " + response.status);
+    }
+    fragment.innerHTML = await response.text();
+  } catch (ex) {
+    message = "Could not be loaded";
+  }
+  if (!fragment.content.firstElementChild) {
+    placeholder.querySelector(".suggested-facets-status").textContent = message;
+    return;
+  }
+  // The columns may have changed in place since the request was sent
+  if (columnsChangedInPlace) {
+    fragment.content.querySelectorAll("a[href]").forEach(updateLinkColumns);
+  }
+  var suggested = fragment.content.querySelector(".suggested-facets");
+  placeholder.replaceWith(fragment.content);
+  if (suggested) {
+    collapseSuggestedFacets(suggested);
+  }
+}
+
+/* Show the suggested facets that fit on one line, then a "+3 more" button
+   that shows all of them, with further lines wrapping below the label */
+function collapseSuggestedFacets(suggested) {
+  var list = suggested.querySelector(".suggested-facets-list");
+  if (!list) {
+    // A custom template
+    return;
+  }
+  var items = Array.from(list.children);
+  var item = document.createElement("li");
+  var button = document.createElement("button");
+  button.type = "button";
+  button.className = "suggested-facets-more";
+  item.appendChild(button);
+  list.appendChild(item);
+  var expanded = false;
+
+  function update() {
+    suggested.classList.toggle("is-collapsed", !expanded);
+    suggested.classList.toggle("is-expanded", expanded);
+    button.setAttribute("aria-expanded", expanded ? "true" : "false");
+    items.forEach(function (li) {
+      li.hidden = false;
+    });
+    if (expanded) {
+      button.textContent = "Show fewer";
+      return;
+    }
+    item.hidden = true;
+    var shown = items.length;
+    // Always show one, which is cut short if it does not fit
+    while (shown > 1 && list.scrollWidth > list.clientWidth) {
+      shown -= 1;
+      items[shown].hidden = true;
+      item.hidden = false;
+      button.textContent = "+" + (items.length - shown) + " more";
+    }
+  }
+
+  button.addEventListener("click", function () {
+    expanded = !expanded;
+    update();
+  });
+  update();
+  // A different number may fit when the window changes size
+  var width = suggested.clientWidth;
+  new ResizeObserver(function () {
+    if (suggested.clientWidth !== width) {
+      width = suggested.clientWidth;
+      if (!expanded) {
+        update();
+      }
+    }
+  }).observe(suggested);
+}
+
 // Ensures Table UI is initialized only after the Manager is ready.
 document.addEventListener("datasette_init", function (evt) {
   const { detail: manager } = evt;
 
   initCountAll();
   initPagePosition();
+  initSuggestedFacets();
   initializeColumnActions(manager);
 
   // Main table

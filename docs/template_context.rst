@@ -608,7 +608,11 @@ Many of these keys are shared with the :ref:`JSON API <json_api>` for this page.
 
 .. template-var:: table.suggested_facets list
 
-    Suggestions for facets that might return interesting results. Each item is a dictionary with ``name`` and ``toggle_url`` keys, and may include extra keys such as ``type`` or ``label`` depending on the facet class.
+    Suggested facets for this page if they are already in the cache, as a list of dictionaries with ``name`` and ``toggle_url`` keys and an optional ``type``. An empty list means there are none to suggest. None means they have not been calculated, so JavaScript should load them from ``suggested_facets_url``.
+
+.. template-var:: table.suggested_facets_url str
+
+    URL that returns an HTML fragment of suggested facets for this page. None if facets should not be suggested. See :ref:`TableSuggestedFacetsView`.
 
 .. template-var:: table.supports_search bool
 

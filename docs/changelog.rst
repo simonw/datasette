@@ -4,6 +4,24 @@
 Changelog
 =========
 
+.. _unreleased:
+
+Unreleased
+----------
+
+Faster table pages
+~~~~~~~~~~~~~~~~~~
+
+- Table pages no longer wait for :ref:`suggested facets <facets_suggested>` to be calculated, which can take a query for every column. The page now loads them using JavaScript once it has been displayed, from the new ``/<database>/<table>/-/suggested-facets`` :ref:`endpoint <TableSuggestedFacetsView>`. (:pr:`3275`)
+- Suggested facets are cached in memory for up to five minutes, separately for each combination of filters and each actor. While they are cached they are included in the page itself. They may not immediately reflect changes to the data. (:pr:`3275`)
+- Suggested facets now take up a single line, with a button such as "+9 more" to show the rest. (:pr:`3275`)
+- This change is **backwards incompatible** for :ref:`custom templates <customization_custom_templates>` that use the ``suggested_facets`` variable on the table page. It is now ``None`` if the suggestions have not been cached yet, in which case the template should load them from the new ``suggested_facets_url``. (:pr:`3275`)
+
+Other changes
+~~~~~~~~~~~~~
+
+- The edit and delete buttons for each row on the table page are now aligned to the right edge of the primary key cell.
+
 .. _v1_0_a49:
 
 1.0a49 (2026-12-15)

@@ -1,8 +1,9 @@
 import asyncio
-import sqlite3
+
+import pytest
 
 from datasette.app import Datasette
-from datasette.utils import escape_sqlite
+from datasette.utils import escape_sqlite, sqlite3
 from datasette.utils.internal_db import INTERNAL_DB_SCHEMA_SQL
 
 
@@ -436,3 +437,110 @@ async def test_forced_refresh_waits_for_refresh_in_progress():
         assert not refresh.done()
     await refresh
     assert await catalog_tables() == ["created_meanwhile"]
+
+
+def test_schema_version_fallback_on_readonly_pragma():
+    from datasette.database import _schema_version
+
+    class ReadonlyPragmaConn:
+        def __init__(self, conn, error_message="attempt to write a readonly database"):
+            self._conn = conn
+            self._error_message = error_message
+
+        def execute(self, sql, *args, **kwargs):
+            if sql.strip().lower() == "pragma schema_version":
+                raise sqlite3.OperationalError(self._error_message)
+            return self._conn.execute(sql, *args, **kwargs)
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute("create table items (id integer primary key, name text)")
+    wrapped = ReadonlyPragmaConn(conn)
+
+    first = _schema_version(wrapped)
+    assert isinstance(first, str)
+    assert first.startswith("md5:")
+    assert _schema_version(wrapped) == first
+
+    conn.execute("create table other (id integer primary key)")
+    second = _schema_version(wrapped)
+    assert second.startswith("md5:")
+    assert second != first
+
+    # Non-readonly OperationalErrors must still propagate
+    locked = ReadonlyPragmaConn(conn, error_message="database is locked")
+    with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+        _schema_version(locked)
+    conn.close()
+
+
+async def test_refresh_schemas_and_request_when_pragma_schema_version_readonly(
+    tmp_path, monkeypatch
+):
+    db_path = str(tmp_path / "data.db")
+    conn = sqlite3.connect(db_path)
+    conn.execute("create table items (id integer primary key, name text)")
+    conn.execute("insert into items (id, name) values (1, 'one')")
+    conn.commit()
+    conn.close()
+
+    ds = Datasette([db_path])
+    db = ds.get_database("data")
+    orig_execute_fn = db.execute_fn
+
+    class ReadonlyPragmaConn:
+        def __init__(self, real_conn):
+            self._conn = real_conn
+
+        def execute(self, sql, *args, **kwargs):
+            if sql.strip().lower() == "pragma schema_version":
+                raise sqlite3.OperationalError("attempt to write a readonly database")
+            return self._conn.execute(sql, *args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self._conn, name)
+
+    async def patched_execute_fn(fn, *args, **kwargs):
+        return await orig_execute_fn(
+            lambda real_conn: fn(ReadonlyPragmaConn(real_conn)), *args, **kwargs
+        )
+
+    monkeypatch.setattr(db, "execute_fn", patched_execute_fn)
+
+    await ds.invoke_startup()
+    await ds.refresh_schemas(force=True)
+
+    internal_db = ds.get_internal_database()
+    stored_version = (
+        await internal_db.execute(
+            "select schema_version from catalog_databases where database_name = 'data'"
+        )
+    ).first()[0]
+    assert isinstance(stored_version, str)
+    assert stored_version.startswith("md5:")
+
+    response = await ds.client.get("/data/items.json")
+    assert response.status_code == 200
+    assert response.json()["rows"] == [{"id": 1, "name": "one"}]
+
+    # Adding a table changes the fallback hash so refresh_schemas() picks it up
+    conn = sqlite3.connect(db_path)
+    conn.execute("create table extra (id integer primary key)")
+    conn.commit()
+    conn.close()
+
+    await ds.refresh_schemas(force=True)
+    updated_version = (
+        await internal_db.execute(
+            "select schema_version from catalog_databases where database_name = 'data'"
+        )
+    ).first()[0]
+    assert updated_version != stored_version
+    tables = [
+        row["table_name"]
+        for row in await internal_db.execute(
+            "select table_name from catalog_tables "
+            "where database_name = 'data' order by table_name"
+        )
+    ]
+    assert tables == ["extra", "items"]
+    ds.close()

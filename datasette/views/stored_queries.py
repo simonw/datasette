@@ -312,19 +312,14 @@ class QueryListView(BaseView):
             start = 0
         next_url = None
         if page.next:
-            pairs = [
-                (key, value)
-                for key, value in parse_qsl(
-                    request.query_string, keep_blank_values=True
-                )
-                if key not in ("_next", "_fragment", "_start")
-            ]
-            pairs.append(("_next", page.next))
-            if format_ == "html":
-                pairs.append(("_start", str(start + len(page.queries))))
+            next_start = start + len(page.queries) if format_ == "html" else None
             next_url = self.ds.absolute_url(
                 request,
-                f"{request.path}?{urlencode(pairs)}",
+                self.ds.urls.modify(
+                    request,
+                    replace={"_next": page.next, "_start": next_start},
+                    remove="_fragment",
+                ),
             )
 
         current_filters = {

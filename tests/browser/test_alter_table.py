@@ -42,7 +42,6 @@ def test_alter_table_unix_default_expression_updates_column_type(
     dialog.wait_for()
     dialog.locator(".table-alter-add-column").click()
     row = dialog.locator(".table-alter-column-row").last
-    row.locator(".table-alter-default-options summary").click()
 
     type_select = row.locator(".table-alter-column-type")
     default_expr = row.locator(".table-alter-default-expr")
@@ -68,7 +67,6 @@ def test_alter_table_existing_default_expression_populates_select(
     dialog.wait_for()
     row = dialog.locator(".table-alter-column-row").nth(1)
     row.locator(".table-alter-more-options").click()
-    row.locator(".table-alter-default-options summary").click()
 
     assert row.locator(".table-alter-default-expr").input_value() == (
         "current_unixtime_ms"
@@ -107,9 +105,10 @@ def test_alter_table_flow(page, datasette_server):
         "blob - binary data",
     ]
     first_more_options = dialog.locator(".table-alter-more-options").first
-    assert first_more_options.inner_text() == "> Advanced options"
+    assert first_more_options.inner_text() == "Options"
+    assert first_more_options.get_attribute("aria-expanded") == "false"
     first_more_options.click()
-    assert first_more_options.inner_text() == "v Hide options"
+    assert first_more_options.get_attribute("aria-expanded") == "true"
     expanded_options_text = dialog.locator(
         ".table-alter-column-details"
     ).first.inner_text()
@@ -118,13 +117,12 @@ def test_alter_table_flow(page, datasette_server):
     )
     assert "Not null" in expanded_options_text
     assert "This value cannot be left unset" in expanded_options_text
-    assert "Set a default value" in expanded_options_text
+    assert "Default value" in expanded_options_text
     assert "Primary key" in expanded_options_text
     assert "This ID uniquely identifies the record" in expanded_options_text
     assert "Foreign key" in expanded_options_text
     first_defaults = dialog.locator(".table-alter-default-options").first
-    first_defaults.locator("summary").click()
-    assert "or default to a specific value" in first_defaults.inner_text()
+    assert "Or default expression" in first_defaults.inner_text()
     first_default_expr = first_defaults.locator(".table-alter-default-expr")
     first_default_input = first_defaults.locator(".table-alter-default")
     assert (
@@ -140,7 +138,6 @@ def test_alter_table_flow(page, datasette_server):
     assert dialog.locator(".table-alter-save").is_enabled()
     dialog.locator(".table-alter-column-name").last.fill("status")
     dialog.locator(".table-alter-column-type").last.select_option("text")
-    dialog.locator(".table-alter-default-options").last.locator("summary").click()
     dialog.locator(".table-alter-default").last.fill("planned")
     dialog.locator(".table-alter-save").click()
     review = dialog.locator(".table-alter-review")
@@ -561,3 +558,70 @@ def test_alter_table_drop_table_confirms_in_dialog(page, datasette_server):
     page.wait_for_url(f"{datasette_server}data")
     assert httpx2.get(f"{datasette_server}data/drop_demo.json").status_code == 404
     assert native_prompts == []
+
+
+@pytest.mark.playwright
+def test_alter_table_options_summary(page, datasette_server):
+    page.goto(f"{datasette_server}data/projects")
+    page.evaluate("""() => document.querySelector(
+            'button[data-table-action="alter-table"]').click()""")
+    dialog = page.locator("#table-alter-dialog")
+    rows = dialog.locator(".table-alter-column-row")
+    assert rows.first.locator(".table-alter-options-summary").inner_text() == (
+        "Primary key"
+    )
+    # A new column has no options set, so it has no summary until it does
+    dialog.locator(".table-alter-add-column").click()
+    row = rows.last
+    summary = row.locator(".table-alter-options-summary")
+    assert not summary.is_visible()
+    row.locator(".table-alter-not-null-input").check()
+    # The summary is only shown while the options are not
+    assert not summary.is_visible()
+    options = row.locator(".table-alter-more-options")
+    options.click()
+    assert summary.is_visible()
+    assert summary.inner_text() == "Not null"
+    options.click()
+    row.locator(".table-alter-default").fill("5")
+    assert summary.text_content() == "Not null, default 5"
+    # Choosing an expression clears the default value
+    expression = row.locator(".table-alter-default-expr")
+    expression.select_option(index=1)
+    label = expression.locator("option:checked").inner_text()
+    assert summary.text_content() == f"Not null, default {label}"
+
+
+@pytest.mark.playwright
+@pytest.mark.parametrize("width", (320, 375, 768, 1280))
+def test_alter_table_dialog_fits_width(page, datasette_server, width):
+    page.set_viewport_size({"width": width, "height": 800})
+    page.goto(f"{datasette_server}data/projects")
+    page.evaluate("""() => document.querySelector(
+            'button[data-table-action="alter-table"]').click()""")
+    dialog = page.locator("#table-alter-dialog")
+    dialog.locator(".table-alter-column-row").first.wait_for()
+    assert dialog.locator(".table-alter-fields").evaluate(
+        "node => node.scrollWidth <= node.clientWidth"
+    )
+    assert dialog.locator(".modal-footer").evaluate(
+        "node => node.scrollWidth <= node.clientWidth"
+    )
+    # The Options button, focus ring included, is as tall as the type select
+    row = dialog.locator(".table-alter-column-row").first
+    options = row.locator(".table-alter-more-options")
+    options.focus()
+    page.keyboard.press("Enter")
+    # Measured together, as the dialog may still be moving as it opens
+    differences = row.evaluate("""row => {
+            const box = selector => row.querySelector(selector).getBoundingClientRect();
+            const options = box(".table-alter-more-options");
+            const select = box(".table-alter-column-type");
+            return [options.top - select.top, options.bottom - select.bottom];
+        }""")
+    assert differences == pytest.approx([0, 0], abs=0.5)
+    assert options.evaluate("""node => {
+            const style = getComputedStyle(node);
+            return style.outlineStyle === "none" ||
+                parseFloat(style.outlineOffset) <= -parseFloat(style.outlineWidth);
+        }""")

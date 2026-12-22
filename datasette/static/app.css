@@ -5199,7 +5199,6 @@ dialog.table-create-dialog {
 :where(dialog.table-create-dialog) .table-create-label,
 :where(dialog.table-create-dialog) .table-create-column-headings {
     color: var(--ink);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 0.82rem;
 }
 
@@ -5222,7 +5221,7 @@ dialog.table-create-dialog {
 :where(dialog.table-create-dialog) .table-create-input {
     box-sizing: border-box;
     min-width: 0;
-    min-height: 46px;
+    min-height: 40px;
     border: 1px solid var(--rule);
     border-radius: 5px;
     padding: 8px 10px;
@@ -5233,7 +5232,7 @@ dialog.table-create-dialog {
 }
 
 :where(dialog.table-create-dialog) select.table-create-input {
-    height: 46px;
+    height: 40px;
 }
 
 :where(dialog.table-create-dialog) .table-create-input-placeholder {
@@ -5383,7 +5382,7 @@ dialog.table-create-dialog {
 :where(dialog.table-create-dialog) .table-create-column-headings,
 :where(dialog.table-create-dialog) .table-create-column-main {
     display: grid;
-    grid-template-columns: 24px minmax(140px, 1.2fr) minmax(7.5rem, 0.7fr) 32px;
+    grid-template-columns: 24px minmax(0, 1fr) 12.5rem 5.5rem 9rem 32px;
     align-items: center;
     gap: 8px;
     min-width: 0;
@@ -5397,8 +5396,7 @@ dialog.table-create-dialog {
 
 :where(dialog.table-create-dialog) .table-create-column-headings {
     color: var(--muted);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 0.72rem;
+    font-size: 0.8rem;
     padding: 0 1px;
 }
 
@@ -5406,10 +5404,10 @@ dialog.table-create-dialog {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     align-items: start;
-    gap: 12px 16px;
-    padding: 12px;
-    border-left: 3px solid var(--rule);
-    background: #f8fafc;
+    gap: 16px;
+    /* Lined up with the column's name, which these options belong to */
+    margin: 0 40px 0 32px;
+    padding: 4px 0 16px;
 }
 
 :where(dialog.table-create-dialog) .table-create-column-details[hidden] {
@@ -5423,15 +5421,16 @@ dialog.table-create-dialog {
 }
 
 :where(dialog.table-create-dialog) .table-create-detail-label {
-    color: var(--muted);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 0.72rem;
+    color: var(--ink);
+    font-size: 0.85rem;
+    font-weight: 600;
 }
 
 :where(dialog.table-create-dialog) .table-create-detail-help,
 :where(dialog.table-alter-dialog) .table-alter-detail-help {
     color: var(--muted);
-    font-size: 0.82rem;
+    font-size: 0.8rem;
+    font-weight: 400;
     line-height: 1.35;
     margin: 0;
 }
@@ -5447,47 +5446,28 @@ dialog.table-create-dialog {
     white-space: normal;
 }
 
-:where(dialog.table-create-dialog) .table-create-not-null,
-:where(dialog.table-create-dialog) .table-create-primary-key,
-:where(dialog.table-create-dialog) .table-create-foreign-key-field,
-:where(dialog.table-create-dialog) .table-create-default-options {
-    grid-column: 1 / -1;
-}
-
 :where(dialog.table-create-dialog) .table-create-default-options,
 :where(dialog.table-alter-dialog) .table-alter-default-options {
-    border: 1px solid var(--rule);
-    border-radius: 5px;
-    background: #fff;
-    color: var(--ink);
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    gap: inherit;
     min-width: 0;
 }
 
-:where(dialog.table-create-dialog) .table-create-default-options > summary,
-:where(dialog.table-alter-dialog) .table-alter-default-options > summary {
-    cursor: pointer;
-    color: var(--accent);
-    font-size: 0.85rem;
-    padding: 8px 10px;
-}
-
-:where(dialog.table-create-dialog) .table-create-default-options > summary:focus,
-:where(dialog.table-alter-dialog) .table-alter-default-options > summary:focus {
-    outline: 3px solid rgba(26, 86, 219, 0.12);
-    outline-offset: 1px;
-}
-
-:where(dialog.table-create-dialog) .table-create-default-grid,
-:where(dialog.table-alter-dialog) .table-alter-default-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 12px 16px;
-    padding: 0 10px 10px;
+/* The checkboxes keep to a row of their own if there is no custom type */
+:where(dialog.table-create-dialog) .table-create-not-null,
+:where(dialog.table-alter-dialog) .table-alter-not-null {
+    grid-column: 1;
 }
 
 :where(dialog.table-create-dialog) .table-create-detail-check input {
     flex: 0 0 auto;
     margin: 0.15rem 0 0;
+}
+
+:where(dialog.table-create-dialog) .table-create-detail-check .table-create-detail-help {
+    display: block;
 }
 
 :where(dialog.table-create-dialog) .table-create-detail-check span {
@@ -5518,36 +5498,69 @@ dialog.table-create-dialog {
 :where(dialog.table-create-dialog) .table-create-more-options {
     appearance: none;
     border: 0;
+    border-radius: 5px;
     background: transparent;
-    color: var(--accent);
+    color: #4a5568;
     cursor: pointer;
+    display: grid;
+    grid-template-columns: 14px auto;
+    align-items: center;
+    gap: 6px;
     font: inherit;
     font-size: 0.85rem;
-    justify-self: start;
-    padding: 0;
-    grid-column: 2 / -1;
+    line-height: 1.3;
+    min-width: 0;
+    min-height: 40px;
+    padding: 0 8px;
     text-align: left;
 }
 
-:where(dialog.table-create-dialog) .table-create-more-options:hover,
-:where(dialog.table-create-dialog) .table-create-more-options:focus {
-    text-decoration: underline;
+:where(dialog.table-create-dialog) .table-create-more-options svg {
+    display: block;
 }
 
-:where(dialog.table-create-dialog) .table-create-more-options:focus {
-    outline: 3px solid rgba(26, 86, 219, 0.12);
-    outline-offset: 2px;
+:where(dialog.table-create-dialog) .table-create-more-options[aria-expanded="true"] svg {
+    transform: rotate(90deg);
+}
+
+:where(dialog.table-create-dialog) .table-create-options-summary {
+    color: var(--muted);
+    font-size: 0.8rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+:where(dialog.table-create-dialog) .table-create-options-summary[hidden],
+:where(dialog.table-create-dialog) .table-create-more-options[aria-expanded="true"] + .table-create-options-summary {
+    display: none;
+}
+
+/* Stays at the end when there is no summary before it */
+:where(dialog.table-create-dialog) .table-create-remove-column {
+    grid-column: 6;
+}
+
+:where(dialog.table-create-dialog) .table-create-more-options:hover,
+:where(dialog.table-create-dialog) .table-create-more-options:focus-visible,
+:where(dialog.table-create-dialog) .table-create-more-options[aria-expanded="true"] {
+    background: rgba(74, 85, 104, 0.07);
+}
+
+/* Inside the button, to keep it the same size as the select beside it */
+:where(dialog.table-create-dialog) .table-create-more-options:focus-visible {
+    outline: 3px solid #b3d4ff;
+    outline-offset: -3px;
 }
 
 :where(dialog.table-create-dialog) .table-create-more-options:disabled {
-    color: var(--muted);
-    cursor: default;
-    text-decoration: none;
+    opacity: 0.55;
+    cursor: not-allowed;
 }
 
 :where(dialog.table-create-dialog) .table-create-icon-button {
     appearance: none;
-    border: 1px solid rgba(74, 85, 104, 0.24);
+    border: 0;
     background: transparent;
     color: #4a5568;
     border-radius: 4px;
@@ -5765,7 +5778,7 @@ dialog.table-alter-dialog {
 :where(dialog.table-alter-dialog) .table-alter-column-headings,
 :where(dialog.table-alter-dialog) .table-alter-column-main {
     display: grid;
-    grid-template-columns: 24px minmax(140px, 1.2fr) minmax(7.5rem, 0.7fr) 32px;
+    grid-template-columns: 24px minmax(0, 1fr) 12.5rem 5.5rem 9rem 32px;
     align-items: center;
     gap: 8px;
     min-width: 0;
@@ -5779,8 +5792,7 @@ dialog.table-alter-dialog {
 
 :where(dialog.table-alter-dialog) .table-alter-column-headings {
     color: var(--muted);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 0.72rem;
+    font-size: 0.8rem;
     padding: 0 1px;
 }
 
@@ -5799,7 +5811,7 @@ dialog.table-alter-dialog {
 :where(dialog.table-alter-dialog) .table-alter-input {
     box-sizing: border-box;
     min-width: 0;
-    min-height: 46px;
+    min-height: 40px;
     border: 1px solid var(--rule);
     border-radius: 5px;
     padding: 8px 10px;
@@ -5810,7 +5822,7 @@ dialog.table-alter-dialog {
 }
 
 :where(dialog.table-alter-dialog) select.table-alter-input {
-    height: 46px;
+    height: 40px;
 }
 
 :where(dialog.table-alter-dialog) .table-alter-input-placeholder {
@@ -5838,10 +5850,10 @@ dialog.table-alter-dialog {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     align-items: start;
-    gap: 12px 16px;
-    padding: 12px;
-    border-left: 3px solid var(--rule);
-    background: #f8fafc;
+    gap: 16px;
+    /* Lined up with the column's name, which these options belong to */
+    margin: 0 40px 0 32px;
+    padding: 4px 0 16px;
 }
 
 :where(dialog.table-alter-dialog) .table-alter-column-details[hidden] {
@@ -5855,9 +5867,9 @@ dialog.table-alter-dialog {
 }
 
 :where(dialog.table-alter-dialog) .table-alter-detail-label {
-    color: var(--muted);
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 0.72rem;
+    color: var(--ink);
+    font-size: 0.85rem;
+    font-weight: 600;
 }
 
 :where(dialog.table-alter-dialog) .table-alter-detail-check {
@@ -5871,16 +5883,13 @@ dialog.table-alter-dialog {
     white-space: normal;
 }
 
-:where(dialog.table-alter-dialog) .table-alter-not-null,
-:where(dialog.table-alter-dialog) .table-alter-primary-key,
-:where(dialog.table-alter-dialog) .table-alter-foreign-key-field,
-:where(dialog.table-alter-dialog) .table-alter-default-options {
-    grid-column: 1 / -1;
-}
-
 :where(dialog.table-alter-dialog) .table-alter-detail-check input {
     flex: 0 0 auto;
     margin: 0.15rem 0 0;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-detail-check .table-alter-detail-help {
+    display: block;
 }
 
 :where(dialog.table-alter-dialog) .table-alter-detail-check span {
@@ -5911,36 +5920,69 @@ dialog.table-alter-dialog {
 :where(dialog.table-alter-dialog) .table-alter-more-options {
     appearance: none;
     border: 0;
+    border-radius: 5px;
     background: transparent;
-    color: var(--accent);
+    color: #4a5568;
     cursor: pointer;
+    display: grid;
+    grid-template-columns: 14px auto;
+    align-items: center;
+    gap: 6px;
     font: inherit;
     font-size: 0.85rem;
-    justify-self: start;
-    padding: 0;
-    grid-column: 2 / -1;
+    line-height: 1.3;
+    min-width: 0;
+    min-height: 40px;
+    padding: 0 8px;
     text-align: left;
 }
 
-:where(dialog.table-alter-dialog) .table-alter-more-options:hover,
-:where(dialog.table-alter-dialog) .table-alter-more-options:focus {
-    text-decoration: underline;
+:where(dialog.table-alter-dialog) .table-alter-more-options svg {
+    display: block;
 }
 
-:where(dialog.table-alter-dialog) .table-alter-more-options:focus {
-    outline: 3px solid rgba(26, 86, 219, 0.12);
-    outline-offset: 2px;
+:where(dialog.table-alter-dialog) .table-alter-more-options[aria-expanded="true"] svg {
+    transform: rotate(90deg);
+}
+
+:where(dialog.table-alter-dialog) .table-alter-options-summary {
+    color: var(--muted);
+    font-size: 0.8rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-options-summary[hidden],
+:where(dialog.table-alter-dialog) .table-alter-more-options[aria-expanded="true"] + .table-alter-options-summary {
+    display: none;
+}
+
+/* Stays at the end when there is no summary before it */
+:where(dialog.table-alter-dialog) .table-alter-remove-column {
+    grid-column: 6;
+}
+
+:where(dialog.table-alter-dialog) .table-alter-more-options:hover,
+:where(dialog.table-alter-dialog) .table-alter-more-options:focus-visible,
+:where(dialog.table-alter-dialog) .table-alter-more-options[aria-expanded="true"] {
+    background: rgba(74, 85, 104, 0.07);
+}
+
+/* Inside the button, to keep it the same size as the select beside it */
+:where(dialog.table-alter-dialog) .table-alter-more-options:focus-visible {
+    outline: 3px solid #b3d4ff;
+    outline-offset: -3px;
 }
 
 :where(dialog.table-alter-dialog) .table-alter-more-options:disabled {
-    color: var(--muted);
-    cursor: default;
-    text-decoration: none;
+    opacity: 0.55;
+    cursor: not-allowed;
 }
 
 :where(dialog.table-alter-dialog) .table-alter-icon-button {
     appearance: none;
-    border: 1px solid rgba(74, 85, 104, 0.24);
+    border: 0;
     background: transparent;
     color: #4a5568;
     border-radius: 4px;
@@ -6007,8 +6049,21 @@ dialog.table-alter-dialog {
     margin-right: 0;
 }
 
+/* Outlined here, and solid red once it is the confirmation button */
+:where(dialog).table-alter-dialog .table-alter-drop,
+:where(dialog).table-alter-dialog .table-alter-drop:disabled,
+:where(dialog).table-alter-dialog .table-alter-drop:disabled:hover {
+    background: #fff;
+    border: 1px solid #e3b5b5;
+    color: #b91c1c;
+}
+
 :where(dialog).table-alter-dialog .modal-btn-danger:hover {
     background: #991b1b;
+}
+
+:where(dialog).table-alter-dialog .table-alter-drop:hover {
+    background: #fff1f1;
 }
 
 :where(dialog).table-alter-dialog .modal-btn-danger:disabled,
@@ -6030,54 +6085,133 @@ dialog.table-alter-dialog {
     cursor: not-allowed;
 }
 
-@media (max-width: 900px) {
+/* Browsers draw different arrows and insets for a native select, so turn
+   that off and draw a chevron, as the filter selects do (.select-wrapper) */
+:where(dialog.table-create-dialog) select.table-create-input,
+:where(dialog.table-alter-dialog) select.table-alter-input,
+:where(dialog.table-create-dialog, dialog.table-alter-dialog) select.m2m-schema-input {
+    appearance: none;
+    background: #fff url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%23444' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>") no-repeat right 10px center / 10px 6px;
+    cursor: pointer;
+    padding-right: 28px;
+    text-overflow: ellipsis;
+}
+
+/* A shadow at the edge of the fields shows that there is more to scroll to */
+:where(dialog.table-create-dialog) .table-create-fields,
+:where(dialog.table-alter-dialog) .table-alter-fields {
+    background:
+        linear-gradient(var(--card) 30%, transparent) top / 100% 32px no-repeat local,
+        linear-gradient(transparent, var(--card) 70%) bottom / 100% 32px no-repeat local,
+        linear-gradient(rgba(15, 15, 15, 0.12), transparent) top / 100% 8px no-repeat scroll,
+        linear-gradient(transparent, rgba(15, 15, 15, 0.12)) bottom / 100% 8px no-repeat scroll,
+        var(--card);
+}
+
+/* Narrow create table and alter table dialogs: each column's name has a line
+   to itself, with its type and options below */
+@media (max-width: 720px) {
+    dialog.table-create-dialog,
     dialog.table-alter-dialog {
-        width: 95vw;
-        max-height: 85vh;
-        border-radius: 0.5rem;
+        width: calc(100vw - 16px);
+        max-width: none;
+        max-height: calc(100dvh - 16px);
     }
 
-    :where(dialog).table-alter-dialog .modal-header,
+    :where(dialog).table-create-dialog .modal-header,
+    :where(dialog).table-alter-dialog .modal-header {
+        padding: 14px 16px 12px;
+    }
+
+    :where(dialog.table-create-dialog) .table-create-fields,
     :where(dialog.table-alter-dialog) .table-alter-fields,
     :where(dialog.table-alter-dialog) .table-alter-review {
-        padding-left: 18px;
-        padding-right: 18px;
+        padding: 12px 16px 16px;
     }
 
+    :where(dialog.table-create-dialog) .table-create-error,
     :where(dialog.table-alter-dialog) .table-alter-error {
-        margin-left: 18px;
-        margin-right: 18px;
+        margin-left: 16px;
+        margin-right: 16px;
     }
 
+    :where(dialog.table-create-dialog) .table-create-column-headings,
     :where(dialog.table-alter-dialog) .table-alter-column-headings {
         display: none;
     }
 
+    :where(dialog.table-create-dialog) .table-create-column-row,
     :where(dialog.table-alter-dialog) .table-alter-column-row {
         padding-bottom: 8px;
         border-bottom: 1px solid var(--rule);
     }
 
+    :where(dialog.table-create-dialog) .drag-reorder-ghost .table-create-column-row,
     :where(dialog.table-alter-dialog) .drag-reorder-ghost .table-alter-column-row {
         padding-bottom: 0;
         border-bottom: 0;
     }
 
+    :where(dialog.table-create-dialog) .table-create-column-main,
     :where(dialog.table-alter-dialog) .table-alter-column-main {
-        grid-template-columns: 24px minmax(0, 1fr) minmax(7.5rem, 0.8fr) 32px;
+        /* The type column fits "floating point number" */
+        grid-template-columns: 24px minmax(0, 12.5rem) minmax(2.25rem, 1fr) 40px;
+        gap: 6px 8px;
     }
 
+    :where(dialog.table-create-dialog) .table-create-column-name,
+    :where(dialog.table-alter-dialog) .table-alter-column-name {
+        grid-column: 2 / 4;
+    }
+
+    :where(dialog.table-create-dialog) .table-create-remove-column,
+    :where(dialog.table-alter-dialog) .table-alter-remove-column {
+        grid-area: 1 / 4;
+        height: 40px;
+        width: 40px;
+    }
+
+    :where(dialog.table-create-dialog) .table-create-column-type,
+    :where(dialog.table-alter-dialog) .table-alter-column-type {
+        grid-area: 2 / 2;
+    }
+
+    :where(dialog.table-create-dialog) .table-create-more-options,
+    :where(dialog.table-alter-dialog) .table-alter-more-options {
+        grid-area: 2 / 3 / auto / 5;
+        justify-self: start;
+    }
+
+    :where(dialog.table-create-dialog) .table-create-options-summary,
+    :where(dialog.table-alter-dialog) .table-alter-options-summary {
+        grid-area: 3 / 2 / auto / 5;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    :where(dialog.table-create-dialog) .table-create-column-details,
     :where(dialog.table-alter-dialog) .table-alter-column-details {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
+        margin-right: 48px;
+        padding-bottom: 8px;
     }
 
-    :where(dialog.table-alter-dialog) .table-alter-default-grid {
-        grid-template-columns: 1fr;
-    }
-
+    :where(dialog).table-create-dialog .modal-footer,
     :where(dialog).table-alter-dialog .modal-footer {
-        padding-left: 18px;
-        padding-right: 18px;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 10px 16px;
+    }
+
+    :where(dialog.table-create-dialog) .table-create-mode-link {
+        flex-basis: 100%;
+    }
+
+    :where(dialog).table-create-dialog .modal-btn,
+    :where(dialog).table-alter-dialog .modal-btn {
+        min-height: 40px;
+        padding: 8px 12px;
+        white-space: nowrap;
     }
 }
 
@@ -6237,66 +6371,14 @@ dialog.table-alter-dialog {
         order: 4;
     }
 
-    dialog.table-create-dialog {
-        width: 95vw;
-        max-height: 85vh;
-        border-radius: 0.5rem;
-    }
-
-    :where(dialog).table-create-dialog .modal-header,
-    :where(dialog.table-create-dialog) .table-create-fields {
-        padding-left: 18px;
-        padding-right: 18px;
-    }
-
-    :where(dialog.table-create-dialog) .table-create-error {
-        margin-left: 18px;
-        margin-right: 18px;
-    }
-
-    :where(dialog.table-create-dialog) .table-create-field {
+    :where(dialog.table-create-dialog) .table-create-field,
+    :where(dialog.table-create-dialog) .table-create-data-pk-field {
         grid-template-columns: 1fr;
         gap: 5px;
     }
 
     :where(dialog.table-create-dialog) .table-create-label {
         padding-top: 0;
-    }
-
-    :where(dialog.table-create-dialog) .table-create-data-pk-field {
-        grid-template-columns: 1fr;
-        gap: 5px;
-    }
-
-    :where(dialog.table-create-dialog) .table-create-column-headings {
-        display: none;
-    }
-
-    :where(dialog.table-create-dialog) .table-create-column-row {
-        padding-bottom: 8px;
-        border-bottom: 1px solid var(--rule);
-    }
-
-    :where(dialog.table-create-dialog) .drag-reorder-ghost .table-create-column-row {
-        padding-bottom: 0;
-        border-bottom: 0;
-    }
-
-    :where(dialog.table-create-dialog) .table-create-column-main {
-        grid-template-columns: 24px minmax(0, 1fr) minmax(7.5rem, 0.8fr) 32px;
-    }
-
-    :where(dialog.table-create-dialog) .table-create-column-details {
-        grid-template-columns: 1fr;
-    }
-
-    :where(dialog.table-create-dialog) .table-create-default-grid {
-        grid-template-columns: 1fr;
-    }
-
-    :where(dialog).table-create-dialog .modal-footer {
-        padding-left: 18px;
-        padding-right: 18px;
     }
 
     .row-inline-action {

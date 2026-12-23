@@ -711,6 +711,17 @@ def test_check_connection_passes():
     conn.close()
 
 
+def test_check_connection_non_database(tmp_path):
+    path = tmp_path / "notdb.txt"
+    path.write_text("hello world")
+    conn = sqlite3.connect(path)
+    try:
+        with pytest.raises(utils.ConnectionProblem):
+            utils.check_connection(conn)
+    finally:
+        conn.close()
+
+
 def test_call_with_supported_arguments():
     def foo(a, b):
         return f"{a}+{b}"

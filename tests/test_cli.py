@@ -73,6 +73,25 @@ def test_inspect_cli_writes_to_file(fixtures_db_in_cwd):
     assert list(data.keys()) == ["fixtures"]
 
 
+def test_inspect_cli_non_database(tmp_path):
+    path = tmp_path / "notdb.txt"
+    path.write_text("hello world")
+    runner = CliRunner()
+    result = runner.invoke(cli, ["inspect", str(path)])
+    assert result.exit_code == 2
+    assert "failed check: file is not a database" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_serve_non_database(tmp_path):
+    path = tmp_path / "notdb.txt"
+    path.write_text("hello world")
+    runner = CliRunner()
+    result = runner.invoke(cli, ["serve", str(path)])
+    assert result.exit_code != 0
+    assert "failed check: file is not a database" in result.output
+
+
 def test_serve_with_inspect_file_prepopulates_table_counts_cache():
     inspect_data = {"fixtures": {"tables": {"hithere": {"count": 44}}}}
     with make_ds_on_disk(inspect_data=inspect_data, is_immutable=True) as ds:

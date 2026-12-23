@@ -429,3 +429,15 @@ async def test_numeric_json_array_filters_on_no_affinity_text_column(qs, expecte
     response = await ds.client.get("/data/t.json?" + qs)
     assert response.status_code == 200
     assert [row["id"] for row in response.json()["rows"]] == expected_ids
+
+
+@pytest.mark.parametrize("key", ("_searchfoo", "_search2"))
+async def test_unknown_search_parameter_is_bad_request(ds_client, key):
+    request = Request.fake(f"/?{key}=bobcat")
+    with pytest.raises(BadRequest, match=f"Invalid _search parameter: {key}"):
+        await search_filters(
+            request=request,
+            datasette=ds_client.ds,
+            database="fixtures",
+            table="searchable",
+        )()

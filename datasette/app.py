@@ -47,6 +47,7 @@ from .column_types import SQLiteType
 from .context_debug import build_context_debug, context_as_json
 from .cors import parse_cors_config
 from .csrf import CrossOriginProtectionMiddleware
+from .gzip import GzipMiddleware
 from .database import Database, QueryInterrupted, _schema_checks
 from .events import Event
 from .labels import LabelTemplateError, resolve_label
@@ -214,6 +215,11 @@ INTERNAL_DB_NAME = "__INTERNAL__"
 
 Setting = collections.namedtuple("Setting", ("name", "default", "help"))
 SETTINGS = (
+    Setting(
+        "gzip",
+        True,
+        "Compress responses with gzip when the client asks for it - set to false to leave compression to a proxy",
+    ),
     Setting("default_page_size", 100, "Default page size for the table view"),
     Setting(
         "max_returned_rows",
@@ -3623,6 +3629,8 @@ ORDER BY allowed.parent, allowed.child
         asgi = CrossOriginProtectionMiddleware(DatasetteRouter(self, routes), self)
         if self.setting("trace_debug"):
             asgi = AsgiTracer(asgi)
+        # Outside the tracer, which appends its trace to the body it has already sized
+        asgi = GzipMiddleware(asgi, self)
         asgi = AsgiLifespan(
             asgi,
             on_startup=[self._startup_sequence, self._launch_background_tasks],

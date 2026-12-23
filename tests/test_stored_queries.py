@@ -210,7 +210,7 @@ async def test_stored_query_pages_vary_by_credentials(stored_write_client):
     # for authenticated users whose permissions or navigation can differ.
     for path in ("/data", "/data/update_name"):
         response = await stored_write_client.get(path)
-        assert response.headers["vary"] == "Cookie, Authorization"
+        assert response.headers["vary"] == "Cookie, Authorization, accept-encoding"
 
 
 async def test_json_post_body(stored_write_client):

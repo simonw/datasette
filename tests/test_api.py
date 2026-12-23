@@ -776,6 +776,7 @@ async def test_settings_json(ds_client):
     response = await ds_client.get("/-/settings.json")
     assert response.json() == {
         "ok": True,
+        "gzip": True,
         "default_page_size": 50,
         "default_facet_size": 30,
         "default_allow_sql": True,

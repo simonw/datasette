@@ -1333,27 +1333,39 @@ class ValueAsBooleanError(ValueError):
 _infinities = {float("inf"), float("-inf")}
 
 
-def remove_infinites(row):
+def remove_infinites(value):
     """
-    Replace float('inf') and float('-inf') with None in a row.
+    Replace float('inf') and float('-inf') recursively with None.
 
-    Returns the original row object unchanged if no infinities are found.
+    Returns the original object unchanged if no infinities are found.
     """
-    if isinstance(row, dict):
-        for v in row.values():
-            if isinstance(v, float) and v in _infinities:
-                return {
-                    k: (None if isinstance(v2, float) and v2 in _infinities else v2)
-                    for k, v2 in row.items()
-                }
-    else:
-        for v in row:
-            if isinstance(v, float) and v in _infinities:
-                return [
-                    None if isinstance(v2, float) and v2 in _infinities else v2
-                    for v2 in row
-                ]
-    return row
+    if isinstance(value, float) and value in _infinities:
+        return None
+    if isinstance(value, dict):
+        changed = False
+        result = {}
+        for key, item in value.items():
+            replacement = remove_infinites(item)
+            changed = changed or replacement is not item
+            result[key] = replacement
+        return result if changed else value
+    if isinstance(value, list):
+        changed = False
+        result = []
+        for item in value:
+            replacement = remove_infinites(item)
+            changed = changed or replacement is not item
+            result.append(replacement)
+        return result if changed else value
+    if isinstance(value, tuple):
+        changed = False
+        result = []
+        for item in value:
+            replacement = remove_infinites(item)
+            changed = changed or replacement is not item
+            result.append(replacement)
+        return tuple(result) if changed else value
+    return value
 
 
 class StaticMount(click.ParamType):

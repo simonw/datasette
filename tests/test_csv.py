@@ -148,6 +148,47 @@ async def test_view_csv_blob_columns(ds_client):
     )
 
 
+@pytest.mark.parametrize("extension", ["csv", "tsv"])
+async def test_streamed_view_blob_downloads(ds_client, extension):
+    response = await ds_client.get(
+        f"/fixtures/binary_data_view.{extension}?_stream=1&_size=1&_sort_desc=data"
+    )
+    assert response.status_code == 200
+    links = response.text.splitlines()[1:3]
+    assert len(links) == 2
+    for link, expected in zip(
+        links, (b"\x15\x1c\x03\xc7\xad\x05\xfe", b"\x15\x1c\x02\xc7\xad\x05\xfe")
+    ):
+        download = await ds_client.get(link.removeprefix("http://localhost"))
+        assert download.status_code == 200
+        assert download.content == expected
+
+
+async def test_streamed_view_blob_downloads_with_sort_ties():
+    # A smaller LIMIT can change which index SQLite uses, reordering ties.
+    ds = Datasette(memory=True, settings={"default_page_size": 5})
+    try:
+        db = ds.add_memory_database("data")
+        await db.execute_write_script("""
+            create table items(x integer, y integer, data blob);
+            create index items_x on items(x);
+            create index items_y on items(y);
+            with recursive nums(n) as (select 1 union all select n+1 from nums where n<20)
+            insert into items select 1, 21-n, cast(n as blob) from nums;
+            create view files as select * from items;
+        """)
+        response = await ds.client.get("/data/files.csv?_stream=1&y__lt=20&_sort=x")
+        rows = response.text.splitlines()[1:]
+        assert len(rows) == 19
+        for row in rows:
+            _, y, url = row.split(",")
+            download = await ds.client.get(url.removeprefix("http://localhost"))
+            assert download.status_code == 200
+            assert download.content == str(21 - int(y)).encode()
+    finally:
+        ds.close()
+
+
 async def test_custom_sql_csv_blob_columns(ds_client):
     response = await ds_client.get(
         "/fixtures/-/query.csv?sql=select+rowid,+data+from+binary_data"

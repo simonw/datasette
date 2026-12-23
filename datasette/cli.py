@@ -157,6 +157,7 @@ def inspect(files, inspect_file, sqlite_extensions):
 
 async def inspect_(files, sqlite_extensions):
     app = Datasette([], immutables=files, sqlite_extensions=sqlite_extensions)
+    await check_databases(app)
     data = {}
     for name, database in app.databases.items():
 

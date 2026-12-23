@@ -928,6 +928,22 @@ async def test_json_columns_object_preserves_primary_keys(
         ds.close()
 
 
+async def test_object_shape_preserves_infinite_primary_keys():
+    ds = Datasette()
+    db = ds.add_memory_database("infinite_keys")
+    try:
+        await db.execute_write("CREATE TABLE t (id PRIMARY KEY, name TEXT)")
+        await db.execute_write("INSERT INTO t VALUES (1e999, 'high'), (-1e999, 'low')")
+        response = await ds.client.get("/infinite_keys/t.json?_shape=object")
+        assert response.status_code == 200
+        assert response.json() == {
+            "f:inf": {"id": None, "name": "high"},
+            "f:-inf": {"id": None, "name": "low"},
+        }
+    finally:
+        ds.close()
+
+
 @pytest.mark.parametrize(
     "shape", ["objects", "object", "array", "arrayfirst", "arrays"]
 )

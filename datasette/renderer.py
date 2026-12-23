@@ -150,42 +150,23 @@ async def json_renderer(
     json_cols = []
     if "_json" in args:
         json_cols = args.getlist("_json")
-    object_keys = None
+    # Build object keys before _json can decode text or remove_infinites()
+    # can turn distinct primary keys into the same null value.
+    object_keys = []
+    object_has_null_key = False
     pks = data.get("primary_keys")
-    # Primary key columns where a number in a row path has to carry its type,
-    # so that the integer 1 and the text "1" are different keys
-    typed_columns = ()
-    if not error and args.get("_shape") == "object" and pks and table:
-        typed_columns = untyped_columns(
-            await datasette.get_database(database).table_column_details(table)
-        )
-    # Checked here, before ?_json= can turn the text "null" into a null
-    object_has_null_key = (
-        not error
-        and args.get("_shape") == "object"
-        and bool(pks)
-        and any(
-            row_has_null_primary_key(
-                (
-                    row
-                    if isinstance(row, dict) or not columns
-                    else dict(zip(columns, row))
-                ),
-                pks,
+    if not error and args.get("_shape") == "object" and pks:
+        typed_columns = ()
+        if table:
+            typed_columns = untyped_columns(
+                await datasette.get_database(database).table_column_details(table)
             )
-            for row in data["rows"]
-        )
-    )
-    if (
-        not error
-        and args.get("_shape") == "object"
-        and pks
-        and any(pk in json_cols for pk in pks)
-    ):
-        object_keys = []
         for row in data["rows"]:
             if columns and not isinstance(row, dict):
                 row = dict(zip(columns, row))
+            if row_has_null_primary_key(row, pks):
+                object_has_null_key = True
+                break
             object_keys.append(
                 path_from_row_pks(row, pks, False, typed_columns=typed_columns)
             )
@@ -252,24 +233,13 @@ async def json_renderer(
                     shape_error = (
                         "_shape=object not available for tables with no primary keys"
                     )
+                elif object_has_null_key:
+                    # Rows that share a null key cannot each have one
+                    shape_error = (
+                        "_shape=object not available for rows with a null primary key"
+                    )
                 else:
-                    object_rows = {}
-                    for index, row in enumerate(data["rows"]):
-                        pk_string = (
-                            object_keys[index]
-                            if object_keys is not None
-                            else path_from_row_pks(
-                                row, pks, not pks, typed_columns=typed_columns
-                            )
-                        )
-                        object_rows[pk_string] = row
-                    data = object_rows
-                    if object_has_null_key:
-                        # Rows that share a null key cannot each have one
-                        shape_error = (
-                            "_shape=object not available for rows with "
-                            "a null primary key"
-                        )
+                    data = dict(zip(object_keys, data["rows"]))
             if shape_error:
                 status_code = 400
                 data = error_body(shape_error, status_code)

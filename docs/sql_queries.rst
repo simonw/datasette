@@ -132,6 +132,8 @@ For the above example, that URL would be::
 
 You can optionally include ``"title"`` and ``"description"`` keys to show a title and description on the query page. As with regular table metadata you can alternatively specify ``"description_html"`` to have your description rendered as HTML (rather than having HTML special characters escaped).
 
+The browser tab title shows the database name, the query title (or query name if no title is set) and any non-empty named parameter values, for example ``fixtures: Search neighborhoods, text = town``.
+
 .. _stored_queries:
 .. _saved_queries:
 

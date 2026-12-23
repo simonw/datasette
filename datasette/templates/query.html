@@ -1,6 +1,10 @@
 {% extends "base.html" %}
 
-{% block title %}{{ database }}{% if query and query.sql %}: {{ query.sql }}{% endif %}{% endblock %}
+{% block title %}{{ database }}
+{%- if stored_query %}: {{ metadata.title or stored_query }}
+    {%- for name, value in named_parameter_values.items() if value %}, {{ name }} = {{ value }}{% endfor %}
+{%- elif query and query.sql %}: {{ query.sql }}
+{%- endif %}{% endblock %}
 
 {% block extra_head %}
 {{- super() -}}

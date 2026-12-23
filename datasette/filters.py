@@ -75,6 +75,14 @@ def search_filters(request, database, table, datasette):
             requested_fts_pk and requested_fts_pk != fts_pk
         ):
             raise BadRequest("Invalid _fts_table or _fts_pk")
+        for key in request.args:
+            if (
+                key.startswith("_search")
+                and key != "_searchmode"
+                and key != "_search"
+                and not key.startswith("_search_")
+            ):
+                raise BadRequest(f"Invalid _search parameter: {key}")
         search_args = {
             key: request.args[key]
             for key in request.args

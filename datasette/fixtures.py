@@ -446,9 +446,12 @@ INSERT INTO "searchable_fts" (rowid, text1, text2)
 @documented(label="datasette_fixtures_populate_fixture_database")
 def populate_fixture_database(conn):
     """Populate a SQLite connection with Datasette's test fixture tables."""
-    conn.executescript(TABLES)
-    for sql, params in TABLE_PARAMETERIZED_SQL:
-        with conn:
+    # executescript() does not start a transaction on its own, so wrap the
+    # fixture tables in a single transaction instead of committing each
+    # INSERT separately.
+    conn.executescript("BEGIN;\n" + TABLES + "\nCOMMIT;")
+    with conn:
+        for sql, params in TABLE_PARAMETERIZED_SQL:
             conn.execute(sql, params)
 
 

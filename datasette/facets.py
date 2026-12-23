@@ -483,7 +483,7 @@ class ArrayFacet(Facet):
                         distinct j.value,
                         inner.*
                     from
-                        json_each([inner].{escape_sqlite(column)}) j
+                        json_each(case when json_valid([inner].{escape_sqlite(column)}) then [inner].{escape_sqlite(column)} else '[]' end) j
                         join inner
                 )
                 select

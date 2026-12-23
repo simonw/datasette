@@ -585,13 +585,13 @@ class Filters:
                 TemplatedFilter(
                     "arraycontains",
                     "array contains",
-                    """:{p} in (select value from json_each({t}.{c}))""",
+                    """:{p} in (select value from json_each(case when json_valid({t}.{c}) then {t}.{c} else '[]' end))""",
                     '{c} contains "{v}"',
                 ),
                 TemplatedFilter(
                     "arraynotcontains",
                     "array does not contain",
-                    """:{p} not in (select value from json_each({t}.{c}))""",
+                    """:{p} not in (select value from json_each(case when json_valid({t}.{c}) then {t}.{c} else '[]' end))""",
                     '{c} does not contain "{v}"',
                 ),
             ]

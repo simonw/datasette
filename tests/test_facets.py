@@ -805,6 +805,15 @@ async def test_json_array_with_blanks_and_nulls():
         }
     ]
 
+    facet_response = await ds.client.get(
+        "/test_json_array/foo.json?_facet_array=json_column"
+    )
+    assert facet_response.status_code == 200
+    filter_response = await ds.client.get(
+        "/test_json_array/foo.json?json_column__arraycontains=a"
+    )
+    assert filter_response.status_code == 200
+
 
 async def test_facet_size():
     ds = Datasette([], memory=True, settings={"max_returned_rows": 50})

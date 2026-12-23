@@ -77,3 +77,15 @@ def test_large_numeric_filter_parameters_against_calculated_view(
         ).fetchall()
 
         assert rows == expected
+
+
+@pytest.mark.parametrize("value", ("１", "1２"))
+def test_unicode_digits_are_not_treated_as_numeric_filters(value):
+    with closing(sqlite3.connect(":memory:")) as conn:
+        conn.execute("create table t (code)")
+        conn.executemany("insert into t values (?)", [(0,), (1,), ("１",)])
+        sql_bits, params = Filters((("code", value),)).build_where_clauses("t")
+        rows = conn.execute(
+            "select code from t where " + " and ".join(sql_bits), params
+        ).fetchall()
+        assert rows == [("１",)] if value == "１" else rows == []

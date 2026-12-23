@@ -1974,3 +1974,18 @@ async def test_row_paths_extra_null_primary_key(tmp_path):
         assert data["row_paths"] == ["a", None]
     finally:
         ds.close()
+
+
+async def test_infinity_facet_values_are_valid_json(ds_client):
+    import json
+
+    response = await ds_client.get(
+        "/fixtures/infinity.json?_facet=value&_extra=facet_results"
+    )
+    assert response.status_code == 200
+
+    def reject_non_json_number(token):
+        raise ValueError(f"Non-JSON numeric literal: {token}")
+
+    data = json.loads(response.text, parse_constant=reject_non_json_number)
+    assert len(data["facet_results"]["results"]["value"]["results"]) == 3

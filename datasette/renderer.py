@@ -287,6 +287,9 @@ async def json_renderer(
         status_code = 400
         data = error_body(f"Invalid _shape: {shape}", status_code)
 
+    if not allow_infinity:
+        data = remove_infinites(data)
+
     # Handle _nl option for _shape=array
     try:
         nl = value_as_boolean(args.get("_nl", "0"))

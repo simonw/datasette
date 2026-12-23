@@ -490,9 +490,10 @@ async def test_relationship_time_limit_is_shared_by_the_page(ds, monkeypatch):
     # relationship queries, from the first of them. With 300ms passing
     # between each: author_tags gets 500ms, books the 200ms left, and
     # reviews none, so it times out without running
-    clock = iter([0.0, 0.3, 0.6, 0.9, 1.2])
+    # At 4095.9 seconds a float deadline gave the first query only 499ms.
+    clock = iter(range(4_095_900_000_000, 4_097_200_000_000, 300_000_000))
     monkeypatch.setattr(
-        datasette.m2m, "time", types.SimpleNamespace(monotonic=lambda: next(clock))
+        datasette.m2m, "time", types.SimpleNamespace(monotonic_ns=lambda: next(clock))
     )
     original_execute = datasette.database.Database.execute
     limits = {}

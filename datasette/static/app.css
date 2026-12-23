@@ -316,6 +316,22 @@ body {
 .metadata-description {
   margin-bottom: 1em;
 }
+/* The reset above sets list-style: none on every ul/ol, which hid the
+   bullets and numbers in lists inside description_html metadata */
+.metadata-description ul,
+.metadata-description ol {
+  margin: 0 0 0.75rem 0;
+  padding-left: 1.5em;
+}
+.metadata-description ul {
+  list-style: disc;
+}
+.metadata-description ol {
+  list-style: decimal;
+}
+.metadata-description ul ul {
+  list-style: circle;
+}
 p {
   margin: 0 0 0.75rem 0;
   padding: 0;

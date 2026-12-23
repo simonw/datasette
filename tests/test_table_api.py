@@ -673,6 +673,20 @@ async def test_searchable_views(ds_client, path, expected_rows):
     assert response.json()["rows"] == expected_rows
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/fixtures/searchable.json?_searchfoo=bobcat",
+        "/fixtures/searchable.json?_search2=bobcat",
+        "/fixtures/simple_primary_key.json?_searchfoo=bobcat",
+    ],
+)
+async def test_searchable_invalid_search_key(ds_client, path):
+    response = await ds_client.get(path)
+    assert response.status_code == 400
+    assert response.json()["error"].startswith("Invalid _search parameter: ")
+
+
 async def test_searchable_invalid_column(ds_client):
     response = await ds_client.get("/fixtures/searchable.json?_search_invalid=x")
     assert response.status_code == 400

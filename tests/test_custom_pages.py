@@ -125,3 +125,10 @@ async def test_redirect_does_not_allow_backslash_open_redirect(
     # Must not start with anything a browser reads as protocol-relative
     assert not location.startswith("//")
     assert not location.startswith("/\\")
+
+
+async def test_custom_route_pattern_decodes_url_values(custom_pages_client):
+    # https://github.com/simonw/datasette/issues/1732
+    response = await custom_pages_client.get("/topic_python%20stuff", follow_redirects=True)
+    assert response.status_code == 200
+    assert response.text.strip() == "Topic page for python stuff"

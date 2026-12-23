@@ -29,10 +29,12 @@ def jump_items_sql(datasette, actor, request):
                         'database', parent
                     ) AS url,
                     parent AS search_text,
+                    '/' || parent AS search_path,
                     NULL AS display_name
                 FROM allowed_databases
                 """,
                 params=database_params,
+                has_search_path=True,
             ),
             JumpSQL(
                 sql=f"""
@@ -49,6 +51,7 @@ def jump_items_sql(datasette, actor, request):
                         'table', allowed_tables.child
                     ) AS url,
                     allowed_tables.parent || ' ' || allowed_tables.child AS search_text,
+                    '/' || allowed_tables.parent || '/' || allowed_tables.child AS search_path,
                     NULL AS display_name
                 FROM allowed_tables
                 LEFT JOIN catalog_views
@@ -60,6 +63,7 @@ def jump_items_sql(datasette, actor, request):
                 WHERE NOT COALESCE(catalog_tables.hidden, 0)
                 """,
                 params=table_params,
+                has_search_path=True,
             ),
             JumpSQL(
                 sql=f"""
@@ -76,6 +80,7 @@ def jump_items_sql(datasette, actor, request):
                         'query', allowed_queries.child
                     ) AS url,
                     allowed_queries.parent || ' ' || allowed_queries.child AS search_text,
+                    '/' || allowed_queries.parent || '/' || allowed_queries.child AS search_path,
                     queries.title AS display_name
                 FROM allowed_queries
                 LEFT JOIN queries
@@ -83,6 +88,7 @@ def jump_items_sql(datasette, actor, request):
                    AND queries.name = allowed_queries.child
                 """,
                 params=query_params,
+                has_search_path=True,
             ),
         ]
 

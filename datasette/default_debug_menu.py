@@ -70,6 +70,7 @@ def jump_items_sql(datasette, actor, request):
             JumpSQL.menu_item(
                 label=label,
                 url=datasette.urls.path(path),
+                search_path=path,
                 description=description,
                 search_text=f"debug {label} {description}",
                 item_type="debug",

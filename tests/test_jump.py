@@ -75,6 +75,97 @@ async def ds_for_jump():
     return ds
 
 
+async def test_jump_homepage_and_paths_with_base_url():
+    ds = Datasette(settings={"base_url": "/demo/"})
+    db = ds.add_memory_database("jump_routes", name="news room", route="my news")
+    await db.execute_write('CREATE TABLE "posts/tags" (id INTEGER)')
+    await ds.invoke_startup()
+    await ds._refresh_schemas()
+
+    # A bare slash is reserved for the homepage, even if an item contains "/".
+    for args in ("q=/", "q=home", "type=instance"):
+        response = await ds.client.get(f"/-/jump.json?{args}")
+        assert response.json()["matches"] == [
+            {
+                "type": "instance",
+                "name": "Homepage",
+                "url": "/demo/",
+                "description": None,
+            }
+        ]
+    for args in ("type=table", "database=news+room"):
+        response = await ds.client.get(f"/-/jump.json?q=/&{args}")
+        assert response.json()["matches"] == []
+
+    # Search by raw names, then navigate using the mounted, encoded route.
+    response = await ds.client.get("/-/jump.json?q=/news+room&type=database")
+    assert [m["url"] for m in response.json()["matches"]] == ["/demo/my+news"]
+    for q in ("posts/tags", "/news room/posts/tags"):
+        response = await ds.client.get("/-/jump.json", params={"q": q})
+        assert [m["url"] for m in response.json()["matches"]] == [
+            "/demo/my+news/posts~2Ftags"
+        ]
+
+
+async def test_jump_homepage_requires_view_instance():
+    ds = Datasette(config={"allow": {"id": "reader"}})
+    await ds.invoke_startup()
+    for q in ("/", "home"):
+        response = await ds.client.get(f"/-/jump.json?q={q}")
+        assert response.json()["matches"] == []
+
+
+@pytest.mark.parametrize(
+    "q,expected",
+    (
+        ("/content/comm", ["/content/comments", "/content/comment_summary"]),
+        ("content/comm", ["/content/comments", "/content/comment_summary"]),
+        ("/content/recent_", ["/content/recent_comments"]),
+        ("/content/comm_nts", []),  # _ is literal in paths
+        ("/content/articles", []),  # only visible to the editor
+        ("/private/", []),
+    ),
+)
+async def test_jump_searches_paths(ds_for_jump, q, expected):
+    response = await ds_for_jump.client.get(
+        "/-/jump.json", params={"q": q}, actor={"id": "user"}
+    )
+    assert [m["url"] for m in response.json()["matches"]] == expected
+
+
+async def test_jump_ranks_paths_before_limit(ds_for_jump):
+    class JumpPlugin:
+        @hookimpl
+        def jump_items_sql(self):
+            return [
+                JumpSQL.menu_item(
+                    label="All projects", url="/-/directory", search_path="/projects"
+                ),
+                JumpSQL.menu_item(label="New project", url="/projects/new"),
+                # Six-column fragments fall back to their literal URL. The
+                # shorter labels would otherwise crowd out both top hits.
+                JumpSQL(sql="""
+                    WITH RECURSIVE ids(id) AS (
+                        SELECT 1 UNION ALL SELECT id + 1 FROM ids WHERE id < 110
+                    )
+                    SELECT 'menu' AS type, '#' || id AS label, NULL AS description,
+                        '/team/projects/' || id AS url, '' AS search_text,
+                        NULL AS display_name
+                    FROM ids
+                """),
+            ]
+
+    pm.register(JumpPlugin(), name="test-jump-paths")
+    try:
+        response = await ds_for_jump.client.get("/-/jump.json?q=/projects")
+    finally:
+        pm.unregister(name="test-jump-paths")
+    data = response.json()
+    assert data["truncated"] is True
+    assert [m["url"] for m in data["matches"][:2]] == ["/-/directory", "/projects/new"]
+    assert data["matches"][2]["url"].startswith("/team/projects/")
+
+
 async def test_jump_searches_tables_databases_views_and_stored_queries(ds_for_jump):
     response = await ds_for_jump.client.get(
         "/-/jump.json?q=content", actor={"id": "user"}
@@ -289,6 +380,10 @@ async def test_debug_menu_items_are_in_jump_for_debug_menu_permission():
     assert descriptions_by_name["Databases"] == (
         "List of databases known to this Datasette instance."
     )
+    response = await ds.client.get(
+        "/-/jump.json?q=/-/plugins", actor={"id": "debugger"}
+    )
+    assert [m["name"] for m in response.json()["matches"]] == ["Installed plugins"]
 
 
 async def test_debug_menu_items_are_hidden_without_debug_menu_permission():
@@ -436,7 +531,8 @@ async def test_jump_sql_unions_fragments_by_database(ds_for_jump, monkeypatch):
     }
 
 
-async def test_jump_sql_can_query_named_database(ds_for_jump):
+@pytest.mark.parametrize("q", ("named+database", "/discussion/1001"))
+async def test_jump_sql_can_query_named_database(ds_for_jump, q):
     content_db = ds_for_jump.get_database("content")
     await content_db.execute_write(
         "INSERT INTO comments (id, body) VALUES (1001, 'Named database jump target')"
@@ -447,6 +543,7 @@ async def test_jump_sql_can_query_named_database(ds_for_jump):
         def jump_items_sql(self, datasette, actor, request):
             return JumpSQL(
                 database="content",
+                has_search_path=True,
                 sql="""
                 SELECT
                     'comment' AS type,
@@ -458,7 +555,8 @@ async def test_jump_sql_can_query_named_database(ds_for_jump):
                         'table', 'comments'
                     ) AS url,
                     body AS search_text,
-                    body AS display_name
+                    body AS display_name,
+                    '/discussion/' || id AS search_path
                 FROM comments
                 WHERE id = :comment_id
                 """,
@@ -469,7 +567,7 @@ async def test_jump_sql_can_query_named_database(ds_for_jump):
     pm.register(plugin, name="test-jump-content-db-plugin")
     try:
         response = await ds_for_jump.client.get(
-            "/-/jump.json?q=named+database", actor={"id": "alice"}
+            f"/-/jump.json?q={q}", actor={"id": "alice"}
         )
     finally:
         pm.unregister(name="test-jump-content-db-plugin")
@@ -491,7 +589,8 @@ async def test_jump_sql_can_query_named_database(ds_for_jump):
     ]
 
 
-async def test_jump_resolves_url_descriptors_from_sql(ds_for_jump):
+@pytest.mark.parametrize("q", ("descriptor", "comments/all"))
+async def test_jump_resolves_url_descriptors_from_sql(ds_for_jump, q):
     class JumpPlugin:
         @hookimpl
         def jump_items_sql(self, datasette, actor, request):
@@ -505,7 +604,7 @@ async def test_jump_resolves_url_descriptors_from_sql(ds_for_jump):
                         'database', 'content',
                         'table', 'comments'
                     ) AS url,
-                    'table descriptor comments' AS search_text,
+                    'table descriptor comments/all' AS search_text,
                     NULL AS display_name
                 """)
 
@@ -513,7 +612,7 @@ async def test_jump_resolves_url_descriptors_from_sql(ds_for_jump):
     pm.register(plugin, name="test-jump-url-descriptor-plugin")
     try:
         response = await ds_for_jump.client.get(
-            "/-/jump.json?q=descriptor", actor={"id": "alice"}
+            f"/-/jump.json?q={q}", actor={"id": "alice"}
         )
     finally:
         pm.unregister(name="test-jump-url-descriptor-plugin")
@@ -576,6 +675,8 @@ async def test_tables_endpoint_removed(ds_for_jump):
         ),
         ("&type=table", {"content: articles", "content: comments", "content: users"}),
         ("&q=comment&type=table", {"content: comments"}),
+        ("&q=/content/comm&type=view", {"content: comment_summary"}),
+        ("&q=/public/articles", set()),
         (
             "&type=table&type=database",
             {"content", "content: articles", "content: comments", "content: users"},

@@ -38,6 +38,35 @@ def test_navigation_search_tracks_and_renders_recent_items(page, datasette_serve
 
 
 @pytest.mark.playwright
+def test_jump_to_homepage_with_fast_enter(page, datasette_server):
+    from playwright.sync_api import expect
+
+    page.goto(datasette_server + "data/projects")
+    open_jump_menu(page)
+    selected = page.locator("navigation-search .result-item.selected .result-url")
+    expect(selected).to_have_text("/data/projects")
+    # Press Enter without waiting for the search to replace the Recent list.
+    page.keyboard.press("/")
+    page.keyboard.press("Enter")
+    page.wait_for_url(datasette_server)
+
+
+@pytest.mark.playwright
+def test_jump_by_path(page, datasette_server):
+    from playwright.sync_api import expect
+
+    page.goto(datasette_server)
+    open_jump_menu(page)
+    selected = page.locator("navigation-search .result-item.selected")
+    page.keyboard.press("/")
+    expect(selected.locator(".result-name")).to_have_text("Homepage")
+    page.keyboard.type("data/proj")
+    expect(selected.locator(".result-url")).to_have_text("/data/projects")
+    page.keyboard.press("Enter")
+    page.wait_for_url("**/data/projects")
+
+
+@pytest.mark.playwright
 def test_navigation_search_renders_jump_sections_from_javascript_plugins(
     page, datasette_server
 ):

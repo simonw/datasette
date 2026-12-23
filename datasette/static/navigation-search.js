@@ -13,7 +13,7 @@ class NavigationSearch extends HTMLElement {
     this.selectedIndex = -1;
     this.matches = [];
     this.renderedMatches = [];
-    this.debounceTimer = null;
+    this.pendingSearch = null;
   }
 
   connectedCallback() {
@@ -241,45 +241,49 @@ class NavigationSearch extends HTMLElement {
     }
   }
 
-  handleSearch(query) {
-    clearTimeout(this.debounceTimer);
-    if (query.trim()) {
-      this.setStatus("Searching...");
-    } else {
-      this.setStatus("");
-    }
-
-    this.debounceTimer = setTimeout(() => {
-      const url = this.getAttribute("url");
-
-      if (url) {
-        // Fetch from API
-        this.fetchResults(url, query);
-      } else {
-        // Filter local items
-        this.filterLocalItems(query);
-      }
-    }, 200);
+  cancelSearch() {
+    if (!this.pendingSearch) return;
+    clearTimeout(this.pendingSearch.timer);
+    this.pendingSearch.controller.abort();
+    this.pendingSearch = null;
   }
 
-  async fetchResults(url, query) {
+  handleSearch(query) {
+    this.cancelSearch();
+    const url = this.getAttribute("url");
+    if (!url || !query.trim()) {
+      // Local items and the Recent list are available immediately.
+      this.filterLocalItems(query);
+      return;
+    }
+
+    this.setStatus("Searching...");
+    const search = { url, query, controller: new AbortController() };
+    this.pendingSearch = search;
+    search.timer = setTimeout(() => this.fetchResults(search), 200);
+  }
+
+  async fetchResults(search) {
+    search.timer = null;
+    const { url, query, controller } = search;
     try {
       const searchUrl = `${url}?q=${encodeURIComponent(query)}`;
-      const response = await fetch(searchUrl);
+      const response = await fetch(searchUrl, { signal: controller.signal });
       const data = await response.json();
+      if (controller.signal.aborted) return;
       this.matches = data.matches || [];
-      this.selectedIndex = this.matches.length > 0 ? 0 : -1;
-      this.renderResults();
-      if (query.trim()) {
-        this.setStatus(this.resultsStatus(this.matches.length, data.truncated));
-      } else {
-        this.setStatus("");
-      }
+      this.setStatus(this.resultsStatus(this.matches.length, data.truncated));
     } catch (e) {
+      if (controller.signal.aborted) return;
       console.error("Failed to fetch search results:", e);
       this.matches = [];
-      this.renderResults();
       this.setStatus("Search failed.");
+    }
+    this.pendingSearch = null;
+    this.selectedIndex = this.matches.length > 0 ? 0 : -1;
+    this.renderResults();
+    if (search.select && this.querySelector("dialog").open) {
+      this.selectCurrentItem();
     }
   }
 
@@ -492,6 +496,17 @@ class NavigationSearch extends HTMLElement {
   }
 
   selectCurrentItem() {
+    // Enter can beat the debounce or the response. Open the first result
+    // of this search, even if a recent item is still highlighted.
+    const search = this.pendingSearch;
+    if (search) {
+      search.select = true;
+      if (search.timer !== null) {
+        clearTimeout(search.timer);
+        this.fetchResults(search);
+      }
+      return;
+    }
     const matches = this.renderedMatches || this.matches;
     if (this.selectedIndex >= 0 && this.selectedIndex < matches.length) {
       this.selectItem(this.selectedIndex);
@@ -519,6 +534,7 @@ class NavigationSearch extends HTMLElement {
   }
 
   openMenu(returnFocusTo) {
+    this.cancelSearch();
     const input = this.querySelector(".search-input");
 
     this.querySelector("datasette-modal").show({
@@ -540,6 +556,7 @@ class NavigationSearch extends HTMLElement {
   }
 
   onMenuClosed() {
+    this.cancelSearch();
     const input = this.querySelector(".search-input");
     this.setElementAttribute(input, "aria-expanded", "false");
     this.removeElementAttribute(input, "aria-activedescendant");

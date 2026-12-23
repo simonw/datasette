@@ -1861,6 +1861,8 @@ def truncate_url(url, length):
     bits = url.rsplit(".", 1)
     if len(bits) == 2 and 1 <= len(bits[1]) <= 4 and "/" not in bits[1]:
         rest, ext = bits
+        if length < len(ext) + 2:
+            return url[: length - 1] + "…"
         return rest[: length - 1 - len(ext)] + "…." + ext
     return url[: length - 1] + "…"
 

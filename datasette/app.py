@@ -2681,7 +2681,12 @@ ORDER BY allowed.parent, allowed.child
 
     def absolute_url(self, request, path):
         url = urllib.parse.urljoin(request.url, path)
-        if url.startswith("http://") and self.setting("force_https_urls"):
+        forwarded_proto = request.headers.get("x-forwarded-proto", "")
+        if forwarded_proto.split(",")[0].strip().lower() == "https" and url.startswith(
+            "http://"
+        ):
+            url = "https://" + url[len("http://") :]
+        elif url.startswith("http://") and self.setting("force_https_urls"):
             url = "https://" + url[len("http://") :]
         return url
 

@@ -554,7 +554,7 @@ async def check_permissions_for_actions(
     Each action contributes its own tagged block of permission rules
     (gathered from the permission_resources_sql hook, with parameters
     namespaced per action to avoid collisions) plus an optional
-    restriction allowlist CTE. One internal database query resolves
+    restriction allowlist. One internal database query resolves
     the winning rule per action using the same specificity-then-deny
     ordering as the rest of the permission system.
 
@@ -587,7 +587,6 @@ async def check_permissions_for_actions(
         return {action: True for action in unique_actions}
 
     params = {"_check_parent": parent, "_check_child": child}
-    ctes = []
     result_rows = []
     verdicts = {}
 
@@ -626,7 +625,9 @@ async def check_permissions_for_actions(
             # only restrict, never grant, so no SQL is needed at all
             verdicts[action] = False
             continue
-        ctes.append(f"a{i}_rules AS (\n" + "\nUNION ALL\n".join(rule_parts) + "\n)")
+        # Each rule set is referenced once. Keep it inline: expanding a CTE
+        # per action can hit SQLite's cursor limit on large batches (3.54.1).
+        rules_union = "\nUNION ALL\n".join(rule_parts)
 
         # Winning rule for this action: most specific depth first, then
         # deny-beats-allow, then source_plugin as a stable tie-break
@@ -638,7 +639,9 @@ async def check_permissions_for_actions(
         WHEN parent IS NOT NULL THEN 1
         ELSE 0
       END AS depth
-    FROM a{i}_rules
+    FROM (
+{rules_union}
+)
     WHERE (parent IS NULL OR parent = :_check_parent)
       AND (child IS NULL OR child = :_check_child)
     ORDER BY
@@ -655,9 +658,10 @@ async def check_permissions_for_actions(
                 f"SELECT parent, child COLLATE {child_collation} AS child FROM ({sql})"
                 for sql in restriction_parts
             )
-            ctes.append(f"a{i}_restriction AS (\n{restriction_intersect}\n)")
             verdict_sql = f"""({verdict_sql}) AND EXISTS (
-  SELECT 1 FROM a{i}_restriction r
+  SELECT 1 FROM (
+{restriction_intersect}
+) r
   WHERE (r.parent = :_check_parent OR r.parent IS NULL)
     AND (r.child = :_check_child OR r.child IS NULL)
 )"""
@@ -665,13 +669,10 @@ async def check_permissions_for_actions(
         result_rows.append(f"({i}, ({verdict_sql}))")
 
     if result_rows:
-        ctes.append(
-            "results(action_idx, is_allowed) AS (VALUES\n"
-            + ",\n".join(result_rows)
-            + "\n)"
-        )
         query = (
-            "WITH\n" + ",\n".join(ctes) + "\nSELECT action_idx, is_allowed FROM results"
+            "WITH results(action_idx, is_allowed) AS (VALUES\n"
+            + ",\n".join(result_rows)
+            + "\n)\nSELECT action_idx, is_allowed FROM results"
         )
         result = await datasette.get_internal_database().execute(query, params)
         for row in result.rows:

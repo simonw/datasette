@@ -114,6 +114,37 @@ You can increase or remove this limit using the :ref:`setting_max_stream_mb` con
 setting. You can also disable the *include all rows* option entirely using
 :ref:`setting_default_allow_stream`.
 
+.. _csv_export_script:
+
+Saving a large table from a script
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Check ``datasette --version`` first. This example needs Datasette
+:ref:`1.0a44 <v1_0_a44>` or later and ``curl`` 7.84.0 or later. Before
+:ref:`1.0a43 <v1_0_a43>`, a failed export could leave an error message
+at the end of a file that looked complete.
+
+For example, to export the ``orders`` table from ``shop.db``, run
+``datasette shop.db`` with the default settings. In a second terminal,
+run this command to write the CSV to disk as it arrives.
+
+.. code-block:: bash
+
+    mkdir -m 700 export &&
+        reply=$(curl --disable --fail -o export/orders.part \
+            -w '%{http_code}:%header{datasette-truncated}:%{content_type}' \
+            'http://127.0.0.1:8001/shop/orders.csv?_stream=1&_dl=1') &&
+        test "$reply" = '200::text/csv; charset=utf-8' &&
+        mv export/orders.part export/orders.csv
+
+The server sends HTTP 200 before all the rows have arrived. If the stream
+breaks, ``curl`` exits with an error. Any bytes already written stay in
+``export/orders.part``. Use a fresh directory for each export.
+
+The two adjacent colons check that the ``Datasette-Truncated`` header is
+absent. A :ref:`query export <csv_export_truncated>` includes this header
+and can return HTTP 200 even when rows are missing.
+
 .. _csv_export_truncated:
 
 Truncated query results

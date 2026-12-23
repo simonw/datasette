@@ -224,6 +224,10 @@ The exit code of ``datasette --get`` will be 0 if the request succeeds and 1 if 
 
 This lets you use ``datasette --get /`` to run tests against a Datasette application in a continuous integration environment such as GitHub Actions.
 
+``--get`` collects the whole response in memory before printing it, even
+with ``?_stream=1``. To save a large table to a file, see
+:ref:`csv_export_script`.
+
 .. _cli_help_serve___help_settings:
 
 datasette serve --help-settings

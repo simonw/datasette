@@ -88,6 +88,27 @@ This setting controls the ability to submit arbitrary SQL. It does not disable s
 
 Another way to achieve this is to add ``"allow_sql": false`` to your ``datasette.yaml`` file, as described in :ref:`authentication_permissions_execute_sql`. This setting offers a more convenient way to do this.
 
+.. _setting_gzip:
+
+gzip
+~~~~
+
+.. [[[cog
+    setting_default(cog, "gzip")
+.. ]]]
+
+Default: ``on``
+
+.. [[[end]]]
+
+When this is on, Datasette compresses a response with gzip if the client sends ``Accept-Encoding: gzip``, the response is text, JSON or another compressible type, it is not encoded already, and the body is at least 500 bytes. Responses larger than 10MB are streamed through uncompressed instead of being buffered.
+
+Turn it off if something in front of Datasette, such as a reverse proxy or a CDN, compresses the responses itself::
+
+    datasette mydatabase.db --setting gzip off
+
+Compressed responses carry ``Vary: Accept-Encoding``, so a cache keeps the two variants apart.
+
 .. _setting_default_page_size:
 
 default_page_size

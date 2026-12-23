@@ -11,7 +11,7 @@ from datasette.utils import UNSTABLE_API_MESSAGE, escape_sqlite, tilde_encode
 from datasette.utils.sqlite import sqlite_version
 from datasette.version import __version__
 
-from .fixtures import EXPECTED_PLUGINS, make_ds
+from .fixtures import EXPECTED_PLUGINS, make_ds, make_ds_on_disk
 
 
 async def test_homepage(ds_client):
@@ -1353,3 +1353,22 @@ class Either:
 
     def __eq__(self, other):
         return other == self.a or other == self.b
+
+
+async def test_inspect_file_used_for_count_with_quoted_table_name(tmp_path):
+    from datasette.utils.sqlite import sqlite3
+
+    db_path = tmp_path / "extra.db"
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        'create table "book-sales" (id integer primary key);'
+        'insert into "book-sales" values (1);'
+    )
+    conn.close()
+    inspect_data = {"extra": {"tables": {"book-sales": {"count": 44}}}}
+    ds = Datasette([], immutables=[str(db_path)], inspect_data=inspect_data)
+    try:
+        response = await ds.client.get("/extra/book-sales.json?_extra=count")
+        assert response.json()["count"] == 44
+    finally:
+        ds.close()

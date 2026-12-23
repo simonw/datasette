@@ -163,7 +163,12 @@ async def inspect_(files, sqlite_extensions):
         def _inspect_tables(conn):
             return inspect_tables(conn, {})
 
-        tables = await database.execute_fn(_inspect_tables)
+        try:
+            tables = await database.execute_fn(_inspect_tables)
+        except ConnectionProblem as e:
+            raise click.UsageError(
+                f"Connection to {database.path} failed check: {e.args[0]!s}"
+            )
         data[name] = {
             "hash": database.hash,
             "size": database.size,

@@ -606,3 +606,16 @@ def test_duplicate_database_files_error(tmpdir):
     )
     assert result5.exit_code == 1
     assert "Cannot pass multiple directories" in result5.output
+
+
+@pytest.mark.parametrize("command", ["inspect", "serve"])
+def test_non_sqlite_file_clean_error(command, tmp_path):
+    notdb = tmp_path / "notdb.txt"
+    notdb.write_text("hello world")
+    if command == "inspect":
+        result = CliRunner().invoke(cli, ["inspect", str(notdb)])
+    else:
+        result = CliRunner().invoke(cli, ["serve", str(notdb)])
+    assert result.exit_code == 2
+    assert "file is not a database" in result.output
+    assert "Traceback" not in result.output

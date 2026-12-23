@@ -1,4 +1,5 @@
 from .utils import (
+    ConnectionProblem,
     detect_fts,
     detect_primary_keys,
     detect_spatialite,
@@ -19,10 +20,13 @@ def inspect_views(conn):
 def inspect_tables(conn, database_metadata):
     """List tables and their row counts, excluding uninteresting tables."""
     tables = {}
-    table_names = [
-        r["name"]
-        for r in conn.execute('select * from sqlite_master where type="table"')
-    ]
+    try:
+        table_names = [
+            r["name"]
+            for r in conn.execute('select * from sqlite_master where type="table"')
+        ]
+    except sqlite3.DatabaseError as e:
+        raise ConnectionProblem(e)
 
     for table in table_names:
         table_metadata = database_metadata.get("tables", {}).get(table, {})

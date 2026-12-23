@@ -606,3 +606,23 @@ def test_duplicate_database_files_error(tmpdir):
     )
     assert result5.exit_code == 1
     assert "Cannot pass multiple directories" in result5.output
+
+
+def test_inspect_non_sqlite_file_clean_error(tmp_path):
+    bad = tmp_path / "notdb.txt"
+    bad.write_text("hello world", encoding="utf-8")
+    runner = CliRunner()
+    result = runner.invoke(cli, ["inspect", str(bad)])
+    assert result.exit_code == 2
+    assert "failed check: file is not a database" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_serve_non_sqlite_file_clean_error(tmp_path):
+    bad = tmp_path / "notdb.txt"
+    bad.write_text("hello world", encoding="utf-8")
+    runner = CliRunner()
+    result = runner.invoke(cli, ["serve", str(bad)], catch_exceptions=False)
+    assert result.exit_code == 2
+    assert "failed check: file is not a database" in result.output
+    assert "Traceback" not in result.output

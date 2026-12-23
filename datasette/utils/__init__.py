@@ -1474,12 +1474,15 @@ class SpatialiteConnectionProblem(ConnectionProblem):
 
 
 def check_connection(conn):
-    tables = [
-        r[0]
-        for r in conn.execute(
-            "select name from sqlite_master where type='table'"
-        ).fetchall()
-    ]
+    try:
+        tables = [
+            r[0]
+            for r in conn.execute(
+                "select name from sqlite_master where type='table'"
+            ).fetchall()
+        ]
+    except sqlite3.DatabaseError as e:
+        raise ConnectionProblem(e) from e
     for table in tables:
         try:
             conn.execute(

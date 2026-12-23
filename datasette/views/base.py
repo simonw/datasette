@@ -1,5 +1,8 @@
 import asyncio
 import dataclasses
+import textwrap
+
+import markupsafe
 
 from datasette.extras import extra_names_from_request
 from datasette.renderer import RowStream
@@ -198,6 +201,28 @@ class BaseView:
         view.__module__ = cls.__module__
         view.__name__ = cls.__name__
         return view
+
+
+def query_interrupted_error(ex):
+    return DatasetteError(
+        textwrap.dedent(f"""
+        <p>SQL query took too long. The time limit is controlled by the
+        <a href="https://docs.datasette.io/en/stable/settings.html#sql-time-limit-ms">sql_time_limit_ms</a>
+        configuration option.</p>
+        <textarea style="width: 90%">{markupsafe.escape(ex.sql)}</textarea>
+        <script>
+        let ta = document.querySelector("textarea");
+        ta.style.height = ta.scrollHeight + "px";
+        </script>
+        """).strip(),
+        title="SQL Interrupted",
+        status=400,
+        message_is_html=True,
+        plain_message=(
+            "SQL query took too long. The time limit is"
+            " controlled by the sql_time_limit_ms setting."
+        ),
+    )
 
 
 def page_for_renderer(datasette, request, format_, data):

@@ -570,3 +570,9 @@ def test_count_before_uses_primary_key_index(pks, use_rowid, next_value):
         )
     )
     assert plan.startswith("SEARCH"), plan
+
+
+async def test_view_invalid_next_returns_bad_request(pages_ds):
+    response = await pages_ds.client.get("/pages/items_view.json?_next=not-an-int")
+    assert response.status_code == 400
+    assert response.json()["error"] == "Invalid _next"

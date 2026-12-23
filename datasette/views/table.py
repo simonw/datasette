@@ -3058,7 +3058,10 @@ async def table_view_data(
     if _next:
         if is_view:
             # _next is an offset
-            offset = f" offset {int(_next)}"
+            try:
+                offset = f" offset {int(_next)}"
+            except ValueError as ex:
+                raise BadRequest("Invalid _next") from ex
         else:
             where_clauses.extend(
                 _next_where_clauses(

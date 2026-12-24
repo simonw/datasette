@@ -1009,6 +1009,31 @@ def _not_null_primary_keys(pk_names, integer_columns):
     return matches
 
 
+def _check_renamed_columns(columns, rename, drop):
+    """
+    Raise ValueError if renaming would give two columns the same name.
+
+    table.transform() copies both columns into the one that is left, so the
+    values of the other column would be lost. All renames happen at once, after
+    columns are dropped, so two columns can swap names and a column can take
+    the name of one that is dropped. Column names in SQLite ignore case.
+    """
+    rename = {name.lower(): to for name, to in rename.items()}
+    drop = {name.lower() for name in drop}
+    names = {}
+    for column in columns:
+        if column.lower() in drop:
+            continue
+        to = rename.get(column.lower(), column)
+        other = names.setdefault(to.lower(), column)
+        if other != column:
+            renamed = column if column.lower() in rename else other
+            raise ValueError(
+                f"Cannot rename column {renamed} to {to}: "
+                "another column would have the same name"
+            )
+
+
 class TableCreateView(BaseView):
     name = "table-create"
 
@@ -1672,6 +1697,7 @@ class TableAlterView(BaseView):
                         )
                     )
                     if should_transform:
+                        _check_renamed_columns(table.columns_dict, rename, drop)
                         table.transform(
                             types=types or None,
                             rename=rename or None,

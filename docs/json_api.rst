@@ -3792,7 +3792,7 @@ The request body should include an ``operations`` array. Each operation has the 
 Supported operations:
 
 * ``add_column`` adds a new column. ``args`` accepts ``name``, optional ``type`` of ``text``, ``integer``, ``float`` or ``blob``, optional ``not_null``, optional literal ``default`` and optional ``default_expr``. If ``not_null`` is ``true`` either a non-null ``default`` or ``default_expr`` is required.
-* ``rename_column`` renames a column. ``args`` accepts ``name`` and ``to``.
+* ``rename_column`` renames a column. ``args`` accepts ``name`` and ``to``. Columns are dropped first and then all renames happen at once, so a request can swap the names of two columns or reuse the name of a column it drops. It is an error if two columns would end up with the same name.
 * ``rename_table`` renames the table. ``args`` accepts ``to``, the new table name. If combined with other operations, Datasette applies the column, primary key, foreign key and column order changes before renaming the table.
 * ``alter_column`` changes column properties. ``args`` accepts ``name`` and at least one of ``type``, ``not_null``, literal ``default`` or ``default_expr``. Passing ``"default": null`` removes an existing default.
 * ``drop_column`` drops a column. ``args`` accepts ``name``.

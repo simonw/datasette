@@ -90,8 +90,13 @@ def stored_query_page_to_dict(page: StoredQueryPage) -> dict[str, Any]:
 
 async def save_queries_from_config(datasette: Any) -> None:
     # Apply configured query entries from datasette.yaml to the internal table.
+    # Leave those for other databases alone, as a different process sharing this
+    # internal database may be serving them with its own configuration.
+    configured = (datasette.config or {}).get("databases") or {}
     await datasette.get_internal_database().execute_write(
-        "DELETE FROM queries WHERE source = 'config'"
+        "DELETE FROM queries WHERE source = 'config' "
+        "AND database_name IN (SELECT value FROM json_each(?))",
+        [json.dumps(sorted({*datasette.databases, *configured}))],
     )
     for dbname, db_config in ((datasette.config or {}).get("databases") or {}).items():
         for query_name, query_config in (db_config.get("queries") or {}).items():

@@ -3,6 +3,7 @@ import functools
 import json
 import os
 import pathlib
+import shlex
 import shutil
 import sys
 import textwrap
@@ -24,6 +25,7 @@ from .app import (
     Datasette,
     pm,
 )
+from .database_names import DatabaseNames
 from .inspect import inspect_tables
 from .utils import (
     ConnectionProblem,
@@ -351,6 +353,65 @@ def uninstall(packages, yes):
     """Uninstall plugins and Python packages from the Datasette environment"""
     sys.argv = ["pip", "uninstall"] + list(packages) + (["-y"] if yes else [])
     run_module("pip", run_name="__main__")
+
+
+def _show_database_name_notices(ds, internal):
+    # This could be a different command that is built on this one
+    program = click.get_current_context().find_root().info_name
+    for notice in ds.database_name_notices:
+        message = f"{notice.path} is available as {notice.name}."
+        if notice.reason is None:
+            message += (
+                f" The name {notice.previous_name} belongs to {notice.previous_path}"
+            )
+        else:
+            command = [
+                "database-names",
+                str(internal),
+                "--assign",
+                notice.previous_name,
+                notice.path,
+            ]
+            looks_like = (
+                "It is the same file as"
+                if notice.reason == "file"
+                else "It has the same tables and similar row counts to"
+            )
+            message += (
+                f" {looks_like} {notice.previous_path}, which no longer exists. "
+                f"If you moved it, stop Datasette and run this to use the data saved "
+                f"for {notice.previous_name}:\n  {program} {shlex.join(command)}"
+            )
+        click.echo(message, err=True)
+
+
+@cli.command(name="database-names")
+@click.argument("internal", type=click.Path(exists=True, dir_okay=False))
+@click.option(
+    "--assign",
+    nargs=2,
+    metavar="NAME PATH",
+    help="Give the file at PATH a name that belonged to a missing file",
+)
+def database_names(internal, assign):
+    """
+    List the files that own each database name in an internal database
+
+    Use --assign after moving a file, to keep its name and everything saved
+    against that name:
+
+    \b
+        datasette database-names internal.db --assign blog /new/path/blog.db
+    """
+    try:
+        names = DatabaseNames(internal)
+        if assign:
+            names.assign(*assign)
+        for name, path in sorted(names.owners().items()):
+            missing = "" if os.path.exists(path) else " (missing)"
+            click.echo(f"{name}: {path}{missing}")
+    except (ValueError, sqlite3.Error) as ex:
+        raise click.ClickException(str(ex)) from ex
 
 
 @cli.command()
@@ -738,6 +799,7 @@ def serve(
             await ds._startup_sequence()
         except StartupError as e:
             raise click.ClickException(e.args[0])
+        _show_database_name_notices(ds, internal)
 
         # Start the server
         url = None

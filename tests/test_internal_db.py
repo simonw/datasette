@@ -30,6 +30,7 @@ async def test_internal_migrations_recorded(ds_client):
         ("datasette_internal", "0001_initial"),
         ("datasette_internal", "0002_catalog_tables_hidden"),
         ("datasette_internal", "0003_label_columns"),
+        ("datasette_internal", "0004_database_names"),
     ]
 
 
@@ -63,6 +64,7 @@ async def test_internal_migrations_adopt_existing_internal_db(tmp_path):
         ("datasette_internal", "0001_initial"),
         ("datasette_internal", "0002_catalog_tables_hidden"),
         ("datasette_internal", "0003_label_columns"),
+        ("datasette_internal", "0004_database_names"),
     ]
 
     ds.close()

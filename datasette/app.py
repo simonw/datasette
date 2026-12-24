@@ -48,6 +48,14 @@ from .context_debug import build_context_debug, context_as_json
 from .cors import parse_cors_config
 from .csrf import CrossOriginProtectionMiddleware
 from .database import Database, QueryInterrupted, _schema_checks
+from .database_names import (
+    BUSY_TIMEOUT,
+    DatabaseNames,
+    absolute_path,
+    count_rows,
+    find_moved_database,
+    save_row_counts,
+)
 from .events import Event
 from .labels import LabelTemplateError, resolve_label
 from .permissions import (
@@ -551,22 +559,6 @@ class Datasette:
         self._background_tasks = BackgroundTaskSupervisor(self)
         self.crossdb = crossdb
         self.nolock = nolock
-        if memory or crossdb or not self.files:
-            self.add_database(
-                Database(self, is_mutable=False, is_memory=True), name="_memory"
-            )
-        for file in self.files:
-            self.add_database(
-                Database(self, file, is_mutable=file not in self.immutables)
-            )
-
-        self.internal_db_created = False
-        if internal is None:
-            self._internal_database = Database(self, is_temp_disk=True)
-        else:
-            self._internal_database = Database(self, path=internal, mode="rwc")
-        self._internal_database.name = INTERNAL_DB_NAME
-
         self.cache_headers = cache_headers
         self.cors = cors
         config_files = []
@@ -656,6 +648,36 @@ class Datasette:
                         )
 
         self.config = config
+        self.internal_db_created = False
+        # Notices about files that may have been moved, see database_names.py
+        self.database_name_notices = []
+        self._database_names = None
+        if internal is None:
+            self._internal_database = Database(self, is_temp_disk=True)
+        else:
+            try:
+                self._database_names = DatabaseNames(internal)
+            except sqlite3.Error as ex:
+                raise StartupError(
+                    f"Could not open internal database {internal}: {ex}"
+                ) from ex
+            self._internal_database = Database(self, path=internal, mode="rwc")
+            self._internal_database._busy_timeout = BUSY_TIMEOUT
+        self._internal_database.name = INTERNAL_DB_NAME
+        # Names in configuration, which files with those names always use
+        self._configured_database_names = {
+            *(self.config.get("databases") or {}),
+            *(self._metadata_local.get("databases") or {}),
+            *(self.inspect_data or {}),
+        }
+        if memory or crossdb or not self.files:
+            self.add_database(
+                Database(self, is_mutable=False, is_memory=True), name="_memory"
+            )
+        for file in self.files:
+            self.add_database(
+                Database(self, file, is_mutable=file not in self.immutables)
+            )
         # A list of origins in the config file takes precedence over cors=True,
         # so that a deployment that always passes --cors cannot widen it
         self._cors_config = parse_cors_config(config.get("cors"))
@@ -821,16 +843,65 @@ class Datasette:
     async def _refresh_schemas(self):
         internal_db = self.get_internal_database()
         first_refresh = not self.internal_db_created
+        shared = self._database_names is not None
         if first_refresh:
-            await init_internal_db(internal_db)
+            if not shared:
+                # DatabaseNames has already created them for a shared database
+                await init_internal_db(internal_db)
             await self.apply_metadata_json()
             self.internal_db_created = True
+        if shared:
+            # Another process may have changed these
+            self._saved_label_columns = None
         current_schema_versions = {
             row["database_name"]: row["schema_version"]
             for row in await internal_db.execute(
                 "select database_name, schema_version from catalog_databases"
             )
         }
+        if not shared:
+            await self._delete_stale_catalog(set(current_schema_versions))
+        for db in self.databases.values():
+            schema_version = (await db.execute("PRAGMA schema_version")).first()[0]
+            # Compare schema versions to see if we should skip it. Always
+            # repopulate on the first refresh, since a persistent internal
+            # database may hold catalog rows calculated using older config.
+            if first_refresh or schema_version != current_schema_versions.get(db.name):
+                await populate_schema_tables(
+                    internal_db,
+                    db,
+                    schema_version,
+                    schema=(
+                        self._database_names.catalog_schema(db) if shared else "main"
+                    ),
+                )
+            if db._check_if_moved:
+                db._check_if_moved = False
+                await self._save_row_counts(db)
+                await self._find_moved_database(db)
+
+    async def _save_row_counts(self, db):
+        # Used to recognize this file if it is moved
+        counts = await db.execute_fn(count_rows)
+        await self.get_internal_database().execute_write_fn(
+            lambda conn: save_row_counts(conn, db.name, counts)
+        )
+
+    async def _find_moved_database(self, db):
+        path = absolute_path(db.path)
+        existing = [n for n in self.database_name_notices if n.name == db.name]
+        notice = await self.get_internal_database().execute_fn(
+            lambda conn: find_moved_database(conn, db.name, path)
+        )
+        if notice is not None:
+            for replaced in existing:
+                self.database_name_notices.remove(replaced)
+            self.database_name_notices.append(notice)
+
+    async def _delete_stale_catalog(self, catalog_database_names):
+        # Delete entries for databases that are no longer attached. A shared
+        # internal database keeps them: another process may be using them.
+        internal_db = self.get_internal_database()
         catalog_table_names = (
             "catalog_columns",
             "catalog_foreign_keys",
@@ -839,8 +910,6 @@ class Datasette:
             "catalog_tables",
             "catalog_databases",
         )
-        # Delete stale entries for databases that are no longer attached
-        catalog_database_names = set(current_schema_versions.keys())
         for table in catalog_table_names[:-1]:
             catalog_database_names.update(
                 row["database_name"]
@@ -861,16 +930,6 @@ class Datasette:
                         )
 
             await internal_db.execute_write_fn(delete_stale_database_catalog)
-        for database_name, db in self.databases.items():
-            schema_version = (await db.execute("PRAGMA schema_version")).first()[0]
-            # Compare schema versions to see if we should skip it. Always
-            # repopulate on the first refresh, since a persistent internal
-            # database may hold catalog rows calculated using older config.
-            if not first_refresh and schema_version == current_schema_versions.get(
-                database_name
-            ):
-                continue
-            await populate_schema_tables(internal_db, db, schema_version)
 
     @property
     def urls(self):
@@ -1038,18 +1097,47 @@ class Datasette:
             name = next(iter(self.databases.keys()))
         return self.databases[name]
 
-    def add_database(self, db, name=None, *, route=None):
-        new_databases = self.databases.copy()
-        if name is None:
-            # Pick a unique name for this database
-            suggestion = db.suggest_name()
-            name = suggestion
-        else:
-            suggestion = name
+    def _name_database(self, db, name):
+        """Choose the name for a database that is being attached"""
+        suggestion = name or db.suggest_name()
+        names = self._database_names
+        if (
+            names is not None
+            and db.path
+            and not db.is_memory
+            and not db.is_temp_disk
+            and not names.is_internal(db.path)
+        ):
+            if name is None and self._uses_configured_name(suggestion):
+                name = suggestion
+            if name not in self.databases:
+                name, status, notice = names.claim(
+                    db.path, suggestion, self.databases, name
+                )
+                if notice is not None:
+                    self.database_name_notices.append(notice)
+                db._owns_name = status != "borrowed"
+                db._check_if_moved = status == "new"
+                return name
+        name = suggestion
         i = 2
         while name in self.databases:
             name = f"{suggestion}_{i}"
             i += 1
+        return name
+
+    def _uses_configured_name(self, name):
+        # Configuration can restrict access to a database, so it has to apply
+        # to a file with that name even if another file owns the name. Files
+        # being served together keep the names that they own.
+        if name not in self._configured_database_names or name in self.databases:
+            return False
+        owner = self._database_names.owners().get(name)
+        return owner not in {absolute_path(file) for file in self.files}
+
+    def add_database(self, db, name=None, *, route=None):
+        new_databases = self.databases.copy()
+        name = self._name_database(db, name)
         db.name = name
         db.route = route or name
         new_databases[name] = db
@@ -1095,6 +1183,8 @@ class Datasette:
             except Exception as e:  # noqa: BLE001
                 if first_exception is None:
                     first_exception = e
+        if self._database_names is not None:
+            self._database_names.close()
         if first_exception is not None:
             raise first_exception
 
@@ -1799,7 +1889,10 @@ class Datasette:
         if self.setting("cache_size_kb"):
             conn.execute(f"PRAGMA cache_size=-{self.setting('cache_size_kb')}")
         # pylint: disable=no-member
-        if database != INTERNAL_DB_NAME:
+        if database == INTERNAL_DB_NAME:
+            if self._database_names is not None:
+                self._database_names.prepare_connection(conn, self)
+        else:
             pm.hook.prepare_connection(conn=conn, database=database, datasette=self)
         # If self.crossdb and this is _memory, connect the first SQLITE_LIMIT_ATTACHED databases
         if self.crossdb and database == "_memory":
@@ -3614,6 +3707,16 @@ ORDER BY allowed.parent, allowed.child
             except Exception:
                 logging.getLogger("datasette").exception("shutdown hook failed")
         await self._background_tasks.cancel_all(grace=5.0)
+        if self._startup_invoked and not self._closed:
+            for db in self.databases.values():
+                if db._owns_name:
+                    try:
+                        await self._save_row_counts(db)
+                    except sqlite3.Error:
+                        # The file may have been moved already
+                        logging.getLogger("datasette").debug(
+                            "Could not save row counts for %s", db.name, exc_info=True
+                        )
         self.close()
 
     def app(self):

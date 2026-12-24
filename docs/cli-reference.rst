@@ -47,14 +47,15 @@ Running ``datasette --help`` shows a list of all of the available commands.
       --help     Show this message and exit.
 
     Commands:
-      serve*        Serve up specified SQLite database files with a web UI
-      create-token  Create a signed API token for the specified actor ID
-      inspect       Generate JSON summary of provided database files
-      install       Install plugins and packages from PyPI into the same...
-      package       Package SQLite files into a Datasette Docker container
-      plugins       List currently installed plugins
-      publish       Publish specified SQLite database files to the internet...
-      uninstall     Uninstall plugins and Python packages from the Datasette...
+      serve*          Serve up specified SQLite database files with a web UI
+      create-token    Create a signed API token for the specified actor ID
+      database-names  List the files that own each database name in an internal...
+      inspect         Generate JSON summary of provided database files
+      install         Install plugins and packages from PyPI into the same...
+      package         Package SQLite files into a Datasette Docker container
+      plugins         List currently installed plugins
+      publish         Publish specified SQLite database files to the internet...
+      uninstall       Uninstall plugins and Python packages from the Datasette...
 
 
 .. [[[end]]]
@@ -606,6 +607,37 @@ Package SQLite files into a Datasette Docker container, see :ref:`cli_package`.
       --about TEXT              About label for metadata
       --about_url TEXT          About URL for metadata
       --help                    Show this message and exit.
+
+
+.. [[[end]]]
+
+
+.. _cli_help_database_names___help:
+
+datasette database-names
+========================
+
+List the files that own each name in a persistent :ref:`internal database <internals_internal_database_names>`, or give a name to a file that has been moved.
+
+.. [[[cog
+    help(["database-names", "--help"])
+.. ]]]
+
+::
+
+    Usage: datasette database-names [OPTIONS] INTERNAL
+
+      List the files that own each database name in an internal database
+
+      Use --assign after moving a file, to keep its name and everything saved
+      against that name:
+
+          datasette database-names internal.db --assign blog /new/path/blog.db
+
+    Options:
+      --assign NAME PATH  Give the file at PATH a name that belonged to a missing
+                          file
+      --help              Show this message and exit.
 
 
 .. [[[end]]]

@@ -3183,6 +3183,21 @@ You can also set the ``DATASETTE_INTERNAL`` environment variable to specify this
 
 Datasette maintains tables called ``catalog_databases``, ``catalog_tables``, ``catalog_views``, ``catalog_columns``, ``catalog_indexes``, ``catalog_foreign_keys`` with details of the attached databases and their schemas. The ``hidden`` column on ``catalog_tables`` is ``1`` for :ref:`hidden tables <DatabaseView_hidden>`. These tables should not be considered a stable API - they may change between Datasette releases.
 
+.. _internals_internal_database_names:
+
+Database names and moved files
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Stored queries, metadata and data saved by plugins refer to databases by name. An internal database that uses ``--internal`` records which file each name belongs to, in the ``database_names`` table. If ``a/blog.db`` was opened first it will always be called ``blog``, and ``b/blog.db`` will be ``blog_2`` even when it is opened by itself.
+
+Names belong to paths, so replacing a file with a new version keeps everything saved for it. A name used in :ref:`configuration <configuration>` or passed to :ref:`datasette_add_database` is always used for that database, even if it belongs to another file.
+
+A file that has been moved gets a new name. If its schema and row counts are similar to those of a file that no longer exists, Datasette will suggest a :ref:`datasette database-names <cli_help_database_names___help>` command that gives it the old name.
+
+Several Datasette processes can use the same internal database at once. It keeps catalog details for every file that has been opened, but queries against ``catalog_*`` tables only return databases attached to the current process. Use ``main.catalog_tables`` to query every file that owns a name. Databases that do not own their name, such as those in memory, are only visible to their own process. Plugins should not assume that they are running in the only process, for example by treating every unfinished task as interrupted when they start.
+
+The internal database uses SQLite's WAL mode, so it should not be stored on a network drive.
+
 Metadata is stored in tables ``metadata_instance``, ``metadata_databases``, ``metadata_resources`` and ``metadata_columns``. Plugins can interact with these tables via the :ref:`get_*_metadata(), set_*_metadata() and delete_*_metadata() methods <datasette_get_set_metadata>`.
 
 The internal database is not exposed in the Datasette application by default, which means private data can safely be stored without worry of accidentally leaking information through the default Datasette interface and API. However, other plugins do have full read and write access to the internal database.
@@ -3341,6 +3356,20 @@ The internal database schema is as follows:
         resource_name TEXT NOT NULL,
         label_column TEXT NOT NULL,
         PRIMARY KEY (database_name, resource_name)
+    );
+    CREATE TABLE database_names (
+        name TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
+        file_key TEXT,
+        preferred INTEGER NOT NULL DEFAULT 1,
+        last_opened TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE INDEX database_names_path_idx ON database_names(path);
+    CREATE TABLE database_row_counts (
+        database_name TEXT NOT NULL,
+        table_name TEXT NOT NULL,
+        row_count INTEGER NOT NULL,
+        PRIMARY KEY (database_name, table_name)
     );
 
 .. [[[end]]]

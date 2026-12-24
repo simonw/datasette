@@ -1542,6 +1542,7 @@ def test_hook_register_commands():
         "publish",
         "uninstall",
         "create-token",
+        "database-names",
     }
 
     # Now install a plugin
@@ -1573,6 +1574,7 @@ def test_hook_register_commands():
         "verify",
         "unverify",
         "create-token",
+        "database-names",
     }
     pm.unregister(name="verify")
     importlib.reload(cli)

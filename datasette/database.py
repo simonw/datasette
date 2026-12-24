@@ -124,6 +124,11 @@ class Database:
         is_temp_disk=False,
     ):
         self.name = None
+        # Does this file own its name? See database_names.py
+        self._owns_name = False
+        self._check_if_moved = False
+        # Seconds to wait for a lock held by another connection
+        self._busy_timeout = 5.0
         self._thread_local_id = f"x{self._thread_local_id_counter}"
         Database._thread_local_id_counter += 1
         self.route = None
@@ -244,7 +249,11 @@ class Database:
         if self.mode is not None:
             qs = f"?mode={self.mode}"
         conn = sqlite3.connect(
-            f"file:{self.path}{qs}", uri=True, check_same_thread=False, **extra_kwargs
+            f"file:{self.path}{qs}",
+            uri=True,
+            check_same_thread=False,
+            timeout=self._busy_timeout,
+            **extra_kwargs,
         )
         self._all_connections.append(conn)
         if self.is_temp_disk and not self._wal_enabled:

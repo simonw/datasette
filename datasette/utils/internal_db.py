@@ -1,3 +1,4 @@
+import os
 import textwrap
 
 from sqlite_utils import Database as SQLiteUtilsDatabase
@@ -195,14 +196,48 @@ def label_columns(db):
     """))
 
 
+@internal_migrations(name="0004_database_names")
+def database_names(db):
+    # Which file owns each database name, see datasette/database_names.py
+    db.executescript(textwrap.dedent("""
+        CREATE TABLE IF NOT EXISTS database_names (
+            name TEXT PRIMARY KEY,
+            path TEXT NOT NULL,
+            file_key TEXT,
+            preferred INTEGER NOT NULL DEFAULT 1,
+            last_opened TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS database_names_path_idx ON database_names(path);
+        CREATE TABLE IF NOT EXISTS database_row_counts (
+            database_name TEXT NOT NULL,
+            table_name TEXT NOT NULL,
+            row_count INTEGER NOT NULL,
+            PRIMARY KEY (database_name, table_name)
+        );
+    """))
+    # Records saved by earlier versions belong to the files last opened with
+    # those names. A relative path could now mean a different file.
+    for name, path in db.execute(
+        "SELECT database_name, path FROM catalog_databases WHERE path IS NOT NULL"
+    ).fetchall():
+        if os.path.isabs(path):
+            db.execute(
+                "INSERT OR IGNORE INTO database_names (name, path) VALUES (?, ?)",
+                (name, os.path.abspath(path)),
+            )
+
+
+def apply_internal_migrations(conn):
+    internal_migrations.apply(SQLiteUtilsDatabase(conn, execute_plugins=False))
+
+
 async def init_internal_db(db):
-    def apply_migrations(conn):
-        internal_migrations.apply(SQLiteUtilsDatabase(conn, execute_plugins=False))
-
-    await db.execute_write_fn(apply_migrations, transaction=False)
+    await db.execute_write_fn(apply_internal_migrations, transaction=False)
 
 
-async def populate_schema_tables(internal_db, db, schema_version):
+async def populate_schema_tables(internal_db, db, schema_version, schema="main"):
+    # The schema has to be specified because DatabaseNames.prepare_connection()
+    # can create temporary views with the same names as these tables
     database_name = db.name
 
     tables = (await db.execute("select * from sqlite_master WHERE type = 'table'")).rows
@@ -297,12 +332,12 @@ async def populate_schema_tables(internal_db, db, schema_version):
             "catalog_tables",
         ):
             conn.execute(
-                f"DELETE FROM {table} WHERE database_name = ?",
+                f"DELETE FROM {schema}.{table} WHERE database_name = ?",
                 [database_name],
             )
         conn.execute(
-            """
-            INSERT OR REPLACE INTO catalog_databases (
+            f"""
+            INSERT OR REPLACE INTO {schema}.catalog_databases (
                 database_name, path, is_memory, schema_version
             ) VALUES (?, ?, ?, ?)
             """,
@@ -314,23 +349,23 @@ async def populate_schema_tables(internal_db, db, schema_version):
             ],
         )
         conn.executemany(
-            """
-            INSERT INTO catalog_tables (
+            f"""
+            INSERT INTO {schema}.catalog_tables (
                 database_name, table_name, rootpage, sql, hidden
             ) values (?, ?, ?, ?, ?)
             """,
             tables_to_insert,
         )
         conn.executemany(
-            """
-            INSERT INTO catalog_views (database_name, view_name, rootpage, sql)
+            f"""
+            INSERT INTO {schema}.catalog_views (database_name, view_name, rootpage, sql)
             values (?, ?, ?, ?)
             """,
             views_to_insert,
         )
         conn.executemany(
-            """
-            INSERT INTO catalog_columns (
+            f"""
+            INSERT INTO {schema}.catalog_columns (
                 database_name, table_name, cid, name, type, "notnull", default_value, is_pk, hidden
             ) VALUES (
                 :database_name, :table_name, :cid, :name, :type, :notnull, :default_value, :is_pk, :hidden
@@ -339,8 +374,8 @@ async def populate_schema_tables(internal_db, db, schema_version):
             columns_to_insert,
         )
         conn.executemany(
-            """
-            INSERT INTO catalog_foreign_keys (
+            f"""
+            INSERT INTO {schema}.catalog_foreign_keys (
                 database_name, table_name, "id", seq, "table", "from", "to", on_update, on_delete, match
             ) VALUES (
                 :database_name, :table_name, :id, :seq, :table, :from, :to, :on_update, :on_delete, :match
@@ -349,8 +384,8 @@ async def populate_schema_tables(internal_db, db, schema_version):
             foreign_keys_to_insert,
         )
         conn.executemany(
-            """
-            INSERT INTO catalog_indexes (
+            f"""
+            INSERT INTO {schema}.catalog_indexes (
                 database_name, table_name, seq, name, "unique", origin, partial
             ) VALUES (
                 :database_name, :table_name, :seq, :name, :unique, :origin, :partial

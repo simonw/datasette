@@ -89,8 +89,10 @@ def render_delimited(
                 yield cell
                 yield ""
 
-    # ?_trace=1 wraps the output in HTML so the trace can be shown below it
-    trace = request.args.get("_trace")
+    # ?_trace=1 wraps the output in HTML so the trace can be shown below it.
+    # Match the tracer middleware, which only runs with the trace_debug setting
+    # and an exact _trace=1, so the CSV is never wrapped with no trace to show.
+    trace = datasette.setting("trace_debug") and "1" in request.args.getlist("_trace")
 
     async def body():
         buffer = io.StringIO()

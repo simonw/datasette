@@ -854,6 +854,13 @@ async def test_initial_path_for_datasette(tmp_path_factory, dbs, expected_path):
         ("title: Hello", {"title": "Hello"}),
         ('{"title": "Hello"}', {"title": "Hello"}),
         ("{{ this }} is {{ bad }}", None),
+        # Valid JSON/YAML that is not an object is still bad metadata
+        ("[]", None),
+        ("- a\n- b", None),
+        ('"hello"', None),
+        ("123", None),
+        # An empty file is treated as empty metadata
+        ("", {}),
     ),
 )
 def test_parse_metadata(content, expected):

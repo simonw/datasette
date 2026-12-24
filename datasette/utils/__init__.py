@@ -1502,12 +1502,18 @@ def parse_metadata(content: str) -> dict:
     "Detects if content is JSON or YAML and parses it appropriately."
     # content can be JSON or YAML
     try:
-        return json.loads(content)
+        parsed = json.loads(content)
     except json.JSONDecodeError:
         try:
-            return yaml.safe_load(content)
+            parsed = yaml.safe_load(content)
         except yaml.YAMLError:
             raise BadMetadataError("Metadata is not valid JSON or YAML")
+    if parsed is None:
+        # An empty file, or one containing only comments
+        return {}
+    if not isinstance(parsed, dict):
+        raise BadMetadataError("Metadata must be a JSON or YAML object")
+    return parsed
 
 
 def _gather_arguments(fn, kwargs):

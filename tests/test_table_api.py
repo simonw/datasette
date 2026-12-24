@@ -1974,3 +1974,24 @@ async def test_row_paths_extra_null_primary_key(tmp_path):
         assert data["row_paths"] == ["a", None]
     finally:
         ds.close()
+
+
+@pytest.mark.parametrize(
+    "where,message",
+    [
+        ("_city_id > :n", "You did not supply a value for binding parameter :n."),
+        ("_city_id > ?", "Binding 1 has no name"),
+        ("_city_id = 1; select 1", "You can only execute one statement at a time."),
+    ],
+)
+async def test_table_json_where_with_parameter_placeholders_returns_400(
+    ds_client, where, message
+):
+    # A _where fragment with a parameter placeholder is invalid SQL from the
+    # client, so it should be a 400 like any other invalid _where fragment,
+    # not a 500.
+    response = await ds_client.get(
+        "/fixtures/facetable.json", params={"_where": where}
+    )
+    assert response.status_code == 400
+    assert message in response.json()["error"]

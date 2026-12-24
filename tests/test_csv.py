@@ -6,6 +6,8 @@ from bs4 import BeautifulSoup as Soup
 from datasette.app import Datasette
 from datasette.utils.asgi import Response
 
+from .fixtures import make_ds
+
 EXPECTED_TABLE_CSV = """id,content
 1,hello
 2,world
@@ -404,6 +406,25 @@ async def test_csv_trace(ds_client_with_trace):
         == "id,content\r\n1,hello\r\n2,world\r\n3,\r\n4,RENDER_CELL_DEMO\r\n5,RENDER_CELL_ASYNC\r\n"
     )
     assert "select id, content from simple_primary_key" in soup.find("pre").text
+
+
+@pytest.mark.parametrize(
+    "trace_debug,query_string",
+    (
+        (False, "?_trace=1"),
+        (False, "?_trace=0"),
+        (True, "?_trace=0"),
+        (True, "?_trace=off"),
+    ),
+)
+async def test_csv_not_wrapped_without_trace(trace_debug, query_string):
+    # The HTML wrapper is only useful when the tracer middleware will append a
+    # trace, which needs the trace_debug setting and exactly ?_trace=1
+    ds = await make_ds(settings={"trace_debug": trace_debug})
+    response = await ds.client.get("/fixtures/simple_primary_key.csv" + query_string)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "text/plain; charset=utf-8"
+    assert response.text.startswith("id,content\r\n1,hello\r\n")
 
 
 async def test_table_csv_stream_does_not_calculate_facets(ds_client_with_trace):

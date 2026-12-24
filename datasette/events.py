@@ -1,3 +1,4 @@
+import re
 from abc import ABC, abstractproperty
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -239,30 +240,72 @@ class DeleteRowEvent(Event):
     pks: list
 
 
+def _table_definition(sql, names):
+    """
+    The part of a ``CREATE TABLE`` statement that an ``ALTER TABLE ... RENAME
+    TO`` leaves alone: everything from the first bracket, with the table's
+    old and new names taken out, since SQLite rewrites a table's references
+    to itself when it is renamed.
+    """
+    if not sql or "(" not in sql:
+        return None
+    body = sql[sql.index("(") :]
+    for name in names:
+        body = re.sub(
+            rf"""(?<![\w"'`\[])["'`\[]?{re.escape(name)}["'`\]]?(?![\w"'`\]])""",
+            "\0",
+            body,
+            flags=re.IGNORECASE,
+        )
+    return body
+
+
+def _is_rename(old_name, old_sql, new_name, new_sql):
+    """
+    True if the table that had ``old_sql`` could have been renamed to the one
+    that has ``new_sql``: the two have the same definition. A table that was
+    dropped and a different one created on its page do not.
+    """
+    names = (old_name, new_name)
+    old_definition = _table_definition(old_sql, names)
+    new_definition = _table_definition(new_sql, names)
+    if old_definition is None or new_definition is None:
+        # Nothing to compare, such as a table with no SQL of its own
+        return True
+    return old_definition == new_definition
+
+
 @hookimpl
 def write_wrapper(datasette, database, request, transaction):
+    def snapshot(conn):
+        "{rootpage: (name, sql)} for every table"
+        return {
+            row[1]: (row[0], row[2])
+            for row in conn.execute(
+                "select name, rootpage, sql from sqlite_master"
+                " where type='table' and rootpage != 0"
+            ).fetchall()
+        }
+
     def wrapper(conn, track_event):
-        # Snapshot rootpage -> name before the write
-        before = {
-            row[1]: row[0]
-            for row in conn.execute(
-                "select name, rootpage from sqlite_master"
-                " where type='table' and rootpage != 0"
-            ).fetchall()
-        }
+        before = snapshot(conn)
         yield
-        # Snapshot rootpage -> name after the write
-        after = {
-            row[1]: row[0]
-            for row in conn.execute(
-                "select name, rootpage from sqlite_master"
-                " where type='table' and rootpage != 0"
-            ).fetchall()
-        }
-        # Detect renames: same rootpage, different name
-        for rootpage, old_name in before.items():
-            new_name = after.get(rootpage)
-            if new_name and new_name != old_name:
+        after = snapshot(conn)
+        # Detect renames: the same rootpage has a different name. A table
+        # dropped in the same write frees a page that another table can then
+        # use, so the old name must be gone, the new name must be new, and
+        # the table must have the same definition as before
+        before_names = {name for name, _ in before.values()}
+        after_names = {name for name, _ in after.values()}
+        for rootpage, (old_name, old_sql) in before.items():
+            new_name, new_sql = after.get(rootpage, (None, None))
+            if (
+                new_name
+                and new_name != old_name
+                and old_name not in after_names
+                and new_name not in before_names
+                and _is_rename(old_name, old_sql, new_name, new_sql)
+            ):
                 track_event(
                     RenameTableEvent(
                         actor=request.actor if request else None,

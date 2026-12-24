@@ -17,7 +17,6 @@ permissions:
 jobs:
   test:
     runs-on: ${{ matrix.platform }}
-    continue-on-error: true
     strategy:
       matrix:
         platform: [ubuntu-latest]

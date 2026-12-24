@@ -403,6 +403,21 @@ async def test_validate_page_size(ds_client, path, expected_error):
     assert response.status_code == 400
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/fixtures/no_primary_key.json?_timelimit=dog",
+        "/fixtures/no_primary_key.json?_timelimit=-5",
+        "/fixtures/-/query.json?sql=select+1&_timelimit=dog",
+        "/fixtures/-/query.json?sql=select+1&_timelimit=-5",
+    ],
+)
+async def test_validate_timelimit(ds_client, path):
+    response = await ds_client.get(path)
+    assert response.status_code == 400
+    assert response.json()["error"] == "_timelimit must be a positive integer"
+
+
 async def test_page_size_zero(ds_client):
     """For _size=0 we return the counts, empty rows and no continuation token"""
     response = await ds_client.get("/fixtures/no_primary_key.json?_size=0&_extra=count")

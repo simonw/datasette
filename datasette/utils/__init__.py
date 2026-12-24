@@ -1399,6 +1399,8 @@ def escape_fts(query: str) -> str:
     This prevents FTS operators such as ``AND``, ``NOT``, ``*`` and ``:`` in
     user input from being interpreted as query syntax or causing errors.
     """
+    # Treat curly double quotes from keyboards as phrase delimiters too.
+    query = query.replace("“", '"').replace("”", '"')
     # If query has unbalanced ", add one at end
     if query.count('"') % 2:
         query += '"'

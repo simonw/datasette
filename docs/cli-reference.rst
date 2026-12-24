@@ -555,6 +555,9 @@ See :ref:`publish_heroku`.
       --about TEXT                    About label for metadata
       --about_url TEXT                About URL for metadata
       -n, --name TEXT                 Application name to use when deploying
+      --region TEXT                   Region for a new Heroku app, e.g. eu
+      -t, --team TEXT                 Team to own a new Heroku app
+      --space TEXT                    Private Space for a new Heroku app
       --tar TEXT                      --tar option to pass to Heroku, e.g.
                                       --tar=/usr/local/bin/gtar
       --generate-dir DIRECTORY        Output generated application files and stop

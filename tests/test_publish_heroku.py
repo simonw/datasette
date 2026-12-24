@@ -184,3 +184,64 @@ def test_publish_heroku_generate_dir(
     ):
         with open(path / name) as fp:
             assert fp.read().strip() == expected
+
+
+@pytest.mark.parametrize(
+    "options",
+    (
+        ["--region", "eu"],
+        ["--team", "analytics"],
+        ["--space", "private-reporting"],
+        ["--team", "analytics", "--space", "private-reporting"],
+    ),
+)
+def test_heroku_creation_options(options, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "report.db").touch()
+    with (
+        mock.patch("shutil.which", return_value="heroku"),
+        mock.patch(
+            "datasette.publish.heroku.check_output",
+            side_effect=[b"heroku-builds", b"[]", b'{"name":"report-app"}'],
+        ) as output,
+        mock.patch("datasette.publish.heroku.call") as call,
+    ):
+        result = CliRunner().invoke(
+            cli.cli,
+            ["publish", "heroku", "report.db", "--name", "report-app", *options],
+        )
+    assert result.exit_code == 0, result.output
+    assert output.call_args_list[-1] == mock.call(
+        ["heroku", "apps:create", "report-app", "--json", *options]
+    )
+    call.assert_called_once_with(
+        ["heroku", "builds:create", "-a", "report-app", "--include-vcs-ignore"]
+    )
+
+
+def test_heroku_creation_options_do_not_redeploy_existing_app(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "report.db").touch()
+    with (
+        mock.patch("shutil.which", return_value="heroku"),
+        mock.patch(
+            "datasette.publish.heroku.check_output",
+            side_effect=[b"heroku-builds", b'[{"name":"report-app"}]'],
+        ),
+        mock.patch("datasette.publish.heroku.call") as call,
+    ):
+        result = CliRunner().invoke(
+            cli.cli,
+            [
+                "publish",
+                "heroku",
+                "report.db",
+                "--name",
+                "report-app",
+                "--team",
+                "analytics",
+            ],
+        )
+    assert result.exit_code == 1
+    assert "already exists" in result.output
+    call.assert_not_called()

@@ -96,6 +96,12 @@ This will output some details about the new deployment, including a URL like thi
 
 You can specify a custom app name by passing ``-n my-app-name`` to the publish command. This will also allow you to overwrite an existing app.
 
+When creating a new app, use ``--region``, ``--team`` or ``--space`` to specify its Heroku region, owning team or Private Space. For example::
+
+    datasette publish heroku mydatabase.db --name my-reporting-app --team my-team --region eu
+
+These options apply only when creating an app. To deploy to an existing app, omit them; they do not move it to a different team, region or space.
+
 Rather than deploying directly you can use the ``--generate-dir`` option to output the files that would be deployed to a directory::
 
     datasette publish heroku mydatabase.db --generate-dir=/tmp/deploy-this-to-heroku

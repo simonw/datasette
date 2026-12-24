@@ -33,6 +33,9 @@ def publish_subcommand(publish):
         default="datasette",
         help="Application name to use when deploying",
     )
+    @click.option("--region", help="Region for a new Heroku app, e.g. eu")
+    @click.option("-t", "--team", help="Team to own a new Heroku app")
+    @click.option("--space", help="Private Space for a new Heroku app")
     @click.option(
         "--tar",
         help="--tar option to pass to Heroku, e.g. --tar=/usr/local/bin/gtar",
@@ -62,6 +65,9 @@ def publish_subcommand(publish):
         about,
         about_url,
         name,
+        region,
+        team,
+        space,
         tar,
         generate_dir,
     ):
@@ -143,12 +149,26 @@ def publish_subcommand(publish):
                         app_name = name
                         break
 
+            creation_options = []
+            for option, value in (
+                ("--region", region),
+                ("--team", team),
+                ("--space", space),
+            ):
+                if value is not None:
+                    creation_options.extend([option, value])
+            if app_name and creation_options:
+                raise click.ClickException(
+                    f"Heroku app {app_name!r} already exists. To deploy to it, "
+                    "omit the app creation options (--region, --team and --space)."
+                )
             if not app_name:
                 # Create a new app
                 cmd = ["heroku", "apps:create"]
                 if name:
                     cmd.append(name)
                 cmd.append("--json")
+                cmd.extend(creation_options)
                 create_output = check_output(cmd).decode("utf8")
                 app_name = json.loads(create_output)["name"]
 

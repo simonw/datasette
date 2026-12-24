@@ -3144,7 +3144,10 @@ async def table_view_data(
     # Execute the main query!
     try:
         results = await db.execute(sql, params, truncate=True, **extra_args)
-    except (sqlite3.OperationalError, InvalidSql) as e:
+    except (sqlite3.OperationalError, sqlite3.ProgrammingError, InvalidSql) as e:
+        # ProgrammingError covers user-supplied _where fragments that contain
+        # parameter placeholders, such as "?_where=num > :n". These are client
+        # errors like any other invalid SQL, not server errors.
         raise DatasetteError(str(e), title="Invalid SQL", status=400)
 
     # Describe the columns of the results using the details of the table

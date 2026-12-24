@@ -408,6 +408,28 @@ async def test_chunked_body_parsing():
     assert form["username"] == "john_doe"
 
 
+def test_boundary_split_across_chunks_at_every_position():
+    """A boundary split across two chunks must parse like a single chunk,
+    including splits inside the "--" end marker and the CRLF after a
+    boundary."""
+    from datasette.utils.multipart import MultipartParser
+
+    body = (
+        b"--BOUNDARY\r\n"
+        b'Content-Disposition: form-data; name="a"\r\n\r\nhello'
+        b"\r\n--BOUNDARY\r\n"
+        b'Content-Disposition: form-data; name="b"\r\n\r\nworld'
+        b"\r\n--BOUNDARY--\r\n"
+    )
+    for split in range(len(body) + 1):
+        parser = MultipartParser(b"BOUNDARY")
+        parser.feed(body[:split])
+        parser.feed(body[split:])
+        form = parser.finalize()
+        assert form["a"] == "hello", f"split at {split}"
+        assert form["b"] == "world", f"split at {split}"
+
+
 # Test request.form(files=True) for file uploads
 
 

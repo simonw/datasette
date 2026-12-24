@@ -2019,6 +2019,91 @@ async def test_alter_table_integer_default_expr(
     assert row[1] == "integer"
 
 
+def _rename_operation(name, to):
+    return {"op": "rename_column", "args": {"name": name, "to": to}}
+
+
+@pytest.mark.parametrize(
+    "operations,expected_error",
+    (
+        (
+            [_rename_operation("title", "age")],
+            "Cannot rename column title to age: another column would have the same name",
+        ),
+        (
+            # Column names ignore case
+            [_rename_operation("score", "TITLE")],
+            "Cannot rename column score to TITLE: another column would have the same name",
+        ),
+        (
+            [_rename_operation("title", "x"), _rename_operation("age", "x")],
+            "Cannot rename column age to x: another column would have the same name",
+        ),
+        (
+            [
+                {"op": "add_column", "args": {"name": "x", "type": "text"}},
+                _rename_operation("title", "x"),
+            ],
+            "Cannot rename column title to x: another column would have the same name",
+        ),
+    ),
+)
+async def test_alter_table_rename_column_does_not_overwrite_column(
+    ds_write, operations, expected_error
+):
+    db = ds_write.get_database("data")
+    await db.execute_write(
+        "insert into docs (id, title, score, age) values (1, 'One', 1.5, 30)"
+    )
+    before_schema = await db.get_table_definition("docs")
+    response = await ds_write.client.post(
+        "/data/docs/-/alter",
+        json={"operations": operations},
+        headers=_headers(write_token(ds_write, permissions=["at"])),
+    )
+    assert response.status_code == 400
+    assert response.json()["errors"] == [expected_error]
+    assert await db.get_table_definition("docs") == before_schema
+    rows = (await db.execute("select * from docs")).dicts()
+    assert rows == [{"id": 1, "title": "One", "score": 1.5, "age": 30}]
+
+
+@pytest.mark.parametrize(
+    "operations,expected_row",
+    (
+        (
+            [_rename_operation("title", "age"), _rename_operation("age", "title")],
+            {"id": 1, "age": "One", "score": 1.5, "title": 30},
+        ),
+        (
+            [
+                _rename_operation("title", "age"),
+                {"op": "drop_column", "args": {"name": "age"}},
+            ],
+            {"id": 1, "age": "One", "score": 1.5},
+        ),
+        (
+            [_rename_operation("title", "Title")],
+            {"id": 1, "Title": "One", "score": 1.5, "age": 30},
+        ),
+    ),
+)
+async def test_alter_table_rename_column_reuses_name(
+    ds_write, operations, expected_row
+):
+    db = ds_write.get_database("data")
+    await db.execute_write(
+        "insert into docs (id, title, score, age) values (1, 'One', 1.5, 30)"
+    )
+    response = await ds_write.client.post(
+        "/data/docs/-/alter",
+        json={"operations": operations},
+        headers=_headers(write_token(ds_write, permissions=["at"])),
+    )
+    assert response.status_code == 200, response.text
+    assert (await db.execute("select * from docs")).dicts() == [expected_row]
+
+
 @pytest.mark.skipif(
     sqlite_version() < (3, 26, 0),
     reason="Before SQLite 3.26.0 a rename only updates foreign keys if PRAGMA foreign_keys is on",

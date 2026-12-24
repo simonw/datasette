@@ -200,7 +200,7 @@ class Facet:
         if custom_facet_size:
             if custom_facet_size == "max":
                 facet_size = max_returned_rows
-            elif custom_facet_size.isdigit():
+            elif custom_facet_size.isdecimal():
                 facet_size = int(custom_facet_size)
             else:
                 # Invalid value, ignore it

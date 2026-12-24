@@ -33,7 +33,7 @@ def now(key, request):
 
 
 def random(key, request):
-    if key.startswith("chars_") and key.split("chars_")[-1].isdigit():
+    if key.startswith("chars_") and key.split("chars_")[-1].isdecimal():
         num_chars = int(key.split("chars_")[-1])
         if num_chars % 2 == 1:
             urandom_len = (num_chars + 1) / 2

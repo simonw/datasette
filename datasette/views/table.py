@@ -2364,7 +2364,7 @@ async def table_view(datasette, request):
 
     # Cache TTL header
     ttl = request.args.get("_ttl", None)
-    if ttl is None or not ttl.isdigit():
+    if ttl is None or not ttl.isdecimal():
         ttl = datasette.setting("default_cache_ttl")
 
     private = getattr(request, "_datasette_private_response", False)

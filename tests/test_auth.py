@@ -152,6 +152,12 @@ async def test_no_logout_button_in_navigation_if_no_ds_actor_cookie(ds_client, p
             None,
         ),
         (
+            {"expire_type": "minutes", "expire_duration": "\u00b2"},
+            ["Invalid expire duration"],
+            None,
+            None,
+        ),
+        (
             {"expire_type": "minutes", "expire_duration": "0"},
             ["Invalid expire duration"],
             None,

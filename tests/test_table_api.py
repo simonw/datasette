@@ -1258,6 +1258,9 @@ async def test_expand_label(ds_client):
     [
         ("/fixtures/facetable.json", "max-age=5"),
         ("/fixtures/facetable.json?_ttl=invalid", "max-age=5"),
+        # Superscript two: str.isdigit() is True but int() rejects it
+        ("/fixtures/facetable.json?_ttl=%C2%B2", "max-age=5"),
+        ("/fixtures/facetable/1.json?_ttl=%C2%B2", "max-age=5"),
         ("/fixtures/facetable.json?_ttl=10", "max-age=10"),
         ("/fixtures/facetable.json?_ttl=0", "no-cache"),
     ],

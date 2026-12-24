@@ -86,7 +86,7 @@ class Setting(CompositeParamType):
                 except ValueAsBooleanError:
                     self.fail(f'"{name}" should be on/off/true/false/1/0', param, ctx)
             elif isinstance(default, int):
-                if not value.isdigit():
+                if not value.isdecimal():
                     self.fail(f'"{name}" should be an integer', param, ctx)
                 return name, value
             elif isinstance(default, str):

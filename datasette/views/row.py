@@ -289,7 +289,7 @@ class RowView(BaseView):
             raise NotFound(f"Invalid format: {format_}")
 
         ttl = request.args.get("_ttl", None)
-        if ttl is None or not ttl.isdigit():
+        if ttl is None or not ttl.isdecimal():
             ttl = self.ds.setting("default_cache_ttl")
 
         return self.set_response_headers(response, ttl, request)

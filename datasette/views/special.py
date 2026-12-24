@@ -1319,7 +1319,7 @@ class CreateTokenView(BaseView):
             duration_string = (form.get("expire_duration") or "").strip()
             if (
                 not duration_string
-                or not duration_string.isdigit()
+                or not duration_string.isdecimal()
                 or not int(duration_string) > 0
             ):
                 errors.append("Invalid expire duration")

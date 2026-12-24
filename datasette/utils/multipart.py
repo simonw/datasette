@@ -395,6 +395,11 @@ class MultipartParser:
         # Found boundary, skip to after it
         after_boundary = idx + len(self.boundary)
 
+        # If the buffer ends inside the "--" end marker or the CRLF
+        # after the boundary, wait for the rest of it to arrive
+        if bytes(self.buffer[after_boundary:]) in (b"", b"-", b"\r"):
+            return False
+
         # Check for end boundary
         if self.buffer[idx : idx + len(self.end_boundary)] == self.end_boundary:
             self.state = self.STATE_DONE
@@ -528,12 +533,18 @@ class MultipartParser:
                 self.buffer = self.buffer[safe_len:]
             return False
 
+        # Move past the boundary
+        after_boundary = idx + len(search_boundary)
+
+        # If the buffer ends inside the "--" end marker or the CRLF
+        # after the boundary, wait for the rest of it to arrive -
+        # before writing the body data, so it is not written twice
+        if bytes(self.buffer[after_boundary:]) in (b"", b"-", b"\r"):
+            return False
+
         # Found boundary - write remaining body data
         body_data = self.buffer[:idx]
         self._write_body_data(bytes(body_data))
-
-        # Move past the boundary
-        after_boundary = idx + len(search_boundary)
 
         # Check for end boundary
         remaining = self.buffer[after_boundary:]

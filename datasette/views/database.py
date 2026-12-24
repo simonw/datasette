@@ -21,6 +21,7 @@ from datasette.utils import (
     error_body,
     is_url,
     make_slot_function,
+    parse_timelimit,
     sqlite3,
     tilde_decode,
     to_css_class,
@@ -822,8 +823,12 @@ class QueryView(View):
         extra_args = {}
         if params.get("_timelimit"):
             # ?_timelimit= can shorten the time limit but not extend it
+            try:
+                timelimit = parse_timelimit(params["_timelimit"])
+            except ValueError as ex:
+                raise DatasetteError(str(ex), status=400)
             extra_args["custom_time_limit"] = datasette.capped_time_limit_ms(
-                int(params["_timelimit"])
+                timelimit
             )
 
         format_ = request.url_vars.get("format") or "html"

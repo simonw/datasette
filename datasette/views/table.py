@@ -47,6 +47,7 @@ from datasette.utils import (
     is_url,
     key_value_display,
     make_slot_function,
+    parse_timelimit,
     path_from_row_pks,
     request_route_path,
     request_wants_json,
@@ -3137,9 +3138,11 @@ async def table_view_data(
 
     if request.args.get("_timelimit"):
         # ?_timelimit= can shorten the time limit but not extend it
-        extra_args["custom_time_limit"] = datasette.capped_time_limit_ms(
-            int(request.args.get("_timelimit"))
-        )
+        try:
+            timelimit = parse_timelimit(request.args.get("_timelimit"))
+        except ValueError as ex:
+            raise BadRequest(str(ex))
+        extra_args["custom_time_limit"] = datasette.capped_time_limit_ms(timelimit)
 
     # Execute the main query!
     try:

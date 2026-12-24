@@ -1746,6 +1746,21 @@ def parse_size_limit(value, default, maximum, name="_size"):
     return size
 
 
+def parse_timelimit(value):
+    """
+    Parse a ?_timelimit= parameter: an integer number of milliseconds,
+    0 or greater. Raises ValueError with a message suitable for a 400
+    response.
+    """
+    try:
+        timelimit = int(value)
+        if timelimit < 0:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise ValueError("_timelimit must be a positive integer")
+    return timelimit
+
+
 UNSTABLE_API_MESSAGE = (
     "This API is not part of Datasette's stable interface and may change at any time"
 )

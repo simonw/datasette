@@ -381,6 +381,34 @@ Both shapes can include an optional ``description`` key. Custom
 ``_action_menu.html`` templates should preserve support for both link and button
 action items.
 
+.. _customization_json_template_functions:
+
+JSON template functions
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Templates have access to ``json_loads()`` and ``json_dumps()`` global functions,
+which are aliases for Python's ``json.loads()`` and ``json.dumps()``.
+
+Use ``json_loads()`` to parse JSON strings stored in database columns so you can
+iterate over lists or access dictionary keys in a template:
+
+.. code-block:: jinja
+
+    {% for tag in json_loads(row["tags"]) %}
+        <span class="tag">{{ tag }}</span>
+    {% endfor %}
+
+Use ``json_dumps()`` to serialize data structures to JSON strings, passing any
+standard ``json.dumps()`` keyword arguments such as ``indent`` or ``sort_keys``:
+
+.. code-block:: jinja
+
+    <pre>{{ json_dumps(data, indent=2, sort_keys=True) }}</pre>
+
+When embedding JSON inside a ``<script>`` tag, prefer Jinja2's built-in
+``|tojson`` filter, which escapes HTML-sensitive characters such as ``<`` and
+``>`` for safe inclusion in scripts.
+
 .. _custom_pages:
 
 Custom pages

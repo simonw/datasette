@@ -15,30 +15,60 @@
 {% endblock %}
 
 {% block content %}
-<div class="page-header">
-    <h1>{% if is_instance %}Schema for all databases{% elif table_name %}Schema for {{ table_name }}{% else %}Schema for {{ schemas[0].database }}{% endif %}</h1>
-</div>
-
-{% for item in schemas %}
-    {% if is_instance %}
-        <h2>{{ item.database }}</h2>
-    {% endif %}
-
-    {% if item.schema %}
-        <div class="copyable-sql">
-            <pre id="schema-sql-{{ loop.index }}" style="background-color: #f5f5f5; padding: 1em; overflow-x: auto; border: 1px solid #ddd; border-radius: 4px;"><code>{{ item.schema }}</code></pre>
-            <datasette-copy-button for="schema-sql-{{ loop.index }}" name="{% if table_name %}{{ table_name }}{% else %}{{ item.database }}{% endif %} schema"></datasette-copy-button>
+<div class="schema-page-container">
+    <div class="schema-page-header">
+        <div class="schema-page-heading">
+            <h1>{% if is_instance %}Schema for all databases{% elif table_name %}Schema for {{ table_name }}{% else %}Schema for {{ schemas[0].database }}{% endif %}</h1>
+            <span class="results-count-pill" data-schema-object-summary hidden></span>
         </div>
-    {% else %}
-        <p><em>No schema available for this database.</em></p>
+        <div class="schema-page-actions">
+            {% if not is_instance and schemas %}
+                <a class="query-back-link" href="{{ urls.database(schemas[0].database) }}">
+                    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+                    <span>Back to SQL Workbench</span>
+                </a>
+            {% endif %}
+            {% if schemas %}
+                <div class="schema-view-toggle" role="group" aria-label="Schema view mode">
+                    <button type="button" class="schema-view-btn" data-schema-view-mode="cards" aria-pressed="true">Cards</button>
+                    <button type="button" class="schema-view-btn" data-schema-view-mode="raw" aria-pressed="false">Raw SQL</button>
+                </div>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if schemas %}
+        <div class="schema-page-toolbar">
+            <div class="schema-page-search-wrap">
+                <svg class="schema-filter-icon" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input type="search" class="schema-page-search" data-schema-page-filter placeholder="Filter tables, views, columns, or SQL..." aria-label="Filter schema objects" autocomplete="off">
+            </div>
+        </div>
     {% endif %}
 
-    {% if not loop.last %}
-        <hr style="margin: 2em 0;">
-    {% endif %}
-{% endfor %}
+    {% for item in schemas %}
+        <section class="schema-db-section" data-schema-section data-database-url="{{ urls.database(item.database) }}">
+            {% if is_instance %}
+                <div class="schema-db-section-header">
+                    <h2><a href="{{ urls.database(item.database) }}">{{ item.database }}</a></h2>
+                </div>
+            {% endif %}
 
-{% if not schemas %}
-    <p><em>No databases with viewable schemas found.</em></p>
-{% endif %}
+            {% if item.schema %}
+                <div class="schema-cards-grid" data-schema-cards hidden></div>
+                <div class="copyable-sql schema-raw-card" data-schema-raw>
+                    <pre id="schema-sql-{{ loop.index }}" class="schema-raw-sql"><code>{{ item.schema }}</code></pre>
+                    <datasette-copy-button for="schema-sql-{{ loop.index }}" name="{% if table_name %}{{ table_name }}{% else %}{{ item.database }}{% endif %} schema"></datasette-copy-button>
+                </div>
+            {% else %}
+                <p class="zero-results">No schema available for this database.</p>
+            {% endif %}
+        </section>
+    {% endfor %}
+
+    {% if not schemas %}
+        <p class="zero-results">No databases with viewable schemas found.</p>
+    {% endif %}
+</div>
+<script src="{{ static('schema-page.js') }}" defer></script>
 {% endblock %}

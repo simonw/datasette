@@ -252,7 +252,9 @@ function displayRules(explanation) {
             ? '<span class="rule-status">Decisive</span>'
             : `<span class="rule-status rule-ignored">${escapeHtml(rule.ignored_because)}</span>`;
         html += '<tr>';
-        html += `<td data-label="Effect"><span class="effect-badge effect-${rule.effect}">${rule.effect.toUpperCase()}</span></td>`;
+        const effectClass = rule.effect === 'allow' ? 'allow' : 'deny';
+        const effectLabel = escapeHtml(String(rule.effect || '').toUpperCase());
+        html += `<td data-label="Effect"><span class="effect-badge effect-${effectClass}">${effectLabel}</span></td>`;
         html += `<td data-label="Scope">${escapeHtml(rule.scope)}</td>`;
         html += `<td data-label="Source"><code>${escapeHtml(rule.source || 'unknown')}</code></td>`;
         html += `<td data-label="Reason">${escapeHtml(rule.reason || 'No reason supplied')}</td>`;

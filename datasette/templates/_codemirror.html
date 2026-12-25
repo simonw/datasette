@@ -2,9 +2,10 @@
 <script src="{{ static('cm-editor-6.0.1.bundle.js') }}"></script>
 <style>
   .cm-editor {
-    resize: both;
+    resize: vertical;
     overflow: hidden;
-    width: 80%;
+    width: 100%;
+    box-sizing: border-box;
     border: 1px solid #ddd;
   }
   /* Fix autocomplete icon positioning. The icon element gets border-box sizing set due to

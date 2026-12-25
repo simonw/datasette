@@ -2,11 +2,19 @@
 {% if crumb_items is defined %}
   {% set items=crumb_items(request=request, database=database, table=table) %}
   {% if items %}
+    {% if items|length > 1 %}
+      <a class="nav-back-btn" href="{{ items[-1].href }}" data-nav-back data-fallback-href="{{ items[-1].href }}" title="Go back">
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+        <span>Back</span>
+      </a>
+    {% endif %}
     <p class="crumbs">
       {% for item in items %}
-        <a href="{{ item.href }}">{% for part in (item.label|string).split("_") %}{{ part }}{% if not loop.last %}_<wbr>{% endif %}{% endfor %}</a>
+        <a href="{{ item.href }}"{% if loop.last %} class="crumb-current"{% endif %}>{% for part in (item.label|string).split("_") %}{{ part }}{% if not loop.last %}_<wbr>{% endif %}{% endfor %}</a>
         {% if not loop.last %}
-          /
+          <span class="crumb-sep" aria-hidden="true">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+          </span>
         {% endif %}
       {% endfor %}
     </p>

@@ -1,0 +1,43 @@
+<aside class="schema-sidebar" data-schema-sidebar data-database="{{ database }}" data-database-url="{{ urls.database(database) }}" data-base-url="{{ urls.path('/') }}" data-page-mode="{{ schema_page_mode|default('query') }}" aria-label="Database schema explorer">
+    <div class="schema-sidebar-header">
+        <div class="schema-sidebar-title">
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
+            <span>Schema</span>
+            <span class="schema-count-badge" data-schema-count>{{ (table_columns or {})|length }}</span>
+        </div>
+        <button type="button" class="schema-collapse-btn" data-schema-toggle aria-expanded="true" title="Collapse schema sidebar" aria-label="Collapse schema sidebar">
+            <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="m16 15-3-3 3-3"/></svg>
+        </button>
+    </div>
+
+    <div class="schema-controls">
+        <span class="schema-field-label" id="schema-db-label">Database</span>
+        <div class="schema-dropdown" data-schema-dropdown="database">
+            <button type="button" class="schema-dropdown-trigger" data-schema-db-trigger aria-haspopup="listbox" aria-expanded="false" aria-labelledby="schema-db-label">
+                <span class="schema-dropdown-value" data-schema-db-label>{{ database }}</span>
+                <svg class="schema-dropdown-caret" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="schema-dropdown-menu" data-schema-db-menu role="listbox" aria-labelledby="schema-db-label" hidden></div>
+        </div>
+
+        <span class="schema-field-label" id="schema-table-label">Table</span>
+        <div class="schema-dropdown" data-schema-dropdown="table">
+            <button type="button" class="schema-dropdown-trigger" data-schema-table-trigger aria-haspopup="listbox" aria-expanded="false" aria-labelledby="schema-table-label">
+                <span class="schema-dropdown-value" data-schema-table-label>Choose a table...</span>
+                <svg class="schema-dropdown-caret" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="schema-dropdown-menu" data-schema-table-menu role="listbox" aria-labelledby="schema-table-label" hidden></div>
+        </div>
+
+        <div class="schema-filter-wrap">
+            <svg class="schema-filter-icon" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input type="search" class="schema-filter-input" data-schema-filter placeholder="Filter tables & columns..." aria-label="Filter tables and columns" autocomplete="off">
+        </div>
+    </div>
+
+    <div class="schema-tree" data-schema-tree></div>
+
+    <div class="schema-toast" data-schema-toast role="status" aria-live="polite" hidden></div>
+    <script type="application/json" data-schema-initial>{{ (table_columns or {})|tojson }}</script>
+</aside>
+<script src="{{ static('schema-sidebar.js') }}" defer></script>

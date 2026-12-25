@@ -1327,6 +1327,20 @@ async def test_binary_data_display_in_query(ds_client):
     ] == expected_tds
 
 
+async def test_duplicate_blob_columns_in_html_query(ds_client):
+    response = await ds_client.get(
+        "/fixtures/-/query?"
+        + urllib.parse.urlencode({"sql": "select x'AA' as data, x'BB' as data"})
+    )
+    assert response.status_code == 200
+    links = Soup(response.content, "html.parser").select("a.blob-download")
+    assert len(links) == 2
+    for link, expected in zip(links, [b"\xaa", b"\xbb"]):
+        download = await ds_client.get(link["href"])
+        assert download.status_code == 200
+        assert download.content == expected
+
+
 @pytest.mark.parametrize(
     "path,expected_filename",
     [

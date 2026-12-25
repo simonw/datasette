@@ -19,9 +19,10 @@ FORMATS = {
 }
 
 
-def _blob_url(datasette, request, format_, database, table, pks, columns, row, column):
+def _blob_url(
+    datasette, request, format_, database, table, pks, columns, row, column, cell
+):
     "URL that serves the binary content of this cell"
-    cell = row[columns.index(column)]
     # If this is a table page with a way to identify the row, use
     # .urls.row_blob(). Views usually have no rowid, and rows with a null
     # primary key cannot be identified, so they use the content hash.
@@ -76,6 +77,7 @@ def render_delimited(
                     columns,
                     row,
                     column,
+                    cell,
                 )
             if column not in expanded_columns:
                 yield cell

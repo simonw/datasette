@@ -15,12 +15,26 @@ async def render_blob(datasette, database, rows, columns, request, table, view_n
     if blob_column not in columns:
         raise BadRequest(f"{blob_column} is not a valid column")
 
-    # If ?_blob_hash= provided, use that to select the row - otherwise use first row
+    # If ?_blob_hash= provided, use that to select the cell - otherwise use first row
     blob_hash = None
     if _BLOB_HASH in request.args:
         blob_hash = request.args[_BLOB_HASH]
-        for row in rows:
-            value = row[blob_column]
+        column_indexes = [
+            i for i, column in enumerate(columns) if column == blob_column
+        ]
+        if len(column_indexes) > 1:
+            # SQL queries can return multiple columns with the same name. A
+            # name lookup would only return the first, but the hash identifies
+            # the requested binary value among all matching cells.
+            values = (
+                row[i]
+                for row in rows
+                for i in column_indexes
+                if isinstance(row[i], bytes)
+            )
+        else:
+            values = (row[column_indexes[0]] for row in rows)
+        for value in values:
             if hashlib.sha256(value).hexdigest() == blob_hash:
                 break
         else:
@@ -29,9 +43,8 @@ async def render_blob(datasette, database, rows, columns, request, table, view_n
                 "Link has expired - the requested binary content has changed or could not be found."
             )
     else:
-        row = rows[0]
+        value = rows[0][blob_column]
 
-    value = row[blob_column]
     filename_bits = []
     if table:
         filename_bits.append(to_css_class(table))

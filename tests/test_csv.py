@@ -1,3 +1,5 @@
+import csv
+import io
 import urllib.parse
 
 import pytest
@@ -457,6 +459,35 @@ async def test_row_tsv(ds_client):
     response = await ds_client.get("/fixtures/simple_primary_key/1.tsv")
     assert response.status_code == 200
     assert response.text == "id\tcontent\r\n1\thello\r\n"
+
+
+@pytest.mark.parametrize("format_,delimiter", [("csv", ","), ("tsv", "\t")])
+@pytest.mark.parametrize(
+    "sql,expected_headers,expected",
+    [
+        ("select x'AA' as data, x'BB' as data", ["data", "data"], [b"\xaa", b"\xbb"]),
+        ("select 'text' as data, x'BB' as data", ["data", "data"], ["text", b"\xbb"]),
+        ("select x'' as data, x'BB' as data", ["data", "data"], [b"", b"\xbb"]),
+        ("select x'AA' as data, x'BB' as DATA", ["data", "DATA"], [b"\xaa", b"\xbb"]),
+    ],
+)
+async def test_custom_sql_duplicate_blob_columns(
+    ds_client, format_, delimiter, sql, expected_headers, expected
+):
+    response = await ds_client.get(
+        "/fixtures/-/query.{}?{}".format(format_, urllib.parse.urlencode({"sql": sql}))
+    )
+    assert response.status_code == 200
+    headers, cells = list(csv.reader(io.StringIO(response.text), delimiter=delimiter))
+    assert headers == expected_headers
+    for cell, value in zip(cells, expected):
+        if isinstance(value, bytes):
+            url = urllib.parse.urlsplit(cell)
+            download = await ds_client.get(url.path + "?" + url.query)
+            assert download.status_code == 200
+            assert download.content == value
+        else:
+            assert cell == value
 
 
 async def test_custom_sql_tsv_blob_columns(ds_client):

@@ -19,6 +19,7 @@ from datasette.utils import (
 
 from .common import (
     add_common_publish_arguments_and_options,
+    add_setting_option,
     fail_if_publish_binary_not_installed,
 )
 
@@ -27,6 +28,7 @@ from .common import (
 def publish_subcommand(publish):
     @publish.command()
     @add_common_publish_arguments_and_options
+    @add_setting_option
     @click.option(
         "-n",
         "--name",
@@ -61,6 +63,7 @@ def publish_subcommand(publish):
         source_url,
         about,
         about_url,
+        settings,
         name,
         tar,
         generate_dir,
@@ -119,6 +122,7 @@ def publish_subcommand(publish):
             version_note,
             secret,
             extra_metadata,
+            settings=settings,
         ):
             if generate_dir:
                 # Recursively copy files from current working directory to it
@@ -177,6 +181,7 @@ def temporary_heroku_directory(
     version_note,
     secret,
     extra_metadata=None,
+    settings=None,
 ):
     extra_metadata = extra_metadata or {}
     tmp = tempfile.TemporaryDirectory()
@@ -229,6 +234,8 @@ def temporary_heroku_directory(
             extras.extend(["--metadata", "metadata.json"])
         if extra_options:
             extras.extend(extra_options.split())
+        for name_and_value in settings or []:
+            extras.extend(["--setting", *map(shlex.quote, name_and_value)])
         for mount_point, path in static:
             link_or_copy_directory(
                 os.path.join(saved_cwd, path), os.path.join(tmp.name, mount_point)

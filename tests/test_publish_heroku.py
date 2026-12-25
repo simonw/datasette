@@ -1,5 +1,6 @@
 import os
 import pathlib
+import shlex
 from unittest import mock
 
 import pytest
@@ -184,3 +185,48 @@ def test_publish_heroku_generate_dir(
     ):
         with open(path / name) as fp:
             assert fp.read().strip() == expected
+
+
+@pytest.mark.serial
+@mock.patch("shutil.which")
+@mock.patch("datasette.publish.heroku.check_output")
+def test_publish_heroku_settings(mock_check_output, mock_which, tmp_path_factory):
+    mock_which.return_value = True
+    mock_check_output.return_value = b"heroku-builds"
+    runner = CliRunner()
+    os.chdir(tmp_path_factory.mktemp("runner"))
+    with open("test.db", "w") as fp:
+        fp.write("data")
+    output = tmp_path_factory.mktemp("generate_dir") / "output"
+    result = runner.invoke(
+        cli.cli,
+        [
+            "publish",
+            "heroku",
+            "test.db",
+            "--generate-dir",
+            str(output),
+            "--extra-options",
+            "--setting sql_time_limit_ms 1000",
+            "--setting",
+            "sql_time_limit_ms",
+            "2500",
+            "-s",
+            "plugins.my-plugin.title",
+            "It's $HOME",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    command = (output / "Procfile").read_text()
+    # Settings come after --extra-options, so they take priority
+    assert shlex.split(command)[-9:] == [
+        "--setting",
+        "sql_time_limit_ms",
+        "1000",
+        "--setting",
+        "sql_time_limit_ms",
+        "2500",
+        "--setting",
+        "plugins.my-plugin.title",
+        "It's $HOME",
+    ]

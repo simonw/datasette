@@ -797,6 +797,7 @@ def make_dockerfile(
     environment_variables=None,
     port=8001,
     apt_get_extras=None,
+    settings=None,
 ):
     cmd = ["datasette", "serve", "--host", "0.0.0.0"]
     environment_variables = environment_variables or {}
@@ -819,6 +820,8 @@ def make_dockerfile(
     if extra_options:
         for opt in extra_options.split():
             cmd.append(f"{opt}")
+    for name, value in settings or []:
+        cmd.extend(["--setting", name, value])
     cmd = [shlex.quote(part) for part in cmd]
     # port attribute is a (fixed) env variable and should not be quoted
     cmd.extend(["--port", "$PORT"])
@@ -877,6 +880,7 @@ def temporary_docker_directory(
     environment_variables=None,
     port=8001,
     apt_get_extras=None,
+    settings=None,
 ):
     extra_metadata = extra_metadata or {}
     tmp = tempfile.TemporaryDirectory()
@@ -911,6 +915,7 @@ def temporary_docker_directory(
             environment_variables,
             port=port,
             apt_get_extras=apt_get_extras,
+            settings=settings,
         )
         os.chdir(datasette_dir)
         if metadata_content:

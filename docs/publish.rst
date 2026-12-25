@@ -162,6 +162,14 @@ Or use ``--branch`` to install Datasette from a branch of its GitHub repository:
 
 The same applies to ``datasette package``.
 
+With ``datasette publish cloudrun`` and ``datasette publish heroku`` you can use ``--setting`` to change any of Datasette's :ref:`settings <settings>`. Repeat it to change more than one::
+
+    datasette publish cloudrun mydatabase.db --service=my-service \
+        --setting default_page_size 50 \
+        --setting sql_time_limit_ms 3500
+
+``datasette package`` accepts ``--setting`` too. Other publish plugins may not support this option.
+
 If a plugin has any :ref:`plugins_configuration_secret` you can use the ``--plugin-secret`` option to set those secrets at publish time. For example, using Heroku with `datasette-auth-github <https://github.com/simonw/datasette-auth-github>`__ you might run the following command::
 
     datasette publish heroku my_database.db \
@@ -181,7 +189,7 @@ If you have docker installed (e.g. using `Docker for Mac <https://www.docker.com
 
 Here's example output for the package command::
 
-    datasette package parlgov.db --extra-options="--setting sql_time_limit_ms 2500"
+    datasette package parlgov.db --setting sql_time_limit_ms 2500
     Sending build context to Docker daemon  4.459MB
     Step 1/7 : FROM python:3.11.0-slim-bullseye
      ---> 79e1dc9af1c1

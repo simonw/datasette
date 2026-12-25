@@ -10,6 +10,7 @@ from datasette import hookimpl
 from ..utils import temporary_docker_directory
 from .common import (
     add_common_publish_arguments_and_options,
+    add_setting_option,
     fail_if_publish_binary_not_installed,
 )
 
@@ -67,6 +68,7 @@ def asgi_wrapper(datasette):
 def publish_subcommand(publish):
     @publish.command()
     @add_common_publish_arguments_and_options
+    @add_setting_option
     @click.option(
         "-n",
         "--name",
@@ -153,6 +155,7 @@ def publish_subcommand(publish):
         source_url,
         about,
         about_url,
+        settings,
         name,
         service,
         spatialite,
@@ -266,6 +269,7 @@ def publish_subcommand(publish):
             extra_metadata,
             environment_variables,
             apt_get_extras=apt_get_extras,
+            settings=settings,
         ):
             if config_content:
                 with open("config.json", "w") as fp:

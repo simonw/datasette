@@ -335,7 +335,7 @@ This function can also return an awaitable function, useful if it needs to run a
 
         return inner
 
-Examples: `datasette-cluster-map <https://datasette.io/plugins/datasette-cluster-map>`_, `datasette-vega <https://datasette.io/plugins/datasette-vega>`_
+Examples: `datasette-cluster-map <https://datasette.io/plugins/datasette-cluster-map>`_, `datasette-vega <https://github.com/simonw/datasette-vega>`_
 
 .. _plugin_hook_extra_js_urls:
 
@@ -385,7 +385,7 @@ If your code uses `JavaScript modules <https://developer.mozilla.org/en-US/docs/
             }
         ]
 
-Examples: `datasette-cluster-map <https://datasette.io/plugins/datasette-cluster-map>`_, `datasette-vega <https://datasette.io/plugins/datasette-vega>`_
+Examples: `datasette-cluster-map <https://datasette.io/plugins/datasette-cluster-map>`_, `datasette-vega <https://github.com/simonw/datasette-vega>`_
 
 .. _plugin_hook_extra_body_script:
 

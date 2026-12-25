@@ -21,6 +21,8 @@ async def render_blob(datasette, database, rows, columns, request, table, view_n
         blob_hash = request.args[_BLOB_HASH]
         for row in rows:
             value = row[blob_column]
+            if not isinstance(value, bytes):
+                continue
             if hashlib.sha256(value).hexdigest() == blob_hash:
                 break
         else:

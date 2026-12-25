@@ -1349,6 +1349,16 @@ async def test_blob_download(ds_client, path, expected_filename):
     assert response.headers["content-type"] == "application/binary"
 
 
+async def test_blob_download_after_non_binary_values(ds_client):
+    sql = "select null as data union all select 'text' union all select x'00ff'"
+    response = await ds_client.get("/fixtures/-/query", params={"sql": sql})
+    assert response.status_code == 200
+    link = Soup(response.text, "html.parser").select_one("a.blob-download")
+    download = await ds_client.get(link["href"])
+    assert download.status_code == 200
+    assert download.content == b"\x00\xff"
+
+
 @pytest.mark.parametrize(
     "path,expected_message",
     [
@@ -1356,6 +1366,10 @@ async def test_blob_download(ds_client, path, expected_filename):
         ("/fixtures/binary_data/1.blob?_blob_column=foo", "foo is not a valid column"),
         (
             "/fixtures/binary_data/1.blob?_blob_column=data&_blob_hash=x",
+            "Link has expired - the requested binary content has changed or could not be found.",
+        ),
+        (
+            "/fixtures/-/query.blob?sql=select+'text'+as+data&_blob_column=data&_blob_hash=x",
             "Link has expired - the requested binary content has changed or could not be found.",
         ),
     ],

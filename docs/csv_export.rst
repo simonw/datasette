@@ -89,13 +89,13 @@ The following options can be used to customize the CSV and TSV files returned
 by Datasette.
 
 ``?_header=off``
-    This removes the first row of the CSV file specifying the headings - only the row data will be returned.
+    This removes the first row of the CSV file specifying the headings - only the row data will be returned. ``false`` and ``0`` have the same effect; ``on``, ``true`` and ``1`` keep the heading row.
 
 ``?_stream=on``
     Stream all matching records, not just the first page of results. See below.
 
 ``?_dl=on``
-    Causes Datasette to return a ``content-disposition: attachment; filename="filename.csv"`` header, or ``filename.tsv`` for TSV. This works for every other export format too.
+    Causes Datasette to return a ``content-disposition: attachment; filename="filename.csv"`` header, or ``filename.tsv`` for TSV. This works for every other export format too. ``true`` and ``1`` have the same effect; ``off``, ``false`` and ``0`` return the export inline instead of as a download.
 
 Streaming all records
 ---------------------

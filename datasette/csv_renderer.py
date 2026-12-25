@@ -5,7 +5,12 @@ import io
 import markupsafe
 
 from datasette import hookimpl
-from datasette.utils import path_from_row_pks, row_has_null_primary_key
+from datasette.utils import (
+    ValueAsBooleanError,
+    path_from_row_pks,
+    row_has_null_primary_key,
+    value_as_boolean,
+)
 from datasette.utils.asgi import Response
 from datasette.views.base import DatasetteError
 
@@ -44,6 +49,13 @@ def _blob_url(datasette, request, format_, database, table, pks, columns, row, c
             },
         ),
     )
+
+
+def _download_requested(request):
+    try:
+        return value_as_boolean(request.args.get("_dl", "0"))
+    except ValueAsBooleanError:
+        return False
 
 
 def render_delimited(
@@ -107,7 +119,11 @@ def render_delimited(
                 f"<html><head><title>{format_.upper()} debug</title></head>"
                 '<body><textarea style="width: 90%; height: 70vh">'
             )
-        if request.args.get("_header") != "off":
+        try:
+            header = value_as_boolean(request.args.get("_header", "on"))
+        except ValueAsBooleanError:
+            header = True
+        if header:
             writer.writerow(headings)
         # Send one chunk for each page of rows
         async for rows in row_stream.pages():
@@ -119,7 +135,7 @@ def render_delimited(
 
     if trace:
         content_type = "text/html; charset=utf-8"
-    elif request.args.get("_dl"):
+    elif _download_requested(request):
         content_type = download_content_type
     else:
         content_type = "text/plain; charset=utf-8"

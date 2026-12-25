@@ -67,6 +67,20 @@ async def test_table_csv_no_header(ds_client):
     assert response.text == EXPECTED_TABLE_CSV.split("\r\n", 1)[1]
 
 
+@pytest.mark.parametrize("value", ("off", "false", "0"))
+async def test_table_csv_no_header_false_values(ds_client, value):
+    response = await ds_client.get(f"/fixtures/simple_primary_key.csv?_header={value}")
+    assert response.status_code == 200
+    assert response.text == EXPECTED_TABLE_CSV.split("\r\n", 1)[1]
+
+
+@pytest.mark.parametrize("value", ("on", "true", "1"))
+async def test_table_csv_header_true_values(ds_client, value):
+    response = await ds_client.get(f"/fixtures/simple_primary_key.csv?_header={value}")
+    assert response.status_code == 200
+    assert response.text == EXPECTED_TABLE_CSV
+
+
 async def test_table_csv_with_labels(ds_client):
     response = await ds_client.get("/fixtures/facetable.csv?_labels=1")
     assert response.status_code == 200
@@ -356,6 +370,18 @@ async def test_table_csv_tsv_download(ds_client, extension, expected_content_typ
         response.headers["content-disposition"]
         == f'attachment; filename="simple_primary_key.{extension}"'
     )
+
+
+@pytest.mark.parametrize("value", ("off", "false", "0"))
+@pytest.mark.parametrize("extension", ("csv", "tsv", "json"))
+async def test_table_download_false_values(ds_client, extension, value):
+    response = await ds_client.get(
+        f"/fixtures/simple_primary_key.{extension}?_dl={value}"
+    )
+    assert response.status_code == 200
+    assert "content-disposition" not in response.headers
+    if extension in ("csv", "tsv"):
+        assert response.headers["content-type"] == "text/plain; charset=utf-8"
 
 
 async def test_csv_with_non_ascii_characters(ds_client):

@@ -340,8 +340,12 @@ async def render_with_output_renderer(
     response = result
 
     # ?_dl=1 downloads the response as a file
+    try:
+        download = value_as_boolean(request.args.get("_dl", "0"))
+    except ValueAsBooleanError:
+        download = False
     if (
-        request.args.get("_dl")
+        download
         and response.status == 200
         and not any(key.lower() == "content-disposition" for key in response.headers)
     ):

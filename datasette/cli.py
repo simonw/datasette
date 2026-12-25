@@ -25,6 +25,7 @@ from .app import (
     pm,
 )
 from .inspect import inspect_tables
+from .publish.common import add_setting_option
 from .utils import (
     ConnectionProblem,
     LoadExtension,
@@ -262,6 +263,7 @@ def plugins(all, requirements, plugins_dir):
 @click.option("--source_url", help="Source URL for metadata")
 @click.option("--about", help="About label for metadata")
 @click.option("--about_url", help="About URL for metadata")
+@add_setting_option
 def package(
     files,
     tag,
@@ -276,6 +278,7 @@ def package(
     version_note,
     secret,
     port,
+    settings,
     **extra_metadata,
 ):
     """Package SQLite files into a Datasette Docker container"""
@@ -303,6 +306,7 @@ def package(
         secret=secret,
         extra_metadata=extra_metadata,
         port=port,
+        settings=settings,
     ):
         args = ["docker", "build"]
         if tag:

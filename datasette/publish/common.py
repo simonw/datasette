@@ -74,6 +74,20 @@ def add_common_publish_arguments_and_options(subcommand):
     return subcommand
 
 
+def add_setting_option(subcommand):
+    # Not one of the common options, because plugins that use those list every
+    # one of them in their function signature and may define their own --setting
+    return click.option(
+        "-s",
+        "--setting",
+        "settings",
+        type=(str, str),
+        callback=validate_settings,
+        multiple=True,
+        help="nested.key, value setting to use in Datasette configuration",
+    )(subcommand)
+
+
 def fail_if_publish_binary_not_installed(binary, publish_target, install_link):
     """Exit (with error message) if ``binary` isn't installed"""
     if not shutil.which(binary):
@@ -89,6 +103,15 @@ def fail_if_publish_binary_not_installed(binary, publish_target, install_link):
             err=True,
         )
         sys.exit(1)
+
+
+def validate_settings(ctx, param, value):
+    # Imported here because datasette.cli loads the plugins that use this module
+    from ..cli import Setting
+
+    for setting in value:
+        Setting().convert(setting, param, ctx)
+    return value
 
 
 def validate_plugin_secret(ctx, param, value):

@@ -421,6 +421,46 @@ def test_publish_cloudrun_extra_options(
     assert extra_options == expected
 
 
+@pytest.mark.serial
+@mock.patch("shutil.which")
+@mock.patch("datasette.publish.cloudrun.check_output")
+@mock.patch("datasette.publish.cloudrun.check_call")
+def test_publish_cloudrun_settings(
+    mock_call, mock_output, mock_which, tmp_path_factory
+):
+    mock_which.return_value = True
+    mock_output.return_value = "myproject"
+
+    runner = CliRunner()
+    os.chdir(tmp_path_factory.mktemp("runner"))
+    with open("test.db", "w") as fp:
+        fp.write("data")
+    result = runner.invoke(
+        cli.cli,
+        [
+            "publish",
+            "cloudrun",
+            "test.db",
+            "--service",
+            "datasette",
+            "--show-files",
+            "--setting",
+            "sql_time_limit_ms",
+            "2500",
+            "--setting",
+            "force_https_urls",
+            "off",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    # The last value wins, so this overrides the default of force_https_urls on
+    assert (
+        "--setting force_https_urls on --config config.json "
+        "--setting sql_time_limit_ms 2500 --setting force_https_urls off "
+        "--port $PORT"
+    ) in result.output
+
+
 @pytest.mark.parametrize(
     "config,limit,expect_content_length",
     [

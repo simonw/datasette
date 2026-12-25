@@ -489,6 +489,8 @@ See :ref:`publish_cloud_run`.
       --source_url TEXT               Source URL for metadata
       --about TEXT                    About label for metadata
       --about_url TEXT                About URL for metadata
+      -s, --setting <TEXT TEXT>...    nested.key, value setting to use in Datasette
+                                      configuration
       -n, --name TEXT                 Application name to use when building
       --service TEXT                  Cloud Run service to deploy (or over-write)
       --spatialite                    Enable SpatialLite extension
@@ -554,6 +556,8 @@ See :ref:`publish_heroku`.
       --source_url TEXT               Source URL for metadata
       --about TEXT                    About label for metadata
       --about_url TEXT                About URL for metadata
+      -s, --setting <TEXT TEXT>...    nested.key, value setting to use in Datasette
+                                      configuration
       -n, --name TEXT                 Application name to use when deploying
       --tar TEXT                      --tar option to pass to Heroku, e.g.
                                       --tar=/usr/local/bin/gtar
@@ -582,30 +586,33 @@ Package SQLite files into a Datasette Docker container, see :ref:`cli_package`.
       Package SQLite files into a Datasette Docker container
 
     Options:
-      -t, --tag TEXT            Name for the resulting Docker container, can
-                                optionally use name:tag format
-      -m, --metadata FILENAME   Path to JSON/YAML file containing metadata to
-                                publish
-      --extra-options TEXT      Extra options to pass to datasette serve
-      --branch TEXT             Install datasette from a GitHub branch e.g. main
-      --template-dir DIRECTORY  Path to directory containing custom templates
-      --plugins-dir DIRECTORY   Path to directory containing custom plugins
-      --static MOUNT:DIRECTORY  Serve static files from this directory at /MOUNT/...
-      --install TEXT            Additional packages (e.g. plugins) to install
-      --spatialite              Enable SpatialLite extension
-      --version-note TEXT       Additional note to show on /-/versions
-      --secret TEXT             Secret used for signing secure values, such as
-                                signed cookies
-      -p, --port INTEGER RANGE  Port to run the server on, defaults to 8001
-                                [1<=x<=65535]
-      --title TEXT              Title for metadata
-      --license TEXT            License label for metadata
-      --license_url TEXT        License URL for metadata
-      --source TEXT             Source label for metadata
-      --source_url TEXT         Source URL for metadata
-      --about TEXT              About label for metadata
-      --about_url TEXT          About URL for metadata
-      --help                    Show this message and exit.
+      -t, --tag TEXT                Name for the resulting Docker container, can
+                                    optionally use name:tag format
+      -m, --metadata FILENAME       Path to JSON/YAML file containing metadata to
+                                    publish
+      --extra-options TEXT          Extra options to pass to datasette serve
+      --branch TEXT                 Install datasette from a GitHub branch e.g. main
+      --template-dir DIRECTORY      Path to directory containing custom templates
+      --plugins-dir DIRECTORY       Path to directory containing custom plugins
+      --static MOUNT:DIRECTORY      Serve static files from this directory at
+                                    /MOUNT/...
+      --install TEXT                Additional packages (e.g. plugins) to install
+      --spatialite                  Enable SpatialLite extension
+      --version-note TEXT           Additional note to show on /-/versions
+      --secret TEXT                 Secret used for signing secure values, such as
+                                    signed cookies
+      -p, --port INTEGER RANGE      Port to run the server on, defaults to 8001
+                                    [1<=x<=65535]
+      --title TEXT                  Title for metadata
+      --license TEXT                License label for metadata
+      --license_url TEXT            License URL for metadata
+      --source TEXT                 Source label for metadata
+      --source_url TEXT             Source URL for metadata
+      --about TEXT                  About label for metadata
+      --about_url TEXT              About URL for metadata
+      -s, --setting <TEXT TEXT>...  nested.key, value setting to use in Datasette
+                                    configuration
+      --help                        Show this message and exit.
 
 
 .. [[[end]]]

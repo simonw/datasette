@@ -1826,7 +1826,7 @@ class TableCountView(BaseView):
             results = await resolved.db.execute(sql, params)
         except QueryInterrupted:
             return Response.error("Count query timed out", status=400)
-        except (sqlite3.OperationalError, InvalidSql) as ex:
+        except (sqlite3.OperationalError, sqlite3.ProgrammingError, InvalidSql) as ex:
             return Response.error(str(ex), status=400)
         return Response.json(
             {"ok": True, "count": results.single_value()},
@@ -1875,7 +1875,7 @@ class TableCountView(BaseView):
                 results = await db.execute(sql, params)
             except QueryInterrupted:
                 return Response.error("Count query timed out", status=400)
-            except (sqlite3.OperationalError, InvalidSql) as ex:
+            except (sqlite3.OperationalError, sqlite3.ProgrammingError, InvalidSql) as ex:
                 return Response.error(str(ex), status=400)
             count = results.single_value()
         return Response.json(

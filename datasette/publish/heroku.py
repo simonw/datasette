@@ -39,7 +39,7 @@ def publish_subcommand(publish):
     )
     @click.option(
         "--generate-dir",
-        type=click.Path(dir_okay=True, file_okay=False),
+        type=click.Path(dir_okay=True, file_okay=False, resolve_path=True),
         help="Output generated application files and stop without deploying",
     )
     def heroku(

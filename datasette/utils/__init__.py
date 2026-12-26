@@ -1399,12 +1399,25 @@ def escape_fts(query: str) -> str:
     This prevents FTS operators such as ``AND``, ``NOT``, ``*`` and ``:`` in
     user input from being interpreted as query syntax or causing errors.
     """
+    return _escape_fts(query, fts5=False)
+
+
+def _escape_fts(query, *, fts5):
     # If query has unbalanced ", add one at end
     if query.count('"') % 2:
         query += '"'
     bits = _escape_fts_re.split(query)
     bits = [b for b in bits if b and b != '""']
-    return " ".join(f'"{bit}"' if not bit.startswith('"') else bit for bit in bits)
+    escaped = []
+    for bit in bits:
+        if bit.startswith('"'):
+            escaped.append(bit)
+        elif fts5 and bit.endswith("*") and len(bit) > 1 and bit.count("*") == 1:
+            # FTS5 needs the prefix marker outside the quotes, unlike FTS3/4.
+            escaped.append(f'"{bit[:-1]}"*')
+        else:
+            escaped.append(f'"{bit}"')
+    return " ".join(escaped)
 
 
 @documented(label="internals_multiparams")

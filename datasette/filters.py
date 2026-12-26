@@ -9,9 +9,11 @@ from datasette import hookimpl
 from datasette.m2m import m2m_value_labels, parse_m2m_key, resolve_m2m_relation
 from datasette.resources import DatabaseResource, TableResource
 from datasette.utils.asgi import BadRequest
+from datasette.utils.sqlite import _virtual_table_module
 from datasette.views.base import DatasetteError
 
 from .utils import (
+    _escape_fts,
     detect_json1,
     escape_sqlite,
 )
@@ -97,6 +99,19 @@ def search_filters(request, database, table, datasette):
                 resource=TableResource(database=database, table=fts_table),
                 actor=request.actor,
             )
+            fts5_prefix = (
+                not search_mode_raw
+                and any("*" in value for value in search_args.values())
+                and _virtual_table_module(await db.get_table_definition(fts_table))
+                == "fts5"
+            )
+
+            def match_clause(key, value):
+                params[key] = _escape_fts(value, fts5=True) if fts5_prefix else value
+                if search_mode_raw or fts5_prefix:
+                    return f":{key}"
+                return f"escape_fts(:{key})"
+
             if "_search" in search_args:
                 # Simple ?_search=xxx
                 search = search_args["_search"]
@@ -104,13 +119,10 @@ def search_filters(request, database, table, datasette):
                     "{fts_pk} in (select rowid from {fts_table} where {fts_table} match {match_clause})".format(
                         fts_table=escape_sqlite(fts_table),
                         fts_pk=escape_sqlite(fts_pk),
-                        match_clause=(
-                            ":search" if search_mode_raw else "escape_fts(:search)"
-                        ),
+                        match_clause=match_clause("search", search),
                     )
                 )
                 human_descriptions.append(f'search matches "{search}"')
-                params["search"] = search
                 extra_context["search"] = search
             else:
                 # More complex: search against specific columns
@@ -123,17 +135,12 @@ def search_filters(request, database, table, datasette):
                         "rowid in (select rowid from {fts_table} where {search_col} match {match_clause})".format(
                             fts_table=escape_sqlite(fts_table),
                             search_col=escape_sqlite(search_col),
-                            match_clause=(
-                                f":search_{i}"
-                                if search_mode_raw
-                                else f"escape_fts(:search_{i})"
-                            ),
+                            match_clause=match_clause(f"search_{i}", search_text),
                         )
                     )
                     human_descriptions.append(
                         f'search column "{search_col}" matches "{search_text}"'
                     )
-                    params[f"search_{i}"] = search_text
                     extra_context["search"] = search_text
 
         return FilterArguments(where_clauses, params, human_descriptions, extra_context)

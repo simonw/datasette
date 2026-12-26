@@ -61,11 +61,16 @@ def test_extract_columns_flow(page, datasette_server):
     from playwright.sync_api import expect
 
     page.goto(f"{datasette_server}data/projects")
+    stylesheet = page.locator("link[rel=stylesheet][href*='edit-tools-extract.css']")
+    expect(stylesheet).to_have_count(0)
+
     page.locator("details.actions-menu-links summary").click()
     page.locator('button[data-table-action="extract-columns"]').click()
 
     dialog = page.locator("#extract-columns-dialog")
     dialog.wait_for()
+    expect(stylesheet).to_have_count(1)
+    expect(dialog.locator(".extract-layout")).to_have_css("display", "grid")
     save = dialog.locator(".extract-save")
     expect(save).to_be_disabled()
     expect(dialog.locator(".extract-preview-empty-title")).to_have_text(

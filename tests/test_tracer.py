@@ -102,3 +102,34 @@ async def test_trace_parallel_queries(trace_ds):
     one, two = traces
     # "two" should have started before "one" ended
     assert two["start"] < one["end"]
+
+
+@pytest.mark.parametrize("value", ("1", "true", "on", "TRUE", "On"))
+async def test_trace_accepts_boolean_true_values(trace_ds, value):
+    response = await trace_ds.client.get(
+        "/fixtures/simple_primary_key.json?_trace={}".format(value)
+    )
+    assert response.status_code == 200
+    assert "_trace" in response.json()
+
+
+@pytest.mark.parametrize("value", ("0", "false", "off", "no", ""))
+async def test_trace_ignores_false_values(trace_ds, value):
+    response = await trace_ds.client.get(
+        "/fixtures/simple_primary_key.json?_trace={}".format(value)
+    )
+    assert response.status_code == 200
+    assert "_trace" not in response.json()
+
+
+@pytest.mark.parametrize("value", ("1", "true", "on"))
+async def test_trace_csv_wrapper_contains_trace(trace_ds, value):
+    # The CSV renderer wraps the output in HTML when _trace is on, and the
+    # tracer middleware appends the trace to that HTML - both must agree on
+    # which values of _trace mean "on"
+    response = await trace_ds.client.get(
+        "/fixtures/simple_primary_key.csv?_trace={}".format(value)
+    )
+    assert response.status_code == 200
+    assert "<pre>" in response.text
+    assert "request_duration_ms" in response.text

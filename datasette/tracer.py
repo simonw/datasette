@@ -4,8 +4,11 @@ import time
 import traceback
 from contextlib import contextmanager
 from contextvars import ContextVar
+from urllib.parse import parse_qs
 
 from markupsafe import escape
+
+from datasette.utils import MultiParams, arg_as_boolean
 
 tracers = {}
 
@@ -80,6 +83,15 @@ def capture_traces(tracer):
     del tracers[task_id]
 
 
+def _trace_requested(scope):
+    # Parsed the same way request.args is, so _trace accepts the same values
+    # as the other boolean query string arguments
+    args = MultiParams(
+        parse_qs(scope.get("query_string", b"").decode("latin-1"), keep_blank_values=True)
+    )
+    return arg_as_boolean(args, "_trace")
+
+
 class AsgiTracer:
     # If the body is larger than this we don't attempt to append the trace
     max_body_bytes = 1024 * 256  # 256 KB
@@ -88,7 +100,7 @@ class AsgiTracer:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if b"_trace=1" not in scope.get("query_string", b"").split(b"&"):
+        if not _trace_requested(scope):
             await self.app(scope, receive, send)
             return
         trace_start = time.perf_counter()

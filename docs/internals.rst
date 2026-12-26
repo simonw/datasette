@@ -2187,28 +2187,25 @@ The ``PermissionSQL`` class is used by plugins to contribute SQL-based permissio
 
     from datasette.permissions import PermissionSQL
 
-
-    @dataclass
-    class PermissionSQL:
-        source: str  # Plugin name for auditing
-        sql: str  # SQL query returning permission rules
-        params: Dict[str, Any]  # Parameters for the SQL query
-
 **Attributes:**
 
 ``source`` - string
     An identifier for the source of these permission rules, typically the plugin name. This is used for debugging and auditing.
 
-``sql`` - string
-    A SQL query that returns permission rules. The query must return rows with the following columns:
+``sql`` - string or None
+    A SQL query that returns permission rules.  The query must return rows with the following columns:
 
     - ``parent`` (TEXT or NULL) - The parent resource identifier (e.g., database name)
     - ``child`` (TEXT or NULL) - The child resource identifier (e.g., table name)
     - ``allow`` (INTEGER) - 1 for allow, 0 for deny
     - ``reason`` (TEXT) - A human-readable explanation of why this permission was granted or denied
 
-``params`` - dictionary
+``params`` - dictionary or None
     A dictionary of parameters to bind into the SQL query. Parameter names should not include the ``:`` prefix.
+
+``restriction_sql`` - string or None
+    An optional SQL query returning ``parent`` and ``child`` columns for restriction filtering.
+    A restriction-only plugin can supply this query without providing ``sql``.
 
 .. _permission_sql_parameters:
 

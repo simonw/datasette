@@ -135,11 +135,12 @@ def test_publish_heroku_plugin_secrets(
 
 
 @pytest.mark.serial
+@pytest.mark.parametrize("relative", [False, True])
 @mock.patch("shutil.which")
 @mock.patch("datasette.publish.heroku.check_output")
 @mock.patch("datasette.publish.heroku.call")
 def test_publish_heroku_generate_dir(
-    mock_call, mock_check_output, mock_which, tmp_path_factory
+    mock_call, mock_check_output, mock_which, tmp_path_factory, relative
 ):
     mock_which.return_value = True
     mock_check_output.side_effect = lambda s: {
@@ -149,7 +150,7 @@ def test_publish_heroku_generate_dir(
     os.chdir(tmp_path_factory.mktemp("runner"))
     with open("test.db", "w") as fp:
         fp.write("data")
-    output = str(tmp_path_factory.mktemp("generate_dir") / "output")
+    path = pathlib.Path.cwd() / "output"
     result = runner.invoke(
         cli.cli,
         [
@@ -157,12 +158,13 @@ def test_publish_heroku_generate_dir(
             "heroku",
             "test.db",
             "--generate-dir",
-            output,
+            path.name if relative else str(path),
         ],
     )
     assert result.exit_code == 0
-    path = pathlib.Path(output)
+    mock_call.assert_not_called()
     assert path.exists()
+    assert (path / "test.db").read_bytes() == b"data"
     file_names = {str(r.relative_to(path)) for r in path.glob("*")}
     assert file_names == {
         "requirements.txt",

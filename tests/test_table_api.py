@@ -1995,3 +1995,34 @@ async def test_table_json_where_with_parameter_placeholders_returns_400(
     )
     assert response.status_code == 400
     assert message in response.json()["error"]
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        "_city_id > :n",
+        "_city_id > ?",
+        "_city_id = 1; select 1",
+    ],
+)
+async def test_table_count_where_with_parameter_placeholders_returns_400(
+    ds_client, where
+):
+    # The count endpoint builds its own query from the same _where fragment the
+    # table view uses, so a fragment with a placeholder is a client error here too.
+    response = await ds_client.post(
+        "/fixtures/facetable/-/count", params={"_where": where}
+    )
+    assert response.status_code == 400
+    assert response.json()["error"]
+
+
+@pytest.mark.parametrize("where", ["_city_id > :n", "_city_id > ?"])
+async def test_table_count_before_where_with_parameter_placeholders_returns_400(
+    ds_client, where
+):
+    response = await ds_client.post(
+        "/fixtures/facetable/-/count",
+        params={"_count": "before", "_next": "1", "_where": where},
+    )
+    assert response.status_code == 400

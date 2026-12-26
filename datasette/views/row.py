@@ -1367,6 +1367,24 @@ class RowUpdateView(BaseView):
         if not resolved.db.is_mutable:
             return Response.error(["Database is immutable"], 403)
 
+        # The update can change the primary key, so the row has to be read back
+        # using the new one. SQLite column names ignore case
+        new_values = {column.lower(): value for column, value in update.items()}
+        new_pks = {
+            pk: new_values[pk.lower()]
+            for pk in resolved.pks
+            if pk.lower() in new_values
+        }
+        pk_values = [
+            new_pks.get(pk, value)
+            for pk, value in zip(resolved.pks, resolved.pk_values)
+        ]
+        updated = resolved._replace(
+            params={f"p{i}": value for i, value in enumerate(pk_values)},
+            pk_values=pk_values,
+            row={**dict(resolved.row), **new_pks},
+        )
+
         def update_row(conn):
             check_structured_write_table(conn, resolved.table)
             if update_columns:
@@ -1379,7 +1397,7 @@ class RowUpdateView(BaseView):
             # The row is read again: it may have been deleted since it was
             # read, which the update alone would not notice if only links
             # change
-            return write_row_m2m(conn, plans, reread_row(conn, resolved))
+            return write_row_m2m(conn, plans, reread_row(conn, updated))
 
         try:
             m2m_done = await resolved.db.execute_write_fn(update_row, request=request)
@@ -1400,7 +1418,7 @@ class RowUpdateView(BaseView):
             actor=request.actor,
         ):
             results = await resolved.db.execute(
-                resolved.sql, resolved.params, truncate=True
+                updated.sql, updated.params, truncate=True
             )
             returned_row = results.dicts()[0]
             result["rows"] = [returned_row]
@@ -1416,7 +1434,7 @@ class RowUpdateView(BaseView):
             )
         if has_m2m:
             result["m2m"] = await row_m2m_events_and_response(
-                self.ds, request, m2m_done, resolved.row, resolved.pks
+                self.ds, request, m2m_done, updated.row, updated.pks
             )
 
         if request.args.get("_message"):
@@ -1426,7 +1444,7 @@ class RowUpdateView(BaseView):
                     self.ds,
                     request,
                     "Updated",
-                    resolved,
+                    updated,
                     row=returned_row,
                     refresh_row=True,
                 ),

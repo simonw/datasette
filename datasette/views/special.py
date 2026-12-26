@@ -567,6 +567,18 @@ class AllowedResourcesContext(Context):
     select_templates: list[str] = select_templates_field()
 
 
+def _permission_page_urls(ds, request, page, page_size, total):
+    def page_url(number):
+        return ds.urls.modify(request, replace={"_page": number, "_size": page_size})
+
+    urls = {}
+    if total > page * page_size:
+        urls["next_url"] = page_url(page + 1)
+    if page > 1:
+        urls["previous_url"] = page_url(page - 1)
+    return urls
+
+
 class AllowedResourcesView(BaseView):
     name = "allowed"
     has_json_alternate = False
@@ -710,18 +722,6 @@ class AllowedResourcesView(BaseView):
         # Items are already in the right format
         items = paged_rows
 
-        def build_page_url(page_number):
-            pairs = []
-            for key in request.args:
-                if key in {"_page", "_size"}:
-                    continue
-                for value in request.args.getlist(key):
-                    pairs.append((key, value))
-            pairs.append(("_page", str(page_number)))
-            pairs.append(("_size", str(page_size)))
-            query = urllib.parse.urlencode(pairs)
-            return f"{request.path}?{query}"
-
         response = {
             "ok": True,
             "action": action,
@@ -730,12 +730,8 @@ class AllowedResourcesView(BaseView):
             "page_size": page_size,
             "total": total,
             "items": items,
+            **_permission_page_urls(self.ds, request, page, page_size, total),
         }
-
-        if total > offset + page_size:
-            response["next_url"] = build_page_url(page + 1)
-        if page > 1:
-            response["previous_url"] = build_page_url(page - 1)
 
         return response, 200
 
@@ -848,18 +844,6 @@ class PermissionRulesView(BaseView):
                 }
             )
 
-        def build_page_url(page_number):
-            pairs = []
-            for key in request.args:
-                if key in {"_page", "_size"}:
-                    continue
-                for value in request.args.getlist(key):
-                    pairs.append((key, value))
-            pairs.append(("_page", str(page_number)))
-            pairs.append(("_size", str(page_size)))
-            query = urllib.parse.urlencode(pairs)
-            return f"{request.path}?{query}"
-
         response = {
             "ok": True,
             "action": action,
@@ -868,12 +852,8 @@ class PermissionRulesView(BaseView):
             "page_size": page_size,
             "total": total,
             "items": items,
+            **_permission_page_urls(self.ds, request, page, page_size, total),
         }
-
-        if total > offset + page_size:
-            response["next_url"] = build_page_url(page + 1)
-        if page > 1:
-            response["previous_url"] = build_page_url(page - 1)
 
         headers = {}
         self.ds.add_cors_headers(request, headers)

@@ -9,6 +9,8 @@ import pytest_asyncio
 
 from datasette.app import Datasette
 
+from .fixtures import get_unprefixed
+
 
 @pytest_asyncio.fixture
 async def ds_with_permissions():
@@ -158,6 +160,27 @@ async def test_allowed_json_pagination():
     items1 = {(item["parent"], item["child"]) for item in response1.json()["items"]}
     items2 = {(item["parent"], item["child"]) for item in response2.json()["items"]}
     assert items1 != items2
+
+
+@pytest.mark.parametrize("endpoint", ("allowed", "rules"))
+@pytest.mark.parametrize(
+    "base_url,prefix", (("/", ""), ("/prefix/", ""), ("/prefix/", "/prefix"))
+)
+async def test_permission_pagination_urls(
+    ds_with_permissions, endpoint, base_url, prefix
+):
+    # A proxy can strip the prefix or pass it through to Datasette.
+    ds = ds_with_permissions
+    ds._settings["base_url"] = base_url
+    path = f"/-/{endpoint}.json?action=view-table&tag=a%2Bb&tag="
+    response = await get_unprefixed(
+        ds.client, f"{prefix}{path}&_size=1&_page=2", actor={"id": "root"}
+    )
+    assert response.status_code == 200
+    data = response.json()
+    expected = base_url.rstrip("/") + path
+    assert data["next_url"] == f"{expected}&_page=3&_size=1"
+    assert data["previous_url"] == f"{expected}&_page=1&_size=1"
 
 
 async def test_allowed_json_total_count(tmp_path_factory):

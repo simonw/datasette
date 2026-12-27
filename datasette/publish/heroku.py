@@ -66,13 +66,14 @@ def publish_subcommand(publish):
         generate_dir,
     ):
         "Publish databases to Datasette running on Heroku"
-        fail_if_publish_binary_not_installed(
+        heroku_bin = fail_if_publish_binary_not_installed(
             "heroku", "Heroku", "https://cli.heroku.com"
         )
 
         # Check for heroku-builds plugin
         plugins = [
-            line.split()[0] for line in check_output(["heroku", "plugins"]).splitlines()
+            line.split()[0]
+            for line in check_output([heroku_bin, "plugins"]).splitlines()
         ]
         if b"heroku-builds" not in plugins:
             click.echo(
@@ -82,7 +83,7 @@ def publish_subcommand(publish):
                 "Install it? (this will run `heroku plugins:install heroku-builds`)",
                 abort=True,
             )
-            call(["heroku", "plugins:install", "heroku-builds"])
+            call([heroku_bin, "plugins:install", "heroku-builds"])
 
         extra_metadata = {
             "title": title,
@@ -133,7 +134,7 @@ def publish_subcommand(publish):
             app_name = None
             if name:
                 # Check to see if this app already exists
-                list_output = check_output(["heroku", "apps:list", "--json"]).decode(
+                list_output = check_output([heroku_bin, "apps:list", "--json"]).decode(
                     "utf8"
                 )
                 apps = json.loads(list_output)
@@ -145,7 +146,7 @@ def publish_subcommand(publish):
 
             if not app_name:
                 # Create a new app
-                cmd = ["heroku", "apps:create"]
+                cmd = [heroku_bin, "apps:create"]
                 if name:
                     cmd.append(name)
                 cmd.append("--json")
@@ -153,12 +154,12 @@ def publish_subcommand(publish):
                 app_name = json.loads(create_output)["name"]
 
             for key, value in environment_variables.items():
-                call(["heroku", "config:set", "-a", app_name, f"{key}={value}"])
+                call([heroku_bin, "config:set", "-a", app_name, f"{key}={value}"])
             tar_option = []
             if tar:
                 tar_option = ["--tar", tar]
             call(
-                ["heroku", "builds:create", "-a", app_name, "--include-vcs-ignore"]
+                [heroku_bin, "builds:create", "-a", app_name, "--include-vcs-ignore"]
                 + tar_option
             )
 

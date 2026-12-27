@@ -29,7 +29,7 @@ def test_publish_heroku_requires_heroku(mock_which, tmp_path_factory):
 def test_publish_heroku_installs_plugin(
     mock_call, mock_check_output, mock_which, tmp_path_factory
 ):
-    mock_which.return_value = True
+    mock_which.return_value = "heroku"
     mock_check_output.side_effect = lambda s: {"['heroku', 'plugins']": b""}[repr(s)]
     runner = CliRunner()
     os.chdir(tmp_path_factory.mktemp("runner"))
@@ -47,7 +47,7 @@ def test_publish_heroku_installs_plugin(
 
 @mock.patch("shutil.which")
 def test_publish_heroku_invalid_database(mock_which):
-    mock_which.return_value = True
+    mock_which.return_value = "heroku"
     runner = CliRunner()
     result = runner.invoke(cli.cli, ["publish", "heroku", "woop.db"])
     assert result.exit_code == 2
@@ -59,7 +59,7 @@ def test_publish_heroku_invalid_database(mock_which):
 @mock.patch("datasette.publish.heroku.check_output")
 @mock.patch("datasette.publish.heroku.call")
 def test_publish_heroku(mock_call, mock_check_output, mock_which, tmp_path_factory):
-    mock_which.return_value = True
+    mock_which.return_value = "heroku"
     mock_check_output.side_effect = lambda s: {
         "['heroku', 'plugins']": b"heroku-builds",
         "['heroku', 'apps:list', '--json']": b"[]",
@@ -95,7 +95,7 @@ def test_publish_heroku(mock_call, mock_check_output, mock_which, tmp_path_facto
 def test_publish_heroku_plugin_secrets(
     mock_call, mock_check_output, mock_which, tmp_path_factory
 ):
-    mock_which.return_value = True
+    mock_which.return_value = "heroku"
     mock_check_output.side_effect = lambda s: {
         "['heroku', 'plugins']": b"heroku-builds",
         "['heroku', 'apps:list', '--json']": b"[]",
@@ -141,7 +141,7 @@ def test_publish_heroku_plugin_secrets(
 def test_publish_heroku_generate_dir(
     mock_call, mock_check_output, mock_which, tmp_path_factory
 ):
-    mock_which.return_value = True
+    mock_which.return_value = "heroku"
     mock_check_output.side_effect = lambda s: {
         "['heroku', 'plugins']": b"heroku-builds",
     }[repr(s)]
@@ -184,3 +184,30 @@ def test_publish_heroku_generate_dir(
     ):
         with open(path / name) as fp:
             assert fp.read().strip() == expected
+
+
+@pytest.mark.serial
+def test_publish_heroku_uses_resolved_binary_path(tmp_path, monkeypatch):
+    bin_dir = tmp_path / "heroku bin"
+    bin_dir.mkdir()
+    if os.name == "nt":
+        heroku_cmd = bin_dir / "heroku.cmd"
+        heroku_cmd.write_text("@echo heroku-builds\r\n", encoding="utf-8")
+    else:
+        heroku_cmd = bin_dir / "heroku"
+        heroku_cmd.write_text("#!/bin/sh\necho heroku-builds\n", encoding="utf-8")
+        heroku_cmd.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
+
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    monkeypatch.chdir(work_dir)
+    (work_dir / "test.db").write_text("data", encoding="utf-8")
+    output = tmp_path / "output"
+
+    result = CliRunner().invoke(
+        cli.cli,
+        ["publish", "heroku", "test.db", "--generate-dir", str(output)],
+    )
+    assert result.exit_code == 0, (result.output, repr(result.exception))
+    assert (output / "Procfile").exists()

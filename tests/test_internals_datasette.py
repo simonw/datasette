@@ -6,6 +6,7 @@ import asyncio
 import dataclasses
 import hashlib
 import importlib
+import json
 import os
 import sqlite3
 import time
@@ -84,6 +85,50 @@ async def test_static_template_function_hashes_core_asset(tmp_path, monkeypatch)
 
     assert await template.render_async() == f"/-/static/demo.js?_hash={expected_hash}"
     assert isinstance(ds.static("demo.js"), PrefixedUrlString)
+
+
+async def test_json_template_functions():
+    ds = Datasette(memory=True)
+    env = ds.get_jinja_environment()
+
+    loads_template = env.from_string(
+        '{% for item in json_loads(raw) %}[{{ item["name"] }}]{% endfor %}'
+    )
+    assert (
+        await loads_template.render_async(raw='[{"name": "a"}, {"name": "b"}]')
+        == "[a][b]"
+    )
+
+    dumps_template = env.from_string("{{ json_dumps(data, sort_keys=True, indent=2) }}")
+    rendered = await dumps_template.render_async(data={"b": 1, "a": "<ok>"})
+    assert rendered == "{\n  &#34;a&#34;: &#34;&lt;ok&gt;&#34;,\n  &#34;b&#34;: 1\n}"
+
+
+async def test_json_template_functions_in_custom_table_template(tmp_path):
+    template_dir = tmp_path / "templates"
+    template_dir.mkdir()
+    (template_dir / "_table-demo-items.html").write_text(
+        "{% for row in display_rows %}"
+        '<ul data-name="{{ row["name"] }}">'
+        '{% for tag in json_loads(row["tags"]) %}<li>{{ tag }}</li>{% endfor %}'
+        "</ul>"
+        '<pre>{{ json_dumps(json_loads(row["tags"])) }}</pre>'
+        "{% endfor %}",
+        "utf-8",
+    )
+    ds = Datasette(memory=True, template_dir=str(template_dir))
+    db = ds.add_memory_database("demo")
+    await db.execute_write(
+        "create table items (id integer primary key, name text, tags text)"
+    )
+    await db.execute_write(
+        "insert into items (id, name, tags) values (1, 'widget', ?)",
+        [json.dumps(["alpha", "beta"])],
+    )
+    response = await ds.client.get("/demo/items")
+    assert response.status_code == 200
+    assert '<ul data-name="widget"><li>alpha</li><li>beta</li></ul>' in response.text
+    assert "<pre>[&#34;alpha&#34;, &#34;beta&#34;]</pre>" in response.text
 
 
 def _bump_mtime(path):

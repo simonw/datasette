@@ -728,6 +728,8 @@ class Datasette:
         environment.filters["quote_plus"] = urllib.parse.quote_plus
         environment.globals["csrftoken"] = _legacy_template_csrftoken
         environment.globals["static"] = self.static
+        environment.globals["json_dumps"] = json.dumps
+        environment.globals["json_loads"] = json.loads
         self._jinja_env = environment
         environment.filters["escape_sqlite"] = escape_sqlite
         environment.filters["to_css_class"] = to_css_class

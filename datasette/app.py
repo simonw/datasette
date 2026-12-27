@@ -390,11 +390,38 @@ def _permission_cache_key(actor, action, parent, child):
     return (actor_key, action.name, parent, action.normalize_child(child))
 
 
-async def favicon(request, send):
+def _favicon_content_type(path):
+    try:
+        if not path.is_file():
+            return None
+        with path.open("rb") as fp:
+            signature = fp.read(8)
+    except OSError:
+        return None
+    # The template file is named favicon.ico even if it holds PNG or GIF data.
+    if signature == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if signature.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if signature.startswith(b"\x00\x00\x01\x00"):
+        return "image/vnd.microsoft.icon"
+    return None
+
+
+async def favicon(request, send, *, template_paths):
+    path = FAVICON_PATH
+    content_type = "image/png"
+    for template_path in template_paths:
+        candidate = Path(template_path) / "favicon.ico"
+        candidate_type = await asyncio.to_thread(_favicon_content_type, candidate)
+        if candidate_type:
+            path = candidate
+            content_type = candidate_type
+            break
     await asgi_send_file(
         send,
-        str(FAVICON_PATH),
-        content_type="image/png",
+        str(path),
+        content_type=content_type,
         headers={"Cache-Control": "max-age=3600, public"},
     )
 
@@ -708,6 +735,7 @@ class Datasette:
             if plugin["templates_path"]
         ]
         template_paths.extend(plugin_template_paths)
+        self._custom_template_paths = tuple(template_paths)
         template_paths.append(default_templates)
         template_loader = ChoiceLoader(
             [
@@ -3178,7 +3206,10 @@ ORDER BY allowed.parent, allowed.child
         add_route(IndexView.as_view(self), r"/(\.(?P<format>json))?$")
         add_route(IndexView.as_view(self), r"/-/(\.(?P<format>json))?$")
         add_route(permanent_redirect("/-/"), r"/-$")
-        add_route(favicon, "/favicon.ico")
+        add_route(
+            functools.partial(favicon, template_paths=self._custom_template_paths),
+            "/favicon.ico",
+        )
 
         add_route(
             asgi_static(app_root / "datasette" / "static"), r"/-/static/(?P<path>.*)$"

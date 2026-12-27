@@ -211,7 +211,7 @@ The following example shows some of the valid configuration options that can exi
 Settings
 ~~~~~~~~
 
-:ref:`settings` can be configured in ``datasette.yaml`` with the ``settings`` key:
+:ref:`settings` can be configured under the ``settings`` key in ``datasette.yaml`` or ``datasette.json``. Use unquoted ``true`` or ``false`` for boolean settings in either file:
 
 .. [[[cog
     from metadata_doc import config_example
@@ -220,7 +220,7 @@ Settings
       """
         # inside datasette.yaml
         settings:
-          default_allow_sql: off
+          default_allow_sql: false
           default_page_size: 50
         """).strip()
       )
@@ -232,7 +232,7 @@ Settings
 
         # inside datasette.yaml
         settings:
-          default_allow_sql: off
+          default_allow_sql: false
           default_page_size: 50
 
 .. tab:: datasette.json
@@ -241,13 +241,15 @@ Settings
 
         {
           "settings": {
-            "default_allow_sql": "off",
+            "default_allow_sql": false,
             "default_page_size": 50
           }
         }
 .. [[[end]]]
 
-The full list of settings is available in the :ref:`settings documentation <settings>`. Settings can also be passed to Datasette using one or more ``--setting name value`` command line options.`
+The full list of settings is available in the :ref:`settings documentation <settings>`. Settings can also be passed to Datasette using one or more ``--setting name value`` command line options.
+
+On the command line, a bare setting name accepts ``on`` or ``off``, for example ``--setting default_allow_sql off``. With a dotted setting name, use ``true`` or ``false``, for example ``--setting settings.default_allow_sql false``.
 
 .. _configuration_reference_cors:
 

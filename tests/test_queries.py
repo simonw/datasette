@@ -4347,3 +4347,139 @@ async def test_trust_query_permission_creates_trusted_write_query():
         "/data/add_note?_json=1", actor={"id": "viewer"}, data={"note": "again"}
     )
     assert response.status_code == 403
+
+
+async def test_query_edit_and_delete_invalid_json_return_400():
+    ds = Datasette(memory=True, default_deny=True)
+    ds.root_enabled = True
+    ds.add_memory_database("query_invalid_json", name="data")
+    await ds.invoke_startup()
+    await ds.add_query("data", "report", "select 1", source="user", owner_id="root")
+
+    edit_response = await ds.client.post(
+        "/data/report/-/edit",
+        actor={"id": "root"},
+        content=b"{bad",
+        headers={"content-type": "application/json"},
+    )
+    assert edit_response.status_code == 400
+    assert edit_response.json()["error"].startswith("Invalid JSON:")
+
+    delete_response = await ds.client.post(
+        "/data/report/-/delete",
+        actor={"id": "root"},
+        content=b"{bad",
+        headers={"content-type": "application/json"},
+    )
+    assert delete_response.status_code == 400
+    assert delete_response.json()["error"].startswith("Invalid JSON:")
+    assert await ds.get_query("data", "report") is not None
+
+
+@pytest.mark.parametrize(
+    "payload,expected_error",
+    [
+        ({"sql": 123}, "sql must be a string"),
+        ({"title": 123}, "title must be a string"),
+        ({"description": ["bad"]}, "description must be a string"),
+    ],
+)
+async def test_query_edit_non_string_fields_return_400(payload, expected_error):
+    ds = Datasette(memory=True, default_deny=True)
+    ds.root_enabled = True
+    ds.add_memory_database("query_edit_non_string", name="data")
+    await ds.invoke_startup()
+    await ds.add_query(
+        "data",
+        "report",
+        "select 1",
+        title="Original",
+        description="Original description",
+        source="user",
+        owner_id="root",
+    )
+
+    response = await ds.client.post(
+        "/data/report/-/edit",
+        actor={"id": "root"},
+        json=payload,
+    )
+    assert response.status_code == 400
+    assert response.json()["error"] == expected_error
+    query = await ds.get_query("data", "report")
+    assert query.sql == "select 1"
+    assert query.title == "Original"
+    assert query.description == "Original description"
+
+
+async def test_query_store_rejects_invalid_envelope_keys():
+    ds = Datasette(memory=True, default_deny=True)
+    ds.root_enabled = True
+    ds.add_memory_database("query_store_extra_keys", name="data")
+    await ds.invoke_startup()
+
+    response = await ds.client.post(
+        "/data/-/queries/store",
+        actor={"id": "root"},
+        json={
+            "query": {"name": "report", "sql": "select 1"},
+            "extra": 1,
+            "another": 2,
+        },
+    )
+    assert response.status_code == 400
+    assert response.json()["error"] == "Invalid keys: another, extra"
+    assert await ds.get_query("data", "report") is None
+
+
+async def test_query_update_invalid_envelope_keys_are_sorted():
+    ds = Datasette(memory=True, default_deny=True)
+    ds.root_enabled = True
+    ds.add_memory_database("query_update_sorted_keys", name="data")
+    await ds.invoke_startup()
+    await ds.add_query("data", "report", "select 1", source="user", owner_id="root")
+
+    response = await ds.client.post(
+        "/data/report/-/update",
+        actor={"id": "root"},
+        json={"update": {"title": "New"}, "zeta": 1, "alpha": 2},
+    )
+    assert response.status_code == 400
+    assert response.json()["error"] == "Invalid keys: alpha, zeta"
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "title",
+        "description",
+        "fragment",
+        "on_success_message",
+        "on_success_redirect",
+        "on_error_message",
+        "on_error_redirect",
+    ],
+)
+async def test_query_store_and_update_reject_non_string_optional_fields(field):
+    ds = Datasette(memory=True, default_deny=True)
+    ds.root_enabled = True
+    ds.add_memory_database("query_non_string_optional", name="data")
+    await ds.invoke_startup()
+    await ds.add_query("data", "existing", "select 1", source="user", owner_id="root")
+
+    store_response = await ds.client.post(
+        "/data/-/queries/store",
+        actor={"id": "root"},
+        json={"query": {"name": "created", "sql": "select 1", field: 123}},
+    )
+    assert store_response.status_code == 400
+    assert store_response.json()["error"] == f"{field} must be a string"
+    assert await ds.get_query("data", "created") is None
+
+    update_response = await ds.client.post(
+        "/data/existing/-/update",
+        actor={"id": "root"},
+        json={"update": {field: ["bad"]}},
+    )
+    assert update_response.status_code == 400
+    assert update_response.json()["error"] == f"{field} must be a string"

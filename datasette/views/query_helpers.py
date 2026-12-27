@@ -55,6 +55,15 @@ _query_write_fields = {
     "on_error_message",
     "on_error_redirect",
 }
+_query_optional_string_fields = (
+    "title",
+    "description",
+    "fragment",
+    "on_success_message",
+    "on_success_redirect",
+    "on_error_message",
+    "on_error_redirect",
+)
 
 SQL_PARAMETER_FORM_PREFIX = "_sql_param_"
 
@@ -583,6 +592,15 @@ async def _inserted_row_url(datasette, db, analysis, cursor):
     return datasette.urls.row(db.name, table, row_path)
 
 
+def _validate_optional_string_fields(data, fields=_query_optional_string_fields):
+    for field_name in fields:
+        if field_name not in data:
+            continue
+        value = data[field_name]
+        if value is not None and not isinstance(value, str):
+            raise QueryValidationError(f"{field_name} must be a string")
+
+
 def _apply_query_data_types(data):
     typed = dict(data)
     for key in ("hide_sql", "is_private", "is_trusted"):
@@ -599,6 +617,7 @@ async def _prepare_query_create(datasette, request, db, data):
         )
 
     data = _apply_query_data_types(data)
+    _validate_optional_string_fields(data)
     is_trusted = bool(data.get("is_trusted"))
     # Queries are private unless they say otherwise, but a trusted query
     # is one that other actors are meant to run
@@ -657,6 +676,7 @@ async def _prepare_query_update(datasette, request, db, existing: StoredQuery, u
         )
 
     update = _apply_query_data_types(update)
+    _validate_optional_string_fields(update)
     sql = update.get("sql", existing.sql)
     query_is_write = existing.is_write
     derived = _derived_query_parameters(sql)

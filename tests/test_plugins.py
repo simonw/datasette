@@ -148,7 +148,12 @@ async def test_hook_extra_css_urls(ds_client, path, expected_decoded_object):
     assert actual_decoded_object == expected_decoded_object
 
 
-async def test_hook_extra_js_urls(ds_client):
+async def test_hook_extra_js_urls(ds_client, monkeypatch):
+    monkeypatch.setitem(
+        ds_client.ds.config,
+        "extra_js_urls",
+        [{"url": "/analytics.js", "async": True, "defer": False}],
+    )
     response = await ds_client.get("/")
     scripts = Soup(response.text, "html.parser").find_all("script")
     script_attrs = [s.attrs for s in scripts]
@@ -162,6 +167,12 @@ async def test_hook_extra_js_urls(ds_client):
             "src": "https://plugin-example.datasette.io/plugin.module.js",
             "type": "module",
         },
+        {
+            "src": "https://plugin-example.datasette.io/plugin.legacy.js",
+            "nomodule": "",
+            "defer": "",
+        },
+        {"src": "/analytics.js", "async": ""},
     ]:
         assert any(s == attrs for s in script_attrs), f"Expected: {attrs}"
 

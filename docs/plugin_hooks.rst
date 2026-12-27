@@ -382,8 +382,15 @@ If your code uses `JavaScript modules <https://developer.mozilla.org/en-US/docs/
             {
                 "url": "/-/static-plugins/your-plugin/app.js",
                 "module": True,
-            }
+            },
+            {
+                "url": "/-/static-plugins/your-plugin/legacy.js",
+                "nomodule": True,
+                "defer": True,
+            },
         ]
+
+Here ``legacy.js`` runs only in browsers without module support. You can also use ``"async": True`` for a script that can run as soon as it is ready.
 
 Examples: `datasette-cluster-map <https://datasette.io/plugins/datasette-cluster-map>`_, `datasette-vega <https://datasette.io/plugins/datasette-vega>`_
 

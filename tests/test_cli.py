@@ -1,6 +1,7 @@
 import asyncio
 import io
 import json
+import os
 import pathlib
 import sys
 import textwrap
@@ -60,6 +61,37 @@ def test_inspect_cli_counts_all_rows(tmp_path):
     data = json.loads(result.output)
 
     assert data["big"]["tables"]["t"]["count"] == 10002
+
+
+@pytest.mark.parametrize("multiarch", ("x86_64-linux-gnu", "aarch64-linux-gnu"))
+def test_inspect_loads_spatialite_from_environment(tmp_path, multiarch):
+    from datasette.utils import find_spatialite
+
+    database = tmp_path / "test.db"
+    sqlite3.connect(database).close()
+    extension = f"/usr/lib/{multiarch}/mod_spatialite.so"
+    exists = os.path.exists
+    with (
+        mock.patch(
+            "datasette.utils.os.path.exists",
+            side_effect=lambda path: (
+                str(path) == extension
+                if str(path).endswith("/mod_spatialite.so")
+                or str(path).endswith("/mod_spatialite.dylib")
+                else exists(path)
+            ),
+        ),
+        mock.patch("datasette.cli.inspect_", new_callable=mock.AsyncMock) as inspect,
+    ):
+        inspect.return_value = {}
+        assert find_spatialite() == extension
+        result = CliRunner().invoke(
+            cli,
+            ["inspect", str(database)],
+            env={"DATASETTE_LOAD_EXTENSION": "spatialite"},
+        )
+    assert result.exit_code == 0, result.output
+    inspect.assert_awaited_once_with((str(database),), ("spatialite",))
 
 
 def test_inspect_cli_writes_to_file(fixtures_db_in_cwd):

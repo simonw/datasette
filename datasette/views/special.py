@@ -118,6 +118,19 @@ class JsonDataView(BaseView):
             )
 
 
+class HealthView(BaseView):
+    """Unauthenticated liveness endpoint, ``/-/health``.
+
+    Designed for load balancer and container health checks, so it performs
+    no permission checks - it responds even in ``--default-deny`` mode.
+    """
+
+    name = "health"
+
+    async def get(self, request):
+        return Response.json({"ok": True})
+
+
 class PatternPortfolioView(View):
     async def get(self, request, datasette):
         await datasette.ensure_permission(action="view-instance", actor=request.actor)

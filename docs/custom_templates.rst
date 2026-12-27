@@ -390,13 +390,16 @@ Templates have access to ``json_loads()`` and ``json_dumps()`` global functions,
 which are aliases for Python's ``json.loads()`` and ``json.dumps()``.
 
 Use ``json_loads()`` to parse JSON strings stored in database columns so you can
-iterate over lists or access dictionary keys in a template:
+iterate over lists or access dictionary keys in a template (check that nullable
+columns are not ``None`` first, since ``json.loads(None)`` raises ``TypeError``):
 
 .. code-block:: jinja
 
-    {% for tag in json_loads(row["tags"]) %}
-        <span class="tag">{{ tag }}</span>
-    {% endfor %}
+    {% if row["tags"] %}
+        {% for tag in json_loads(row["tags"]) %}
+            <span class="tag">{{ tag }}</span>
+        {% endfor %}
+    {% endif %}
 
 Use ``json_dumps()`` to serialize data structures to JSON strings, passing any
 standard ``json.dumps()`` keyword arguments such as ``indent`` or ``sort_keys``:

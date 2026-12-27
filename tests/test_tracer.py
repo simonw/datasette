@@ -102,3 +102,70 @@ async def test_trace_parallel_queries(trace_ds):
     one, two = traces
     # "two" should have started before "one" ended
     assert two["start"] < one["end"]
+
+
+async def _run_asgi_tracer(content_type, body, *, method="GET", include_cl=True):
+    from datasette.tracer import AsgiTracer
+
+    headers = [(b"content-type", content_type)]
+    if include_cl:
+        headers.append((b"content-length", str(len(body)).encode("latin-1")))
+    response_body = b"" if method == "HEAD" else body
+
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": headers})
+        await send(
+            {
+                "type": "http.response.body",
+                "body": response_body,
+                "more_body": False,
+            }
+        )
+
+    messages = []
+
+    async def send(message):
+        messages.append(message)
+
+    scope = {"type": "http", "method": method, "query_string": b"_trace=1"}
+    await AsgiTracer(app)(scope, None, send)
+    start = messages[0]
+    sent_headers = {k.lower(): v for k, v in start["headers"]}
+    sent_body = b"".join(
+        m.get("body", b"") for m in messages if m["type"] == "http.response.body"
+    )
+    return sent_headers, sent_body
+
+
+async def test_asgi_tracer_updates_content_length_for_json():
+    import json
+
+    body = b'{"type":"FeatureCollection","features":[]}'
+    headers, sent_body = await _run_asgi_tracer(b"application/geo+json", body)
+    assert headers[b"content-length"] == str(len(sent_body)).encode("latin-1")
+    assert "_trace" in json.loads(sent_body)
+
+
+async def test_asgi_tracer_updates_content_length_for_html():
+    body = b"<html><body><p>ok</p></body></html>"
+    headers, sent_body = await _run_asgi_tracer(b"text/html; charset=utf-8", body)
+    assert headers[b"content-length"] == str(len(sent_body)).encode("latin-1")
+    assert b"<pre>" in sent_body
+
+
+async def test_asgi_tracer_preserves_content_length_for_head():
+    body = b'{"ok":true}'
+    headers, sent_body = await _run_asgi_tracer(
+        b"application/json", body, method="HEAD"
+    )
+    assert headers[b"content-length"] == str(len(body)).encode("latin-1")
+    assert sent_body == b""
+
+
+async def test_asgi_tracer_preserves_content_length_for_large_body():
+    from datasette.tracer import AsgiTracer
+
+    body = b"{" + b"a" * (AsgiTracer.max_body_bytes + 10) + b"}"
+    headers, sent_body = await _run_asgi_tracer(b"application/json", body)
+    assert headers[b"content-length"] == str(len(body)).encode("latin-1")
+    assert sent_body == body

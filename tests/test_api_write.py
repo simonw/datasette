@@ -4980,3 +4980,30 @@ async def test_api_explorer_only_sends_to_this_instance(ds_explorer):
     assert "url.origin !== window.location.origin" in html
     assert "fetch(target, options)" in html
     assert "fetch(path" not in html
+
+
+async def test_row_writes_on_immutable_database():
+    # Row update and delete should refuse an immutable database the same way
+    # insert-row and drop-table do, instead of hitting the write connection
+    from .fixtures import make_ds_on_disk
+
+    with make_ds_on_disk(is_immutable=True) as ds:
+        ds.root_enabled = True
+        actor = {"id": "root"}
+        update = await ds.client.post(
+            "/fixtures/facetable/1/-/update",
+            json={"update": {"state": "XX"}},
+            actor=actor,
+        )
+        assert update.status_code == 403, update.text
+        assert update.json()["error"] == "Database is immutable"
+        delete = await ds.client.post("/fixtures/facetable/1/-/delete", actor=actor)
+        assert delete.status_code == 403, delete.text
+        assert delete.json()["error"] == "Database is immutable"
+        create = await ds.client.post(
+            "/fixtures/-/create",
+            json={"table": "t2", "columns": [{"name": "a", "type": "text"}], "pk": "a"},
+            actor=actor,
+        )
+        assert create.status_code == 403, create.text
+        assert create.json()["error"] == "Database is immutable"

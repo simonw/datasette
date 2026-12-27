@@ -921,6 +921,9 @@ class RowDeleteView(BaseView):
         except _BodyError as e:
             return Response.error([e.message], e.status)
 
+        if not resolved.db.is_mutable:
+            return Response.error(["Database is immutable"], 403)
+
         def delete_row(conn):
             check_structured_write_table(conn, resolved.table)
             # The links and references first, in the same transaction, so a
@@ -1360,6 +1363,9 @@ class RowUpdateView(BaseView):
                 check_row_m2m_update(plans, update, resolved.row)
             except M2MWriteError as e:
                 return Response.error(e.errors, e.status)
+
+        if not resolved.db.is_mutable:
+            return Response.error(["Database is immutable"], 403)
 
         def update_row(conn):
             check_structured_write_table(conn, resolved.table)

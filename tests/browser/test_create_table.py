@@ -52,9 +52,8 @@ def test_create_table_flow(page, datasette_server):
     dialog.locator(".table-create-more-options").nth(1).click()
     dialog.locator(".table-create-not-null-input").nth(1).check()
     title_defaults = dialog.locator(".table-create-default-options").nth(1)
-    assert title_defaults.locator("summary").inner_text() == "Set a default value"
-    title_defaults.locator("summary").click()
-    assert "or default to a specific value" in title_defaults.inner_text()
+    assert "Default value" in title_defaults.inner_text()
+    assert "Or default expression" in title_defaults.inner_text()
     title_default_expr = title_defaults.locator(".table-create-default-expr")
     title_default_input = title_defaults.locator(".table-create-default")
     assert (
@@ -901,7 +900,6 @@ def test_create_table_unix_default_expression_updates_column_type(
     dialog.wait_for()
     row = dialog.locator(".table-create-column-row").nth(1)
     row.locator(".table-create-more-options").click()
-    row.locator(".table-create-default-options summary").click()
 
     type_select = row.locator(".table-create-column-type")
     default_expr = row.locator(".table-create-default-expr")

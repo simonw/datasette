@@ -20,7 +20,8 @@
 // attrs (setAttribute for each), dataset (dataset[key] for each), on
 // (addEventListener for each) and any other key as a property, such as
 // type, id, value, hidden or disabled - applied in the order given. Each
-// further argument is appended as a child: a node, or a string as text.
+// further argument is appended as a child: a node, a string as text, or
+// null for no child.
 function _E(tag, props) {
   var node = document.createElement(tag);
   Object.keys(props || {}).forEach(function (key) {
@@ -45,6 +46,9 @@ function _E(tag, props) {
   });
   for (var i = 2; i < arguments.length; i += 1) {
     var child = arguments[i];
+    if (child === null) {
+      continue;
+    }
     node.appendChild(
       typeof child === "string" ? document.createTextNode(child) : child,
     );

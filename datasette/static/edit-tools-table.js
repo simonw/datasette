@@ -148,21 +148,12 @@ function createDefaultExpressionSelect(
 }
 
 function createSchemaDialogDefaultControls(prefix, index, expressions, column) {
-  var defaultDetails = _E("details", {
-    class: prefix + "-default-options",
-    open: !!(column && (column.defaultValue || column.defaultExpr)),
-  });
-  var summary = _E("summary", { text: "Set a default value" });
-  defaultDetails.appendChild(summary);
-
-  var defaultGrid = _E("div", { class: prefix + "-default-grid" });
-
-  var defaultExprId = prefix + "-column-default-expr-" + index;
-  var defaultExprField = _E("div", { class: prefix + "-detail-field" });
-  var defaultExprLabel = _E("label", {
-    class: prefix + "-detail-label",
-    attrs: { for: defaultExprId },
-    text: "Default expression",
+  var defaultInput = _E("input", {
+    id: prefix + "-column-default-" + index,
+    class: prefix + "-input " + prefix + "-default",
+    type: "text",
+    autocomplete: "off",
+    value: column && column.defaultValue ? column.defaultValue : "",
   });
   var defaultExprSelect = createDefaultExpressionSelect(
     expressions,
@@ -170,36 +161,29 @@ function createSchemaDialogDefaultControls(prefix, index, expressions, column) {
     prefix + "-input-placeholder",
     column && column.defaultExpr,
   );
-  defaultExprSelect.id = defaultExprId;
-  defaultExprSelect.setAttribute("aria-label", "Default expression");
-  defaultExprField.appendChild(defaultExprLabel);
-  defaultExprField.appendChild(defaultExprSelect);
-
-  var defaultId = prefix + "-column-default-" + index;
-  var defaultField = _E("div", { class: prefix + "-detail-field" });
-  var defaultLabel = _E("label", {
-    class: prefix + "-detail-label",
-    attrs: { for: defaultId },
-    text: "or default to a specific value",
-  });
-  var defaultInput = _E("input", {
-    id: defaultId,
-    class: prefix + "-input " + prefix + "-default",
-    type: "text",
-    autocomplete: "off",
-    placeholder: "default",
-    attrs: { "aria-label": "or default to a specific value" },
-    value: column && column.defaultValue ? column.defaultValue : "",
-  });
-  defaultField.appendChild(defaultLabel);
-  defaultField.appendChild(defaultInput);
-
-  defaultGrid.appendChild(defaultExprField);
-  defaultGrid.appendChild(defaultField);
-  defaultDetails.appendChild(defaultGrid);
+  defaultExprSelect.id = prefix + "-column-default-expr-" + index;
 
   return {
-    controls: defaultDetails,
+    controls: _E(
+      "div",
+      { class: prefix + "-default-options" },
+      createSchemaDialogDetailField(
+        prefix,
+        "default-field",
+        defaultInput.id,
+        "Default value",
+        defaultInput,
+        null,
+      ),
+      createSchemaDialogDetailField(
+        prefix,
+        "default-expr-field",
+        defaultExprSelect.id,
+        "Or default expression",
+        defaultExprSelect,
+        null,
+      ),
+    ),
     defaultInput: defaultInput,
     defaultExprSelect: defaultExprSelect,
   };
@@ -219,6 +203,9 @@ function syncSchemaDialogDefaultControls(row, prefix) {
 
 var COLUMN_REMOVE_ICON =
   '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path></svg>';
+
+var COLUMN_OPTIONS_ICON =
+  '<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"></path></svg>';
 
 function createSchemaDialogIconButton(prefix, modifier, ariaLabel, title, svg) {
   var button = _E("button", {
@@ -245,26 +232,55 @@ function createSchemaDialogMoreOptionsButton(prefix, details) {
     type: "button",
     class: prefix + "-more-options",
     attrs: {
-      "aria-label": "Toggle column settings",
       "aria-controls": details.id,
       "aria-expanded": details.hidden ? "false" : "true",
     },
+    innerHTML: COLUMN_OPTIONS_ICON,
   });
-  updateSchemaDialogMoreOptionsButton(expandButton);
+  expandButton.appendChild(_E("span", { text: "Options" }));
   return expandButton;
 }
 
-function updateSchemaDialogMoreOptionsButton(button) {
-  var isExpanded = button.getAttribute("aria-expanded") === "true";
-  button.textContent = isExpanded ? "v Hide options" : "> Advanced options";
-  button.title = isExpanded ? "Hide column settings" : "Show column settings";
+// Describes the options set for a column, such as "Primary key" or "Not
+// null, default 1", so they can be seen without expanding every row
+function schemaColumnOptionsSummary(prefix, parts) {
+  var summary = [];
+  if (parts.pkInput.checked) {
+    summary.push("primary key");
+  }
+  var target = selectedSchemaDialogForeignKeyOption(parts.foreignKeySelect);
+  if (target && target.value) {
+    summary.push("links to " + target.dataset.fkTable);
+  }
+  if (parts.customTypeSelect && parts.customTypeSelect.value) {
+    summary.push(parts.customTypeSelect.selectedOptions[0].textContent.trim());
+  }
+  if (parts.notNullInput.checked) {
+    summary.push("not null");
+  }
+  if (parts.defaultInput.value) {
+    summary.push("default " + parts.defaultInput.value);
+  } else if (parts.defaultExprSelect.value) {
+    summary.push(
+      "default " +
+        parts.defaultExprSelect.selectedOptions[0].textContent.trim(),
+    );
+  }
+  var text = summary.join(", ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function updateSchemaColumnOptionsSummary(prefix, parts) {
+  var element = parts.optionsSummary;
+  element.textContent = schemaColumnOptionsSummary(prefix, parts);
+  element.title = element.textContent;
+  element.hidden = !element.textContent;
 }
 
 function toggleSchemaDialogMoreOptions(button, details) {
   var isExpanded = button.getAttribute("aria-expanded") === "true";
   details.hidden = isExpanded;
   button.setAttribute("aria-expanded", isExpanded ? "false" : "true");
-  updateSchemaDialogMoreOptionsButton(button);
 }
 
 function schemaDialogRows(state, prefix) {
@@ -933,17 +949,26 @@ function createSchemaDialogCheck(
     "label",
     { class: prefix + "-detail-check " + prefix + "-" + modifier },
     _E("input", { type: "checkbox", class: inputClass, checked: checked }),
-    _E("span", null, _E("strong", { text: title }), text),
+    _E(
+      "span",
+      null,
+      _E("span", { class: prefix + "-detail-label", text: title }),
+      // The space keeps the title and help apart in the checkbox's name
+      " ",
+      _E("span", { class: prefix + "-detail-help", text: text }),
+    ),
   );
 }
 
+// A labelled control in a column's options. help is the element with its help
+// text, or null
 function createSchemaDialogDetailField(
   prefix,
   modifier,
   id,
   labelText,
-  help,
   control,
+  help,
 ) {
   return _E(
     "div",
@@ -953,8 +978,8 @@ function createSchemaDialogDetailField(
       attrs: { for: id },
       text: labelText,
     }),
-    help,
     control,
+    help,
   );
 }
 
@@ -1016,8 +1041,9 @@ function schemaColumnRowDataset(column, values) {
 }
 
 // One column of the create table or alter table dialog: drag handle, name,
-// type, remove button, and "Advanced options" with the custom type, default,
-// not null, primary key and foreign key. prefix is "table-create" or
+// type, "Options" button with a summary of the options that are set, and
+// remove button, then the options themselves: custom type, foreign key,
+// default, not null and primary key. prefix is "table-create" or
 // "table-alter"; see schemaColumnRowValues() for column.
 //
 // The two dialogs differ in what follows a change: the alter table dialog
@@ -1039,6 +1065,14 @@ function createSchemaColumnRow(state, column, prefix) {
   if (parts.alter) {
     schemaColumnRowForeignKeyChanged(state, prefix, parts);
   }
+  // These events bubble, so this runs after the controls' own listeners,
+  // which can change each other's values
+  ["input", "change"].forEach(function (type) {
+    parts.row.addEventListener(type, function () {
+      updateSchemaColumnOptionsSummary(prefix, parts);
+    });
+  });
+  updateSchemaColumnOptionsSummary(prefix, parts);
   return parts.row;
 }
 
@@ -1070,6 +1104,11 @@ function buildSchemaColumnRow(state, column, prefix) {
     prefix,
     parts.details,
   );
+  parts.optionsSummary = _E("span", {
+    id: prefix + "-options-summary-" + index,
+    class: prefix + "-options-summary",
+  });
+  parts.expandButton.setAttribute("aria-describedby", parts.optionsSummary.id);
 
   parts.nameInput = _E("input", {
     id: prefix + "-column-name-" + index,
@@ -1107,9 +1146,9 @@ function buildSchemaColumnRow(state, column, prefix) {
   return parts;
 }
 
-// The controls under "Advanced options" in a column row, added to parts:
-// the custom type (appended to the details straight away), the default,
-// not null, primary key and foreign key
+// The controls under "Options" in a column row, added to parts: the custom
+// type (appended to the details straight away), the default, not null,
+// primary key and foreign key
 function buildSchemaColumnRowOptions(column, prefix, parts) {
   var index = parts.index;
   var values = parts.values;
@@ -1133,7 +1172,7 @@ function buildSchemaColumnRowOptions(column, prefix, parts) {
     prefix + "-not-null-input",
     values.notNull,
     "Not null",
-    " This value cannot be left unset",
+    "This value cannot be left unset",
   );
   parts.pkLabel = createSchemaDialogCheck(
     prefix,
@@ -1141,7 +1180,7 @@ function buildSchemaColumnRowOptions(column, prefix, parts) {
     prefix + "-primary-key-input",
     values.primaryKey,
     "Primary key",
-    " This ID uniquely identifies the record",
+    "This ID uniquely identifies the record",
   );
   parts.notNullInput = parts.notNullLabel.querySelector("input");
   parts.pkInput = parts.pkLabel.querySelector("input");
@@ -1174,12 +1213,12 @@ function buildSchemaColumnRowCustomType(prefix, parts) {
       "custom-type-field",
       customTypeSelect.id,
       "Custom type",
+      customTypeSelect,
       _E("p", {
         id: customTypeHelpId,
         class: prefix + "-detail-help",
         text: "Controls how Datasette displays and edits this column",
       }),
-      customTypeSelect,
     ),
   );
   return customTypeSelect;
@@ -1216,23 +1255,23 @@ function buildSchemaColumnRowForeignKeySelect(column, prefix, parts) {
 // main line and the details in the row
 function appendSchemaColumnRowParts(prefix, parts) {
   var details = parts.details;
-  details.appendChild(parts.defaultControls.controls);
-  details.appendChild(parts.notNullLabel);
-  details.appendChild(parts.pkLabel);
   details.appendChild(
     createSchemaDialogDetailField(
       prefix,
       "foreign-key-field",
       parts.foreignKeySelect.id,
       "Foreign key",
+      parts.foreignKeySelect,
       _E("p", {
         id: prefix + "-column-foreign-key-help-" + parts.index,
         class: prefix + "-detail-help",
-        text: "Link this column to another table.",
+        text: "Links this column to another table",
       }),
-      parts.foreignKeySelect,
     ),
   );
+  details.appendChild(parts.defaultControls.controls);
+  details.appendChild(parts.notNullLabel);
+  details.appendChild(parts.pkLabel);
   parts.row.appendChild(
     _E(
       "div",
@@ -1245,8 +1284,9 @@ function appendSchemaColumnRowParts(prefix, parts) {
       parts.dragHandle,
       parts.nameInput,
       parts.typeSelect,
-      parts.removeButton,
       parts.expandButton,
+      parts.optionsSummary,
+      parts.removeButton,
     ),
   );
   parts.row.appendChild(details);
@@ -1329,7 +1369,7 @@ function bindSchemaColumnRowDefaults(state, prefix, parts) {
   });
 }
 
-// The primary key checkbox, "Advanced options" button, type, custom type
+// The primary key checkbox, "Options" button, type, custom type
 // and foreign key
 function bindSchemaColumnRowTypeAndKeys(state, prefix, parts) {
   var row = parts.row;
@@ -3556,7 +3596,6 @@ function buildTableCreateDialog(modal) {
             <span></span>
             <span>Column</span>
             <span>Type</span>
-            <span></span>
           </div>
           <div class="table-create-column-list"></div>
           <button type="button" class="table-create-add-column"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg><span>Add column</span></button>
@@ -5009,7 +5048,6 @@ function buildTableAlterDialog(modal) {
             <span></span>
             <span>Column</span>
             <span>Type</span>
-            <span></span>
           </div>
           <div class="table-alter-column-list"></div>
           <button type="button" class="table-alter-add-column"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg><span>Add column</span></button>

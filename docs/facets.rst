@@ -281,7 +281,9 @@ Or using the `sqlite-utils <https://sqlite-utils.datasette.io/en/stable/cli.html
 Facet by JSON array
 -------------------
 
-If your SQLite installation provides the ``json1`` extension (you can check using :ref:`JsonDataView_versions`) Datasette will automatically detect columns that contain JSON arrays of values and offer a faceting interface against those columns.
+If your Datasette instance's SQLite supports JSON functions, Datasette will automatically detect columns that contain JSON arrays of values and offer a faceting interface against those columns.
+
+To check support, see :ref:`the versions endpoint <JsonDataView_versions>` and look for ``sqlite.extensions.json1`` set to ``true`` in its JSON response.
 
 This is useful for modelling things like tags without needing to break them out into a new table.
 

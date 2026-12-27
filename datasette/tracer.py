@@ -97,16 +97,25 @@ class AsgiTracer:
         accumulated_body = b""
         size_limit_exceeded = False
         response_headers = []
+        start_message = None
+
+        async def flush_start():
+            nonlocal start_message
+            if start_message is not None:
+                await send(start_message)
+                start_message = None
 
         async def wrapped_send(message):
             nonlocal accumulated_body, size_limit_exceeded, response_headers
+            nonlocal start_message
 
             if message["type"] == "http.response.start":
+                start_message = message
                 response_headers = message["headers"]
-                await send(message)
                 return
 
             if message["type"] != "http.response.body" or size_limit_exceeded:
+                await flush_start()
                 await send(message)
                 return
 
@@ -114,6 +123,7 @@ class AsgiTracer:
             accumulated_body += message["body"]
             if len(accumulated_body) > self.max_body_bytes:
                 # Send what we have accumulated so far
+                await flush_start()
                 await send(
                     {
                         "type": "http.response.body",
@@ -127,6 +137,7 @@ class AsgiTracer:
             if not message.get("more_body"):
                 # We have all the body - modify it and send the result
                 # TODO: What to do about Content-Type or other cases?
+                original_body = accumulated_body
                 trace_info = {
                     "request_duration_ms": 1000 * (time.perf_counter() - trace_start),
                     "sum_trace_duration_ms": sum(t["duration_ms"] for t in traces),
@@ -150,6 +161,17 @@ class AsgiTracer:
                     if "_trace" not in data:
                         data["_trace"] = trace_info
                     accumulated_body = json.dumps(data, default=repr).encode("utf8")
+                if start_message is not None and accumulated_body != original_body:
+                    updated_headers = [
+                        (
+                            (k, str(len(accumulated_body)).encode("latin-1"))
+                            if k.lower() == b"content-length"
+                            else (k, v)
+                        )
+                        for k, v in start_message["headers"]
+                    ]
+                    start_message = {**start_message, "headers": updated_headers}
+                await flush_start()
                 await send({"type": "http.response.body", "body": accumulated_body})
 
         with capture_traces(traces):

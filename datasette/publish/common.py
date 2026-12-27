@@ -75,8 +75,9 @@ def add_common_publish_arguments_and_options(subcommand):
 
 
 def fail_if_publish_binary_not_installed(binary, publish_target, install_link):
-    """Exit (with error message) if ``binary` isn't installed"""
-    if not shutil.which(binary):
+    """Exit (with error message) if ``binary`` isn't installed; return its resolved path."""
+    path = shutil.which(binary)
+    if not path:
         click.secho(
             f"Publishing to {publish_target} requires {binary} to be installed and configured",
             bg="red",
@@ -89,6 +90,7 @@ def fail_if_publish_binary_not_installed(binary, publish_target, install_link):
             err=True,
         )
         sys.exit(1)
+    return path
 
 
 def validate_plugin_secret(ctx, param, value):

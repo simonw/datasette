@@ -437,3 +437,45 @@ def test_above_table_panel_keeps_selection_when_plugin_registers_later(
     expect(tabs.nth(1)).to_have_attribute("aria-selected", "true")
     expect(tabs.nth(3)).to_have_attribute("aria-selected", "false")
     expect(page.get_by_role("tabpanel")).to_have_text("Second panel content")
+
+
+@pytest.mark.playwright
+def test_above_table_panels_can_be_collapsed_without_losing_selection(
+    page, datasette_server
+):
+    from playwright.sync_api import expect
+
+    url = f"{datasette_server}data/projects"
+    summary = page.locator(".plugin-panels-disclosure summary")
+    page.goto(url)
+    expect(summary).to_have_count(0)
+
+    page.add_init_script(PANEL_PLUGIN_SCRIPT)
+    page.goto(url)
+    expect(summary).to_be_visible()
+    second = page.get_by_role("tab", name="Second panel")
+    second.click()
+    panel = page.get_by_role("tabpanel")
+    expect(panel).to_have_text("Second panel content")
+
+    summary.focus()
+    summary.press("Space")
+    expect(page.get_by_role("tablist", name="Panels")).to_have_count(0)
+    expect(panel).to_have_count(0)
+    expect(page.locator("table.rows-and-columns")).to_be_visible()
+    expect(summary).to_be_focused()
+
+    page.evaluate("""
+        window.__DATASETTE__.registerPlugin("late-plugin", {
+          version: 0.1,
+          makeAboveTablePanelConfigs: () => [
+            {id: "late", label: "Late panel", render: () => {}},
+          ],
+        });
+        """)
+    expect(page.get_by_role("tablist", name="Panels")).to_have_count(0)
+    summary.press("Enter")
+    expect(page.get_by_role("tablist", name="Panels")).to_have_count(1)
+    expect(second).to_have_attribute("aria-selected", "true")
+    expect(panel).to_have_text("Second panel content")
+    expect(page.get_by_role("tab", name="Late panel")).to_be_visible()

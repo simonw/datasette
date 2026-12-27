@@ -96,10 +96,14 @@ def _parse_origin_header(origin: str) -> tuple[str, str, int | None] | None:
     ``port`` set to ``None`` for the scheme's default port. Returns ``None``
     for anything that is not a single, well-formed origin.
     """
+    if any(c in origin for c in "\r\n\t?#") or origin.endswith(":"):
+        return None
     try:
         parsed = urllib.parse.urlsplit(origin)
         port = parsed.port
     except ValueError:
+        return None
+    if port is not None and not 0 < port < 65536:
         return None
     scheme = parsed.scheme.lower()
     host = (parsed.hostname or "").lower()

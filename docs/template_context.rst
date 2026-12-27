@@ -78,7 +78,7 @@ These variables are available on every page rendered by Datasette, including pag
 
 .. template-var:: base.extra_js_urls
 
-    List of extra JavaScript URLs to include on the page. Each item is a dictionary with ``url`` plus optional ``sri`` and ``module`` keys, from plugins and configuration.
+    List of extra JavaScript URLs to include on the page. Each item is a dictionary with ``url`` plus optional ``sri``, ``module``, ``nomodule``, ``defer`` and ``async`` keys, from plugins and configuration.
 
 .. template-var:: base.base_url
 

@@ -460,7 +460,7 @@ TEMPLATE_BASE_CONTEXT = {
     "body_scripts": 'List of JavaScript snippets contributed by plugins using :ref:`plugin_hook_extra_body_script`. Each item is a dictionary with ``script`` containing JavaScript source and ``module`` indicating whether Datasette will wrap it in ``<script type="module">``; otherwise Datasette wraps it in a regular ``<script>`` block.',
     "show_messages": "Function returning any messages set for the current user, clearing them in the process. Returns a list of ``(message, type)`` pairs, where ``type`` is one of Datasette's ``INFO``, ``WARNING`` or ``ERROR`` constants.",
     "extra_css_urls": "List of extra CSS stylesheets to include on the page. Each item is a dictionary with ``url`` and optional ``sri`` keys, from plugins and configuration.",
-    "extra_js_urls": "List of extra JavaScript URLs to include on the page. Each item is a dictionary with ``url`` plus optional ``sri`` and ``module`` keys, from plugins and configuration.",
+    "extra_js_urls": "List of extra JavaScript URLs to include on the page. Each item is a dictionary with ``url`` plus optional ``sri``, ``module``, ``nomodule``, ``defer`` and ``async`` keys, from plugins and configuration.",
     "base_url": "The configured :ref:`setting_base_url` setting",
     "datasette_version": "The version of Datasette that is running",
 }
@@ -3157,6 +3157,10 @@ ORDER BY allowed.parent, allowed.child
                 script["sri"] = sri
             if module:
                 script["module"] = True
+            if key == "extra_js_urls" and isinstance(url_or_dict, dict):
+                for attribute in ("nomodule", "defer", "async"):
+                    if url_or_dict.get(attribute):
+                        script[attribute] = True
             output.append(script)
         return output
 

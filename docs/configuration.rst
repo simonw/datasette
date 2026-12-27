@@ -695,6 +695,10 @@ Will produce this HTML:
 
     <script type="module" src="https://example.datasette.io/module.js"></script>
 
+Set ``"nomodule": true`` on a second script to provide a fallback for browsers that don't support modules. Browsers that support modules will skip that script.
+
+Use ``"defer": true`` to run a classic script after the page has been parsed, or ``"async": true`` to run a script as soon as it is ready. Set either option to ``false`` or omit it to leave the corresponding attribute off the script tag.
+
 .. _configuration_reference_table:
 
 Table configuration

@@ -806,6 +806,38 @@ async def test_json_array_with_blanks_and_nulls():
     ]
 
 
+@pytest.mark.skipif(not detect_json1(), reason="Requires the SQLite json1 module")
+async def test_array_facet_and_filters_with_blank_values():
+    # json_each('') raises "malformed JSON": the suggested facet above used
+    # to return a 500 error and the array filters a 400 error
+    ds = Datasette([], memory=True)
+    db = ds.add_database(Database(ds, memory_name="test_json_array_blanks"))
+    await db.execute_write("create table foo(id integer primary key, tags text)")
+    for value in ('["a", "b", "c"]', '["a", "b"]', "", None):
+        await db.execute_write("insert into foo (tags) values (?)", [value])
+    response = await ds.client.get(
+        "/test_json_array_blanks/foo.json?_facet_array=tags&_extra=facet_results"
+    )
+    assert response.status_code == 200
+    results = response.json()["facet_results"]["results"]["tags"]["results"]
+    assert [(r["value"], r["count"]) for r in results] == [
+        ("a", 2),
+        ("b", 2),
+        ("c", 1),
+    ]
+    response = await ds.client.get("/test_json_array_blanks/foo?_facet_array=tags")
+    assert response.status_code == 200
+    for filter_, expected_ids in (
+        ("arraycontains", [1]),
+        ("arraynotcontains", [2, 3, 4]),
+    ):
+        response = await ds.client.get(
+            f"/test_json_array_blanks/foo.json?tags__{filter_}=c"
+        )
+        assert response.status_code == 200
+        assert [row["id"] for row in response.json()["rows"]] == expected_ids
+
+
 async def test_facet_size():
     ds = Datasette([], memory=True, settings={"max_returned_rows": 50})
     db = ds.add_database(Database(ds, memory_name="test_facet_size"))

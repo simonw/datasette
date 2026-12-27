@@ -739,6 +739,9 @@ def serve(
         except StartupError as e:
             raise click.ClickException(e.args[0])
 
+        for kind, path in ds._config_dir_sources.items():
+            click.echo(f"Loaded {kind} from {path.resolve()}", err=True)
+
         # Start the server
         url = None
         if root:

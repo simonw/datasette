@@ -606,3 +606,54 @@ def test_duplicate_database_files_error(tmpdir):
     )
     assert result5.exit_code == 1
     assert "Cannot pass multiple directories" in result5.output
+
+
+def test_configuration_directory_reports_loaded_files(tmp_path, monkeypatch):
+    config_dir = tmp_path / "my app"
+    config_dir.mkdir()
+    metadata = config_dir / "metadata.json"
+    metadata.write_text('{"title": "Configuration directory fixture"}')
+    unused_metadata = config_dir / "metadata.yaml"
+    unused_metadata.write_text("title: Not selected\n")
+    config = config_dir / "datasette.yaml"
+    config.write_text("settings:\n  default_page_size: 12\n")
+
+    async def fake_serve(server):
+        pass
+
+    monkeypatch.setattr("datasette.cli.uvicorn.Server.serve", fake_serve)
+    runner = CliRunner()
+    result = runner.invoke(cli, ["serve", str(config_dir)])
+    assert result.exit_code == 0, result.output
+    assert result.stdout == ""
+    assert f"Loaded metadata from {metadata.resolve()}" in result.stderr
+    assert f"Loaded configuration from {config.resolve()}" in result.stderr
+    assert str(unused_metadata) not in result.stderr
+    assert "Configuration directory fixture" not in result.stderr
+
+    # Explicit options still win and directory-mode diagnostics must not
+    # claim that their skipped alternatives were loaded.
+    explicit_metadata = tmp_path / "explicit-metadata.json"
+    explicit_metadata.write_text('{"title": "Explicit fixture"}')
+    explicit_config = tmp_path / "explicit-config.json"
+    explicit_config.write_text('{"settings": {"default_page_size": 15}}')
+    result = runner.invoke(
+        cli,
+        [
+            "serve",
+            str(config_dir),
+            "--metadata",
+            str(explicit_metadata),
+            "--config",
+            str(explicit_config),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "Loaded metadata from" not in result.stderr
+    assert "Loaded configuration from" not in result.stderr
+
+    # One-off HTTP calls still print the response without startup notices.
+    result = runner.invoke(cli, ["serve", str(config_dir), "--get", "/-/settings.json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["default_page_size"] == 12
+    assert result.stderr == ""

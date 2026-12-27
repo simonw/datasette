@@ -47,6 +47,8 @@ Now start Datasette by providing the path to that directory::
 
 Datasette will detect the files in that directory and automatically configure itself using them. It will serve all ``*.db`` files that it finds, will load ``metadata.json`` if it exists, and will load the ``templates``, ``plugins`` and ``static`` folders if they are present.
 
+When the server starts, it prints the paths of any metadata and configuration files it loaded automatically from this directory to standard error. These notices are not printed for one-off requests made with ``--get``.
+
 The files that can be included in this directory are as follows. All are optional.
 
 * ``*.db`` (or ``*.sqlite3`` or ``*.sqlite``) - SQLite database files that will be served by Datasette

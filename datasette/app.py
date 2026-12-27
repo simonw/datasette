@@ -571,6 +571,7 @@ class Datasette:
         self.cors = cors
         config_files = []
         metadata_files = []
+        self._config_dir_sources = {}
         if config_dir:
             metadata_files = [
                 config_dir / filename
@@ -585,10 +586,12 @@ class Datasette:
         if config_dir and metadata_files and not metadata:
             with metadata_files[0].open() as fp:
                 metadata = parse_metadata(fp.read())
+            self._config_dir_sources["metadata"] = metadata_files[0]
 
         if config_dir and config_files and not config:
             with config_files[0].open() as fp:
                 config = parse_metadata(fp.read())
+            self._config_dir_sources["configuration"] = config_files[0]
 
         # Move any "plugins" and "allow" settings from metadata to config - updates them in place
         metadata = metadata or {}

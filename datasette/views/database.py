@@ -874,7 +874,7 @@ class QueryView(View):
                 results = None
                 rows = []
                 columns = []
-            except (sqlite3.OperationalError, InvalidSql) as ex:
+            except InvalidSql as ex:
                 raise DatasetteError(str(ex), title="Invalid SQL", status=400)
             except DatasetteError:
                 raise

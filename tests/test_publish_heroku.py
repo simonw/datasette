@@ -1,3 +1,4 @@
+import json
 import os
 import pathlib
 from unittest import mock
@@ -184,3 +185,33 @@ def test_publish_heroku_generate_dir(
     ):
         with open(path / name) as fp:
             assert fp.read().strip() == expected
+
+
+@pytest.mark.serial
+@mock.patch("shutil.which")
+@mock.patch("datasette.publish.heroku.check_output")
+@mock.patch("datasette.publish.heroku.call")
+def test_publish_heroku_reads_metadata_as_utf8(
+    mock_call, mock_check_output, mock_which, tmp_path_factory, monkeypatch
+):
+    mock_which.return_value = True
+    mock_check_output.return_value = b"heroku-builds"
+    monkeypatch.chdir(tmp_path_factory.mktemp("runner"))
+    pathlib.Path("test.db").write_text("data", "utf-8")
+    pathlib.Path("metadata.yaml").write_text("title: café 日本語\n", "utf-8")
+    output = tmp_path_factory.mktemp("generate_dir") / "output"
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "publish",
+            "heroku",
+            "test.db",
+            "--metadata",
+            "metadata.yaml",
+            "--generate-dir",
+            str(output),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    metadata = json.loads((output / "metadata.json").read_text("utf-8"))
+    assert metadata == {"title": "café 日本語"}

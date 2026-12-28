@@ -489,6 +489,16 @@ def test_serve_config(tmpdir, argument, format_):
     assert json.loads(result.output)["default_page_size"] == 5
 
 
+@pytest.mark.parametrize("option", ("--metadata", "--config"))
+def test_serve_reads_files_as_utf8(tmp_path, option):
+    path = tmp_path / "file.yaml"
+    path.write_text("title: café 日本語\n", "utf-8")
+    with mock.patch("datasette.cli.Datasette") as mock_datasette:
+        CliRunner().invoke(cli, ["serve", option, str(path), "--get", "/"])
+    kwargs = mock_datasette.call_args.kwargs
+    assert kwargs[option.lstrip("-")]["title"] == "café 日本語"
+
+
 def test_serve_duplicate_database_names(tmpdir):
     "'datasette db.db nested/db.db' should attach two databases, /db and /db_2"
     runner = CliRunner()

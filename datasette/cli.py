@@ -216,7 +216,7 @@ def plugins(all, requirements, plugins_dir):
 @click.option(
     "-m",
     "--metadata",
-    type=click.File(mode="r"),
+    type=click.File(mode="r", encoding="utf-8"),
     help="Path to JSON/YAML file containing metadata to publish",
 )
 @click.option("--extra-options", help="Extra options to pass to datasette serve")
@@ -398,7 +398,7 @@ def uninstall(packages, yes):
 @click.option(
     "-m",
     "--metadata",
-    type=click.File(mode="r"),
+    type=click.File(mode="r", encoding="utf-8"),
     help="Path to JSON/YAML file containing license/source metadata",
 )
 @click.option(
@@ -421,7 +421,7 @@ def uninstall(packages, yes):
 @click.option(
     "-c",
     "--config",
-    type=click.File(mode="r"),
+    type=click.File(mode="r", encoding="utf-8"),
     help="Path to JSON/YAML Datasette configuration file",
 )
 @click.option(

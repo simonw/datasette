@@ -1164,3 +1164,17 @@ def test_path_from_row_pks_typed_columns():
         == "1,i:1,$empty,b:01"
     )
     assert utils.decode_key_path("1,i:1,$empty,b:01") == ["1", 1, "", b"\x01"]
+
+
+@pytest.mark.parametrize(
+    "encoding,declaration",
+    (
+        # Python source is UTF-8 unless it declares something else
+        ("utf-8", ""),
+        ("latin-1", "# -*- coding: latin-1 -*-\n"),
+    ),
+)
+def test_module_from_path_source_encoding(tmp_path, encoding, declaration):
+    path = tmp_path / "plugin.py"
+    path.write_text(f'{declaration}title = "café"\n', encoding)
+    assert utils.module_from_path(str(path), name="plugin.py").title == "café"

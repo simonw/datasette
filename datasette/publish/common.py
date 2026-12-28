@@ -14,7 +14,7 @@ def add_common_publish_arguments_and_options(subcommand):
             click.option(
                 "-m",
                 "--metadata",
-                type=click.File(mode="r"),
+                type=click.File(mode="r", encoding="utf-8"),
                 help="Path to JSON/YAML file containing metadata to publish",
             ),
             click.option(

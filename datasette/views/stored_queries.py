@@ -627,6 +627,12 @@ class QueryStoreView(QueryCreateView):
             data, is_json = await _json_or_form_payload(request)
             if not isinstance(data, dict):
                 raise QueryValidationError("JSON must be a dictionary")
+            if is_json:
+                invalid_keys = set(data) - {"query"}
+                if invalid_keys:
+                    raise QueryValidationError(
+                        "Invalid keys: {}".format(", ".join(sorted(invalid_keys)))
+                    )
             query_data = data.get("query") if is_json else data
             if not isinstance(query_data, dict):
                 raise QueryValidationError("JSON must contain a query dictionary")
@@ -713,7 +719,7 @@ class QueryUpdateView(BaseView):
             invalid_keys = set(data) - {"update", "return"}
             if invalid_keys:
                 raise QueryValidationError(
-                    "Invalid keys: {}".format(", ".join(invalid_keys))
+                    "Invalid keys: {}".format(", ".join(sorted(invalid_keys)))
                 )
             update = data.get("update")
             if not isinstance(update, dict):
@@ -816,13 +822,24 @@ class QueryEditView(BaseView):
         if error:
             return Response.error([error], 403)
 
-        data, _ = await _json_or_form_payload(request)
+        try:
+            data, _ = await _json_or_form_payload(request)
+        except QueryValidationError as ex:
+            return Response.error([ex.message], ex.status)
         if not isinstance(data, dict):
             return Response.error(["Invalid form submission"], 400)
         sql = data.get("sql")
+        if sql is not None and not isinstance(sql, str):
+            return Response.error(["sql must be a string"], 400)
+        title = data.get("title")
+        if title is not None and not isinstance(title, str):
+            return Response.error(["title must be a string"], 400)
+        description = data.get("description")
+        if description is not None and not isinstance(description, str):
+            return Response.error(["description must be a string"], 400)
         sql = existing.sql if sql is None else sql.strip()
-        title = data.get("title") or ""
-        description = data.get("description") or ""
+        title = title or ""
+        description = description or ""
         is_private = _as_bool(data.get("is_private"))
         # The checkbox is only in the form for actors with trust-query
         is_trusted = (
@@ -938,7 +955,10 @@ class QueryDeleteView(BaseView):
                 ["Trusted queries cannot be deleted using the API"], 403
             )
 
-        _data, is_json = await _json_or_form_payload(request)
+        try:
+            _data, is_json = await _json_or_form_payload(request)
+        except QueryValidationError as ex:
+            return Response.error([ex.message], ex.status)
         await self.ds.remove_query(db.name, query_name)
         if is_json:
             return Response.json({"ok": True})

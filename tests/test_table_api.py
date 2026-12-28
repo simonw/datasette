@@ -602,6 +602,13 @@ async def test_searchable(ds_client, path, expected_rows):
     assert response.json()["rows"] == expected_rows
 
 
+@pytest.mark.parametrize("parameter", ["_search", "_search_text2"])
+async def test_fts5_prefix_search(ds_client, parameter):
+    response = await ds_client.get(f"/fixtures/searchable.json?{parameter}=wea*")
+    assert response.status_code == 200
+    assert [row["pk"] for row in response.json()["rows"]] == [2]
+
+
 _SEARCHMODE_RAW_RESULTS = [
     [1, "barry cat", "terry dog", "panther"],
     [2, "terry dog", "sara weasel", "puma"],

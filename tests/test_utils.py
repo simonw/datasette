@@ -686,6 +686,21 @@ def test_escape_fts(query, expected):
 
 
 @pytest.mark.parametrize(
+    "query,expected",
+    [
+        ("*", '"*"'),
+        ("**", '"**"'),
+        ("wea*z", '"wea*z"'),
+        ("AND*", '"AND"*'),
+        ("wea*", '"wea"*'),
+    ],
+)
+def test_fts_prefix_escaping(query, expected):
+    assert utils._escape_fts(query, fts5=True) == expected
+    assert utils.escape_fts(query) == f'"{query}"'
+
+
+@pytest.mark.parametrize(
     "input,expected",
     [
         ("dog", "dog"),

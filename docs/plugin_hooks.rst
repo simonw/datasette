@@ -1572,6 +1572,34 @@ This example plugin causes 0 results to be returned if ``?_nothing=1`` is added 
                 ["1 = 0"], human_descriptions=["NOTHING"]
             )
 
+The hook can also return an async function, which will be awaited before the query is executed. This is useful if building the ``FilterArguments`` requires running database queries or other asynchronous work:
+
+.. code-block:: python
+
+    from datasette import hookimpl
+    from datasette.filters import FilterArguments
+
+
+    @hookimpl
+    def filters_from_request(request, datasette):
+        async def inner():
+            # Asynchronous work can happen here
+            return FilterArguments(
+                ["1 = 0"], human_descriptions=["NOTHING"]
+            )
+
+        return inner
+
+Defining the hook itself with ``async def`` works as well:
+
+.. code-block:: python
+
+    @hookimpl
+    async def filters_from_request(request, datasette):
+        return FilterArguments(
+            ["1 = 0"], human_descriptions=["NOTHING"]
+        )
+
 Example: `datasette-leaflet-freedraw <https://datasette.io/plugins/datasette-leaflet-freedraw>`_
 
 .. _plugin_hook_permission_resources_sql:

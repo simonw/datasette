@@ -1596,6 +1596,44 @@ async def test_hook_filters_from_request(ds_client):
     ds_client.ds.pm.unregister(name="ReturnNothingPlugin")
 
 
+@pytest.mark.parametrize("style", ("return_async_function", "async_def"))
+async def test_hook_filters_from_request_async(ds_client, style):
+    if style == "return_async_function":
+
+        class AsyncPlugin:
+            __name__ = "AsyncPlugin"
+
+            @hookimpl
+            def filters_from_request(self, request):
+                async def inner():
+                    if request.args.get("_nothing"):
+                        return FilterArguments(
+                            ["1 = 0"], human_descriptions=["NOTHING"]
+                        )
+
+                return inner
+
+    else:
+
+        class AsyncPlugin:
+            __name__ = "AsyncPlugin"
+
+            @hookimpl
+            async def filters_from_request(self, request):
+                if request.args.get("_nothing"):
+                    return FilterArguments(["1 = 0"], human_descriptions=["NOTHING"])
+
+    ds_client.ds.pm.register(AsyncPlugin(), name="AsyncPlugin")
+    try:
+        response = await ds_client.get("/fixtures/facetable?_nothing=1")
+        summary = Soup(response.text, "html.parser").select_one(".table-summary")
+        assert summary.get_text(" ", strip=True) == "0 rows where NOTHING"
+        json_response = await ds_client.get("/fixtures/facetable.json?_nothing=1")
+        assert json_response.json()["rows"] == []
+    finally:
+        ds_client.ds.pm.unregister(name="AsyncPlugin")
+
+
 @pytest.mark.parametrize("extra_metadata", (False, True))
 async def test_hook_register_actions(extra_metadata):
 

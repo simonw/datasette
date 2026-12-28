@@ -1,3 +1,4 @@
+import json
 import os
 import pathlib
 from unittest import mock
@@ -60,3 +61,24 @@ def test_package_with_port(mock_call, mock_which, tmp_path_factory):
     )
     assert result.exit_code == 0
     assert EXPECTED_DOCKERFILE.format(port=8080) == capture.captured
+
+
+@pytest.mark.serial
+@mock.patch("shutil.which")
+@mock.patch("datasette.cli.call")
+def test_package_reads_metadata_as_utf8(
+    mock_call, mock_which, tmp_path_factory, monkeypatch
+):
+    mock_which.return_value = True
+    captured = []
+    mock_call.side_effect = lambda _: captured.append(
+        json.loads(pathlib.Path("metadata.json").read_text("utf-8"))
+    )
+    monkeypatch.chdir(tmp_path_factory.mktemp("runner"))
+    pathlib.Path("test.db").write_text("data", "utf-8")
+    pathlib.Path("metadata.yaml").write_text("title: café 日本語\n", "utf-8")
+    result = CliRunner().invoke(
+        cli.cli, ["package", "test.db", "--metadata", "metadata.yaml"]
+    )
+    assert result.exit_code == 0, result.output
+    assert captured == [{"title": "café 日本語"}]

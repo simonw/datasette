@@ -156,3 +156,19 @@ def test_store_config_dir(config_dir_client):
     assert hasattr(ds, "config_dir")
     assert ds.config_dir is not None
     assert isinstance(ds.config_dir, pathlib.Path)
+
+
+@pytest.mark.parametrize("extension", ("json", "yaml"))
+async def test_config_dir_files_are_read_as_utf8(tmp_path, extension):
+    # JSON is valid YAML, so both extensions can use the same content
+    for name in ("metadata", "datasette"):
+        (tmp_path / f"{name}.{extension}").write_text(
+            '{"title": "café 日本語"}', "utf-8"
+        )
+    ds = Datasette([], config_dir=tmp_path)
+    try:
+        assert ds.config["title"] == "café 日本語"
+        response = await ds.client.get("/.json")
+        assert response.json()["metadata"]["title"] == "café 日本語"
+    finally:
+        ds.close()

@@ -1312,7 +1312,8 @@ def module_from_path(path, name):
     loader = importlib.machinery.SourceFileLoader(name, str(path))
     mod.__loader__ = loader
     mod.__spec__ = importlib.util.spec_from_loader(name, loader, origin=str(path))
-    with open(path, "r") as file:
+    # Read bytes, so compile() uses UTF-8 or the encoding the file declares
+    with open(path, "rb") as file:
         code = compile(file.read(), path, "exec", dont_inherit=True)
     # Executing the file is the whole point - this is how --plugins-dir loads
     # plugins and how metadata/config .py files are evaluated

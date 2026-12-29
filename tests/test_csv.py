@@ -380,6 +380,28 @@ async def test_table_csv_stream(ds_client):
     assert len([b for b in response.content.split(b"\r\n") if b]) == 1002
 
 
+async def test_csv_stream_preserves_null_descending_integer_keys():
+    ds = Datasette(memory=True)
+    try:
+        db = ds.add_memory_database("data")
+        await db.execute_write(
+            "create table t (id integer primary key desc, value text)"
+        )
+        await db.execute_write(
+            "insert into t values (null, 'first'), (null, 'second'), (1, 'third')"
+        )
+        response = await ds.client.get("/data/t.csv?_stream=1&_size=1")
+        assert response.status_code == 200
+        assert response.text.splitlines() == [
+            "id,value",
+            ",first",
+            ",second",
+            "1,third",
+        ]
+    finally:
+        ds.close()
+
+
 async def test_view_csv_stream(ds_client):
     # Without _stream should return header + 100 rows:
     response = await ds_client.get("/fixtures/paginated_view.csv?_size=max")

@@ -2659,9 +2659,6 @@ async def _has_null_keys_query(db, table_name, pks):
     nullable = [pk for pk in pks if pk in details and not details[pk].notnull]
     if not nullable:
         return False
-    if len(pks) == 1 and (details[pks[0]].type or "").upper() == "INTEGER":
-        # An integer primary key is the rowid, which is never null
-        return False
     sql = "select 1 from {} where {} limit 1".format(
         escape_sqlite(table_name),
         " or ".join(f"{escape_sqlite(pk)} is null" for pk in nullable),

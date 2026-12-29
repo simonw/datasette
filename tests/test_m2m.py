@@ -1030,7 +1030,11 @@ async def test_m2m_facet_timeout(movies_ds, monkeypatch, timed_out):
         assert "movie_genres" not in data["facet_results"]["results"]
         assert _m2m_suggestions(data) == []
         html = (await movies_ds.client.get("/data/movies?_facet_m2m=movie_genres")).text
-        assert "These facets timed out: movie_genres" in html
+        warning = Soup(html, "html.parser").select_one(
+            ".facets-timed-out.message-warning"
+        )
+        assert warning is not None
+        assert warning.text == "These facets timed out: movie_genres"
 
 
 # ---------------------------------------------------------------------------

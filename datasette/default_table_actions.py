@@ -1,11 +1,12 @@
 from datasette import hookimpl
 from datasette.resources import TableResource
-from datasette.views.table_extract import can_create_extracted_table
 
 
 @hookimpl
 def table_actions(datasette, actor, database, table, request):
     async def inner():
+        from datasette.views.table_extract import can_create_extracted_table
+
         db = datasette.get_database(database)
         resource = TableResource(database=database, table=table)
         actions = []

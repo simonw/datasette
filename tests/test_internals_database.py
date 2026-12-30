@@ -640,12 +640,20 @@ async def test_execute_write_with_returning_return_all(db):
     assert [row["id"] for row in result.fetchall()] == list(range(1, 21))
 
 
+async def _wait_for_queued_writes(db):
+    # Writes run in the order they were queued, so once this one is done
+    # every earlier block=False write is done too
+    await db.execute_write_fn(lambda conn: None)
+
+
 async def test_execute_write_block_false(db):
-    await db.execute_write(
+    task_id = await db.execute_write(
         "update roadside_attractions set name = ? where pk = ?",
         ["Mystery!", 1],
+        block=False,
     )
-    await asyncio.sleep(0.1)
+    assert isinstance(task_id, uuid.UUID)
+    await _wait_for_queued_writes(db)
     rows = await db.execute("select name from roadside_attractions where pk = 1")
     assert rows.rows[0][0] == "Mystery!"
 
@@ -662,7 +670,7 @@ async def test_execute_write_with_returning_block_false(db):
     )
 
     assert isinstance(task_id, uuid.UUID)
-    await asyncio.sleep(0.1)
+    await _wait_for_queued_writes(db)
     assert (
         await db.execute("select name from write_returning_block_false")
     ).single_value() == "Cleo"

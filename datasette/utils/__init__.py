@@ -1709,9 +1709,8 @@ def named_parameters(sql: str) -> list[str]:
 
     e.g. for ``select * from foo where id=:id`` this would return ``["id"]``
     """
-    # Strip comments and string literals first so that any ":name" sequences
-    # inside them are not mistaken for named parameters
-    sql = _comments_and_strings_re.sub("", sql)
+    # Ignore comments and string literals without joining adjacent SQL tokens.
+    sql = _comments_and_strings_re.sub(" ", sql)
     # Extract parameters from what is left
     return _named_param_re.findall(sql)
 

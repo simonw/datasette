@@ -500,6 +500,34 @@ class RowPathsExtra(Extra):
         ]
 
 
+class RowUrlsExtra(Extra):
+    description = (
+        "Absolute URLs for the JSON version of each row in ``rows``, in the same "
+        "order. Like ``row_paths``, a row with a null primary key has a ``null`` "
+        "entry and the whole extra is ``null`` for views."
+    )
+    example = ExtraExample("/fixtures/compound_primary_key.json?_extra=row_urls")
+    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
+
+    async def resolve(self, context, row_paths):
+        if row_paths is None:
+            return None
+        ds = context.datasette
+        return [
+            (
+                ds.absolute_url(
+                    context.request,
+                    ds.urls.row(
+                        context.database_name, context.table_name, path, format="json"
+                    ),
+                )
+                if path is not None
+                else None
+            )
+            for path in row_paths
+        ]
+
+
 def column_detail_as_json(column):
     return {
         "type": column.type or "",
@@ -1969,6 +1997,7 @@ TABLE_EXTRA_CLASSES = [
     AllColumnsExtra,
     PrimaryKeysExtra,
     RowPathsExtra,
+    RowUrlsExtra,
     ColumnDetailsExtra,
     DisplayColumnsAndRowsProvider,
     DisplayColumnsExtra,

@@ -9,8 +9,12 @@ def table_actions(datasette, actor, database, table, request):
         db = datasette.get_database(database)
         resource = TableResource(database=database, table=table)
         actions = []
-        if db.is_mutable and await datasette.allowed_check(
-            action="alter-table", resource=resource, actor=actor
+        if (
+            db.is_mutable
+            and not await db._is_bulk_edit_storage(table)
+            and await datasette.allowed_check(
+                action="alter-table", resource=resource, actor=actor
+            )
         ):
             actions.append(
                 {

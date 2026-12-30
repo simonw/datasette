@@ -94,6 +94,11 @@ def register_column_types(datasette):
 
 
 @hookspec
+def register_value_converters(datasette):
+    """Return a list of ValueConverter subclasses or instances for bulk updates"""
+
+
+@hookspec
 def register_routes(datasette):
     """Register URL routes: return a list of (regex, view_function) pairs"""
 

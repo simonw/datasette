@@ -75,6 +75,7 @@ from .utils import (
 from .utils.sql_analysis import SQLAnalysis, analyze_sql_tables
 from .utils.sqlite import (
     _virtual_table_module,
+    is_bulk_edit_storage,
     sqlite_derived_table_dependencies,
     sqlite_hidden_table_names,
 )
@@ -967,6 +968,12 @@ class Database:
             # Filter out the SQLite internal "temp" database, refs #2557
             if row["seq"] > 0 and row["name"] != "temp"
         ]
+
+    async def _is_bulk_edit_storage(self, table):
+        # Keep ordinary table pages free of extra database round trips.
+        if not table.startswith("_"):
+            return False
+        return await self.execute_fn(lambda conn: is_bulk_edit_storage(conn, table))
 
     async def table_exists(self, table):
         cache = await self._get_schema_cache()

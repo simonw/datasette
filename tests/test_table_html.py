@@ -1206,7 +1206,16 @@ async def test_row_delete_action_data_attributes():
         response = await ds.client.get("/data/items", actor={"id": "root"})
         assert response.status_code == 200
         soup = Soup(response.text, "html.parser")
-        assert table_data_from_soup(soup) == {
+        data = table_data_from_soup(soup)
+        update = data.pop("bulkUpdate")
+        delete = data.pop("bulkDelete")
+        assert update["path"] == "/data/items/-/bulk-update"
+        assert delete["path"] == "/data/items/-/bulk-delete"
+        assert update["primaryKeys"] == delete["primaryKeys"] == ["id"]
+        assert update["rowCount"] == delete["rowCount"] == 1
+        assert update["canSql"] is False
+        assert [col["name"] for col in update["columns"]] == ["name", "score"]
+        assert data == {
             "database": "data",
             "table": "items",
             "tableUrl": "/data/items",

@@ -27,6 +27,34 @@
     return window._datasetteDatabaseData || {};
   }
 
+  // Keep the elapsed time current on hover and keyboard focus even before
+  // the bulk edit dialogs have loaded.
+  function updateUndoTitle(button) {
+    var entry = tablePageData().bulkUndo;
+    if (!entry) {
+      button.removeAttribute("title");
+      return;
+    }
+    var minutes = Math.floor(
+      (Date.now() - Date.parse(entry.created_at)) / 60000,
+    );
+    var elapsed = "just now";
+    if (minutes >= 1) {
+      var unit = minutes >= 1440 ? "day" : minutes >= 60 ? "hour" : "minute";
+      var size = { day: 1440, hour: 60, minute: 1 }[unit];
+      elapsed = new Intl.RelativeTimeFormat("en").format(
+        -Math.floor(minutes / size),
+        unit,
+      );
+    }
+    button.title = [
+      entry.row_count.toLocaleString("en-US") +
+        (entry.row_count === 1 ? " row" : " rows"),
+      entry.columns.join(", "),
+      elapsed,
+    ].join(" · ");
+  }
+
   // Files the dialogs use which other parts of Datasette use too, mapped
   // to the global each one defines. One that the page has already loaded
   // is not fetched again: the table page loads drag-reorder.js for its
@@ -109,6 +137,38 @@
       open: "openRowDeleteDialog",
       files: ["delete"],
     },
+    {
+      selector: 'button[data-table-action="bulk-update"]',
+      open: "openBulkUpdateDialog",
+      files: ["bulk-update"],
+      enabled: function () {
+        return !!tablePageData().bulkUpdate;
+      },
+    },
+    {
+      selector: 'button[data-table-action="bulk-delete"]',
+      open: "openBulkDeleteDialog",
+      files: ["bulk-update"],
+      enabled: function () {
+        return !!tablePageData().bulkDelete;
+      },
+    },
+    {
+      selector: 'button[data-table-action="toggle-select-rows"]',
+      open: "toggleBulkRowSelection",
+      files: ["bulk-update"],
+      enabled: function () {
+        return !!(tablePageData().bulkUpdate || tablePageData().bulkDelete);
+      },
+    },
+    {
+      selector: 'button[data-table-action="bulk-undo"]',
+      open: "openBulkUndoDialog",
+      files: ["bulk-update"],
+      enabled: function () {
+        return !!(tablePageData().bulkUpdate || tablePageData().bulkDelete);
+      },
+    },
   ];
 
   // Fetches the file whose URL is in attribute, once. label names the file
@@ -126,7 +186,10 @@
       var script = document.createElement("script");
       script.src = src;
       script.async = true;
-      script.onload = resolve;
+      script.onload = function () {
+        script.dataset.datasetteLoaded = "true";
+        resolve();
+      };
       script.onerror = function () {
         script.remove();
         reject(new Error("Could not load " + src));
@@ -521,9 +584,19 @@
       return;
     }
 
+    var undoButton = document.querySelector(
+      'button[data-table-action="bulk-undo"]',
+    );
+    if (undoButton) {
+      updateUndoTitle(undoButton);
+    }
+
     function preload(ev) {
       var match = matchAction(ev.target, actions);
       if (match) {
+        if (match.button === undoButton) {
+          updateUndoTitle(undoButton);
+        }
         loadEditTools(match.action).catch(function () {});
       }
     }
@@ -535,6 +608,7 @@
     // action's open function, which is passed options as its third
     // argument. Returns false if the action is not available
     window.datasetteEditToolsLoader = {
+      updateUndoTitle: updateUndoTitle,
       open: function (name, button, options) {
         var action = actions.find(function (candidate) {
           return candidate.open === name;
@@ -559,6 +633,111 @@
         return tools[match.action.open](button, manager);
       });
     });
+
+    var bulkUpdateAction = actions.filter(function (action) {
+      return action.open === "openBulkUpdateDialog";
+    })[0];
+    var bulkDeleteAction = actions.filter(function (action) {
+      return action.open === "openBulkDeleteDialog";
+    })[0];
+
+    if (bulkUpdateAction) {
+      window.datasetteOpenBulkUpdate = function (options) {
+        var opts = options || {};
+        openDialog(
+          bulkUpdateAction,
+          opts.returnFocusTo || null,
+          function (tools) {
+            return tools.openBulkUpdateDialog(
+              opts.returnFocusTo || null,
+              manager,
+              opts,
+            );
+          },
+        );
+      };
+    }
+    if (bulkDeleteAction) {
+      window.datasetteOpenBulkDelete = function (options) {
+        var opts = options || {};
+        openDialog(
+          bulkDeleteAction,
+          opts.returnFocusTo || null,
+          function (tools) {
+            return tools.openBulkDeleteDialog(
+              opts.returnFocusTo || null,
+              manager,
+              opts,
+            );
+          },
+        );
+      };
+    }
+
+    function parseBulkHashPayload(raw) {
+      if (!raw) {
+        return {};
+      }
+      var decoded = raw;
+      try {
+        decoded = decodeURIComponent(raw);
+      } catch (_err) {}
+      try {
+        var parsed = JSON.parse(decoded);
+        return parsed && typeof parsed === "object" ? parsed : {};
+      } catch (_err) {
+        return null;
+      }
+    }
+
+    function consumeBulkHashTrigger() {
+      var hash = window.location.hash || "";
+      var action = null;
+      var raw = "";
+      if (hash === "#bulk-update" || hash.indexOf("#bulk-update=") === 0) {
+        action = bulkUpdateAction;
+        raw =
+          hash.indexOf("=") !== -1 ? hash.slice("#bulk-update=".length) : "";
+      } else if (
+        hash === "#bulk-delete" ||
+        hash.indexOf("#bulk-delete=") === 0
+      ) {
+        action = bulkDeleteAction;
+        raw =
+          hash.indexOf("=") !== -1 ? hash.slice("#bulk-delete=".length) : "";
+      } else {
+        return;
+      }
+
+      // Remove fragment so reloading the page does not re-open the dialog
+      try {
+        window.history.replaceState(
+          null,
+          "",
+          window.location.pathname + window.location.search,
+        );
+      } catch (_err) {}
+
+      if (!action) {
+        return;
+      }
+
+      var payload = parseBulkHashPayload(raw);
+      if (payload === null) {
+        window.DatasetteModal.alert({
+          message:
+            "Could not read the bulk operation configuration from this URL.",
+        });
+        return;
+      }
+
+      openDialog(action, null, function (tools) {
+        return tools[action.open](null, manager, payload);
+      });
+    }
+
+    consumeBulkHashTrigger();
+    window.addEventListener("hashchange", consumeBulkHashTrigger);
 
     // A page has at most one dialog that a file can be dropped onto
     var dropAction = actions.filter(function (action) {

@@ -127,6 +127,15 @@ from .utils.sqlite import (
 )
 from .version import __version__
 from .views import Context
+from .views.bulk_update import (
+    TableBulkDeleteView,
+    TableBulkUpdateDistinctView,
+    TableBulkUpdateHistoryView,
+    TableBulkUpdateUndoPreviewView,
+    TableBulkUpdateUndoView,
+    TableBulkUpdateView,
+    TableUndoExpiryView,
+)
 from .views.database import (
     DatabaseView,
     QueryView,
@@ -1565,6 +1574,18 @@ class Datasette:
         if not self._column_type_is_applicable(ct_cls, column_detail):
             return None
         return ct_cls(config=json.loads(config) if config else None)
+
+    def get_value_converters(self) -> dict:
+        """Return {converter_name: ValueConverter instance} from all
+        register_value_converters plugins."""
+        converters = {}
+        for hook in pm.hook.register_value_converters(datasette=self):
+            if not hook:
+                continue
+            for item in hook:
+                instance = item() if isinstance(item, type) else item
+                converters[instance.name] = instance
+        return converters
 
     async def get_column_types(self, database: str, resource: str) -> dict:
         """
@@ -3410,6 +3431,38 @@ ORDER BY allowed.parent, allowed.child
         add_route(
             TableUpsertView.as_view(self),
             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/upsert$",
+        )
+        add_route(
+            TableBulkUpdateView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/bulk-update$",
+        )
+        add_route(
+            TableBulkUpdateUndoView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/bulk-update/undo$",
+        )
+        add_route(
+            TableBulkUpdateUndoPreviewView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/bulk-update/undo-preview$",
+        )
+        add_route(
+            TableBulkUpdateDistinctView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/bulk-update/distinct$",
+        )
+        add_route(
+            TableBulkUpdateHistoryView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/bulk-update/history$",
+        )
+        add_route(
+            TableBulkDeleteView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/bulk-delete$",
+        )
+        add_route(
+            TableBulkUpdateUndoView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/bulk-delete/undo$",
+        )
+        add_route(
+            TableUndoExpiryView.as_view(self),
+            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/undo-expiry$",
         )
         add_route(
             TableAlterView.as_view(self),

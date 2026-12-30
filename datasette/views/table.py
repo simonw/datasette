@@ -66,7 +66,11 @@ from datasette.utils.asgi import (
     Request,
     Response,
 )
-from datasette.utils.sqlite import check_structured_write_table
+from datasette.utils.sqlite import (
+    BULK_EDIT_READ_ONLY_ERROR,
+    check_not_bulk_edit_storage,
+    check_structured_write_table,
+)
 
 from . import Context, from_extra
 from .base import (
@@ -271,6 +275,30 @@ class TableContext(Context):
         metadata={
             "help": "Information needed to enable the alter table UI, or ``None`` if altering this table is not available to the current actor. When present it has ``path``, ``tableName``, ``columns``, ``primaryKeys``, ``columnTypes``, ``defaultExpressions`` and ``foreignKeyTargetsPath`` keys, plus ``m2mPath``, the :ref:`many-to-many relationships API <M2MRelationshipsView>` for the table, ``m2mTableSearchPath``, the :ref:`jump API <JumpView>` URL that the Relationships section searches the database's tables with, and optional ``customColumnTypes`` and ``dropPath`` keys."
         }
+    )
+    table_bulk_update_ui: dict = field(
+        default=None,
+        metadata={
+            "help": "Information needed to enable the bulk update UI, or ``None`` if bulk updating this table is not available to the current actor."
+        },
+    )
+    table_bulk_delete_ui: dict = field(
+        default=None,
+        metadata={
+            "help": "Information needed to enable the bulk delete UI, or ``None`` if bulk deleting from this table is not available to the current actor."
+        },
+    )
+    table_bulk_undo_ui: dict = field(
+        default=None,
+        metadata={
+            "help": "Top-of-stack active undoable bulk operation for this table, or ``None`` if none is currently available."
+        },
+    )
+    table_undo_backup_info: dict = field(
+        default=None,
+        metadata={
+            "help": "Expiry details when viewing an active ``__undo_*`` backup table, or ``None`` for ordinary tables."
+        },
     )
 
 
@@ -515,6 +543,9 @@ async def _table_page_data(
     table_insert_ui,
     table_alter_ui,
     execute_sql_ui=None,
+    table_bulk_update_ui=None,
+    table_bulk_delete_ui=None,
+    table_bulk_undo_ui=None,
 ):
     data = {
         "database": database_name,
@@ -525,6 +556,12 @@ async def _table_page_data(
         data["insertRow"] = table_insert_ui
     if table_alter_ui:
         data["alterTable"] = table_alter_ui
+    if table_bulk_update_ui:
+        data["bulkUpdate"] = table_bulk_update_ui
+    if table_bulk_delete_ui:
+        data["bulkDelete"] = table_bulk_delete_ui
+    if table_bulk_undo_ui:
+        data["bulkUndo"] = table_bulk_undo_ui
     if table_alter_ui and await can_create_extracted_table(
         datasette, request.actor, database_name
     ):
@@ -604,6 +641,116 @@ async def _table_insert_ui(datasette, permissions, db, database_name, table_name
             f"{datasette.urls.table(database_name, table_name)}/-/upsert"
         )
     return data
+
+
+async def _table_bulk_update_ui(
+    datasette,
+    permissions,
+    db,
+    database_name,
+    table_name,
+    pks,
+    *,
+    can_sql,
+    has_filters=False,
+    filter_description="",
+    row_count=None,
+    count_truncated=False,
+):
+    if not permissions.get("update-row"):
+        return None
+    if table_name == "_bulk_update_log" or table_name.startswith("__undo_"):
+        return None
+
+    column_details = await db.table_column_details(table_name)
+    column_types_map = await datasette.get_column_types(database_name, table_name)
+    fk_map = {
+        fk["column"]: {
+            "other_table": fk["other_table"],
+            "other_column": fk["other_column"],
+        }
+        for fk in await db.foreign_keys_for_table(table_name)
+    }
+
+    pk_set = set(pks)
+    editable_columns = []
+    all_columns = []
+    for column in column_details:
+        if column.hidden:
+            continue
+        all_columns.append(column.name)
+        if column.generated or column.name in pk_set:
+            continue
+        ct = column_types_map.get(column.name)
+        editable_columns.append(
+            {
+                "name": column.name,
+                "sqlite_type": _column_sqlite_type_for_insert_form(column),
+                "declared_type": (column.type or "").upper() or "ANY",
+                "notnull": bool(column.notnull),
+                "default": column.default_value,
+                "value_kind": _column_value_kind_for_insert_form(column),
+                "column_type": (
+                    {"type": ct.name, "config": ct.config} if ct is not None else None
+                ),
+                "foreign_key": fk_map.get(column.name),
+            }
+        )
+
+    if not editable_columns:
+        return None
+
+    table_url = datasette.urls.table(database_name, table_name)
+    converters = [
+        converter.to_metadata()
+        for converter in datasette.get_value_converters().values()
+    ]
+    return {
+        "path": f"{table_url}/-/bulk-update",
+        "undoPath": f"{table_url}/-/bulk-update/undo",
+        "distinctPath": f"{table_url}/-/bulk-update/distinct",
+        "historyPath": f"{table_url}/-/bulk-update/history",
+        "columnValuesPath": f"{table_url}/-/column-values",
+        "tableName": table_name,
+        "primaryKeys": pks,
+        "columns": editable_columns,
+        "allColumns": all_columns,
+        "converters": converters,
+        "canSql": can_sql,
+        "hasFilters": bool(has_filters),
+        "filterDescription": filter_description or "",
+        "rowCount": None if count_truncated else row_count,
+    }
+
+
+def _table_bulk_delete_ui(
+    datasette,
+    permissions,
+    database_name,
+    table_name,
+    pks,
+    *,
+    has_filters=False,
+    filter_description="",
+    row_count=None,
+    count_truncated=False,
+):
+    if not permissions.get("delete-row"):
+        return None
+    if table_name == "_bulk_update_log" or table_name.startswith("__undo_"):
+        return None
+
+    table_url = datasette.urls.table(database_name, table_name)
+    return {
+        "path": f"{table_url}/-/bulk-delete",
+        "undoPath": f"{table_url}/-/bulk-delete/undo",
+        "historyPath": f"{table_url}/-/bulk-update/history",
+        "tableName": table_name,
+        "primaryKeys": pks,
+        "hasFilters": bool(has_filters),
+        "filterDescription": filter_description or "",
+        "rowCount": None if count_truncated else row_count,
+    }
 
 
 async def _execute_sql_ui(
@@ -1758,6 +1905,8 @@ class TableDropView(BaseView):
             return Response.error([str(e)], 400)
 
         if not confirm:
+            if await db._is_bulk_edit_storage(table_name):
+                return Response.error([BULK_EDIT_READ_ONLY_ERROR], 400)
             return Response.json(
                 {
                     "ok": True,
@@ -1775,11 +1924,15 @@ class TableDropView(BaseView):
 
         # Drop table
         def drop_table(conn):
+            check_not_bulk_edit_storage(conn, table_name)
             table = sqlite_utils.Database(conn)[table_name]
             table.disable_fts()
             table.drop()
 
-        await db.execute_write_fn(drop_table, request=request)
+        try:
+            await db.execute_write_fn(drop_table, request=request)
+        except ValueError as e:
+            return Response.error([str(e)], 400)
         await self.ds.track_event(
             DropTableEvent(
                 actor=request.actor, database=database_name, table=table_name
@@ -2596,6 +2749,10 @@ async def table_view_traced(datasette, request):
             table_page_data=data["table_page_data"],
             table_insert_ui=data["table_insert_ui"],
             table_alter_ui=data["table_alter_ui"],
+            table_bulk_update_ui=data["table_bulk_update_ui"],
+            table_bulk_delete_ui=data["table_bulk_delete_ui"],
+            table_bulk_undo_ui=data["table_bulk_undo_ui"],
+            table_undo_backup_info=data["table_undo_backup_info"],
             row_mutation_ui=data["row_mutation_ui"],
         )
         r = Response.html(
@@ -2977,6 +3134,15 @@ async def table_view_data(
             table_action_permissions = await precompute_table_action_permissions(
                 datasette, request.actor, database_name, table_name
             )
+            if await db._is_bulk_edit_storage(table_name):
+                # These previews control both the table toolbar and inline row buttons.
+                table_action_permissions = {
+                    **table_action_permissions,
+                    "update-row": False,
+                    "delete-row": False,
+                    "insert-row": False,
+                    "alter-table": False,
+                }
 
     # Introspect columns and primary keys for table
     pks = await db.primary_keys(table_name)
@@ -3406,6 +3572,8 @@ async def table_view_data(
         data["sort"] = sort
         data["sort_desc"] = sort_desc
         table_insert_ui = table_alter_ui = None
+        table_bulk_update_ui = table_bulk_delete_ui = None
+        table_bulk_undo_ui = table_undo_backup_info = None
         row_mutation_ui = False
         if not is_view and db.is_mutable:
             table_insert_ui = await _table_insert_ui(
@@ -3414,12 +3582,56 @@ async def table_view_data(
             table_alter_ui = await _table_alter_ui(
                 datasette, table_action_permissions, db, database_name, table_name, pks
             )
+            bulk_options = {
+                "has_filters": bool(filter_where_sql),
+                "filter_description": data.get("filter_description_en") or "",
+                "row_count": data.get("count"),
+                "count_truncated": bool(data.get("count_truncated")),
+            }
+            table_bulk_update_ui = await _table_bulk_update_ui(
+                datasette,
+                table_action_permissions,
+                db,
+                database_name,
+                table_name,
+                pks,
+                can_sql=bool(database_action_permissions.get("execute-write-sql")),
+                **bulk_options,
+            )
+            table_bulk_delete_ui = _table_bulk_delete_ui(
+                datasette,
+                table_action_permissions,
+                database_name,
+                table_name,
+                pks,
+                **bulk_options,
+            )
+            if table_bulk_update_ui or table_bulk_delete_ui:
+                from .bulk_update import latest_undoable_for_table
+
+                table_bulk_undo_ui = await latest_undoable_for_table(
+                    datasette,
+                    db,
+                    table_name,
+                    actor=request.actor,
+                    permissions=table_action_permissions,
+                )
+            if table_name.startswith("__undo_"):
+                from .bulk_update import undo_backup_info_for_table
+
+                table_undo_backup_info = await undo_backup_info_for_table(
+                    datasette, db, table_name, actor=request.actor
+                )
             row_mutation_ui = any(
                 table_action_permissions.get(action)
                 for action in ("update-row", "delete-row")
             )
         data["table_insert_ui"] = table_insert_ui
         data["table_alter_ui"] = table_alter_ui
+        data["table_bulk_update_ui"] = table_bulk_update_ui
+        data["table_bulk_delete_ui"] = table_bulk_delete_ui
+        data["table_bulk_undo_ui"] = table_bulk_undo_ui
+        data["table_undo_backup_info"] = table_undo_backup_info
         data["row_mutation_ui"] = row_mutation_ui
         data["allow_execute_sql"] = bool(database_action_permissions.get("execute-sql"))
         data["table_page_data"] = await _table_page_data(
@@ -3431,6 +3643,9 @@ async def table_view_data(
             is_view=is_view,
             table_insert_ui=table_insert_ui,
             table_alter_ui=table_alter_ui,
+            table_bulk_update_ui=table_bulk_update_ui,
+            table_bulk_delete_ui=table_bulk_delete_ui,
+            table_bulk_undo_ui=table_bulk_undo_ui,
             execute_sql_ui=await _execute_sql_ui(
                 datasette,
                 data["allow_execute_sql"],

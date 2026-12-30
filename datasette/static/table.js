@@ -447,6 +447,14 @@ function openExtractColumn(th, returnFocusTo) {
   );
 }
 
+function openBulkUpdateColumn(th, returnFocusTo) {
+  window.datasetteEditToolsLoader.open(
+    "openBulkUpdateDialog",
+    returnFocusTo || th.querySelector(".column-menu-trigger"),
+    { initialColumn: th.dataset.column },
+  );
+}
+
 function canChooseColumns() {
   return !!(
     document.querySelector("column-chooser") && window._columnChooserData
@@ -536,6 +544,33 @@ function buildColumnActionItems(manager, th, options) {
           ev.preventDefault();
           window.setTimeout(function () {
             openSetColumnTypeDialog(th);
+          }, 0);
+        },
+    });
+  }
+
+  var bulkUpdateConfig =
+    window._datasetteTableData && window._datasetteTableData.bulkUpdate;
+  if (
+    bulkUpdateConfig &&
+    window.datasetteEditToolsLoader &&
+    !isLinkColumn &&
+    th.dataset.isPk !== "1" &&
+    Array.isArray(bulkUpdateConfig.columns) &&
+    bulkUpdateConfig.columns.some(function (c) {
+      return c.name === column;
+    })
+  ) {
+    columnActions.push({
+      label: "Bulk update this column",
+      href: "#",
+      opensDialog: true,
+      onClick:
+        options.onBulkUpdateColumn ||
+        function (ev) {
+          ev.preventDefault();
+          window.setTimeout(function () {
+            openBulkUpdateColumn(th);
           }, 0);
         },
     });
@@ -706,6 +741,13 @@ const initDatasetteTable = function (manager) {
         closeMenu();
         window.setTimeout(function () {
           openColumnStatistics(th, trigger);
+        }, 0);
+      },
+      onBulkUpdateColumn: function (ev) {
+        ev.preventDefault();
+        closeMenu();
+        window.setTimeout(function () {
+          openBulkUpdateColumn(th, trigger);
         }, 0);
       },
       onExtractColumn: function (ev) {
@@ -1769,6 +1811,10 @@ function openColumnChooser() {
 function columnChooserActions(chooser, th) {
   var state = columnActionsManager.columnActions.buildColumnActionState(th, {
     forColumnChooser: true,
+    onBulkUpdateColumn: function (ev) {
+      ev.preventDefault();
+      openBulkUpdateColumn(th, ev.currentTarget);
+    },
     onExtractColumn: function (ev) {
       ev.preventDefault();
       openExtractColumn(th, ev.currentTarget);

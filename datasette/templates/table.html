@@ -89,7 +89,7 @@
 {#- The alter table dialog's Relationships section searches the database's tables #}
 {#- The filter form suggests the values of columns that have few of them #}
 <script src="{{ static('autocomplete.js') }}" defer></script>
-{% if table_insert_ui or table_alter_ui or row_mutation_ui %}
+{% if table_insert_ui or table_alter_ui or row_mutation_ui or table_bulk_update_ui or table_bulk_delete_ui %}
 {% include "_edit_tools_loader.html" %}
 {% endif %}
 <script src="{{ static('table.js') }}" defer></script>
@@ -123,6 +123,135 @@
 {% include "_action_menu.html" %}
 
 {{ top_table() }}
+
+{% if table_undo_backup_info %}
+<div class="undo-expiry-banner{% if table_undo_backup_info.never_expires %} is-permanent{% elif table_undo_backup_info.expired %} is-expired{% endif %}"
+     role="status"
+     data-expiry-path="{{ table_undo_backup_info.expiry_path }}"
+     data-never-expires="{{ 'true' if table_undo_backup_info.never_expires else 'false' }}"
+     {% if table_undo_backup_info.seconds_remaining is not none %}data-seconds-remaining="{{ table_undo_backup_info.seconds_remaining }}"{% endif %}
+     {% if table_undo_backup_info.expires_at %}data-expires-at="{{ table_undo_backup_info.expires_at }}"{% endif %}>
+    <div class="undo-expiry-banner-main">
+        <span class="undo-expiry-banner-text">
+            Undo backup for <a href="{{ table_undo_backup_info.source_table_url }}">{{ table_undo_backup_info.source_table }}</a>
+            · <strong class="undo-expiry-countdown">{% if table_undo_backup_info.never_expires %}Never expires{% elif table_undo_backup_info.expired %}Expired{% else %}Expires in {{ table_undo_backup_info.remaining_text }}{% endif %}</strong>
+        </span>
+        {% if table_undo_backup_info.can_manage and not table_undo_backup_info.never_expires %}
+        <div class="undo-expiry-banner-actions">
+            <button type="button" class="undo-expiry-btn" data-undo-expiry-action="extend_24h">Extend 24 hours</button>
+            <button type="button" class="undo-expiry-btn" data-undo-expiry-action="never_expire">Never expire</button>
+        </div>
+        {% endif %}
+    </div>
+    <p class="undo-expiry-banner-error" role="alert" hidden></p>
+</div>
+<script>
+(function () {
+    var banner = document.querySelector(".undo-expiry-banner");
+    if (!banner) return;
+    var countdownEl = banner.querySelector(".undo-expiry-countdown");
+    var errorEl = banner.querySelector(".undo-expiry-banner-error");
+    var actionsEl = banner.querySelector(".undo-expiry-banner-actions");
+    var expiryPath = banner.getAttribute("data-expiry-path");
+    var neverExpires = banner.getAttribute("data-never-expires") === "true";
+    var secAttr = banner.getAttribute("data-seconds-remaining");
+    var expiresAtMs = (!neverExpires && secAttr !== null && secAttr !== "")
+        ? Date.now() + Number(secAttr) * 1000
+        : null;
+    var timer = null;
+
+    function formatDuration(ms) {
+        if (isNaN(ms) || ms <= 0) return "Expired";
+        var total = Math.ceil(ms / 1000);
+        var days = Math.floor(total / 86400);
+        var hours = Math.floor((total % 86400) / 3600);
+        var mins = Math.floor((total % 3600) / 60);
+        var secs = total % 60;
+        if (days > 0) {
+            if (hours > 0) return days + "d " + hours + "h " + mins + "m";
+            if (mins > 0) return days + "d " + mins + "m";
+            return days + "d";
+        }
+        if (hours > 0) return hours + "h " + mins + "m " + String(secs).padStart(2, "0") + "s";
+        if (mins > 0) return mins + "m " + String(secs).padStart(2, "0") + "s";
+        return secs + "s";
+    }
+
+    function tick() {
+        if (neverExpires || expiresAtMs === null) return;
+        var remaining = expiresAtMs - Date.now();
+        if (remaining <= 0) {
+            countdownEl.textContent = "Expired";
+            banner.classList.add("is-expired");
+            if (timer) {
+                clearInterval(timer);
+                timer = null;
+            }
+            return;
+        }
+        banner.classList.remove("is-expired");
+        countdownEl.textContent = "Expires in " + formatDuration(remaining);
+    }
+
+    if (!neverExpires && expiresAtMs !== null) {
+        tick();
+        timer = setInterval(tick, 1000);
+    }
+
+    if (actionsEl && expiryPath) {
+        actionsEl.addEventListener("click", async function (ev) {
+            var btn = ev.target.closest("button[data-undo-expiry-action]");
+            if (!btn || btn.disabled) return;
+            var action = btn.getAttribute("data-undo-expiry-action");
+            var buttons = actionsEl.querySelectorAll("button");
+            buttons.forEach(function (b) { b.disabled = true; });
+            if (errorEl) errorEl.hidden = true;
+            try {
+                var resp = await fetch(expiryPath, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        Accept: "application/json"
+                    },
+                    body: JSON.stringify({ action: action })
+                });
+                var data = await resp.json().catch(function () { return null; });
+                if (!resp.ok || !data || data.ok === false) {
+                    var msg = (data && data.errors && data.errors[0]) || "Could not update expiry.";
+                    throw new Error(msg);
+                }
+                if (data.never_expires) {
+                    neverExpires = true;
+                    expiresAtMs = null;
+                    if (timer) {
+                        clearInterval(timer);
+                        timer = null;
+                    }
+                    banner.classList.remove("is-expired");
+                    banner.classList.add("is-permanent");
+                    countdownEl.textContent = "Never expires";
+                    actionsEl.remove();
+                } else {
+                    neverExpires = false;
+                    expiresAtMs = Date.now() + Number(data.seconds_remaining || 0) * 1000;
+                    tick();
+                    if (!timer) {
+                        timer = setInterval(tick, 1000);
+                    }
+                    buttons.forEach(function (b) { b.disabled = false; });
+                }
+            } catch (err) {
+                buttons.forEach(function (b) { b.disabled = false; });
+                if (errorEl) {
+                    errorEl.textContent = err.message || "Could not update expiry.";
+                    errorEl.hidden = false;
+                }
+            }
+        });
+    }
+})();
+</script>
+{% endif %}
 
 {% block description_source_license %}{% include "_description_source_license.html" %}{% endblock %}
 
@@ -393,8 +522,9 @@ window._setLabelColumnData = {{ set_label_column_ui|tojson }};
 <script src="{{ static('set-label-column.js') }}" defer></script>
 {% endif %}
 
-{% if table_insert_ui %}
+{% if table_insert_ui or table_bulk_update_ui or table_bulk_delete_ui %}
 <div class="table-row-toolbar">
+    {% if table_insert_ui %}
     <button type="button" class="core table-insert-row" data-table-action="insert-row">
         <svg class="row-inline-action-icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect width="18" height="18" x="3" y="3" rx="2"></rect>
@@ -403,7 +533,51 @@ window._setLabelColumnData = {{ set_label_column_ui|tojson }};
         </svg>
         <span>Insert row</span>
     </button>
+    {% endif %}
+    {% if table_bulk_update_ui %}
+    <button type="button" class="core table-bulk-update" data-table-action="bulk-update">
+        <svg class="row-inline-action-icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+            <path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"></path>
+        </svg>
+        <span>Bulk update</span>
+    </button>
+    {% endif %}
+    {% if table_bulk_delete_ui %}
+    <button type="button" class="core table-bulk-delete" data-table-action="bulk-delete">
+        <svg class="row-inline-action-icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 6h18"></path>
+            <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
+            <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
+            <line x1="10" x2="10" y1="11" y2="17"></line>
+            <line x1="14" x2="14" y1="11" y2="17"></line>
+        </svg>
+        <span>Bulk delete</span>
+    </button>
+    {% endif %}
+    {% if (table_bulk_update_ui or table_bulk_delete_ui) and display_rows %}
+    <button type="button" class="quiet-button table-select-rows-toggle" data-table-action="toggle-select-rows" aria-pressed="false">
+        <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect width="18" height="18" x="3" y="3" rx="2"></rect>
+            <path d="m9 12 2 2 4-4"></path>
+        </svg>
+        <span>Select rows</span>
+    </button>
+    {% endif %}
+    {% if table_bulk_update_ui or table_bulk_delete_ui %}
+    <button type="button" class="quiet-button table-bulk-undo" data-table-action="bulk-undo"{% if not table_bulk_undo_ui %} hidden{% else %}
+            title="{{ "{:,}".format(table_bulk_undo_ui.row_count) }} row{{ "" if table_bulk_undo_ui.row_count == 1 else "s" }} · {{ table_bulk_undo_ui.columns|join(', ') }} · {{ table_bulk_undo_ui.created_at }}"{% endif %}>
+        <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 14 4 9l5-5"></path>
+            <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"></path>
+        </svg>
+        <span class="table-bulk-undo-label">{% if table_bulk_undo_ui %}Undo last bulk {{ table_bulk_undo_ui.action }}{% else %}Undo{% endif %}</span>
+    </button>
+    {% endif %}
 </div>
+{% if table_bulk_update_ui or table_bulk_delete_ui %}
+<div class="bulk-select-bar" role="region" aria-label="Row selection actions" hidden></div>
+{% endif %}
 {% endif %}
 
 {% if paginated %}

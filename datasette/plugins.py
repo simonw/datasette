@@ -21,6 +21,7 @@ DEFAULT_PLUGINS = (
     "datasette.default_permissions.sqlite_statistics",
     "datasette.default_actions",
     "datasette.default_column_types",
+    "datasette.default_value_converters",
     "datasette.default_magic_parameters",
     "datasette.blob_renderer",
     "datasette.csv_renderer",

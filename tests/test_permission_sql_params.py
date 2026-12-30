@@ -273,3 +273,35 @@ async def test_permission_check_explanation_still_works(register):
     )
     assert response.status_code == 200, response.text
     assert "pub only" in response.text
+
+
+async def test_check_permissions_for_actions_namespaces_overlapping_params(
+    monkeypatch,
+):
+    from datasette.utils import actions_sql
+
+    ds = await make_ds("overlapping_params")
+
+    async def fake_gather(*, datasette, actor, action, namespace_params=True):
+        return [
+            PermissionSQL(
+                sql=(
+                    "SELECT :x AS parent, :a0_x AS child, 1 AS allow, "
+                    "'overlap' AS reason"
+                ),
+                restriction_sql="SELECT :x AS parent, :a0_x AS child",
+                params={"x": "pub", "a0_x": "pub_table"},
+                source="test_plugin",
+            )
+        ]
+
+    monkeypatch.setattr(actions_sql, "gather_permission_sql_from_hooks", fake_gather)
+
+    result = await actions_sql.check_permissions_for_actions(
+        datasette=ds,
+        actor={"id": "alice"},
+        actions=["view-table"],
+        parent="pub",
+        child="pub_table",
+    )
+    assert result == {"view-table": True}

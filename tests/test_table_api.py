@@ -9,7 +9,7 @@ from datasette.fixtures import generate_compound_rows, generate_sortable_rows
 from datasette.utils import detect_json1, tilde_encode
 from datasette.utils.sqlite import sqlite_version
 
-from .fixtures import make_ds
+from .fixtures import get_unprefixed, make_ds
 
 
 async def test_table_json(ds_client):
@@ -1958,6 +1958,40 @@ async def test_row_paths_extra(ds_client, path, expected):
 
 
 @pytest.mark.asyncio
+async def test_row_urls_extra(ds_client_base_url_prefix):
+    client = ds_client_base_url_prefix
+    response = await client.get(
+        "/fixtures/compound_primary_key.json?_extra=row_urls&_size=2&_shape=objects"
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert "row_paths" not in data
+    assert data["row_urls"] == [
+        "http://localhost/prefix/fixtures/compound_primary_key/a,b.json",
+        "http://localhost/prefix/fixtures/compound_primary_key/a~2Fb,~2Ec-d.json",
+    ]
+    assert len(data["rows"]) == 2
+    for url, row in zip(data["row_urls"], data["rows"]):
+        detail = await get_unprefixed(client, url)
+        assert detail.status_code == 200
+        assert detail.json()["row"] == row
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path,expected",
+    (
+        ("/fixtures/simple_view.json?_extra=row_urls", None),
+        ("/fixtures/simple_primary_key.json?_extra=row_urls&id=999", []),
+    ),
+)
+async def test_row_urls_without_row_pages(ds_client, path, expected):
+    response = await ds_client.get(path)
+    assert response.status_code == 200, response.text
+    assert response.json()["row_urls"] == expected
+
+
+@pytest.mark.asyncio
 async def test_row_paths_extra_null_primary_key(tmp_path):
     # SQLite allows a null primary key in a rowid table with a text key.
     # Such a row has no row page, so no path, as in the insert API
@@ -1969,8 +2003,13 @@ async def test_row_paths_extra_null_primary_key(tmp_path):
     conn.close()
     ds = Datasette([db_path])
     try:
-        data = (await ds.client.get("/data/t.json?_extra=row_paths&_sort=name")).json()
+        response = await ds.client.get(
+            "/data/t.json?_extra=row_paths,row_urls&_sort=name"
+        )
+        assert response.status_code == 200, response.text
+        data = response.json()
         assert [row["k"] for row in data["rows"]] == ["a", None]
         assert data["row_paths"] == ["a", None]
+        assert data["row_urls"] == ["http://localhost/data/t/a.json", None]
     finally:
         ds.close()

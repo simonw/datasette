@@ -200,6 +200,29 @@ async def test_links_only_does_not_need_update_row(ds):
     assert response.json()["errors"] == ["Permission denied"]
 
 
+async def test_update_primary_key_and_links_on_another_column(ds):
+    # The links use pages.slug, so the primary key can change along with them
+    await ds.get_database("data").execute_write_script("""
+        create table pages (id integer primary key, slug text not null unique);
+        create table page_tags (
+            page_slug text not null references pages(slug),
+            tag_id integer not null references tags(id),
+            primary key (page_slug, tag_id)
+        );
+        insert into pages values (1, 'home');
+    """)
+    response = await _post(
+        ds,
+        "/data/pages/1/-/update",
+        {"update": {"id": 9}, "return": True, "m2m": {"page_tags": {"add": [3]}}},
+    )
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["rows"] == [{"id": 9, "slug": "home"}]
+    assert data["m2m"]["page_tags"]["row_path"] == "9"
+    assert [i["label"] for i in data["m2m"]["page_tags"]["items"]] == ["blue"]
+
+
 async def test_update_row_without_view_table_and_m2m(ds):
     # update-row is enough to change columns, but changing links through
     # the update API needs view-table too

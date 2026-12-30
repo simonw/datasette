@@ -2692,6 +2692,61 @@ async def test_update_row(ds_write, input, expected_errors, use_return):
 
 
 @pytest.mark.parametrize(
+    "table,path,update,expected_row,expected_message",
+    (
+        (
+            "docs",
+            "1",
+            {"id": 77},
+            {"id": 77, "title": "One"},
+            "Updated row 77 (One)",
+        ),
+        # Column names in SQLite ignore case
+        (
+            "docs",
+            "1",
+            {"ID": 77, "title": "New"},
+            {"id": 77, "title": "New"},
+            "Updated row 77 (New)",
+        ),
+        (
+            "stock",
+            "uk,1",
+            {"country": "fr"},
+            {"country": "fr", "item": 1, "count": 5},
+            "Updated row fr, 1",
+        ),
+    ),
+)
+async def test_update_row_primary_key(
+    table, path, update, expected_row, expected_message
+):
+    ds = Datasette(memory=True)
+    ds.root_enabled = True
+    db = ds.add_memory_database("test_update_row_primary_key", name="data")
+    await db.execute_write_script("""
+        drop table if exists docs;
+        drop table if exists stock;
+        create table docs (id integer primary key, title text);
+        create table stock (
+            country text, item integer, count integer, primary key (country, item)
+        );
+        insert into docs values (1, 'One');
+        insert into stock values ('uk', 1, 5);
+    """)
+    response = await ds.client.post(
+        f"/data/{table}/{path}/-/update?_message=1",
+        json={"update": update, "return": True},
+        headers=_headers(write_token(ds)),
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {"ok": True, "rows": [expected_row]}
+    assert ds.unsign(response.cookies["ds_messages"], "messages") == [
+        [expected_message, ds.INFO]
+    ]
+
+
+@pytest.mark.parametrize(
     "scenario", ("no_token", "no_perm", "bad_table", "has_perm", "immutable")
 )
 async def test_drop_table(ds_write, scenario):

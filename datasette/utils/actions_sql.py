@@ -23,7 +23,6 @@ The core pattern is:
 
 import asyncio
 import json
-import re
 from typing import TYPE_CHECKING
 
 from datasette.utils.permissions import (
@@ -598,18 +597,12 @@ async def check_permissions_for_actions(
         restriction_parts = []
 
         for permission_sql in permission_sqls:
-            sql = permission_sql.sql
-            restriction_sql = permission_sql.restriction_sql
             # Namespace this block's params so identical names used for
             # different actions cannot collide
-            for key in permission_sql.params or {}:
-                new_key = prefix + key
-                params[new_key] = permission_sql.params[key]
-                pattern = re.compile(":" + re.escape(key) + r"(?![A-Za-z0-9_])")
-                if sql:
-                    sql = pattern.sub(":" + new_key, sql)
-                if restriction_sql:
-                    restriction_sql = pattern.sub(":" + new_key, restriction_sql)
+            permission_sql = namespace_permission_sql_params(permission_sql, prefix)
+            sql = permission_sql.sql
+            restriction_sql = permission_sql.restriction_sql
+            params.update(permission_sql.params)
 
             if restriction_sql:
                 restriction_parts.append(restriction_sql)

@@ -299,7 +299,19 @@ async def build_catalog(
     queries_cte = f"""
     WITH allowed AS ({query_sql}),
     matching AS (
-        SELECT queries.rowid AS rowid, queries.*, allowed.is_private AS allowed_private
+        SELECT
+            queries.rowid AS rowid,
+            queries.database_name,
+            queries.name,
+            queries.title,
+            queries.description,
+            queries.sql,
+            queries.parameters,
+            queries.is_write,
+            queries.source,
+            queries.owner_id,
+            queries.updated_at,
+            allowed.is_private AS allowed_private
         FROM allowed
         JOIN queries
           ON queries.database_name = allowed.parent
@@ -326,7 +338,18 @@ async def build_catalog(
     query_rows = (
         await internal.execute(
             queries_cte + f"""
-        SELECT * FROM matching
+        SELECT
+            database_name,
+            name,
+            title,
+            description,
+            sql,
+            parameters,
+            is_write,
+            allowed_private,
+            source,
+            owner_id
+        FROM matching
         WHERE :q != ''
            OR source != 'user'
            OR (owner_id IS NOT NULL AND owner_id = :actor_id)

@@ -271,6 +271,64 @@ async def test_homepage_queries_include_your_own(ds):
     assert row.select_one(".type-tag-mine").text == "yours"
 
 
+async def test_homepage_queries_do_not_load_description_html(ds, monkeypatch):
+    await ds.add_query(
+        "books",
+        "with_html_description",
+        "select title from books",
+        title="With HTML description",
+        description="Plain summary",
+        description_html="<p>" + ("x" * 1024) + "</p>",
+        source="config",
+    )
+    internal = ds.get_internal_database()
+    original_execute = internal.execute
+    seen = []
+
+    async def spy_execute(sql, params=None, *args, **kwargs):
+        result = await original_execute(sql, params, *args, **kwargs)
+        if "JOIN queries" in sql:
+            seen.append((sql, result.columns.names))
+        return result
+
+    monkeypatch.setattr(internal, "execute", spy_execute)
+
+    response = await ds.client.get("/")
+    assert response.status_code == 200
+    assert "/books/with_html_description" in query_links(response.text)
+    assert "Plain summary" in response.text
+    assert "xxxx" not in response.text
+
+    assert len(seen) == 2
+    for sql, _ in seen:
+        assert "queries.*" not in sql
+        assert "SELECT * FROM matching" not in sql
+        assert "description_html" not in sql
+
+    row_queries = [cols for _, cols in seen if "database_name" in cols]
+    assert row_queries == [
+        (
+            "database_name",
+            "name",
+            "title",
+            "description",
+            "sql",
+            "parameters",
+            "is_write",
+            "allowed_private",
+            "source",
+            "owner_id",
+        )
+    ]
+
+    data = (await ds.client.get("/.json")).json()
+    query_item = next(
+        q for q in data["queries"] if q["name"] == "with_html_description"
+    )
+    assert query_item["description"] == "Plain summary"
+    assert "description_html" not in query_item
+
+
 async def test_homepage_search_finds_queries_by_sql(ds):
     # Other people's saved queries show up when they match a search
     response = await ds.client.get("/", params={"q": "price > 1"})

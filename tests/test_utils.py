@@ -880,6 +880,9 @@ def test_parse_metadata(content, expected):
         # Parameters that live inside a comment should be ignored
         ("select :x -- and :ignored", ["x"]),
         ("select :x /* and :ignored */ from t", ["x"]),
+        ("select :x/* comment */AS result", ["x"]),
+        ("select :x/* :ignored */result, :y", ["x", "y"]),
+        ("select :x/* one *//* two */AS result", ["x"]),
         ("select :x /* and :ignored", ["x"]),
         # Parameters inside quoted identifiers should be ignored
         ("select [a:b] from t where id = :id", ["id"]),

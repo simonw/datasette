@@ -2189,6 +2189,33 @@ async def test_query_parameters_endpoint_uses_get_sql_only():
     ]
 
 
+@pytest.mark.parametrize(
+    "sql", ("select :value/*note*/AS result", "select :value/*note*/result")
+)
+async def test_query_parameter_adjacent_to_block_comment(sql):
+    ds = Datasette(memory=True)
+    ds.add_memory_database("query_parameter_comment", name="data")
+    await ds.invoke_startup()
+
+    response = await ds.client.get("/data/-/query/parameters", params={"sql": sql})
+    assert response.status_code == 200
+    assert response.json()["parameters"] == ["value"]
+
+    response = await ds.client.get("/data/-/query.json", params={"sql": sql})
+    assert response.status_code == 200
+    assert response.json()["rows"] == [{"result": ""}]
+
+    response = await ds.client.get(
+        "/data/-/query", params={"sql": sql, "value": "hello"}
+    )
+    assert response.status_code == 200
+    soup = Soup(response.text, "html.parser")
+    assert [
+        (field["name"], field["value"])
+        for field in soup.select("input[data-parameter-control]")
+    ] == [("value", "hello")]
+
+
 async def test_database_action_menu_links_to_execute_write_for_permitted_actor():
     ds = Datasette(
         memory=True,

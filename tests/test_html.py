@@ -360,6 +360,22 @@ async def test_database_download_range(tmp_path):
     assert response.content == full.content
 
 
+async def test_database_download_unicode_filename(tmp_path):
+    path = tmp_path / "東京.db"
+    conn = sqlite3.connect(path)
+    conn.execute("create table t (id integer primary key)")
+    conn.close()
+    datasette = Datasette([], immutables=[str(path)])
+    url = datasette.urls.database(path.stem, format="db")
+    response = await datasette.client.get(url)
+    assert response.status_code == 200
+    assert response.content == path.read_bytes()
+    assert (
+        response.headers["content-disposition"]
+        == "attachment; filename*=utf-8''%E6%9D%B1%E4%BA%AC.db"
+    )
+
+
 async def test_memory_database_page():
     ds = await make_ds(memory=True)
     response = await ds.client.get("/_memory")

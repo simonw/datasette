@@ -4,7 +4,7 @@ import re
 from http.cookies import Morsel, SimpleCookie
 from mimetypes import guess_type
 from pathlib import Path
-from urllib.parse import parse_qs, parse_qsl, urlunparse
+from urllib.parse import parse_qs, parse_qsl, quote, urlunparse
 
 import aiofiles
 import aiofiles.os
@@ -513,7 +513,11 @@ async def asgi_send_file(
 ):
     headers = headers or {}
     if filename:
-        headers["content-disposition"] = f'attachment; filename="{filename}"'
+        headers["content-disposition"] = (
+            f'attachment; filename="{filename}"'
+            if filename.isascii()
+            else f"attachment; filename*=utf-8''{quote(filename, safe='')}"
+        )
 
     size = (await aiofiles.os.stat(str(filepath))).st_size
     status = 200

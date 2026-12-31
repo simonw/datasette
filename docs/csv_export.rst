@@ -88,6 +88,11 @@ URL parameters
 The following options can be used to customize the CSV and TSV files returned
 by Datasette.
 
+``?_delimiter=%3B``
+    Use a semicolon (``;``, URL-encoded as ``%3B``) instead of a comma in CSV exports.
+    Fields containing semicolons are quoted automatically. CSV accepts a comma or
+    a semicolon. TSV always uses tabs.
+
 ``?_header=off``
     This removes the first row of the CSV file specifying the headings - only the row data will be returned.
 

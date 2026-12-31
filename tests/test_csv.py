@@ -367,6 +367,39 @@ async def test_csv_with_non_ascii_characters(ds_client):
     assert response.text == "text,number\r\n𝐜𝐢𝐭𝐢𝐞𝐬,1\r\nbob,2\r\n"
 
 
+async def test_csv_semicolon_delimiter(ds_client):
+    response = await ds_client.get(
+        "/fixtures/-/query.csv",
+        params={"sql": """select 'a;b' as "x;y", 'a,b' as z""", "_delimiter": ";"},
+    )
+    assert response.status_code == 200
+    assert response.text == '"x;y";z\r\n"a;b";a,b\r\n'
+
+
+async def test_csv_semicolon_stream(ds_client):
+    response = await ds_client.get(
+        "/fixtures/compound_three_primary_keys.csv?_stream=1&_delimiter=%3B"
+    )
+    lines = response.text.splitlines()
+    assert len(lines) == 1002
+    assert all(";" in line for line in lines)
+
+
+@pytest.mark.parametrize("delimiter", ("", ";;", '"', "\n"))
+async def test_csv_invalid_delimiter(ds_client, delimiter):
+    response = await ds_client.get(
+        "/fixtures/simple_primary_key.csv", params={"_delimiter": delimiter, "_dl": "1"}
+    )
+    assert response.status_code == 400
+    assert "_delimiter" in response.text
+    assert "content-disposition" not in response.headers
+
+
+async def test_tsv_ignores_csv_delimiter(ds_client):
+    response = await ds_client.get("/fixtures/simple_primary_key.tsv?_delimiter=%3B")
+    assert response.text == EXPECTED_TABLE_CSV.replace(",", "\t")
+
+
 async def test_table_csv_stream(ds_client):
     # Without _stream should return header + 100 rows:
     response = await ds_client.get(

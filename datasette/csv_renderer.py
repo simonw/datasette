@@ -53,6 +53,11 @@ def render_delimited(
         raise DatasetteError(error, title="Invalid SQL", status=400)
 
     dialect, download_content_type = FORMATS[format_]
+    delimiter = csv.get_dialect(dialect).delimiter
+    if format_ == "csv":
+        delimiter = request.args.get("_delimiter", delimiter)
+        if delimiter not in (",", ";"):
+            raise DatasetteError("_delimiter must be a comma or semicolon", status=400)
     pks = page.get("primary_keys") or []
     # Columns expanded using ?_labels= get an additional column_label heading
     expanded_columns = set(page.get("expanded_columns") or [])
@@ -94,7 +99,7 @@ def render_delimited(
 
     async def body():
         buffer = io.StringIO()
-        writer = csv.writer(buffer, dialect=dialect)
+        writer = csv.writer(buffer, dialect=dialect, delimiter=delimiter)
 
         def written():
             value = buffer.getvalue()

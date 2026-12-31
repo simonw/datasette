@@ -306,6 +306,10 @@ content you can do so by creating a ``row.html`` template like this:
 Note the ``default:row.html`` template name, which ensures Jinja will inherit
 from the default template.
 
+The "Skip to main content" link in ``base.html`` appears when it receives keyboard focus.
+It takes you past the navigation to the start of the ``<main>`` element that wraps the ``messages`` and ``content`` blocks.
+If you override ``content``, leave out the ``<main>`` element to avoid adding a second one.
+
 The default ``base.html`` template provides a ``crumbs`` block inside its navigation block. Override ``crumbs`` to customize the breadcrumbs without replacing the rest of the navigation. The imported ``crumbs.nav()`` macro renders Datasette's permission-aware breadcrumbs:
 
 .. code-block:: jinja

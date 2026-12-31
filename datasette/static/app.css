@@ -617,6 +617,22 @@ a.not-underlined {
 }
 
 /* Page Furniture ========================================================= */
+.skip-link {
+    position: fixed;
+    top: 0.5rem;
+    left: 1rem;
+    z-index: 1000;
+    padding: 0.5rem 1rem;
+    background: white;
+}
+.skip-link:not(:focus) {
+    transform: translateY(calc(-100% - 1rem));
+}
+main:has(> #main-content:focus-visible) {
+    outline: 2px solid #1a56db;
+    outline-offset: -2px;
+}
+
 /* Header */
 header.hd,
 footer.ft {
@@ -2899,6 +2915,7 @@ navigation-search .hint-text kbd {
     font-family: monospace;
 }
 
+main > #main-content,
 navigation-search .visually-hidden,
 .m2m-visually-hidden {
     border: 0;

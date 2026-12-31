@@ -69,6 +69,10 @@ You can also define one-off per-project plugins by saving them as ``plugin_name.
 
     datasette mydb.db --plugins-dir=plugins/
 
+Use ``--reload`` to restart the server automatically when you edit an existing
+plugin file. This also works for the ``plugins/`` folder in a configuration
+directory. Restart the server manually after adding a new plugin file.
+
 Deploying plugins using datasette publish
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

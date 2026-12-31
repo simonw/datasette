@@ -284,6 +284,31 @@ def test_setting_compatible_with_config(tmp_path):
     assert settings["sql_time_limit_ms"] == 50
 
 
+@pytest.mark.parametrize("override", [False, True])
+def test_reload_plugin_files(tmp_path, override):
+    plugins = tmp_path / "plugins"
+    plugins.mkdir()
+    (plugins / "local_plugin.py").touch()
+    args = [str(tmp_path), "--reload", "--get", "/-/versions.json"]
+    if override:
+        plugins = tmp_path / "custom"
+        plugins.mkdir()
+        (plugins / "local_plugin.py").touch()
+        args.extend(["--plugins-dir", str(plugins)])
+    (plugins / "notes.txt").touch()
+    (plugins / "directory.py").mkdir()
+
+    with (
+        mock.patch("hupper.start_reloader") as start_reloader,
+        mock.patch.object(pm, "register"),
+    ):
+        result = CliRunner().invoke(cli, args)
+    assert result.exit_code == 0, result.output
+    start_reloader.return_value.watch_files.assert_called_once_with(
+        [str(plugins / "local_plugin.py")]
+    )
+
+
 def test_plugin_s_overwrite():
     runner = CliRunner()
     plugins_dir = str(pathlib.Path(__file__).parent / "plugins")

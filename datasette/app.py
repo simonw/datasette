@@ -686,11 +686,13 @@ class Datasette:
         self.page_size = self.setting("default_page_size")
         # Execute plugins in constructor, to ensure they are available
         # when the rest of `datasette inspect` executes
+        self._plugin_files: list[str] = []
         if self.plugins_dir:
             for filepath in glob.glob(os.path.join(self.plugins_dir, "*.py")):
                 if not os.path.isfile(filepath):
                     continue
                 mod = module_from_path(filepath, name=os.path.basename(filepath))
+                self._plugin_files.append(filepath)
                 try:
                     pm.register(mod)
                 except ValueError:

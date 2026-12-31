@@ -666,6 +666,10 @@ def serve(
     except StartupError as e:
         raise click.ClickException(e.args[0])
 
+    # Plugins loaded from files are not in sys.modules for hupper to discover.
+    if reload and ds._plugin_files:
+        reloader.watch_files(ds._plugin_files)
+
     if return_instance:
         # Private utility mechanism for writing unit tests
         return ds

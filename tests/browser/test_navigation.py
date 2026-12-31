@@ -15,6 +15,27 @@ def test_datasette_homepage_contains_datasette(page, datasette_server):
 
 
 @pytest.mark.playwright
+@pytest.mark.parametrize("java_script_enabled", [True, False])
+def test_skip_to_main_content(new_context, datasette_server, java_script_enabled):
+    from playwright.sync_api import expect
+
+    page = new_context(java_script_enabled=java_script_enabled).new_page()
+    page.goto(datasette_server + "data/projects")
+    skip = page.get_by_role("link", name="Skip to main content")
+    expect(skip).not_to_be_in_viewport()
+    page.keyboard.press("Tab")
+    expect(skip).to_be_focused()
+    expect(skip).to_be_in_viewport(ratio=1)
+
+    page.keyboard.press("Enter")
+    main = page.get_by_role("main", name="Main content")
+    expect(main.locator("#main-content")).to_be_focused()
+    expect(skip).not_to_be_in_viewport()
+    page.keyboard.press("Tab")
+    expect(main.locator("details.actions-menu-links summary")).to_be_focused()
+
+
+@pytest.mark.playwright
 def test_navigation_search_tracks_and_renders_recent_items(page, datasette_server):
     page.goto(datasette_server)
     open_jump_menu(page)

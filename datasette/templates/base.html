@@ -25,10 +25,15 @@ window.datasetteRecentContext = {{ {"base": urls.path("/"), "actor": (actor or {
 <body class="{% block body_class %}{% endblock %}">
 {% block recent_item %}{% endblock %}
 <div class="not-footer">
+{# WebKit on macOS skips links by default when tabbing unless they have a tabindex. #}
+<a class="skip-link" href="#main-content" tabindex="0">Skip to main content</a>
 <header class="hd app-header"><nav>{% block nav %}{% block crumbs %}{{ crumbs.nav(request=request) }}{% endblock %}
     {% include "_app_menu.html" %}
 {% endblock %}</nav></header>
 
+<main aria-labelledby="main-content">
+{# A focusable wrapper takes focus when clicking buttons inside it in WebKit. #}
+<span id="main-content" tabindex="-1">Main content</span>
 {% block messages %}
 {% if show_messages %}
     {% for message, message_type in show_messages() %}
@@ -41,6 +46,7 @@ window.datasetteRecentContext = {{ {"base": urls.path("/"), "actor": (actor or {
 {% block content %}
 {% endblock %}
 </section>
+</main>
 </div>
 <footer class="ft">{% block footer %}{% include "_footer.html" %}{% endblock %}</footer>
 

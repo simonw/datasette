@@ -215,14 +215,22 @@ class SignedTokenHandler(TokenHandler):
         except itsdangerous.BadSignature:
             raise TokenInvalid("Invalid token signature")
 
+        if not isinstance(decoded, dict):
+            raise TokenInvalid("Invalid token: payload must be a JSON object")
+
+        if "a" not in decoded:
+            raise TokenInvalid("Invalid token: no actor")
+
         if "t" not in decoded:
             raise TokenInvalid("Invalid token: no timestamp")
         created = decoded["t"]
-        if not isinstance(created, int):
+        if isinstance(created, bool) or not isinstance(created, int):
             raise TokenInvalid("Invalid token: invalid timestamp")
 
         duration = decoded.get("d")
-        if duration is not None and not isinstance(duration, int):
+        if duration is not None and (
+            isinstance(duration, bool) or not isinstance(duration, int) or duration <= 0
+        ):
             raise TokenInvalid("Invalid token: invalid duration")
 
         if (duration is None and max_signed_tokens_ttl) or (

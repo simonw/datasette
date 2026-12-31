@@ -329,3 +329,26 @@ async def test_signed_tokens_disabled():
     # verify_token should raise TokenInvalid for a dstok_ token
     with pytest.raises(TokenInvalid, match="not enabled"):
         await ds.verify_token("dstok_anything")
+
+
+@pytest.mark.parametrize(
+    "payload,max_ttl",
+    [
+        (["t"], 3600),
+        ({"t": 4102444800}, 3600),
+        ({"a": "root", "t": True}, 0),
+        ({"a": "root", "t": False}, 0),
+        ({"a": "root", "t": 1, "d": False}, 3600),
+        ({"a": "root", "t": 1, "d": True}, 0),
+        ({"a": "root", "t": 1, "d": 0}, 3600),
+        ({"a": "root", "t": 4102444800, "d": -10}, 0),
+    ],
+)
+async def test_verify_token_rejects_malformed_or_non_positive_duration_payloads(
+    payload, max_ttl
+):
+    """Malformed, boolean, or non-positive duration/timestamp payloads must raise TokenInvalid."""
+    ds = Datasette(settings={"max_signed_tokens_ttl": max_ttl})
+    token = "dstok_" + ds.sign(payload, namespace="token")
+    with pytest.raises(TokenInvalid):
+        await ds.verify_token(token)

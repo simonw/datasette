@@ -22,6 +22,7 @@ from datasette.database import (
     QueryInterrupted,
     Results,
     _deliver_write_result,
+    _limited_count_sql,
 )
 from datasette.rows import Column, Columns, Row
 from datasette.utils.sqlite import (
@@ -1414,6 +1415,22 @@ async def test_database_constructor_mode(bare_ds, tmp_path):
     )
     with pytest.raises(sqlite3.OperationalError):
         await missing.execute("select 1")
+
+
+async def test_limited_count_only_reads_filter_columns(db):
+    sql = _limited_count_sql("from facetable where pk <= ?", 3)
+    assert (await db.execute(sql, [4])).rows[0][0] == 3
+    assert (await db.execute(sql, [2])).rows[0][0] == 2
+    # Check the columns requested, without relying on a particular query plan.
+    analysis = await db.analyze_sql(sql, [1])
+    columns = {
+        column
+        for op in analysis.operations
+        if op.table == "facetable"
+        for column in op.columns
+        if column  # SQLite also reports table reads with an empty column name
+    }
+    assert columns == {"pk"}
 
 
 @pytest.mark.asyncio

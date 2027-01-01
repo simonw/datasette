@@ -4,7 +4,7 @@ import time
 import urllib
 
 from datasette import hookimpl
-from datasette.database import QueryInterrupted
+from datasette.database import QueryInterrupted, _limited_count_sql
 from datasette.m2m import (
     m2m_display_available,
     m2m_failed,
@@ -297,7 +297,7 @@ class ColumnFacet(Facet):
             self.row_count = (
                 await self.ds.execute(
                     self.database,
-                    f"select count(*) from (select * from ({self.sql}) limit {self.suggest_consider})",
+                    _limited_count_sql(f"from ({self.sql})", self.suggest_consider),
                     self.params,
                 )
             ).rows[0][0]

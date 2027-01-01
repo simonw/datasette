@@ -82,3 +82,24 @@ async def test_post_view():
         "absolute_url": "http://localhost/",
         "request_path": "/foo",
     }
+
+
+async def test_absolute_url_respects_x_forwarded_proto():
+    datasette = Datasette()
+    request = Request(
+        {
+            "http_version": "1.1",
+            "method": "GET",
+            "path": "/foo",
+            "raw_path": b"/foo",
+            "query_string": b"",
+            "scheme": "http",
+            "type": "http",
+            "headers": [
+                (b"host", b"localhost"),
+                (b"x-forwarded-proto", b"https"),
+            ],
+        },
+        None,
+    )
+    assert datasette.absolute_url(request, "/bar") == "https://localhost/bar"

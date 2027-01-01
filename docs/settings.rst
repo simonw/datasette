@@ -512,6 +512,9 @@ HTTP but is served to the outside world via a proxy that enables HTTPS.
 
     datasette mydatabase.db --setting force_https_urls 1
 
+If your proxy sends an ``X-Forwarded-Proto: https`` header, those URLs use
+``https://`` without this setting.
+
 .. _setting_template_debug:
 
 template_debug

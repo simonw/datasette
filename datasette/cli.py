@@ -726,7 +726,7 @@ def serve(
     # single event loop, so that anything a plugin's "startup" hook schedules
     # on the loop (asyncio.create_task, Lock/Queue/Event objects, ...) is
     # still alive when the server starts handling requests.
-    async def _serve_async():
+    async def _startup():
         # Populate internal catalog tables before invoke_startup
         await check_databases(ds)
 
@@ -753,23 +753,28 @@ def serve(
                 path = await initial_path_for_datasette(ds)
                 url = f"http://{host}:{port}{path}"
             webbrowser.open(url)
-        uvicorn_kwargs = {
-            "host": host,
-            "port": port,
-            "log_level": "info",
-            "lifespan": "on",
-            "workers": 1,
-        }
-        if uds:
-            uvicorn_kwargs["uds"] = uds
-        if ssl_keyfile:
-            uvicorn_kwargs["ssl_keyfile"] = ssl_keyfile
-        if ssl_certfile:
-            uvicorn_kwargs["ssl_certfile"] = ssl_certfile
-        server = uvicorn.Server(uvicorn.Config(ds.app(), **uvicorn_kwargs))
-        await server.serve()
 
-    asyncio.run(_serve_async())
+    class DatasetteServer(uvicorn.Server):
+        async def serve(self, sockets=None):
+            await _startup()
+            await super().serve(sockets=sockets)
+
+    uvicorn_kwargs = {
+        "host": host,
+        "port": port,
+        "log_level": "info",
+        "lifespan": "on",
+        "workers": 1,
+    }
+    if uds:
+        uvicorn_kwargs["uds"] = uds
+    if ssl_keyfile:
+        uvicorn_kwargs["ssl_keyfile"] = ssl_keyfile
+    if ssl_certfile:
+        uvicorn_kwargs["ssl_certfile"] = ssl_certfile
+    # Let Uvicorn select the loop. Use an app factory so plugin routes
+    # and wrappers still load after startup.
+    DatasetteServer(uvicorn.Config(ds.app, factory=True, **uvicorn_kwargs)).run()
 
 
 @cli.command()

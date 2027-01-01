@@ -7,6 +7,7 @@ import textwrap
 from unittest import mock
 
 import pytest
+import uvicorn
 from click.testing import CliRunner
 
 from datasette.app import SETTINGS
@@ -71,6 +72,34 @@ def test_inspect_cli_writes_to_file(fixtures_db_in_cwd):
     with open("foo.json") as fp:
         data = json.load(fp)
     assert list(data.keys()) == ["fixtures"]
+
+
+@pytest.mark.skipif(
+    not hasattr(uvicorn.Config, "get_loop_factory"),
+    reason="Older Uvicorn versions select the loop via a global policy",
+)
+def test_serve_uses_uvicorn_loop_for_startup_and_serving(monkeypatch, request):
+    loops = {}
+
+    def loop_factory():
+        loops["uvicorn"] = asyncio.new_event_loop()
+        return loops["uvicorn"]
+
+    async def startup(self):
+        request.addfinalizer(self.close)
+        loops["startup"] = asyncio.get_running_loop()
+
+    async def serve(self, sockets=None):
+        loops["serve"] = asyncio.get_running_loop()
+
+    monkeypatch.setattr(uvicorn.Config, "get_loop_factory", lambda self: loop_factory)
+    monkeypatch.setattr(uvicorn.Config, "configure_logging", lambda self: None)
+    monkeypatch.setattr("datasette.app.Datasette._startup_sequence", startup)
+    monkeypatch.setattr(uvicorn.Server, "serve", serve)
+    result = CliRunner().invoke(cli, ["serve", "--memory"], catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+    assert "uvicorn" in loops, "Uvicorn's loop factory was not called"
+    assert loops["startup"] is loops["serve"] is loops["uvicorn"]
 
 
 def test_serve_with_inspect_file_prepopulates_table_counts_cache():

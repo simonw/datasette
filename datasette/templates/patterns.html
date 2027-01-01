@@ -2,42 +2,25 @@
 <html lang="en">
 <head>
     <title>Datasette: Pattern Portfolio</title>
-    <link rel="stylesheet" href="{{ base_url }}-/static/app.css?{{ app_css_hash }}">
+    <link rel="stylesheet" href="{{ static('app.css') }}">
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
     <meta name="robots" content="noindex">
-    <style></style>
+    <script src="{{ static('menus.js') }}" defer></script>
+    <script src="{{ static('modal.js') }}" defer></script>
+    <script src="{{ static('export-dialog.js') }}" defer></script>
 </head>
 <body>
 
-<header class="hd"><nav>
+<header class="hd app-header"><nav>
     <p class="crumbs">
-        <a href="/">home</a>
+        <a href="{{ base_url }}">home</a>
     </p>
-    <details class="nav-menu details-menu">
-        <summary><svg aria-labelledby="nav-menu-svg-title" role="img"
-            fill="currentColor" stroke="currentColor" xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 16 16" width="16" height="16">
-                <title id="nav-menu-svg-title">Menu</title>
-                <path fill-rule="evenodd" d="M1 2.75A.75.75 0 011.75 2h12.5a.75.75 0 110 1.5H1.75A.75.75 0 011 2.75zm0 5A.75.75 0 011.75 7h12.5a.75.75 0 110 1.5H1.75A.75.75 0 011 7.75zM1.75 12a.75.75 0 100 1.5h12.5a.75.75 0 100-1.5H1.75z"></path>
-        </svg></summary>
-        <div class="nav-menu-inner">
-            <ul>
-                <li><a href="/-/databases">Databases</a></li>
-                <li><a href="/-/plugins">Installed plugins</a></li>
-                <li><a href="/-/versions">Version info</a></li>
-            </ul>
-            <form class="nav-menu-logout" action="/-/logout" method="post">
-                <button class="button-as-link">Log out</button>
-            </form>
-        </div>
-    </details>
-    <div class="actor">
-        <strong>root</strong>
-    </div>
+    {% include "_app_menu.html" %}
 </nav></header>
 
 <section class="content">
     <h1>Pattern Portfolio</h1>
+    <p><a href="{{ urls.path('/-/patterns/menus') }}">Menu patterns</a></p>
 </section>
 
 
@@ -45,12 +28,12 @@
 
 <h2 class="pattern-heading">Header for /database/table/row and Messages</h2>
 
-<header class="hd">
+<header class="hd app-header">
   <nav>
       <p class="crumbs">
-          <a href="/">home</a> /
-          <a href="/fixtures">fixtures</a> /
-          <a href="/fixtures/attraction_characteristic">attraction_characteristic</a>
+          <a href="{{ base_url }}">home</a> /
+          <a href="{{ base_url }}fixtures">fixtures</a> /
+          <a href="{{ base_url }}fixtures/attraction_characteristic">attraction_characteristic</a>
       </p>
       <div class="actor">
           <strong>testuser</strong>
@@ -80,16 +63,16 @@
             <a href="https://github.com/simonw/datasette">
         About Datasette</a>
     </p>
-    <h2 style="padding-left: 10px; border-left: 10px solid #9403e5"><a href="/fixtures">fixtures</a></h2>
+    <h2 style="padding-left: 10px; border-left: 10px solid #9403e5"><a href="{{ base_url }}fixtures">fixtures</a></h2>
     <p>
         1,258 rows in 24 tables, 206 rows in 5 hidden tables, 4 views
     </p>
-    <p><a href="/fixtures/compound_three_primary_keys" title="1001 rows">compound_three_primary_keys</a>, <a href="/fixtures/sortable" title="201 rows">sortable</a>, <a href="/fixtures/facetable" title="15 rows">facetable</a>, <a href="/fixtures/roadside_attraction_characteristics" title="5 rows">roadside_attraction_characteristics</a>, <a href="/fixtures/simple_primary_key" title="4 rows">simple_primary_key</a>, <a href="/fixtures">...</a></p>
-    <h2 style="padding-left: 10px; border-left: 10px solid #8d777f"><a href="/data">data</a></h2>
+    <p><a href="{{ base_url }}fixtures/compound_three_primary_keys" title="1001 rows">compound_three_primary_keys</a>, <a href="{{ base_url }}fixtures/sortable" title="201 rows">sortable</a>, <a href="{{ base_url }}fixtures/facetable" title="15 rows">facetable</a>, <a href="{{ base_url }}fixtures/roadside_attraction_characteristics" title="5 rows">roadside_attraction_characteristics</a>, <a href="{{ base_url }}fixtures/simple_primary_key" title="4 rows">simple_primary_key</a>, <a href="{{ base_url }}fixtures">...</a></p>
+    <h2 style="padding-left: 10px; border-left: 10px solid #8d777f"><a href="{{ base_url }}data">data</a></h2>
     <p>
         6 rows in 2 tables
     </p>
-    <p><a href="/data/names" title="6 rows">names</a>, <a href="/data/foo">foo</a></p>
+    <p><a href="{{ base_url }}data/names" title="6 rows">names</a>, <a href="{{ base_url }}data/foo">foo</a></p>
 </section>
 
 <h2 class="pattern-heading">.bd for /database</h2>
@@ -97,27 +80,9 @@
     <div class="page-header" style="border-color: #ff0000">
         <h1>fixtures</h1>
     </div>
-    <div class="page-action-menu">
-        <details class="actions-menu-links details-menu">
-            <summary>
-                <div class="icon-text">
-                    <svg class="icon" aria-labelledby="actions-menu-links-title" role="img" style="color: #fff" xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <title id="actions-menu-links-title">Database actions</title>
-                        <circle cx="12" cy="12" r="3"></circle>
-                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-                    </svg>
-                    <span>Database actions</span>
-                </div>
-            </summary>
-            <div class="dropdown-menu">
-                <div class="hook"></div>
-                <ul>
-                    <li><a href="#">Action one</a></li>
-                    <li><a href="#">Action two</a></li>
-                </ul>
-            </div>
-        </details>
-    </div>
+    {% with action_title="Database actions", action_menu_id="pattern-database-actions", action_links=[{"label": "Action one", "href": "#"}, {"label": "Action two", "href": "#"}] %}
+    {% include "_action_menu.html" %}
+    {% endwith %}
 
     <div class="metadata-description">
             Test tables description
@@ -134,7 +99,7 @@
             <a href="https://github.com/simonw/datasette">
         About Datasette</a>
     </p>
-    <form class="sql" action="/fixtures" method="get">
+    <form class="sql" action="{{ base_url }}fixtures" method="get">
         <h3>Custom SQL query</h3>
         <p><textarea id="sql-editor" name="sql">select * from [123_starts_with_digits]</textarea></p>
         <p>
@@ -143,17 +108,17 @@
         </p>
     </form>
     <div class="db-table">
-        <h2><a href="/fixtures/123_starts_with_digits">123_starts_with_digits</a></h2>
+        <h2><a href="{{ base_url }}fixtures/123_starts_with_digits">123_starts_with_digits</a></h2>
         <p><em>content</em></p>
         <p>0 rows</p>
     </div>
     <div class="db-table">
-        <h2><a href="/fixtures/Table+With+Space+In+Name">Table With Space In Name</a></h2>
+        <h2><a href="{{ base_url }}fixtures/Table+With+Space+In+Name">Table With Space In Name</a></h2>
         <p><em>pk, content</em></p>
         <p>0 rows</p>
     </div>
     <div class="db-table">
-        <h2><a href="/fixtures/attraction_characteristic">attraction_characteristic</a></h2>
+        <h2><a href="{{ base_url }}fixtures/attraction_characteristic">attraction_characteristic</a></h2>
         <p><em>pk, name</em></p>
         <p>2 rows</p>
     </div>
@@ -165,27 +130,9 @@
     <div class="page-header" style="border-color: #ff0000">
         <h1>roadside_attraction_characteristics</h1>
     </div>
-    <div class="page-action-menu">
-        <details class="actions-menu-links details-menu">
-            <summary>
-                <div class="icon-text">
-                    <svg class="icon" aria-labelledby="actions-menu-links-title" role="img" style="color: #fff" xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <title id="actions-menu-links-title">Database actions</title>
-                        <circle cx="12" cy="12" r="3"></circle>
-                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-                    </svg>
-                    <span>Table actions</span>
-                </div>
-            </summary>
-            <div class="dropdown-menu">
-                <div class="hook"></div>
-                <ul>
-                    <li><a href="#">Action one</a></li>
-                    <li><a href="#">Action two</a></li>
-                </ul>
-            </div>
-        </details>
-    </div>
+    {% with action_title="Table actions", action_menu_id="pattern-table-actions", action_links=[{"label": "Action one", "href": "#"}, {"label": "Action two", "href": "#"}] %}
+    {% include "_action_menu.html" %}
+    {% endwith %}
 
     <p>
     Data license:
@@ -202,9 +149,9 @@
     <h3>3 rows
         where characteristic_id = 2
     </h3>
-    <form class="filters" action="/fixtures/roadside_attraction_characteristics" method="get">
+    <form class="core filters" action="{{ base_url }}fixtures/roadside_attraction_characteristics" method="get">
     <div class="search-row"><label for="_search">Search:</label><input id="_search" type="search" name="_search" value=""></div>
-        <div class="filter-row">
+        <div class="filter-row filter-controls-row">
             <div class="select-wrapper">
                 <select name="_filter_column_1">
                     <option value="">- remove filter -</option>
@@ -238,7 +185,7 @@
                 </select>
             </div><input type="text" name="_filter_value_1" class="filter-value" value="2">
         </div>
-    <div class="filter-row">
+    <div class="filter-row filter-controls-row">
         <div class="select-wrapper">
             <select name="_filter_column">
                 <option value="">- column -</option>
@@ -272,8 +219,8 @@
             </select>
         </div><input type="text" name="_filter_value" class="filter-value">
     </div>
-    <div class="filter-row">
-            <div class="select-wrapper small-screen-only">
+    <div class="filter-row filter-actions-row">
+            <div class="select-wrapper">
                 <select name="_sort" id="sort_by">
                     <option value="">Sort...</option>
                     <option value="rowid" selected>Sort by rowid</option>
@@ -281,8 +228,9 @@
                     <option value="characteristic_id">Sort by characteristic_id</option>
                 </select>
             </div>
-            <label class="sort_by_desc small-screen-only"><input type="checkbox" name="_sort_by_desc"> descending</label>
-        <input type="submit" value="Apply">
+            <label class="sort_by_desc"><input type="checkbox" name="_sort_by_desc"> descending</label>
+        <input type="submit" value="Apply filters">
+        <a class="filters-clear" href="{{ base_url }}fixtures/roadside_attraction_characteristics">Clear filters</a>
     </div>
   </form>
 
@@ -290,94 +238,179 @@
     <h3>2 extra where clauses</h3>
     <ul>
 
-        <li><code>planet_int=1</code> [<a href="/fixtures/facetable?_where=state%3D%27CA%27">remove</a>]</li>
+        <li><code>planet_int=1</code> [<a href="{{ base_url }}fixtures/facetable?_where=state%3D%27CA%27">remove</a>]</li>
 
-        <li><code>state='CA'</code> [<a href="/fixtures/facetable?_where=planet_int%3D1">remove</a>]</li>
+        <li><code>state='CA'</code> [<a href="{{ base_url }}fixtures/facetable?_where=planet_int%3D1">remove</a>]</li>
 
     </ul>
   </div>
 
-  <p><a class="not-underlined" title="select rowid, attraction_id, characteristic_id from roadside_attraction_characteristics where &#34;characteristic_id&#34; = :p0 order by rowid limit 101" href="/fixtures?sql=select+rowid%2C+attraction_id%2C+characteristic_id+from+roadside_attraction_characteristics+where+%22characteristic_id%22+%3D+%3Ap0+order+by+rowid+limit+101&amp;p0=2">&#x270e; <span class="underlined">View and edit SQL</span></a></p>
+  <div class="table-tools">
+    <a class="quiet-button view-sql-button" title="select rowid, attraction_id, characteristic_id from roadside_attraction_characteristics where &#34;characteristic_id&#34; = :p0 order by rowid limit 101" href="{{ base_url }}fixtures/-/query?sql=select+rowid%2C+attraction_id%2C+characteristic_id+from+roadside_attraction_characteristics+where+%22characteristic_id%22+%3D+%3Ap0+order+by+rowid+limit+101&amp;p0=2">
+      <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 18 6-6-6-6"></path><path d="m8 6-6 6 6 6"></path></svg>
+      <span>View and edit SQL</span>
+    </a>
+    <button type="button" class="quiet-button export-data-button" aria-haspopup="dialog" aria-controls="export-dialog" commandfor="export-dialog" command="show-modal">
+      <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3"></path><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m7 10 5 5 5-5"></path></svg>
+      <span>Export data</span>
+    </button>
+  </div>
+  <datasette-modal><dialog id="export-dialog" class="datasette-modal export-dialog" aria-labelledby="export-dialog-title">
+    <div class="modal-header">
+      <h2 class="modal-title" id="export-dialog-title">Export data</h2>
+      <span class="modal-meta">roadside_attraction_characteristics</span>
+    </div>
+    <div class="modal-body export-links">
+      <p class="export-scope"><strong>Filtered rows</strong> where characteristic_id = "2"</p>
+      <div class="export-options export-option-group">
+          <form class="export-csv-form" action="{{ base_url }}fixtures/roadside_attraction_characteristics.csv" method="get">
+            <div class="export-option" data-export-format="tsv">
+              <div class="export-option-text">
+                <div class="export-option-heading">
+                  <span class="export-option-name" id="export-tsv-name">TSV</span>
+                  <span class="export-rows" data-export-rows="csv" data-partial="false">All 2 rows</span>
+                </div>
+                <span class="export-option-description">Tab-separated values, for pasting into Excel or Google Sheets</span>
+              </div>
+              <div class="export-actions" role="group" aria-labelledby="export-tsv-name">
+                <button type="button" class="export-action" data-export-action="copy" hidden>Copy</button>
+                <button type="submit" class="export-action" data-export-action="view" formaction="{{ base_url }}fixtures/roadside_attraction_characteristics.tsv">View</button>
+                <button type="submit" class="export-action" data-export-action="download" name="_dl" value="on" formaction="{{ base_url }}fixtures/roadside_attraction_characteristics.tsv">Download</button>
+                <button type="button" class="export-action" data-export-action="copy-url" hidden>Copy URL</button>
+              </div>
+            </div>
+            <div class="export-option" data-export-format="csv">
+              <div class="export-option-text">
+                <div class="export-option-heading">
+                  <span class="export-option-name" id="export-csv-name">CSV</span>
+                  <span class="export-rows" data-export-rows="csv" data-partial="false">All 2 rows</span>
+                </div>
+                <span class="export-option-description">Comma-separated values, for spreadsheets and other tools</span>
+              </div>
+              <div class="export-actions" role="group" aria-labelledby="export-csv-name">
+                <button type="button" class="export-action" data-export-action="copy" hidden>Copy</button>
+                <button type="submit" class="export-action" data-export-action="view">View</button>
+                <button type="submit" class="export-action" data-export-action="download" name="_dl" value="on">Download</button>
+                <button type="button" class="export-action" data-export-action="copy-url" hidden>Copy URL</button>
+              </div>
+            </div>
+            <div class="export-csv-options">
+              <label><input type="checkbox" name="_labels" checked> Expand labels</label>
+            </div>
+            <input type="hidden" name="characteristic_id" value="2">
+            <input type="hidden" name="_size" value="max">
+          </form>
+      </div>
+      <ul class="export-options">
+        <li class="export-option" data-export-format="json">
+          <div class="export-option-text">
+            <div class="export-option-heading">
+              <span class="export-option-name" id="export-json-name">JSON</span>
+              <span class="export-rows" data-export-rows="json" data-partial="false">All 2 rows</span>
+            </div>
+            <span class="export-option-description">Rows inside an object, with extra details</span>
+          </div>
+          <div class="export-actions" role="group" aria-labelledby="export-json-name">
+            <button type="button" class="export-action" data-export-action="copy" hidden>Copy</button>
+            <a class="export-action" data-export-action="view" href="{{ base_url }}fixtures/roadside_attraction_characteristics.json?characteristic_id=2&amp;_labels=on">View</a>
+            <a class="export-action" data-export-action="download" href="{{ base_url }}fixtures/roadside_attraction_characteristics.json?characteristic_id=2&amp;_labels=on" download="roadside_attraction_characteristics.json">Download</a>
+            <button type="button" class="export-action" data-export-action="copy-url" hidden>Copy URL</button>
+          </div>
+        </li>
+        <li class="export-option" data-export-format="json-array">
+          <div class="export-option-text">
+            <div class="export-option-heading">
+              <span class="export-option-name" id="export-json-array-name">JSON array</span>
+              <span class="export-rows" data-export-rows="json" data-partial="false">All 2 rows</span>
+            </div>
+            <span class="export-option-description">Just the rows, as an array of objects</span>
+          </div>
+          <div class="export-actions" role="group" aria-labelledby="export-json-array-name">
+            <button type="button" class="export-action" data-export-action="copy" hidden>Copy</button>
+            <a class="export-action" data-export-action="view" href="{{ base_url }}fixtures/roadside_attraction_characteristics.json?characteristic_id=2&amp;_labels=on&amp;_shape=array">View</a>
+            <a class="export-action" data-export-action="download" href="{{ base_url }}fixtures/roadside_attraction_characteristics.json?characteristic_id=2&amp;_labels=on&amp;_shape=array" download="roadside_attraction_characteristics.json">Download</a>
+            <button type="button" class="export-action" data-export-action="copy-url" hidden>Copy URL</button>
+          </div>
+        </li>
+        <li class="export-option" data-export-format="json-nl">
+          <div class="export-option-text">
+            <div class="export-option-heading">
+              <span class="export-option-name" id="export-json-nl-name">Newline-delimited JSON</span>
+              <span class="export-rows" data-export-rows="json" data-partial="false">All 2 rows</span>
+            </div>
+            <span class="export-option-description">One JSON object per line</span>
+          </div>
+          <div class="export-actions" role="group" aria-labelledby="export-json-nl-name">
+            <button type="button" class="export-action" data-export-action="copy" hidden>Copy</button>
+            <a class="export-action" data-export-action="view" href="{{ base_url }}fixtures/roadside_attraction_characteristics.json?characteristic_id=2&amp;_labels=on&amp;_shape=array&amp;_nl=on">View</a>
+            <a class="export-action" data-export-action="download" href="{{ base_url }}fixtures/roadside_attraction_characteristics.json?characteristic_id=2&amp;_labels=on&amp;_shape=array&amp;_nl=on" download="roadside_attraction_characteristics.jsonl">Download</a>
+            <button type="button" class="export-action" data-export-action="copy-url" hidden>Copy URL</button>
+          </div>
+        </li>
+      </ul>
+      <p class="export-status" role="status"></p>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="modal-btn modal-btn-ghost export-dialog-close" commandfor="export-dialog" command="close">Close</button>
+    </div>
+  </dialog></datasette-modal>
 
-  <p class="export-links">This data as <a href="/fixtures/roadside_attraction_characteristics.json?characteristic_id=2&amp;_labels=on">json</a>, <a href="/fixtures/roadside_attraction_characteristics.csv?characteristic_id=2&amp;_labels=on&amp;_size=max">CSV</a> (<a href="#export">advanced</a>)</p>
-
-  <p class="suggested-facets">
-        Suggested facets: <a href="http://latest.datasette.io/fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created&amp;_facet=complex_array&amp;_facet=tags#facet-tags">tags</a>, <a href="http://latest.datasette.io/fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created&amp;_facet=complex_array&amp;_facet_date=created#facet-created">created</a> (date), <a href="http://latest.datasette.io/fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created&amp;_facet=complex_array&amp;_facet_array=tags#facet-tags">tags</a> (array)
-    </p>
+  <div class="suggested-facets">
+    <span class="suggested-facets-label" id="suggested-facets-label">Suggested facets</span>
+    <ul class="suggested-facets-list" aria-labelledby="suggested-facets-label">
+      <li><a class="suggested-facet" href="http://latest.datasette.io/fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created&amp;_facet=complex_array&amp;_facet=tags#facet-tags">
+        <span class="suggested-facet-name">tags</span>
+      </a></li>
+      <li><a class="suggested-facet" href="http://latest.datasette.io/fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created&amp;_facet=complex_array&amp;_facet_date=created#facet-created">
+        <span class="suggested-facet-name">created</span>
+        <span class="suggested-facet-type">date</span>
+      </a></li>
+      <li><a class="suggested-facet" href="http://latest.datasette.io/fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created&amp;_facet=complex_array&amp;_facet_array=tags#facet-tags">
+        <span class="suggested-facet-name">tags</span>
+        <span class="suggested-facet-type">array</span>
+      </a></li>
+    </ul>
+  </div>
 
     <div class="facet-results">
-
-            <div class="facet-info facet-fixtures-facetable-tags" id="facet-tags">
-                <p class="facet-info-name">
-                    <strong>tags (array)</strong>
-
-                        <a href="/fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created" class="cross">✖</a>
-
-                </p>
-                <ul>
-
-
-                            <li><a href="http://latest.datasette.io/fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created&amp;_facet_array=tags&amp;tags__arraycontains=tag1">tag1</a> 2</li>
-
-
-
-                            <li><a href="http://latest.datasette.io/fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created&amp;_facet_array=tags&amp;tags__arraycontains=tag2">tag2</a> 1</li>
-
-
-
-                            <li><a href="http://latest.datasette.io/fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created&amp;_facet_array=tags&amp;tags__arraycontains=tag3">tag3</a> 1</li>
-
-
-
-                </ul>
-            </div>
-
-            <div class="facet-info facet-fixtures-facetable-created" id="facet-created">
-                <p class="facet-info-name">
-                    <strong>created</strong>
-
-                        <a href="/fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet_array=tags" class="cross">✖</a>
-
-                </p>
-                <ul>
-
-
-                            <li><a href="http://latest.datasette.io/fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created&amp;_facet_array=tags&amp;created=2019-01-14+08%3A00%3A00">2019-01-14 08:00:00</a> 4</li>
-
-
-
-                            <li><a href="http://latest.datasette.io/fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created&amp;_facet_array=tags&amp;created=2019-01-15+08%3A00%3A00">2019-01-15 08:00:00</a> 4</li>
-
-
-
-                            <li><a href="http://latest.datasette.io/fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created&amp;_facet_array=tags&amp;created=2019-01-16+08%3A00%3A00">2019-01-16 08:00:00</a> 2</li>
-
-
-
-                </ul>
-            </div>
-
-            <div class="facet-info facet-fixtures-facetable-city_id" id="facet-city_id">
-                <p class="facet-info-name">
-                    <strong>city_id</strong>
-
-                        <a href="/fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=created&amp;_facet_array=tags" class="cross">✖</a>
-
-                </p>
-                <ul>
-
-
-                            <li><a href="http://latest.datasette.io/fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created&amp;_facet_array=tags&amp;city_id=1">San Francisco</a> 6</li>
-
-
-
-                            <li><a href="http://latest.datasette.io/fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created&amp;_facet_array=tags&amp;city_id=2">Los Angeles</a> 4</li>
-
-
-
-                </ul>
-            </div>
-
+        <div class="facet-info facet-fixtures-facetable-tags" id="facet-tags" data-column="tags">
+            <p class="facet-info-name">
+                <strong>tags <span class="facet-info-type">array</span>
+                    <span class="facet-info-total">3</span>
+                </strong>
+                <a href="{{ base_url }}fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created" class="cross" title="Remove this facet" aria-label="Remove tags facet"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></a>
+            </p>
+            <ul class="tight-bullets">
+                <li style="--facet-proportion: 20.00%"><a href="{{ base_url }}fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created&amp;_facet_array=tags&amp;tags__arraycontains=tag1" data-facet-value="tag1">tag1</a> <span class="facet-count">2</span></li>
+                <li style="--facet-proportion: 10.00%"><a href="{{ base_url }}fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created&amp;_facet_array=tags&amp;tags__arraycontains=tag2" data-facet-value="tag2">tag2</a> <span class="facet-count">1</span></li>
+                <li style="--facet-proportion: 10.00%"><a href="{{ base_url }}fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created&amp;_facet_array=tags&amp;tags__arraycontains=tag3" data-facet-value="tag3">tag3</a> <span class="facet-count">1</span></li>
+            </ul>
+        </div>
+        <div class="facet-info facet-fixtures-facetable-created" id="facet-created" data-column="created">
+            <p class="facet-info-name">
+                <strong>created <span class="facet-info-type">date</span>
+                    <span class="facet-info-total">&gt;2</span>
+                </strong>
+                <a href="{{ base_url }}fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet_array=tags" class="cross" title="Remove this facet" aria-label="Remove created facet"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></a>
+            </p>
+            <ul class="tight-bullets">
+                <li style="--facet-proportion: 40.00%"><a href="{{ base_url }}fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet_date=created&amp;_facet_array=tags&amp;created__date=2019-01-14" data-facet-value="2019-01-14">2019-01-14</a> <span class="facet-count">4</span></li>
+                <li style="--facet-proportion: 40.00%"><a href="{{ base_url }}fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet_date=created&amp;_facet_array=tags&amp;created__date=2019-01-15" data-facet-value="2019-01-15">2019-01-15</a> <span class="facet-count">4</span></li>
+                <li class="facet-truncated"><a href="{{ base_url }}fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet_date=created&amp;_facet_array=tags&amp;_facet_size=max">Show more…</a></li>
+            </ul>
+        </div>
+        <div class="facet-info facet-fixtures-facetable-city_id" id="facet-city_id" data-column="city_id">
+            <p class="facet-info-name">
+                <strong>city_id
+                    <span class="facet-info-total">2</span>
+                </strong>
+                <a href="{{ base_url }}fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=created&amp;_facet_array=tags" class="cross" title="Remove this facet" aria-label="Remove city_id facet"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></a>
+            </p>
+            <ul class="tight-bullets">
+                <li class="facet-selected" style="--facet-proportion: 60.00%"><span class="facet-value-label">San Francisco</span> <span class="facet-count">6</span> <a href="{{ base_url }}fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created&amp;_facet_array=tags" class="cross" title="Remove this filter" aria-label="Remove filter city_id: San Francisco"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg></a></li>
+                <li style="--facet-proportion: 40.00%"><a href="{{ base_url }}fixtures/facetable?_where=planet_int%3D1&amp;_where=state%3D%27CA%27&amp;_facet=city_id&amp;_facet=created&amp;_facet_array=tags&amp;city_id=2" data-facet-value="2">Los Angeles</a> <span class="facet-count">4</span></li>
+            </ul>
+        </div>
     </div>
 
     <table class="rows-and-columns">
@@ -387,55 +420,37 @@
                                 Link
                         </th>
                     <th class="col-rowid" scope="col">
-                                            <a href="/fixtures/roadside_attraction_characteristics?characteristic_id=2&amp;_sort_desc=rowid" rel="nofollow">rowid&nbsp;▼</a>
+                                            <a href="{{ base_url }}fixtures/roadside_attraction_characteristics?characteristic_id=2&amp;_sort_desc=rowid" rel="nofollow">rowid&nbsp;▼</a>
                                 </th>
                     <th class="col-attraction_id" scope="col">
-                                            <a href="/fixtures/roadside_attraction_characteristics?characteristic_id=2&amp;_sort=attraction_id" rel="nofollow">attraction_id</a>
+                                            <a href="{{ base_url }}fixtures/roadside_attraction_characteristics?characteristic_id=2&amp;_sort=attraction_id" rel="nofollow">attraction_id</a>
                                 </th>
                     <th class="col-characteristic_id" scope="col">
-                                            <a href="/fixtures/roadside_attraction_characteristics?characteristic_id=2&amp;_sort=characteristic_id" rel="nofollow">characteristic_id</a>
+                                            <a href="{{ base_url }}fixtures/roadside_attraction_characteristics?characteristic_id=2&amp;_sort=characteristic_id" rel="nofollow">characteristic_id</a>
                                 </th>
             </tr>
         </thead>
         <tbody>
             <tr>
-                    <td class="col-Link"><a href="/fixtures/roadside_attraction_characteristics/1">1</a></td>
+                    <td class="col-Link"><a href="{{ base_url }}fixtures/roadside_attraction_characteristics/1">1</a></td>
                     <td class="col-rowid">1</td>
-                    <td class="col-attraction_id"><a href="/fixtures/roadside_attractions/1">The Mystery Spot</a>&nbsp;<em>1</em></td>
-                    <td class="col-characteristic_id"><a href="/fixtures/attraction_characteristic/2">Paranormal</a>&nbsp;<em>2</em></td>
+                    <td class="col-attraction_id"><a href="{{ base_url }}fixtures/roadside_attractions/1">The Mystery Spot</a>&nbsp;<em>1</em></td>
+                    <td class="col-characteristic_id"><a href="{{ base_url }}fixtures/attraction_characteristic/2">Paranormal</a>&nbsp;<em>2</em></td>
             </tr>
             <tr>
-                    <td class="col-Link"><a href="/fixtures/roadside_attraction_characteristics/2">2</a></td>
+                    <td class="col-Link"><a href="{{ base_url }}fixtures/roadside_attraction_characteristics/2">2</a></td>
                     <td class="col-rowid">2</td>
-                    <td class="col-attraction_id"><a href="/fixtures/roadside_attractions/2">Winchester Mystery House</a>&nbsp;<em>2</em></td>
-                    <td class="col-characteristic_id"><a href="/fixtures/attraction_characteristic/2">Paranormal</a>&nbsp;<em>2</em></td>
+                    <td class="col-attraction_id"><a href="{{ base_url }}fixtures/roadside_attractions/2">Winchester Mystery House</a>&nbsp;<em>2</em></td>
+                    <td class="col-characteristic_id"><a href="{{ base_url }}fixtures/attraction_characteristic/2">Paranormal</a>&nbsp;<em>2</em></td>
             </tr>
             <tr>
-                    <td class="col-Link"><a href="/fixtures/roadside_attraction_characteristics/3">3</a></td>
+                    <td class="col-Link"><a href="{{ base_url }}fixtures/roadside_attraction_characteristics/3">3</a></td>
                     <td class="col-rowid">3</td>
-                    <td class="col-attraction_id"><a href="/fixtures/roadside_attractions/4">Bigfoot Discovery Museum</a>&nbsp;<em>4</em></td>
-                    <td class="col-characteristic_id"><a href="/fixtures/attraction_characteristic/2">Paranormal</a>&nbsp;<em>2</em></td>
+                    <td class="col-attraction_id"><a href="{{ base_url }}fixtures/roadside_attractions/4">Bigfoot Discovery Museum</a>&nbsp;<em>4</em></td>
+                    <td class="col-characteristic_id"><a href="{{ base_url }}fixtures/attraction_characteristic/2">Paranormal</a>&nbsp;<em>2</em></td>
             </tr>
         </tbody>
     </table>
-    <div id="export" class="advanced-export">
-        <h3>Advanced export</h3>
-        <p>JSON shape:
-            <a href="/fixtures/roadside_attraction_characteristics.json?characteristic_id=2&amp;_labels=on">default</a>,
-            <a href="/fixtures/roadside_attraction_characteristics.json?characteristic_id=2&amp;_labels=on&amp;_shape=array">array</a>,
-            <a href="/fixtures/roadside_attraction_characteristics.json?characteristic_id=2&amp;_labels=on&amp;_shape=array&amp;_nl=on">newline-delimited</a>
-        </p>
-        <form action="/fixtures/roadside_attraction_characteristics.csv" method="get">
-            <p>
-                CSV options:
-                <label><input type="checkbox" name="_dl"> download file</label>
-                <label><input type="checkbox" name="_labels" checked> expand labels</label>
-                <input type="submit" value="Export CSV">
-                <input type="hidden" name="characteristic_id" value="2">
-                <input type="hidden" name="_size" value="max">
-            </p>
-        </form>
-    </div>
     <pre class="wrapped-sql">CREATE TABLE roadside_attraction_characteristics (
     attraction_id INTEGER REFERENCES roadside_attractions(pk),
     characteristic_id INTEGER REFERENCES attraction_characteristic(pk)
@@ -445,7 +460,12 @@
 <h2 class="pattern-heading">.bd for /database/table/row</h2>
 <section class="content">
     <h1 style="padding-left: 10px; border-left: 10px solid #ff0000">roadside_attractions: 2</h1>
-    <p>This data as <a href="/fixtures/roadside_attractions/2.json">json</a></p>
+    <div class="table-tools">
+      <button type="button" class="quiet-button export-data-button" aria-haspopup="dialog" aria-controls="export-dialog" commandfor="export-dialog" command="show-modal">
+        <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3"></path><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m7 10 5 5 5-5"></path></svg>
+        <span>Export data</span>
+      </button>
+    </div>
     <table class="rows-and-columns">
         <thead>
             <tr>
@@ -479,7 +499,7 @@
     <h2>Links from other tables</h2>
     <ul>
             <li>
-                <a href="/fixtures/roadside_attraction_characteristics?attraction_id=2">
+                <a href="{{ base_url }}fixtures/roadside_attraction_characteristics?attraction_id=2">
                     1 row</a>
                 from attraction_id in roadside_attraction_characteristics
             </li>
@@ -501,7 +521,8 @@
         About Datasette</a>
 </footer>
 
-{% include "_close_open_menus.html" %}
+<script src="{{ static('navigation-search.js') }}" defer></script>
+<navigation-search url="{{ urls.path("/-/jump") }}"></navigation-search>
 
 </body>
 </html>

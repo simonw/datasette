@@ -12,7 +12,7 @@ import json
 import sqlite3
 from dataclasses import dataclass, field
 
-from datasette.database import QueryInterrupted
+from datasette.database import QueryInterrupted, _limited_count_sql
 from datasette.utils import escape_sqlite, named_parameters
 
 PAGE_SIZE = 30
@@ -63,8 +63,8 @@ async def _count_rows(datasette, items):
             break
         try:
             result = await db.execute(
-                "select count(*) from (select * from {} limit {})".format(
-                    escape_sqlite(item["name"]), db.count_limit + 1
+                _limited_count_sql(
+                    f"from {escape_sqlite(item['name'])}", db.count_limit + 1
                 ),
                 custom_time_limit=db.ds.capped_time_limit_ms(COUNT_TIME_LIMIT_MS),
             )

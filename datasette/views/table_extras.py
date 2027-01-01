@@ -5,7 +5,7 @@ from typing import ClassVar
 from markupsafe import Markup
 
 from datasette.column_types import SQLiteType
-from datasette.database import QueryInterrupted
+from datasette.database import QueryInterrupted, _limited_count_sql
 from datasette.extras import Extra, ExtraExample, ExtraRegistry, ExtraScope, Provider
 from datasette.facets import M2MFacet, start_suggest_deadline
 from datasette.incoming_columns import incoming_cells_for_rows
@@ -178,12 +178,13 @@ class CountExtra(Extra):
                 pass
 
         if context.count_sql and count is None and not context.nocount:
-            count_sql_limited = f"select count(*) from (select * {context.from_sql} limit {context.db.count_limit + 1})"
+            count_sql_limited = _limited_count_sql(
+                context.from_sql, context.db.count_limit + 1
+            )
             try:
-                count_rows = list(
+                count = (
                     await context.db.execute(count_sql_limited, context.from_sql_params)
-                )
-                count = count_rows[0][0]
+                ).rows[0][0]
             except QueryInterrupted:
                 pass
         return count

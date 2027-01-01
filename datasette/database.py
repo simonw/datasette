@@ -936,7 +936,9 @@ class Database:
             try:
                 table_count = (
                     await self.execute(
-                        f"select count(*) from (select * from {escape_sqlite(table)} limit {self.count_limit + 1})",
+                        _limited_count_sql(
+                            f"from {escape_sqlite(table)}", self.count_limit + 1
+                        ),
                         custom_time_limit=self.ds.capped_time_limit_ms(limit),
                     )
                 ).rows[0][0]
@@ -1390,6 +1392,12 @@ class Database:
         if tags:
             tags_str = f" ({', '.join(tags)})"
         return f"<Database: {self.name}{tags_str}>"
+
+
+def _limited_count_sql(from_sql, limit):
+    # Only the number of rows matters. Selecting * here can prevent SQLite
+    # from using a covering index, even when no columns are needed.
+    return f"select count(*) from (select 1 {from_sql} limit {limit})"
 
 
 def _schema_version(conn):

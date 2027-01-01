@@ -1886,6 +1886,12 @@ async def test_count_truncated_included_with_count_extra(tmp_path_factory):
         assert data["count"] == 6
         assert data["count_truncated"] is True
 
+        # A filter can bring a large table exactly down to the limit.
+        response = await ds.client.get("/counts/big.json?id__lt=5&_extra=count")
+        data = response.json()
+        assert data["count"] == 5
+        assert data["count_truncated"] is False
+
         response = await ds.client.get("/counts/small.json?_extra=count")
         data = response.json()
         assert data["count"] == 3

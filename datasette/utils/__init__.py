@@ -692,7 +692,8 @@ def modify_query_string(
       or a dictionary of ``{key: value}``. A key removes every value for that
       key, a pair removes only that exact value.
     - ``replace`` - dictionary or pairs. Existing values for each key are
-      dropped and the new value is used instead. ``None`` removes the key.
+      dropped and the new value is used instead. ``None`` or an empty list
+      removes the key.
     - ``add`` - dictionary or pairs, appended without touching existing values.
 
     Blank values such as ``?name=`` are preserved. Existing arguments are only
@@ -712,10 +713,16 @@ def modify_query_string(
             else:
                 key, value = item
                 remove_pairs.add((key, str(value)))
-    replace = _expand_pairs(replace)
-    remove_keys.update(key for key, _ in replace)
+    if isinstance(replace, dict):
+        replace = replace.items()
+    replacement_pairs = list(replace) if replace is not None else []
+    # Collect replacement keys before expanding list values: an empty list
+    # replaces the existing values with no values, rather than doing nothing.
+    remove_keys.update(key for key, _ in replacement_pairs)
     new_pairs = [
-        (key, value) for key, value in replace + _expand_pairs(add) if value is not None
+        (key, value)
+        for key, value in _expand_pairs(replacement_pairs) + _expand_pairs(add)
+        if value is not None
     ]
     if remove_keys or remove_pairs:
         pairs = [

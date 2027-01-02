@@ -45,6 +45,7 @@ from datasette.utils.permissions import (
 )
 from datasette.utils.sqlite import (
     check_structured_write_table,
+    insert_rows,
     sqlite_hidden_table_names,
 )
 
@@ -1152,7 +1153,15 @@ class TableCreateView(BaseView):
             table = db_for_write[table_name]
             pk_names = pks if pks else ([pk] if pk else [])
             if rows:
-                if not table.exists():
+                insert_kwargs = {
+                    "pk": pks or pk,
+                    "ignore": ignore,
+                    "replace": replace,
+                    "alter": alter,
+                }
+                if table.exists():
+                    insert_rows(table, rows, **insert_kwargs)
+                else:
                     # insert_all() would create the table from these rows, but
                     # it checks not_null against the columns in its first batch
                     # of rows. Create the table here instead, from every row.
@@ -1166,9 +1175,7 @@ class TableCreateView(BaseView):
                     )
                     if not_null:
                         table.create(column_types, pk=pks or pk, not_null=not_null)
-                table.insert_all(
-                    rows, pk=pks or pk, ignore=ignore, replace=replace, alter=alter
-                )
+                    table.insert_all(rows, **insert_kwargs)
             else:
                 pk_not_null = _not_null_primary_keys(
                     pk_names,

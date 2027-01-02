@@ -66,7 +66,7 @@ from datasette.utils.asgi import (
     Request,
     Response,
 )
-from datasette.utils.sqlite import check_structured_write_table
+from datasette.utils.sqlite import check_structured_write_table, insert_rows
 
 from . import Context, from_extra
 from .base import (
@@ -1425,9 +1425,10 @@ class TableInsertView(BaseView):
                 return returned, (
                     write_row_m2m(conn, plans, returned[0]) if plans else []
                 )
+            elif upsert:
+                table.upsert_all(rows, **kwargs)
             else:
-                method_all = table.upsert_all if upsert else table.insert_all
-                method_all(rows, **kwargs)
+                insert_rows(table, rows, **kwargs)
 
         try:
             written, inserted_count = await db.execute_write_fn(

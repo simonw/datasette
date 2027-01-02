@@ -1,3 +1,4 @@
+import itertools
 import re
 from typing import Literal
 
@@ -196,6 +197,31 @@ def check_structured_write_table(conn, table: str, *, allow_missing=False):
     # Virtual table modules can interpret row writes as administrative operations.
     # Their shadow tables are internal storage, not independently writable data.
     raise ValueError("Structured writes require an ordinary table")
+
+
+def insert_rows(table, rows, *, alter=False, **kwargs):
+    """
+    Insert rows into an existing sqlite-utils table. Columns that a row leaves
+    out get their default value.
+
+    table.insert_all() uses the same columns for every row, so it would insert
+    null for the columns that are only in some of the rows. This calls it once
+    for each run of rows with the same columns instead.
+    """
+    groups = [list(group) for _, group in itertools.groupby(rows, key=dict.keys)]
+    if alter and len(groups) > 1:
+        # Add missing columns now, so their types are based on all of the rows.
+        # A rowid can be inserted without a column of that name
+        table.add_missing_columns(
+            {
+                column: value
+                for column, value in row.items()
+                if column.lower() not in ("rowid", "_rowid_", "oid")
+            }
+            for row in rows
+        )
+    for group in groups:
+        table.insert_all(group, alter=alter, **kwargs)
 
 
 def sqlite_hidden_table_names(conn, *, schema: str | None = "main") -> list[str]:

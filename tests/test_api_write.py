@@ -4574,6 +4574,103 @@ async def test_alter_table_keeps_unique_constraints_collations_and_checks(tmp_pa
         ds.close()
 
 
+@pytest.mark.parametrize("path", ("/data/t/-/insert", "/data/-/create"))
+@pytest.mark.parametrize("option", (None, "ignore", "replace"))
+async def test_insert_rows_with_different_keys_use_default_values(
+    tmp_path, path, option
+):
+    ds = _scratch_ds(
+        tmp_path,
+        "create table t (id integer primary key, a text, "
+        "status text default 'draft', score integer not null default 5)",
+    )
+    try:
+        body = {
+            "rows": [
+                {"a": "one", "status": "live", "score": 1},
+                {"a": "two"},
+                {"a": "three", "status": None},
+                {"score": 4, "a": "four"},
+            ]
+        }
+        if path == "/data/-/create":
+            body.update({"table": "t", "pk": "id"})
+        if option:
+            body[option] = True
+        response = await ds.client.post(
+            path, json=body, headers=_headers(write_token(ds))
+        )
+        assert response.status_code == 201, response.text
+        rows = await ds.get_database("data").execute("select * from t order by id")
+        assert [tuple(row) for row in rows.rows] == [
+            (1, "one", "live", 1),
+            (2, "two", "draft", 5),
+            # An explicit null is not replaced with the default
+            (3, "three", None, 5),
+            (4, "four", "draft", 4),
+        ]
+    finally:
+        ds.close()
+
+
+@pytest.mark.parametrize("path", ("/data/t/-/insert", "/data/-/create"))
+async def test_insert_rows_with_different_keys_alter(tmp_path, path):
+    ds = _scratch_ds(
+        tmp_path, "create table t (title text, status text default 'draft')"
+    )
+    try:
+        body = {
+            "rows": [
+                {"rowid": 5, "title": "one", "size": 1},
+                {"title": "two", "size": "large", "status": "live"},
+                {"title": "three"},
+            ],
+            "alter": True,
+        }
+        if path == "/data/-/create":
+            body["table"] = "t"
+        response = await ds.client.post(
+            path, json=body, headers=_headers(write_token(ds))
+        )
+        assert response.status_code == 201, response.text
+        db = ds.get_database("data")
+        # No rowid column, and the type of size is based on all of the rows
+        columns = await db.table_column_details("t")
+        assert [column.name for column in columns] == ["title", "status", "size"]
+        assert columns[-1].type == "TEXT"
+        rows = await db.execute("select rowid, * from t order by rowid")
+        assert [tuple(row) for row in rows.rows] == [
+            (5, "one", "draft", "1"),
+            (6, "two", "live", "large"),
+            (7, "three", "draft", None),
+        ]
+    finally:
+        ds.close()
+
+
+async def test_insert_rows_with_different_keys_is_one_transaction(tmp_path):
+    ds = _scratch_ds(
+        tmp_path,
+        "create table t (id integer primary key, a text)",
+        "insert into t values (1, 'existing')",
+    )
+    try:
+        response = await ds.client.post(
+            "/data/t/-/insert",
+            json={
+                "rows": [{"id": 2}, {"id": 3, "b": "new"}, {"id": 1, "a": "dupe"}],
+                "alter": True,
+            },
+            headers=_headers(write_token(ds)),
+        )
+        assert response.status_code == 400
+        assert response.json()["errors"] == ["UNIQUE constraint failed: t.id"]
+        rows = await ds.get_database("data").execute("select * from t")
+        assert rows.dicts() == [{"id": 1, "a": "existing"}]
+    finally:
+        ds.close()
+
+
 async def test_upsert_rows_with_different_keys_keep_existing_values(tmp_path):
     ds = _scratch_ds(
         tmp_path,

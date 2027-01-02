@@ -34,6 +34,12 @@ def test_path(ds, ds_base_url, path, expected):
     [
         ("/", "/db/t?a=1", {"add": {"b": 2}}, "/db/t?a=1&b=2"),
         ("/", "/db/t?a=1", {"remove": "a"}, "/db/t"),
+        (
+            "/prefix/",
+            "/db/t?tag=a&tag=b&name=",
+            {"replace": {"tag": []}},
+            "/prefix/db/t?name=",
+        ),
         ("/", "/db/t?a=1#top", {"replace": {"a": 2}}, "/db/t?a=2#top"),
         ("/", "/db/t?a=1", {"format": "json"}, "/db/t.json?a=1"),
         ("/prefix/", "/db/t?a=", {"add": {"b": 2}}, "/prefix/db/t?a=&b=2"),

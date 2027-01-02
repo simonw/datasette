@@ -50,6 +50,10 @@ def test_urlsafe_components(path, expected):
         ("a=1&b=2&a=3", {"replace": {"a": 9}}, "b=2&a=9"),
         ("a=1&b=2", {"replace": {"a": None}}, "b=2"),
         ("a=1&b=2", {"replace": {"a": [5, 6]}}, "b=2&a=5&a=6"),
+        ("a=1&b=2&a=3", {"replace": {"a": []}}, "b=2"),
+        ("a=1&b=2&a=3", {"replace": [("a", ())]}, "b=2"),
+        ("a=1&b=&c=3", {"replace": {"a": [], "c": [4, 5]}}, "b=&c=4&c=5"),
+        ("a=1&b=2", {"add": {"a": []}}, "a=1&b=2"),
         # remove takes a key, keys, (key, value) pairs or a dictionary
         ("a=1&b=2", {"remove": "a"}, "b=2"),
         ("a=1&b=2&c=3", {"remove": ["a", "c"]}, "b=2"),

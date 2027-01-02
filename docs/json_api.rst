@@ -2737,6 +2737,8 @@ To insert multiple rows at a time, use the same API method but send a list of di
 
 If successful, this will return a ``201`` status code and a ``{"ok": true}`` response body.
 
+The rows do not all need to have the same columns. A column that a row leaves out is set to its default value, or to ``null`` if it does not have one.
+
 The maximum number rows that can be submitted at once defaults to 100, but this can be changed using the :ref:`setting_max_insert_rows` setting.
 
 To return the newly inserted rows, add the ``"return": true`` key to the request body:

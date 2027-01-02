@@ -2,6 +2,8 @@
 Tests for the register_token_handler plugin hook.
 """
 
+import time
+
 import pytest
 
 from datasette import Request
@@ -71,6 +73,48 @@ async def test_verify_token_bad_signature_raises(datasette):
     """verify_token() should raise TokenInvalid for tokens with bad signatures."""
     with pytest.raises(TokenInvalid):
         await datasette.verify_token("dstok_tampered_data_here")
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        ["t"],
+        {"t": 1_700_000_000},
+        {"a": 1, "t": 1_700_000_000},
+        {"a": "alice", "t": True},
+        {"a": "alice", "t": 1_700_000_000, "d": False},
+        {"a": "alice", "t": 1_700_000_000, "d": 0},
+        {"a": "alice", "t": 1_700_000_000, "d": True},
+        {"a": "alice", "t": 1_700_000_000, "d": -1},
+        {"a": "alice", "t": 1_700_000_000, "d": None},
+    ],
+    ids=[
+        "payload-is-list",
+        "missing-actor",
+        "actor-is-not-string",
+        "timestamp-is-bool",
+        "duration-is-false",
+        "duration-is-zero",
+        "duration-is-bool",
+        "duration-is-negative",
+        "duration-is-none",
+    ],
+)
+async def test_verify_token_invalid_payloads_raise_token_invalid(datasette, payload):
+    token = "dstok_" + datasette.sign(payload, namespace="token")
+    with pytest.raises(TokenInvalid):
+        await datasette.verify_token(token)
+
+
+async def test_verify_token_valid_payload_preserves_ttl_and_ignores_extra_fields():
+    datasette = Datasette(settings={"max_signed_tokens_ttl": 60})
+    created = int(time.time())
+    payload = {"a": "", "t": created, "d": 3_600, "extra": "ignored"}
+    token = "dstok_" + datasette.sign(payload, namespace="token")
+
+    actor = await datasette.verify_token(token)
+
+    assert actor == {"id": "", "token": "dstok", "token_expires": created + 60}
 
 
 async def test_create_token_with_named_handler(datasette):
